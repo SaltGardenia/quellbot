@@ -1,0 +1,26 @@
+{
+  "name": "quellbot",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "description": "Open-source, self-hosted GitHub App: turn labeled/slugged issues into pull requests with a credential-free Claude agent.",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "quellbot": "./src/cli/init.ts"
+  },
+  "scripts": {
+    "test": "node --test --experimental-transform-types",
+    "test:watch": "node --test --watch --experimental-transform-types",
+    "typecheck": "tsc --noEmit",
+    "check": "tsc --noEmit",
+    "dev": "node --experimental-transform-types src/server/main.ts",
+    "demo": "node --experimental-transform-types scripts/demo.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0"
+  }
+}
