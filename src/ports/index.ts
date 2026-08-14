@@ -1,0 +1,201 @@
+/**
+ * Ports: the interfaces the domain depends on. Every external system (GitHub,
+ * Postgres, the sandbox runner, the model upstream, the clock) is reached only
+ * through one of these, so the orchestration logic is testable with in-memory
+ * fakes and each real integration is a single, swappable adapter (Constitution
+ * VI). Signatures track contracts/interfaces.md.
+ */
+import type {
+  CounterName,
+  CredentialKind,
+  RepoPermission,
+  RunStatus,
+  SubPhase,
+  TokenUsage,
+  TriggerSource,
+  TriggerVerdict,
+} from '../domain/types.ts';
+import type { RepoConfig } from '../config/schema.ts';
+import type { FileChange } from '../domain/policy.ts';
+
+/** Deterministic time source (so tests need no wall clock). */
+export interface Clock {
+  now(): Date;
+}
+
+export interface NewTriggerEvent {
+  deliveryGuid: string;
+  repoId: bigint;
+  issueNumber: number;
+  source: TriggerSource;
+  actorId: bigint;
+  actorLogin: string;
+  actorPermission?: RepoPermission;
+  guidance?: string | null;
+  verdict: TriggerVerdict;
+  refusalDetail?: string | null;
+  runId?: string | null;
+}
+
+export interface RunRecord {
+  id: string;
+  installationId: bigint;
+  repoId: bigint;
+  issueNumber: number;
+  triggerEventId: string;
+  status: RunStatus;
+  subPhase: SubPhase | null;
+  baseBranch: string;
+  baseSha: string | null;
+  branchName: string | null;
+  headSha: string | null;
+  prNumber: number | null;
+  progressCommentId: number | null;
+  model: string;
+  budgetCents: number;
+  costCents: number;
+  timeoutS: number;
+  policyVerdict: unknown | null;
+  report: unknown | null;
+  errorCode: string | null;
+  supersededBy: string | null;
+  createdAt: Date;
+  finishedAt: Date | null;
+}
+
+export interface NewRun {
+  installationId: bigint;
+  repoId: bigint;
+  issueNumber: number;
+  triggerEventId: string;
+  baseBranch: string;
+  model: string;
+  budgetCents: number;
+  timeoutS: number;
+}
+
+export type InsertRunResult =
+  | { kind: 'created'; run: RunRecord }
+  | { kind: 'coalesced'; activeRunId: string };
+
+/** Persistence for trigger events and runs (Postgres in prod, memory in tests). */
+export interface RunStore {
+  /**
+   * Claim a webhook delivery GUID for processing. Returns true if newly
+   * claimed, false on a replay (caller stops with no side effects). Backed by
+   * the trigger_events delivery_guid UNIQUE constraint (Invariant 7).
+   */
+  claimDelivery(deliveryGuid: string): Promise<boolean>;
+  /** Record the outcome of evaluating a trigger (audit + abuse metrics). */
+  recordTriggerEvent(ev: NewTriggerEvent): Promise<{ id: string }>;
+  /** Single insert guarded by the active-run partial unique index. */
+  insertRunIfNoActive(run: NewRun): Promise<InsertRunResult>;
+  getRun(runId: string): Promise<RunRecord | null>;
+  /** Persist the id of the run's single progress comment (no state change). */
+  setProgressComment(runId: string, commentId: number): Promise<void>;
+  /** Add to the run's metered cost (authoritative post-run total). */
+  addCost(runId: string, costCents: number): Promise<void>;
+  /** Record the base SHA pinned at clone time. */
+  setBaseSha(runId: string, baseSha: string): Promise<void>;
+  /** Transition guarded by the state machine; appends a run_event atomically. */
+  transitionRun(
+    runId: string,
+    to: RunStatus,
+    patch?: Partial<RunRecord>,
+    detail?: Record<string, unknown>,
+  ): Promise<RunRecord>;
+  /** Total spend for an installation in a calendar month 'YYYY-MM' (UTC). */
+  monthlySpend(installationId: bigint, month: string): Promise<number>;
+  appendEvent(runId: string, kind: string, detail: Record<string, unknown>): Promise<void>;
+  bumpCounter(name: CounterName, day?: string): Promise<void>;
+}
+
+/** Per-run gateway token store; the debit is the atomic budget check (R14). */
+export interface GatewayTokenStore {
+  mint(runId: string, budgetCents: number, expiresAt: Date): Promise<{ token: string }>;
+  /** Atomic: succeeds only if not revoked and spent+cost <= budget. */
+  debit(
+    tokenHash: Uint8Array,
+    costCents: number,
+  ): Promise<{ ok: true; spentCents: number } | { ok: false; reason: 'budget' | 'revoked' | 'missing' | 'expired' }>;
+  revoke(runId: string): Promise<void>;
+}
+
+export interface IssueContext {
+  number: number;
+  title: string;
+  body: string | null;
+  authorLogin: string;
+  state: 'open' | 'closed';
+  isPullRequest: boolean;
+}
+
+export interface ProgressView {
+  status: RunStatus;
+  subPhase?: SubPhase | null;
+  costCents?: number;
+  prUrl?: string;
+  failure?: { reason: string; detail: string };
+}
+
+/** Everything quellbot does against GitHub. */
+export interface GitHubClient {
+  resolveActorPermission(repoId: bigint, userLogin: string): Promise<RepoPermission>;
+  getIssue(repoId: bigint, issueNumber: number): Promise<IssueContext | null>;
+  /** Fetch and validate `.github/quellbot.yml`; null means file absent. */
+  fetchConfig(repoId: bigint, ref: string): Promise<unknown | null>;
+  react(repoId: bigint, target: { issueNumber: number } | { commentId: number }): Promise<void>;
+  /** Create on first call, edit thereafter; returns the owned comment id. */
+  upsertProgressComment(
+    repoId: bigint,
+    issueNumber: number,
+    commentId: number | null,
+    view: ProgressView,
+  ): Promise<number>;
+  openPullRequest(input: {
+    repoId: bigint;
+    baseBranch: string;
+    headBranch: string;
+    title: string;
+    body: string;
+  }): Promise<{ number: number; url: string }>;
+  /** Push the run's branch from a prepared workspace/bundle. */
+  pushBranch(input: { repoId: bigint; branch: string; bundlePath: string; baseSha: string }): Promise<{ headSha: string }>;
+  getDefaultBranch(repoId: bigint): Promise<string>;
+}
+
+/** Whether the deployment has a usable model credential (D7/D8). */
+export interface CredentialProvider {
+  isConfigured(): boolean;
+  kind(): CredentialKind;
+}
+
+/** The task handed to the sandbox. */
+export interface RunTask {
+  runId: string;
+  repoFullName: string;
+  baseBranch: string;
+  baseSha: string;
+  issue: { number: number; title: string; body: string | null };
+  guidance: string | null;
+  config: RepoConfig;
+  model: string;
+}
+
+/** The sandbox's result: file changes + a structured report (validated). */
+export interface RunResult {
+  outcome: 'fixed' | 'no_fix' | 'crashed';
+  report: unknown;
+  changes: readonly FileChange[];
+  bundlePath: string | null;
+  usage: TokenUsage;
+}
+
+/** The pluggable execution backend (local-docker / fly-machines). */
+export interface RunnerBackend {
+  execute(task: RunTask, opts: { deadline: Date; gatewayToken: string }): Promise<RunResult>;
+  cancel(runId: string): Promise<void>;
+}
+
+export type { RepoConfig, FileChange };
+export type { RepoPermission, CredentialKind, RunStatus, SubPhase, TriggerSource, TriggerVerdict, CounterName, TokenUsage };
