@@ -1,0 +1,227 @@
+/**
+ * The run lifecycle (plan.md algorithm 2). Drives a single run from `preparing`
+ * through to a terminal state, coordinating the ports. Push authority and the
+ * policy gate live here on the control plane; the sandbox only ever returns
+ * data to be validated.
+ *
+ * Every exit path — success, no-fix, policy block, crash — routes through
+ * `finish`, so a run always reaches a terminal status, always edits the
+ * progress comment one last time, and always releases the gateway token
+ * (FR-024, Constitution V).
+ */
+import type {
+  Clock,
+  CredentialProvider,
+  GitHubClient,
+  GatewayTokenStore,
+  ProgressView,
+  RunnerBackend,
+  RunStore,
+  RunRecord,
+  RunTask,
+} from '../ports/index.ts';
+import type { RepoConfig } from '../config/schema.ts';
+import type { RunStatus } from '../domain/types.ts';
+import { runPolicyGate, type PolicyLimits } from '../domain/policy.ts';
+import { renderPrBody, renderProgressComment, type RunReport } from './render.ts';
+import { HARD_CAPS } from '../config/resolve.ts';
+
+export interface RunDeps {
+  store: RunStore;
+  github: GitHubClient;
+  runner: RunnerBackend;
+  gatewayTokens: GatewayTokenStore;
+  credential: CredentialProvider;
+  clock: Clock;
+}
+
+export interface ExecuteInput {
+  runId: string;
+  repoFullName: string;
+  config: RepoConfig;
+  guidance: string | null;
+}
+
+interface Failure {
+  reason: string;
+  detail: string;
+}
+
+function policyLimits(config: RepoConfig): PolicyLimits {
+  return {
+    maxChangedFiles: Math.min(config.paths.maxChangedFiles, HARD_CAPS.maxChangedFiles),
+    maxChangedLines: Math.min(config.paths.maxChangedLines, HARD_CAPS.maxChangedLines),
+    maxBinaryBytes: HARD_CAPS.maxBinaryBytes,
+    allowPaths: config.paths.allow,
+    denyPaths: config.paths.deny,
+  };
+}
+
+/**
+ * Push a progress view to the single edited-in-place comment, persisting the
+ * comment id the first time GitHub assigns one.
+ */
+async function progress(deps: RunDeps, run: RunRecord, view: ProgressView): Promise<void> {
+  const commentId = await deps.github.upsertProgressComment(
+    run.repoId,
+    run.issueNumber,
+    run.progressCommentId,
+    view,
+  );
+  if (commentId !== run.progressCommentId) {
+    run.progressCommentId = commentId;
+    await deps.store.setProgressComment(run.id, commentId);
+  }
+}
+
+/** Execute a prepared run and return its terminal record. */
+export async function executeRun(input: ExecuteInput, deps: RunDeps): Promise<RunRecord> {
+  const { store, github, runner, gatewayTokens, credential, clock } = deps;
+  const loaded = await store.getRun(input.runId);
+  if (!loaded) throw new Error(`run ${input.runId} not found`);
+  let run = loaded;
+
+  /** The single terminal exit: transition, final comment, release token. */
+  const finish = async (
+    status: RunStatus,
+    patch: Partial<RunRecord>,
+    failure?: Failure,
+    prUrl?: string,
+  ): Promise<RunRecord> => {
+    const terminal = await store.transitionRun(run.id, status, patch);
+    run = terminal;
+    await progress(deps, run, {
+      status: terminal.status,
+      costCents: terminal.costCents,
+      ...(prUrl ? { prUrl } : {}),
+      ...(failure ? { failure } : {}),
+    });
+    await gatewayTokens.revoke(run.id).catch(() => {});
+    return terminal;
+  };
+
+  try {
+    // 1. preparing: pin base SHA, mint the budgeted run token.
+    run = await store.transitionRun(run.id, 'preparing');
+    await progress(deps, run, { status: run.status });
+
+    const issue = await github.getIssue(run.repoId, run.issueNumber);
+    if (!issue) {
+      return finish('error', { errorCode: 'issue_gone' }, { reason: 'issue_gone', detail: 'The issue no longer exists.' });
+    }
+    const defaultBranch = await github.getDefaultBranch(run.repoId);
+    const baseBranch = run.baseBranch || defaultBranch;
+
+    // In the full GitHub adapter, preparing clones the repo and stages the
+    // workspace; baseSha is pinned from that clone. The runner receives the
+    // task and reaches the model only through the gateway token.
+    const baseSha = run.baseSha ?? `${baseBranch}@head`;
+    if (!run.baseSha) await store.setBaseSha(run.id, baseSha);
+
+    const token = await gatewayTokens.mint(
+      run.id,
+      run.budgetCents,
+      new Date(clock.now().getTime() + run.timeoutS * 1000 + 60_000),
+    );
+
+    // 2. running.
+    run = await store.transitionRun(run.id, 'running', { subPhase: 'analyzing' });
+    await progress(deps, run, { status: run.status, subPhase: run.subPhase });
+
+    const task: RunTask = {
+      runId: run.id,
+      repoFullName: input.repoFullName,
+      baseBranch,
+      baseSha,
+      issue: { number: issue.number, title: issue.title, body: issue.body },
+      guidance: input.guidance,
+      config: input.config,
+      model: run.model,
+    };
+    const deadline = new Date(clock.now().getTime() + run.timeoutS * 1000);
+    const result = await runner.execute(task, { deadline, gatewayToken: token.token });
+    const report = result.report as RunReport;
+
+    if (result.outcome === 'crashed') {
+      return finish('error', { report: result.report }, { reason: 'crashed', detail: 'The agent crashed before producing a result.' });
+    }
+    if (result.outcome === 'no_fix') {
+      return finish('no_fix', { report: result.report }, { reason: report.noFix?.reason ?? 'no_fix', detail: renderNoFixDetail(report) });
+    }
+
+    // outcome === 'fixed'. Guard on the agent result while still `running`
+    // (these terminal transitions are only legal from `running`): a
+    // low-confidence "fix" never becomes a PR (FR-023), and a fix with no
+    // changes to push is an error, not a policy question.
+    if (report.confidence === 'low') {
+      return finish('no_fix', { report: result.report }, {
+        reason: 'low_confidence',
+        detail: 'The agent was not confident enough in the fix to open a pull request.',
+      });
+    }
+    if (!result.bundlePath) {
+      return finish('error', { errorCode: 'no_bundle' }, { reason: 'no_bundle', detail: 'The agent reported a fix but produced no changes to push.' });
+    }
+
+    // 3. policy_check.
+    run = await store.transitionRun(run.id, 'policy_check', { subPhase: 'verifying' });
+    const verdict = runPolicyGate(result.changes, policyLimits(input.config));
+    if (!verdict.pass) {
+      await store.bumpCounter('policy_blocks');
+      return finish('policy_blocked', { policyVerdict: verdict, report: result.report }, {
+        reason: 'policy_blocked',
+        detail: renderPolicyDetail(verdict.reasons.length),
+      });
+    }
+
+    // 4. publishing.
+    run = await store.transitionRun(run.id, 'publishing', { policyVerdict: verdict });
+    const branch = run.branchName ?? `quellbot/issue-${run.issueNumber}`;
+    const { headSha } = await github.pushBranch({ repoId: run.repoId, branch, bundlePath: result.bundlePath, baseSha });
+    const pr = await github.openPullRequest({
+      repoId: run.repoId,
+      baseBranch,
+      headBranch: branch,
+      title: report.prTitle ?? `fix: ${issue.title} (#${run.issueNumber})`,
+      body: renderPrBody({
+        issueNumber: run.issueNumber,
+        report,
+        costCents: run.costCents,
+        model: run.model,
+        baseSha,
+        subscriptionCovered: credential.kind() === 'claude_oauth_token',
+      }),
+    });
+
+    return finish(
+      'pr_opened',
+      { branchName: branch, headSha, prNumber: pr.number, report: result.report },
+      undefined,
+      pr.url,
+    );
+  } catch (err) {
+    await store.bumpCounter('provider_errors').catch(() => {});
+    return finish('error', { errorCode: err instanceof Error ? err.message.slice(0, 200) : 'unknown' }, {
+      reason: 'error',
+      detail: 'An unexpected error stopped this run.',
+    });
+  }
+}
+
+function renderNoFixDetail(report: RunReport): string {
+  const parts: string[] = [report.summary];
+  if (report.noFix?.investigated) parts.push(`\n**Investigated:** ${report.noFix.investigated}`);
+  if (report.noFix?.attempts) parts.push(`\n**Attempted:** ${report.noFix.attempts}`);
+  if (report.noFix?.askForHumans) parts.push(`\n**What would help:** ${report.noFix.askForHumans}`);
+  return parts.join('\n');
+}
+
+function renderPolicyDetail(count: number): string {
+  return (
+    `The proposed change was blocked by ${count} policy rule${count === 1 ? '' : 's'} ` +
+    `(for example: touching protected paths such as CI workflows, exceeding size limits, ` +
+    `or containing secret-shaped strings). No pull request was opened.`
+  );
+}
+
+export { renderProgressComment };

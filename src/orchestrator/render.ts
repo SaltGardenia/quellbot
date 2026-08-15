@@ -1,0 +1,131 @@
+/**
+ * Rendering of GitHub-facing text: the PR body and the progress-comment
+ * checklist. Pure string functions so they can be snapshot-tested for every
+ * terminal state (FR-024).
+ */
+import type { RunStatus, SubPhase } from '../domain/types.ts';
+
+export interface RunReport {
+  outcome: 'fixed' | 'no_fix' | 'crashed';
+  summary: string;
+  rootCause?: string;
+  approach?: string;
+  changedFiles?: string[];
+  verification?: {
+    attempted: boolean;
+    commands?: { command: string; exitCode: number; summary?: string }[];
+    notVerified?: string[];
+  };
+  confidence?: 'high' | 'medium' | 'low';
+  noFix?: { reason: string; investigated?: string; attempts?: string; askForHumans?: string };
+  prTitle?: string;
+}
+
+function dollars(cents: number): string {
+  return `$${(cents / 100).toFixed(2)}`;
+}
+
+/** The PR body (FR-022): closing ref, cause, approach, verification, cost, disclosure. */
+export function renderPrBody(input: {
+  issueNumber: number;
+  report: RunReport;
+  costCents: number;
+  model: string;
+  baseSha: string;
+  subscriptionCovered: boolean;
+}): string {
+  const { issueNumber, report, costCents, model, baseSha, subscriptionCovered } = input;
+  const cost = subscriptionCovered
+    ? `≈${dollars(costCents)} (subscription-covered)`
+    : dollars(costCents);
+  const lines: string[] = [];
+  lines.push(`Fixes #${issueNumber}`, '');
+  lines.push(`## Summary`, report.summary, '');
+  if (report.rootCause) lines.push(`## Root cause`, report.rootCause, '');
+  if (report.approach) lines.push(`## Approach`, report.approach, '');
+  if (report.changedFiles?.length) {
+    lines.push(`## Changes`, ...report.changedFiles.map((f) => `- \`${f}\``), '');
+  }
+  lines.push(`## Verification`);
+  if (report.verification?.attempted && report.verification.commands?.length) {
+    for (const c of report.verification.commands) {
+      lines.push(`- \`${c.command}\` -> exit ${c.exitCode}${c.summary ? ` (${c.summary})` : ''}`);
+    }
+  } else {
+    lines.push('- No automated checks were run in the sandbox.');
+  }
+  if (report.verification?.notVerified?.length) {
+    lines.push('', '_Not verified:_ ' + report.verification.notVerified.join('; '));
+  }
+  lines.push('');
+  lines.push(`## Cost & model`, `- Model: \`${model}\``, `- Cost: ${cost}`, `- Base: \`${baseSha.slice(0, 12)}\``, '');
+  lines.push(
+    '---',
+    '_Opened automatically by [quellbot](https://github.com/abdulmunimjemal/quellbot), ' +
+      'an open-source agent. Review before merging._',
+  );
+  return lines.join('\n');
+}
+
+const PHASES: { key: RunStatus | SubPhase; label: string }[] = [
+  { key: 'queued', label: 'Queued' },
+  { key: 'preparing', label: 'Preparing workspace' },
+  { key: 'analyzing', label: 'Analyzing the issue' },
+  { key: 'fixing', label: 'Implementing the fix' },
+  { key: 'verifying', label: 'Running checks' },
+  { key: 'publishing', label: 'Opening pull request' },
+];
+
+const TERMINAL_LABELS: Partial<Record<RunStatus, string>> = {
+  pr_opened: 'Pull request opened',
+  no_fix: 'No confident fix found',
+  policy_blocked: 'Blocked by policy',
+  budget_exceeded: 'Budget exceeded',
+  timeout: 'Timed out',
+  provider_error: 'Model provider error',
+  canceled: 'Canceled',
+  refused: 'Refused',
+  error: 'Errored',
+};
+
+/** The single, edited-in-place progress comment. */
+export function renderProgressComment(input: {
+  status: RunStatus;
+  subPhase?: SubPhase | null;
+  costCents?: number;
+  prUrl?: string;
+  failure?: { reason: string; detail: string };
+}): string {
+  const { status, subPhase, costCents, prUrl, failure } = input;
+
+  if (status === 'pr_opened' && prUrl) {
+    return [
+      `### quellbot: pull request opened ✅`,
+      '',
+      `[View the pull request](${prUrl})`,
+      costCents !== undefined ? `\nCost: ${dollars(costCents)}` : '',
+    ]
+      .join('\n')
+      .trim();
+  }
+
+  const terminalLabel = TERMINAL_LABELS[status];
+  const isTerminalNonPr = terminalLabel && status !== 'pr_opened';
+  if (isTerminalNonPr) {
+    const parts = [`### quellbot: ${terminalLabel}`, ''];
+    if (failure) parts.push(failure.detail, '');
+    if (costCents !== undefined) parts.push(`Cost: ${dollars(costCents)}`);
+    return parts.join('\n').trim();
+  }
+
+  // In-progress checklist.
+  const current = subPhase ?? status;
+  const currentIdx = PHASES.findIndex((p) => p.key === current);
+  const lines = ['### quellbot is working on this', ''];
+  PHASES.forEach((p, i) => {
+    const mark = i < currentIdx ? '[x]' : i === currentIdx ? '[ ]' : '[ ]';
+    const bold = i === currentIdx ? `**${p.label}**` : p.label;
+    lines.push(`- ${mark} ${bold}`);
+  });
+  return lines.join('\n');
+}
