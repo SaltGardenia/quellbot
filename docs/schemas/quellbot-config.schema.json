@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://quellbot.dev/schemas/quellbot-config.v1.json",
+  "title": "quellbot repository configuration (.github/quellbot.yml)",
+  "description": "Validated before every run. Invalid config refuses the run with an explanatory comment (fail-safe, FR-011). Server-side hard bounds clamp nothing silently: values beyond bounds are validation errors.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "version": { "const": 1 },
+    "trigger": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50,
+          "default": "fix-me",
+          "description": "Issue label that starts a run."
+        },
+        "command": {
+          "type": "string",
+          "pattern": "^/[a-z][a-z0-9-]{0,20}$",
+          "default": "/fix",
+          "description": "Comment command (M4)."
+        },
+        "slugs": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 2, "maxLength": 30 },
+          "maxItems": 5,
+          "default": ["fix:"],
+          "description": "Trigger slugs detected automatically when a new issue is opened (FR-032): matched as a title prefix or at the start of any body line. Empty array disables pattern triggering."
+        },
+        "allowAuthorTrigger": {
+          "type": "boolean",
+          "default": false,
+          "description": "Extend title-pattern triggering to issue authors WITHOUT write access. Off by default: enabling lets any user start (budgeted, sandboxed, policy-gated) runs by opening an issue."
+        },
+        "removeLabelOnPr": { "type": "boolean", "default": true },
+        "strictLabelCheck": {
+          "type": "boolean",
+          "default": false,
+          "description": "Re-verify the label is still present when the run starts."
+        }
+      }
+    },
+    "run": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "baseBranch": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Defaults to the repository default branch."
+        },
+        "modelTier": { "enum": ["sonnet", "opus"], "default": "sonnet" },
+        "budgetCents": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 500,
+          "description": "Per-run ceiling; also capped by the installation's per-run cap (min wins)."
+        },
+        "timeoutMinutes": { "type": "integer", "minimum": 2, "maximum": 30, "default": 15 },
+        "strictBranches": {
+          "type": "boolean",
+          "default": false,
+          "description": "Use -r<k> suffixed branches instead of force-updating on supersede."
+        }
+      }
+    },
+    "verify": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "testCommands": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 500 },
+          "maxItems": 5,
+          "description": "Commands the agent runs in the sandbox to verify the fix. Auto-detected from the repo when absent."
+        },
+        "setupCommands": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 500 },
+          "maxItems": 5,
+          "description": "Dependency install / bootstrap commands run before the agent starts."
+        }
+      }
+    },
+    "paths": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allow": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 300 },
+          "maxItems": 50,
+          "description": "Globs the diff may touch. Empty/absent = everything except denials."
+        },
+        "deny": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 300 },
+          "maxItems": 50,
+          "description": "Additional denied globs. The built-in hard-deny list (.github/workflows/**, CODEOWNERS, etc.) always applies and cannot be overridden."
+        },
+        "maxChangedFiles": { "type": "integer", "minimum": 1, "maximum": 40, "default": 40 },
+        "maxChangedLines": { "type": "integer", "minimum": 10, "maximum": 3000, "default": 3000 }
+      }
+    },
+    "comments": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "verbosity": { "enum": ["quiet", "normal", "detailed"], "default": "normal" }
+      }
+    }
+  },
+  "required": ["version"]
+}
