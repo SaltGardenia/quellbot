@@ -1,0 +1,69 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { renderPrBody, renderProgressComment, type RunReport } from '../src/orchestrator/render.ts';
+import { TERMINAL_STATUSES } from '../src/domain/types.ts';
+
+const REPORT: RunReport = {
+  outcome: 'fixed',
+  summary: 'Guard against empty input in the parser.',
+  rootCause: 'The tokenizer indexed position 0 of an empty string.',
+  approach: 'Return early when the input is empty.',
+  changedFiles: ['src/parser.ts'],
+  verification: { attempted: true, commands: [{ command: 'npm test', exitCode: 0, summary: 'all pass' }] },
+  confidence: 'high',
+};
+
+test('PR body: includes closing ref, sections, cost, disclosure', () => {
+  const body = renderPrBody({
+    issueNumber: 7,
+    report: REPORT,
+    costCents: 12,
+    model: 'claude-sonnet-5',
+    baseSha: 'abcdef1234567890',
+    subscriptionCovered: false,
+  });
+  assert.ok(body.includes('Fixes #7'));
+  assert.ok(body.includes('Root cause'));
+  assert.ok(body.includes('`src/parser.ts`'));
+  assert.ok(body.includes('npm test'));
+  assert.ok(body.includes('$0.12'));
+  assert.ok(body.toLowerCase().includes('automatically'));
+});
+
+test('PR body: subscription-covered cost wording', () => {
+  const body = renderPrBody({
+    issueNumber: 1,
+    report: REPORT,
+    costCents: 30,
+    model: 'claude-sonnet-5',
+    baseSha: 'a'.repeat(40),
+    subscriptionCovered: true,
+  });
+  assert.ok(body.includes('subscription-covered'));
+});
+
+test('progress: every terminal state renders a clear, non-stale comment', () => {
+  for (const status of TERMINAL_STATUSES) {
+    const out = renderProgressComment({
+      status,
+      costCents: 5,
+      ...(status === 'pr_opened' ? { prUrl: 'https://example/pr/1' } : {}),
+      ...(status !== 'pr_opened' ? { failure: { reason: status, detail: `detail for ${status}` } } : {}),
+    });
+    assert.ok(out.length > 0);
+    assert.ok(!out.includes('working on this'), `${status} must not render the in-progress checklist`);
+    assert.ok(out.startsWith('### quellbot'), `${status} should have a heading`);
+  }
+});
+
+test('progress: pr_opened links the PR', () => {
+  const out = renderProgressComment({ status: 'pr_opened', prUrl: 'https://example/pr/9', costCents: 7 });
+  assert.ok(out.includes('https://example/pr/9'));
+  assert.ok(out.includes('$0.07'));
+});
+
+test('progress: in-progress shows the checklist with current phase bolded', () => {
+  const out = renderProgressComment({ status: 'running', subPhase: 'fixing' });
+  assert.ok(out.includes('working on this'));
+  assert.ok(out.includes('**Implementing the fix**'));
+});
