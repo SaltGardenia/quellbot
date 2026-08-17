@@ -10,3 +10,5 @@ api-samples/*.local.*
 
 # Never commit GitHub App private keys
 *.pem
+docs/.vitepress/dist/
+docs/.vitepress/cache/
