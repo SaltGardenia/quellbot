@@ -6,6 +6,7 @@
  * partial cut of the real Octokit adapter and is what powers `pnpm dry-run`.
  */
 import { execFileSync } from 'node:child_process';
+import { parse as parseYaml } from 'yaml';
 import type {
   GitHubClient,
   IssueContext,
@@ -85,13 +86,14 @@ export class GhCliGitHubClient implements GitHubClient {
   }
 
   async fetchConfig(_repoId: bigint, ref: string): Promise<unknown | null> {
-    // .github/quellbot.yml is optional. Absent (404) => defaults. A YAML parser
-    // is out of scope for this partial adapter; a present file is reported as
-    // "unparseable here" by returning null (defaults) with a log note.
+    // .github/quellbot.yml is optional (absent => defaults).
     try {
-      gh(['api', `repos/${this.slug}/contents/.github/quellbot.yml?ref=${ref}`]);
-      this.log(`  note: .github/quellbot.yml exists; this dry-run adapter does not parse YAML, using defaults.`);
-      return null;
+      const res = JSON.parse(gh(['api', `repos/${this.slug}/contents/.github/quellbot.yml?ref=${ref}`])) as {
+        content: string;
+        encoding: string;
+      };
+      const raw = Buffer.from(res.content, res.encoding === 'base64' ? 'base64' : 'utf8').toString('utf8');
+      return parseYaml(raw) as unknown;
     } catch {
       return null;
     }

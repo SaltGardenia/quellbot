@@ -142,6 +142,35 @@ export async function executeRun(input: ExecuteInput, deps: RunDeps): Promise<Ru
     const result = await runner.execute(task, { deadline, gatewayToken: token.token });
     const report = result.report as RunReport;
 
+    // A gateway abort (budget/runaway/dead-credential/rate-limit) is the true
+    // reason the run ended; it wins over whatever the interrupted agent
+    // returned, so the maintainer gets an accurate, actionable comment.
+    const afterRun = await store.getRun(run.id);
+    switch (afterRun?.abortReason) {
+      case 'credential_invalid':
+        return finish('provider_error', { errorCode: 'credential_invalid' }, {
+          reason: 'credential_invalid',
+          detail: 'This deployment\'s Claude credential is no longer valid (expired or revoked). Reconnect it in the deployment configuration.',
+        });
+      case 'rate_limited':
+        return finish('provider_error', { errorCode: 'rate_limited' }, {
+          reason: 'rate_limited',
+          detail: 'The run hit your Claude usage limit. Try again after the limit resets.',
+        });
+      case 'budget_exceeded':
+        return finish('budget_exceeded', { errorCode: 'budget_exceeded' }, {
+          reason: 'budget_exceeded',
+          detail: 'The run reached its cost ceiling and was stopped before finishing.',
+        });
+      case 'runaway_stopped':
+        return finish('budget_exceeded', { errorCode: 'runaway_stopped' }, {
+          reason: 'runaway_stopped',
+          detail: 'The run was stopped after reaching the maximum number of model calls (runaway guard).',
+        });
+      default:
+        break;
+    }
+
     if (result.outcome === 'crashed') {
       return finish('error', { report: result.report }, { reason: 'crashed', detail: 'The agent crashed before producing a result.' });
     }

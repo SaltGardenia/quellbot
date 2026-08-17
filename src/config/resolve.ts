@@ -21,6 +21,8 @@ export interface DeploymentDefaults {
   perRunCapCents: number;
   monthlyCapCents: number;
   maxConcurrency: number;
+  /** Runaway guard for subscription (OAuth) runs: max model calls per run. */
+  maxModelCallsPerRun: number;
 }
 
 /** Read deployment defaults from env, clamped to the hard caps. */
@@ -36,6 +38,7 @@ export function deploymentDefaults(env: NodeJS.ProcessEnv = process.env): Deploy
     perRunCapCents: num('DEFAULT_PER_RUN_CAP_CENTS', 100, HARD_CAPS.perRunCapCents),
     monthlyCapCents: num('DEFAULT_MONTHLY_CAP_CENTS', 2000, HARD_CAPS.monthlyCapCents),
     maxConcurrency: num('DEFAULT_MAX_CONCURRENCY', 1, HARD_CAPS.maxConcurrency),
+    maxModelCallsPerRun: num('MAX_MODEL_CALLS_PER_RUN', 100, 1000),
   };
 }
 

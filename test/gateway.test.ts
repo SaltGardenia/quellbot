@@ -105,3 +105,33 @@ test('gateway store: lookup resolves token state', async () => {
   assert.equal(state?.budgetCents, 50);
   assert.equal(await store.lookup(sh('nope')), null);
 });
+
+import { meteredEnforcement, subscriptionEnforcement, enforcementFor } from '../src/gateway/policy.ts';
+
+test('policy: metered stops at the cents ceiling', () => {
+  assert.deepEqual(meteredEnforcement.afterCall({ spentCents: 100, callCount: 3, budgetCents: 100, maxCalls: 100 }), { stop: true, reason: 'budget_exceeded' });
+  assert.deepEqual(meteredEnforcement.afterCall({ spentCents: 40, callCount: 3, budgetCents: 100, maxCalls: 100 }), { stop: false });
+});
+
+test('policy: subscription NEVER stops on cents, only on call-count runaway', () => {
+  // Huge notional spend, tiny budget: subscription ignores it entirely.
+  assert.deepEqual(subscriptionEnforcement.afterCall({ spentCents: 99999, callCount: 3, budgetCents: 100, maxCalls: 100 }), { stop: false });
+  // But a runaway loop is stopped.
+  assert.deepEqual(subscriptionEnforcement.afterCall({ spentCents: 1, callCount: 100, budgetCents: 100, maxCalls: 100 }), { stop: true, reason: 'runaway_stopped' });
+});
+
+test('policy: enforcementFor maps cost model', () => {
+  assert.equal(enforcementFor('metered'), meteredEnforcement);
+  assert.equal(enforcementFor('subscription'), subscriptionEnforcement);
+});
+
+test('gateway store: record accumulates spend and call count', async () => {
+  const { MemoryGatewayTokenStore } = await import('../src/adapters/memory/store.ts');
+  const { sha256: sh } = await import('../src/shared/crypto.ts');
+  const store = new MemoryGatewayTokenStore(clock());
+  const { token } = await store.mint('run_rec', 100, new Date('2026-08-17T13:00:00Z'));
+  const a = await store.record(sh(token), 10);
+  const b = await store.record(sh(token), 5);
+  assert.deepEqual(a, { spentCents: 10, callCount: 1, budgetCents: 100 });
+  assert.deepEqual(b, { spentCents: 15, callCount: 2, budgetCents: 100 });
+});

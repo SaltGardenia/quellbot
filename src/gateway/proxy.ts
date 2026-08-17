@@ -18,6 +18,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { CredentialProvider, GatewayTokenStore, RunStore, TokenUsage } from '../ports/index.ts';
 import { sha256 } from '../shared/crypto.ts';
 import { computeCostCents } from '../shared/cost.ts';
+import { enforcementFor } from './policy.ts';
 
 const UPSTREAM = 'https://api.anthropic.com';
 
@@ -100,6 +101,8 @@ export interface GatewayDeps {
   gatewayTokens: GatewayTokenStore;
   store: RunStore;
   credential: CredentialProvider;
+  /** Runaway guard for subscription runs: max model calls per run. */
+  maxCalls: number;
   log?: (msg: string) => void;
 }
 
@@ -122,9 +125,13 @@ export async function handleGatewayProxy(
   if (!state) return errorJson(res, 401, 'authentication_error', 'unknown run token');
   if (state.revoked) return errorJson(res, 401, 'authentication_error', 'run token revoked');
   if (state.expiresAt.getTime() < Date.now()) return errorJson(res, 401, 'authentication_error', 'run token expired');
-  if (state.spentCents >= state.budgetCents) {
+
+  const enforcement = enforcementFor(deps.credential.costModel());
+  const pre = enforcement.precheck({ ...state, maxCalls: deps.maxCalls });
+  if (pre.stop) {
     await deps.gatewayTokens.revoke(state.runId);
-    return errorJson(res, 402, 'quellbot_budget_exceeded', 'run budget exhausted');
+    if (pre.reason) await deps.store.recordAbort(state.runId, pre.reason);
+    return errorJson(res, 402, `quellbot_${pre.reason}`, 'run stopped by enforcement policy');
   }
 
   const secret = deps.credential.secret();
@@ -160,6 +167,18 @@ export async function handleGatewayProxy(
     return errorJson(res, 502, 'api_error', 'upstream request failed');
   }
 
+  // Classify upstream failures so the run ends cleanly instead of the agent
+  // crashing into a generic error.
+  if (upstream.status === 401 || upstream.status === 403) {
+    await deps.store.recordAbort(state.runId, 'credential_invalid');
+    deps.credential.markInvalid();
+    await deps.store.bumpCounter('provider_errors');
+    log(`[gateway] upstream ${upstream.status}: credential invalid -> marked dead`);
+  } else if (upstream.status === 429) {
+    await deps.store.recordAbort(state.runId, 'rate_limited');
+    log(`[gateway] upstream 429: usage/rate limit`);
+  }
+
   const contentType = upstream.headers.get('content-type') ?? 'application/json';
   res.writeHead(upstream.status, { 'content-type': contentType });
 
@@ -181,13 +200,26 @@ export async function handleGatewayProxy(
     const usage = extractUsage(transcript, contentType);
     if (usage) {
       const cost = computeCostCents(usage, model);
-      const debit = await deps.gatewayTokens.debit(sha256(runToken), cost);
+      const next = await deps.gatewayTokens.record(sha256(runToken), cost);
       await deps.store.addCost(state.runId, cost);
-      log(`[gateway] ${model} +${usage.inputTokens}in/${usage.outputTokens}out = ${cost}c${debit.ok ? '' : ' (budget hit -> revoked)'}`);
-      if (!debit.ok) {
-        await deps.gatewayTokens.revoke(state.runId);
-        await deps.store.bumpCounter('budget_aborts');
+      // A successful call clears any soft rate-limit flag from earlier retries.
+      await deps.store.recordAbort(state.runId, '');
+      let note = '';
+      if (next) {
+        const dec = enforcement.afterCall({
+          spentCents: next.spentCents,
+          callCount: next.callCount,
+          budgetCents: next.budgetCents,
+          maxCalls: deps.maxCalls,
+        });
+        if (dec.stop) {
+          await deps.gatewayTokens.revoke(state.runId);
+          if (dec.reason) await deps.store.recordAbort(state.runId, dec.reason);
+          await deps.store.bumpCounter('budget_aborts');
+          note = ` (${dec.reason} -> revoked)`;
+        }
       }
+      log(`[gateway] ${model} +${usage.inputTokens}in/${usage.outputTokens}out = ${cost}c${note}`);
     }
   }
 }

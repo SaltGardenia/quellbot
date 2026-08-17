@@ -12,6 +12,7 @@ export interface Env {
   modelCredentialKind: CredentialKind;
   opsToken: string | null;
   runnerBackend: string;
+  defaultModelTier: 'sonnet' | 'opus';
   logLevel: string;
 }
 
@@ -52,6 +53,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env, requireSecrets 
     modelCredentialKind: credentialKind(source['MODEL_CREDENTIAL_KIND']),
     opsToken: source['OPS_TOKEN'] ?? null,
     runnerBackend: source['RUNNER_BACKEND'] ?? 'local-docker',
+    defaultModelTier: source['DEFAULT_MODEL_TIER'] === 'opus' ? 'opus' : 'sonnet',
     logLevel: source['LOG_LEVEL'] ?? 'info',
   };
 }
@@ -60,11 +62,19 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env, requireSecrets 
 export function envCredentialProvider(env: Env): {
   isConfigured(): boolean;
   kind(): CredentialKind;
+  costModel(): 'metered' | 'subscription';
   secret(): string | null;
+  markInvalid(): void;
 } {
+  let invalid = false;
   return {
-    isConfigured: () => env.modelCredential !== null && env.modelCredential.length > 0,
+    isConfigured: () => !invalid && env.modelCredential !== null && env.modelCredential.length > 0,
     kind: () => env.modelCredentialKind,
-    secret: () => env.modelCredential,
+    // API keys are billed per token (metered); OAuth is subscription-covered.
+    costModel: () => (env.modelCredentialKind === 'anthropic_api_key' ? 'metered' : 'subscription'),
+    secret: () => (invalid ? null : env.modelCredential),
+    markInvalid: () => {
+      invalid = true;
+    },
   };
 }

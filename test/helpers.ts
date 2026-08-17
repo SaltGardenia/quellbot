@@ -37,8 +37,14 @@ export class StaticCredential implements CredentialProvider {
   kind(): CredentialKind {
     return this.credKind;
   }
+  costModel(): 'metered' | 'subscription' {
+    return this.credKind === 'anthropic_api_key' ? 'metered' : 'subscription';
+  }
   secret(): string | null {
     return this.configured ? 'test-secret' : null;
+  }
+  markInvalid(): void {
+    /* no-op for tests */
   }
 }
 

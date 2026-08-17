@@ -80,6 +80,7 @@ export class MemoryRunStore implements RunStore {
       policyVerdict: null,
       report: null,
       errorCode: null,
+      abortReason: null,
       supersededBy: null,
       createdAt: this.clock.now(),
       finishedAt: null,
@@ -146,6 +147,11 @@ export class MemoryRunStore implements RunStore {
     this.counters.set(name, (this.counters.get(name) ?? 0) + 1);
   }
 
+  async recordAbort(runId: string, reason: string): Promise<void> {
+    const r = this.runs.get(runId);
+    if (r) r.abortReason = reason;
+  }
+
   /** Test/introspection helper. */
   eventsFor(runId: string): readonly RunEvent[] {
     return this.events.get(runId) ?? [];
@@ -162,6 +168,7 @@ interface TokenRow {
   runId: string;
   budgetCents: number;
   spentCents: number;
+  callCount: number;
   revoked: boolean;
   expiresAt: Date;
 }
@@ -173,13 +180,24 @@ export class MemoryGatewayTokenStore implements GatewayTokenStore {
 
   async mint(runId: string, budgetCents: number, expiresAt: Date): Promise<{ token: string }> {
     const token = generateToken();
-    this.byHash.set(sha256Hex(token), { runId, budgetCents, spentCents: 0, revoked: false, expiresAt });
+    this.byHash.set(sha256Hex(token), { runId, budgetCents, spentCents: 0, callCount: 0, revoked: false, expiresAt });
     return { token };
   }
 
   async lookup(tokenHash: Uint8Array): Promise<TokenRow | null> {
     const row = this.byHash.get(Buffer.from(tokenHash).toString('hex'));
     return row ? { ...row } : null;
+  }
+
+  async record(
+    tokenHash: Uint8Array,
+    costCents: number,
+  ): Promise<{ spentCents: number; callCount: number; budgetCents: number } | null> {
+    const row = this.byHash.get(Buffer.from(tokenHash).toString('hex'));
+    if (!row || row.revoked || row.expiresAt.getTime() < this.clock.now().getTime()) return null;
+    row.spentCents += costCents;
+    row.callCount += 1;
+    return { spentCents: row.spentCents, callCount: row.callCount, budgetCents: row.budgetCents };
   }
 
   async debit(

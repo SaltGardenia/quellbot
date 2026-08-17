@@ -58,6 +58,8 @@ export interface RunRecord {
   policyVerdict: unknown | null;
   report: unknown | null;
   errorCode: string | null;
+  /** Reason a run was aborted by the gateway (budget/runaway/credential/rate). */
+  abortReason: string | null;
   supersededBy: string | null;
   createdAt: Date;
   finishedAt: Date | null;
@@ -108,22 +110,34 @@ export interface RunStore {
   monthlySpend(installationId: bigint, month: string): Promise<number>;
   appendEvent(runId: string, kind: string, detail: Record<string, unknown>): Promise<void>;
   bumpCounter(name: CounterName, day?: string): Promise<void>;
+  /** Record why the gateway aborted a run; the orchestrator maps it to a
+   * terminal state + comment (credential_invalid, rate_limited, budget_exceeded,
+   * runaway_stopped). */
+  recordAbort(runId: string, reason: string): Promise<void>;
 }
 
 export interface GatewayTokenState {
   runId: string;
   budgetCents: number;
   spentCents: number;
+  callCount: number;
   revoked: boolean;
   expiresAt: Date;
 }
 
-/** Per-run gateway token store; the debit is the atomic budget check (R14). */
+/** Per-run gateway token store. Accumulates spend + call count; the gateway's
+ * enforcement policy decides when to stop (see gateway/policy.ts). */
 export interface GatewayTokenStore {
   mint(runId: string, budgetCents: number, expiresAt: Date): Promise<{ token: string }>;
-  /** Resolve a token hash to its run + budget state (null if unknown). */
+  /** Resolve a token hash to its run + usage state (null if unknown). */
   lookup(tokenHash: Uint8Array): Promise<GatewayTokenState | null>;
-  /** Atomic: succeeds only if not revoked and spent+cost <= budget. */
+  /** Atomically add a call's cost and increment the call count; returns the
+   * new state (null if the token is unknown/revoked/expired). */
+  record(
+    tokenHash: Uint8Array,
+    costCents: number,
+  ): Promise<{ spentCents: number; callCount: number; budgetCents: number } | null>;
+  /** Legacy atomic cents debit (metered reference semantics; used by tests). */
   debit(
     tokenHash: Uint8Array,
     costCents: number,
@@ -178,11 +192,15 @@ export interface GitHubClient {
 export interface CredentialProvider {
   isConfigured(): boolean;
   kind(): CredentialKind;
+  /** Cost model: 'metered' for API keys (dollars), 'subscription' for OAuth. */
+  costModel(): 'metered' | 'subscription';
   /**
    * The raw credential, used ONLY by the model gateway to inject upstream.
    * Never enters the sandbox. Null when unconfigured.
    */
   secret(): string | null;
+  /** Mark the credential dead (upstream 401/403) so further runs refuse fast. */
+  markInvalid(): void;
 }
 
 /** The task handed to the sandbox. */

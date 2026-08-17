@@ -109,6 +109,7 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
         monthlyCapCents: defaults.monthlyCapCents,
         perRunCapCents: defaults.perRunCapCents,
         maxConcurrency: defaults.maxConcurrency,
+        defaultModelTier: (process.env['DEFAULT_MODEL_TIER'] === 'opus' ? 'opus' : 'sonnet'),
       },
       { store, github, credential, clock },
     );
@@ -167,7 +168,7 @@ const server = createServer((req, res) => {
   }
   if (url.startsWith('/gateway/')) {
     const subpath = url.slice('/gateway'.length); // e.g. /v1/messages
-    handleGatewayProxy(req, res, subpath, { gatewayTokens, store, credential, log: (m) => console.log(m) }).catch((err) => {
+    handleGatewayProxy(req, res, subpath, { gatewayTokens, store, credential, maxCalls: defaults.maxModelCallsPerRun, log: (m) => console.log(m) }).catch((err) => {
       console.error('[gateway] error', err);
       if (!res.headersSent) json(res, 500, { error: 'internal' });
     });

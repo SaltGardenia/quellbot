@@ -30,6 +30,8 @@ export interface TriggerInput {
   monthlyCapCents: number;
   perRunCapCents: number;
   maxConcurrency: number;
+  /** Deployment default model tier, used when the repo config doesn't set one. */
+  defaultModelTier?: 'sonnet' | 'opus';
 }
 
 export interface TriggerDecision {
@@ -156,9 +158,21 @@ export async function evaluateTrigger(
     };
   }
 
+  // Model tier: an explicit repo-config value wins; otherwise the deployment
+  // default; otherwise the schema default (sonnet).
+  const explicitTier =
+    rawConfig && typeof rawConfig === 'object'
+      ? (rawConfig as { run?: { modelTier?: unknown } }).run?.modelTier
+      : undefined;
+  const tier: 'sonnet' | 'opus' =
+    explicitTier === 'opus' || explicitTier === 'sonnet'
+      ? explicitTier
+      : (input.defaultModelTier ?? config.run.modelTier);
+  config.run.modelTier = tier;
+
   // Everything passed: try to claim the single active-run slot for this issue.
   const budgetCents = Math.min(config.run.budgetCents ?? input.perRunCapCents, input.perRunCapCents);
-  const model = modelForTier(config.run.modelTier);
+  const model = modelForTier(tier);
   const insert = await store.insertRunIfNoActive({
     installationId: input.installationId,
     repoId: input.repoId,

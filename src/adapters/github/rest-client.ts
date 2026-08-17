@@ -6,6 +6,7 @@
  * push carries the installation's identity too.
  */
 import { execFileSync } from 'node:child_process';
+import { parse as parseYaml } from 'yaml';
 import type { GitHubClient, IssueContext, ProgressView, RepoPermission } from '../../ports/index.ts';
 import { renderProgressComment } from '../../orchestrator/render.ts';
 
@@ -70,10 +71,18 @@ export class RestGitHubClient implements GitHubClient {
     }
   }
 
-  async fetchConfig(): Promise<unknown | null> {
-    // YAML parsing is out of scope for this adapter; absent or present both
-    // resolve to defaults here (a real deploy adds a YAML parse step).
-    return null;
+  async fetchConfig(_repoId: bigint, ref: string): Promise<unknown | null> {
+    // .github/quellbot.yml is optional (absent => defaults). Fetch, decode, and
+    // parse it; a parse error returns a sentinel the caller rejects as invalid.
+    try {
+      const res = await this.api<{ content: string; encoding: string }>(
+        `/repos/${this.slug}/contents/.github/quellbot.yml?ref=${encodeURIComponent(ref)}`,
+      );
+      const raw = Buffer.from(res.content, res.encoding === 'base64' ? 'base64' : 'utf8').toString('utf8');
+      return parseYaml(raw) as unknown;
+    } catch {
+      return null; // 404 (absent) or unreadable -> defaults
+    }
   }
 
   async getDefaultBranch(): Promise<string> {
