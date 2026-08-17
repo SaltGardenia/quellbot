@@ -8,17 +8,29 @@ quellbot has exactly two configuration surfaces:
 
 | Surface | Who sets it | Where | Controls |
 |---|---|---|---|
-| **Deployment env** | you, the operator | a `.env` file at the repo root (or your host's secret store) | credentials, the GitHub App, the runner, default caps |
-| **Per-repo file** | each repo's maintainers | `.github/quellbot.yml` in the repo | triggers, model tier, budgets, path rules |
+| **Deployment env** | you, the operator | **on the host running the quellbot control plane** — real env vars or a local `.env` the process reads at boot | credentials, the GitHub App, the runner, default caps |
+| **Per-repo file** | each repo's maintainers | `.github/quellbot.yml` inside each repo you install the App on | triggers, model tier, budgets, path rules |
+
+::: warning This is NOT in a GitHub repo
+Deployment env belongs to **the machine where you run the quellbot server**
+(your VPS, a Fly app, your laptop while testing). It is **not** committed to
+any repository — not quellbot's, and definitely not the repos being fixed. The
+only thing that lives *inside* your repos is the optional
+`.github/quellbot.yml` (which holds no secrets).
+:::
 
 Everything secret — your Claude token, the App private key, the webhook
 secret — is **deployment env**. It is read once at boot and never written
 anywhere else. See [per-repo config](/guide/repo-config) for the other surface.
 
-## The `.env` file
+## Setting the deployment env
 
-The control plane loads a `.env` file from its working directory at startup.
-Copy the template and fill it in:
+On a real server, prefer actual environment variables via your platform's
+secret store (below). For local development, the control plane also reads a
+`.env` file from the directory you launch it in. Either way, these values live
+on **your control-plane host**, not in a repo.
+
+To use a local `.env` for development, copy the template and fill it in:
 
 ```bash
 cp .env.example .env
