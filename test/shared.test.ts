@@ -78,3 +78,51 @@ test('cost: computeCostCents rounds up and never returns 0 for usage', () => {
 test('cost: unknown model throws (never silently free)', () => {
   assert.throws(() => priceFor('mystery-model'));
 });
+
+import { encryptSecret, decryptSecret } from '../src/shared/crypto.ts';
+import { TenantStore } from '../src/tenant/store.ts';
+import { resolveRunCredential, credentialFromSecret } from '../src/tenant/credentials.ts';
+
+test('crypto: encryptSecret round-trips and rejects tampering', () => {
+  const key = 'deployment-secret-key';
+  const enc = encryptSecret('sk-ant-oat01-TOPSECRET', key);
+  assert.notEqual(enc, 'sk-ant-oat01-TOPSECRET');
+  assert.equal(decryptSecret(enc, key), 'sk-ant-oat01-TOPSECRET');
+  assert.equal(decryptSecret(enc, 'wrong-key'), null);
+  assert.equal(decryptSecret(enc.slice(0, -4) + 'AAAA', key), null);
+});
+
+test('tenant: invitation gate', () => {
+  const t = new TenantStore('k');
+  assert.ok(!t.isInvited('alice'));
+  t.invite('Alice');
+  assert.ok(t.isInvited('alice')); // case-insensitive
+});
+
+test('tenant: credential resolution order (repo > account > deployment)', () => {
+  const t = new TenantStore('k');
+  const deployment = credentialFromSecret('DEPLOY', 'anthropic_api_key');
+
+  // nothing set -> deployment default
+  assert.equal(resolveRunCredential(t, deployment, 'acme', 'acme/api')?.source, 'deployment');
+
+  // account credential wins over deployment
+  t.setAccountCredential('acme', 'claude_oauth_token', 'ACCOUNT');
+  let r = resolveRunCredential(t, deployment, 'acme', 'acme/api');
+  assert.equal(r?.source, 'account');
+  assert.equal(r?.provider.secret(), 'ACCOUNT');
+  assert.equal(r?.provider.kind(), 'claude_oauth_token');
+
+  // repo override wins over account
+  t.setRepoCredential('acme/api', 'anthropic_api_key', 'REPO');
+  r = resolveRunCredential(t, deployment, 'acme', 'acme/api');
+  assert.equal(r?.source, 'repo');
+  assert.equal(r?.provider.secret(), 'REPO');
+});
+
+test('tenant: no credential anywhere and no deployment default -> null', () => {
+  const t = new TenantStore('k');
+  const none = credentialFromSecret('x', 'anthropic_api_key');
+  none.markInvalid(); // isConfigured() false
+  assert.equal(resolveRunCredential(t, none, 'acme', 'acme/api'), null);
+});

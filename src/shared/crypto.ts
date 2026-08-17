@@ -7,7 +7,7 @@
  * (OPS_TOKEN + webhook HMAC), random token generation, and a small
  * HMAC-signed cookie for the ops session.
  */
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
 /** SHA-256 of a string or buffer, returned as raw bytes. */
 export function sha256(input: string | Uint8Array): Buffer {
@@ -70,4 +70,35 @@ export function verifyCookie(cookie: string, secret: string): string | null {
   const mac = cookie.slice(dot + 1);
   const expected = createHmac('sha256', secret).update(value).digest('base64url');
   return timingSafeEqualStr(mac, expected) ? value : null;
+}
+
+/** Derive a 32-byte key from an arbitrary secret string (for AES-256-GCM). */
+function keyFrom(secret: string): Buffer {
+  return createHash('sha256').update(secret).digest();
+}
+
+/**
+ * Encrypt a tenant secret (Claude token) at rest with AES-256-GCM. Returns
+ * `iv.tag.ciphertext`, all base64url. The key is derived from the deployment
+ * SECRET_KEY; only the control plane can decrypt.
+ */
+export function encryptSecret(plaintext: string, secret: string): string {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', keyFrom(secret), iv);
+  const enc = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString('base64url')}.${tag.toString('base64url')}.${enc.toString('base64url')}`;
+}
+
+/** Decrypt a value produced by {@link encryptSecret}; null on any tampering. */
+export function decryptSecret(payload: string, secret: string): string | null {
+  const [ivB64, tagB64, dataB64] = payload.split('.');
+  if (!ivB64 || !tagB64 || !dataB64) return null;
+  try {
+    const decipher = createDecipheriv('aes-256-gcm', keyFrom(secret), Buffer.from(ivB64, 'base64url'));
+    decipher.setAuthTag(Buffer.from(tagB64, 'base64url'));
+    return Buffer.concat([decipher.update(Buffer.from(dataB64, 'base64url')), decipher.final()]).toString('utf8');
+  } catch {
+    return null;
+  }
 }
