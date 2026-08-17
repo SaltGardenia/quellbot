@@ -90,6 +90,10 @@ export class RestGitHubClient implements GitHubClient {
     return r.default_branch;
   }
 
+  async getBranchSha(_repoId: bigint, branch: string): Promise<string | null> {
+    return this.branchHead(branch);
+  }
+
   async react(_repoId: bigint, target: { issueNumber: number } | { commentId: number }): Promise<void> {
     if ('issueNumber' in target) {
       await this.api(`/repos/${this.slug}/issues/${target.issueNumber}/reactions`, 'POST', { content: 'eyes' });

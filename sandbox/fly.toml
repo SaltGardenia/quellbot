@@ -1,0 +1,7 @@
+# quellbot sandbox app: hosts ephemeral per-run machines. No long-lived service;
+# machines are created on demand by the control plane via the Machines API.
+app = "quellbot-sandbox"
+primary_region = "ams"
+
+[build]
+  dockerfile = "Dockerfile"

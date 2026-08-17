@@ -112,11 +112,11 @@ export async function executeRun(input: ExecuteInput, deps: RunDeps): Promise<Ru
     const defaultBranch = await github.getDefaultBranch(run.repoId);
     const baseBranch = run.baseBranch || defaultBranch;
 
-    // In the full GitHub adapter, preparing clones the repo and stages the
-    // workspace; baseSha is pinned from that clone. The runner receives the
-    // task and reaches the model only through the gateway token.
-    const baseSha = run.baseSha ?? `${baseBranch}@head`;
-    if (!run.baseSha) await store.setBaseSha(run.id, baseSha);
+    // Pin the base SHA so remote runners (Fly) can diff base..head. Fall back
+    // to the branch name (the compare API accepts a ref name) if unavailable.
+    const resolvedBaseSha = run.baseSha ?? (await github.getBranchSha?.(run.repoId, baseBranch)) ?? null;
+    const baseSha = resolvedBaseSha ?? baseBranch;
+    if (!run.baseSha && resolvedBaseSha) await store.setBaseSha(run.id, resolvedBaseSha);
 
     const token = await gatewayTokens.mint(
       run.id,
