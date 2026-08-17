@@ -7,3 +7,6 @@ dist/
 .DS_Store
 coverage/
 api-samples/*.local.*
+
+# Never commit GitHub App private keys
+*.pem

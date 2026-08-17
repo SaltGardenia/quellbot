@@ -12,6 +12,7 @@ import type {
   ProgressView,
   RepoPermission,
 } from '../../ports/index.ts';
+import { renderProgressComment } from '../../orchestrator/render.ts';
 
 function gh(args: string[]): string {
   return execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
@@ -103,7 +104,13 @@ export class GhCliGitHubClient implements GitHubClient {
 
   async react(_repoId: bigint, target: { issueNumber: number } | { commentId: number }): Promise<void> {
     const where = 'issueNumber' in target ? `issue #${target.issueNumber}` : `comment ${target.commentId}`;
-    this.log(`  [github] react 👀 on ${where}${this.opts.dryRun ? ' (dry-run: not sent)' : ''}`);
+    if (this.opts.dryRun) {
+      this.log(`  [github] react 👀 on ${where} (dry-run: not sent)`);
+      return;
+    }
+    if ('issueNumber' in target) {
+      gh(['api', '--method', 'POST', `repos/${this.slug}/issues/${target.issueNumber}/reactions`, '-f', 'content=eyes']);
+    }
   }
 
   async upsertProgressComment(
@@ -112,8 +119,17 @@ export class GhCliGitHubClient implements GitHubClient {
     commentId: number | null,
     view: ProgressView,
   ): Promise<number> {
-    this.log(`  [github] progress comment on #${issueNumber} -> ${view.status}${commentId ? ` (edit ${commentId})` : ' (create)'}${this.opts.dryRun ? ' (dry-run)' : ''}`);
-    return commentId ?? 900001;
+    const body = renderProgressComment(view as Parameters<typeof renderProgressComment>[0]);
+    if (this.opts.dryRun) {
+      this.log(`  [github] progress comment on #${issueNumber} -> ${view.status}${commentId ? ` (edit ${commentId})` : ' (create)'} (dry-run)`);
+      return commentId ?? 900001;
+    }
+    if (commentId) {
+      gh(['api', '--method', 'PATCH', `repos/${this.slug}/issues/comments/${commentId}`, '-f', `body=${body}`]);
+      return commentId;
+    }
+    const created = JSON.parse(gh(['api', '--method', 'POST', `repos/${this.slug}/issues/${issueNumber}/comments`, '-f', `body=${body}`])) as { id: number };
+    return created.id;
   }
 
   async openPullRequest(input: {
@@ -123,12 +139,37 @@ export class GhCliGitHubClient implements GitHubClient {
     title: string;
     body: string;
   }): Promise<{ number: number; url: string }> {
-    this.log(`  [github] open PR "${input.title}" (${input.headBranch} -> ${input.baseBranch})${this.opts.dryRun ? ' (dry-run: not opened)' : ''}`);
-    return { number: 0, url: `https://github.com/${this.slug}/pull/DRY-RUN` };
+    if (this.opts.dryRun) {
+      this.log(`  [github] open PR "${input.title}" (${input.headBranch} -> ${input.baseBranch}) (dry-run: not opened)`);
+      return { number: 0, url: `https://github.com/${this.slug}/pull/DRY-RUN` };
+    }
+    const created = JSON.parse(
+      gh([
+        'api', '--method', 'POST', `repos/${this.slug}/pulls`,
+        '-f', `title=${input.title}`,
+        '-f', `body=${input.body}`,
+        '-f', `head=${input.headBranch}`,
+        '-f', `base=${input.baseBranch}`,
+      ]),
+    ) as { number: number; html_url: string };
+    this.log(`  [github] opened PR #${created.number}: ${created.html_url}`);
+    return { number: created.number, url: created.html_url };
   }
 
   async pushBranch(input: { repoId: bigint; branch: string; bundlePath: string; baseSha: string }): Promise<{ headSha: string }> {
-    this.log(`  [github] push branch ${input.branch}${this.opts.dryRun ? ' (dry-run: not pushed)' : ''}`);
-    return { headSha: 'd'.repeat(40) };
+    if (this.opts.dryRun) {
+      this.log(`  [github] push branch ${input.branch} (dry-run: not pushed)`);
+      return { headSha: 'd'.repeat(40) };
+    }
+    // bundlePath is the local clone directory (LocalClaudeRunner). Push its HEAD
+    // to the target branch name on the origin.
+    gh(['api', 'user', '--jq', '.login']); // ensure auth is live before pushing
+    execFileSync('git', ['-C', input.bundlePath, 'push', '--force-with-lease', 'origin', `HEAD:refs/heads/${input.branch}`], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const headSha = execFileSync('git', ['-C', input.bundlePath, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    this.log(`  [github] pushed ${input.branch} (${headSha.slice(0, 12)})`);
+    return { headSha };
   }
 }
