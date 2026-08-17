@@ -18,7 +18,7 @@ import { SshRunner } from '../adapters/runner/ssh.ts';
 import type { RunnerBackend } from '../ports/index.ts';
 import { mintAppJwt, loadPrivateKey, createInstallationToken, listInstallations, listInstallationRepos } from '../adapters/github/app-auth.ts';
 import { createMailer } from '../shared/email.ts';
-import type { InstallStatus } from './dashboard.ts';
+import type { InstallStatus, DashboardData, RunRow, RunDetail } from './dashboard.ts';
 import { evaluateTrigger } from '../orchestrator/trigger.ts';
 import { executeRun } from '../orchestrator/run.ts';
 import { deploymentDefaults } from '../config/resolve.ts';
@@ -32,7 +32,7 @@ import postgres from 'postgres';
 import { PgRunStore, PgGatewayTokenStore } from '../adapters/postgres/stores.ts';
 import { resolveRunCredential } from '../tenant/credentials.ts';
 import { timingSafeEqualStr } from '../shared/crypto.ts';
-import type { TriggerSource, CredentialProvider, RunStore, GatewayTokenStore } from '../ports/index.ts';
+import type { TriggerSource, CredentialProvider, RunStore, GatewayTokenStore, RunRecord } from '../ports/index.ts';
 
 // --- load .env (no dependency) ---
 try {
@@ -133,9 +133,60 @@ async function verifyInstall(login: string): Promise<InstallStatus> {
   }
 }
 
+// Console data provider: turns run records into the rows the dashboard renders,
+// scoped to the signed-in account (admins see everything).
+function toRow(r: RunRecord): RunRow {
+  const report = (r.report ?? {}) as { summary?: string };
+  return {
+    id: r.id,
+    repo: repoNames.get(String(r.repoId)) ?? `repo:${r.repoId}`,
+    issue: r.issueNumber,
+    title: report.summary ?? `Issue #${r.issueNumber}`,
+    status: r.status,
+    model: r.model,
+    costCents: r.costCents,
+    createdAt: r.createdAt.toISOString(),
+    finishedAt: r.finishedAt ? r.finishedAt.toISOString() : null,
+    prNumber: r.prNumber ?? null,
+    subPhase: r.subPhase ?? null,
+  };
+}
+function ownedBy(r: RunRecord, login: string): boolean {
+  return (tenant.accountForInstallation(Number(r.installationId)) ?? '').toLowerCase() === login.toLowerCase();
+}
+const dashboardData: DashboardData = {
+  async snapshot(login, isAdmin) {
+    const all = await store.listRuns(200);
+    const mine = isAdmin ? all : all.filter((r) => ownedBy(r, login));
+    const month = new Date().toISOString().slice(0, 7);
+    const spendCents = mine.filter((r) => r.createdAt.toISOString().slice(0, 7) === month).reduce((a, r) => a + r.costCents, 0);
+    return {
+      runs: mine.map(toRow),
+      spendCents,
+      monthlyCapCents: defaults.monthlyCapCents,
+      perRunCapCents: defaults.perRunCapCents,
+      maxCalls: defaults.maxModelCallsPerRun,
+    };
+  },
+  async run(login, isAdmin, id): Promise<RunDetail | null> {
+    const r = await store.getRun(id);
+    if (!r || (!isAdmin && !ownedBy(r, login))) return null;
+    return {
+      ...toRow(r),
+      events: [],
+      policyVerdict: r.policyVerdict ?? null,
+      report: r.report ?? null,
+      budgetCents: r.budgetCents,
+      baseBranch: r.baseBranch,
+      branchName: r.branchName ?? null,
+    };
+  },
+};
+
 const dashboardDeps = {
   tenant,
   mailer,
+  data: dashboardData,
   clientId: process.env['GITHUB_OAUTH_CLIENT_ID'] ?? process.env['GITHUB_APP_CLIENT_ID'] ?? '',
   clientSecret: process.env['GITHUB_OAUTH_CLIENT_SECRET'] ?? '',
   sessionSecret: SECRET_KEY,
