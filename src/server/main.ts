@@ -16,7 +16,9 @@ import { LocalClaudeRunner } from '../adapters/runner/local-claude.ts';
 import { FlyMachinesRunner } from '../adapters/runner/fly-machines.ts';
 import { SshRunner } from '../adapters/runner/ssh.ts';
 import type { RunnerBackend } from '../ports/index.ts';
-import { mintAppJwt, loadPrivateKey, createInstallationToken } from '../adapters/github/app-auth.ts';
+import { mintAppJwt, loadPrivateKey, createInstallationToken, listInstallations, listInstallationRepos } from '../adapters/github/app-auth.ts';
+import { createMailer } from '../shared/email.ts';
+import type { InstallStatus } from './dashboard.ts';
 import { evaluateTrigger } from '../orchestrator/trigger.ts';
 import { executeRun } from '../orchestrator/run.ts';
 import { deploymentDefaults } from '../config/resolve.ts';
@@ -83,14 +85,61 @@ if (DATABASE_URL) {
 for (const login of (process.env['INVITE_LOGINS'] ?? '').split(',').map((s) => s.trim()).filter(Boolean)) {
   tenant.invite(login, 'env');
 }
+// Admins (can invite others) come from ADMIN_LOGINS; seed them as invited admins.
+const adminLogins = new Set(
+  (process.env['ADMIN_LOGINS'] ?? 'abdulmunimjemal').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
+);
+for (const login of adminLogins) {
+  tenant.invite(login, 'admin-seed');
+  tenant.ensureAccount(login, 'admin-seed', { role: 'admin' });
+}
+
+const mailer = createMailer({
+  apiKey: process.env['RESEND_API_KEY'],
+  from: process.env['MAIL_FROM'],
+  replyTo: process.env['MAIL_REPLY_TO'],
+});
+const APP_SLUG = process.env['GITHUB_APP_SLUG'] ?? 'quellbot';
+
+/** Live check that the quellbot App is installed for a user's account. */
+async function verifyInstall(login: string): Promise<InstallStatus> {
+  if (!APP_ID || !KEY_PATH) return { installed: false, detail: 'This deployment has no GitHub App configured.' };
+  try {
+    const jwt = mintAppJwt(APP_ID, loadPrivateKey(KEY_PATH), Math.floor(clock.now().getTime() / 1000));
+    const installs = await listInstallations(jwt);
+    const mine = installs.find((i) => i.account.login.toLowerCase() === login.toLowerCase());
+    if (!mine) return { installed: false, detail: `The App isn't installed on @${login} yet. Click Install above.` };
+    tenant.linkInstallation(mine.id, login);
+    const it = await createInstallationToken(jwt, mine.id);
+    const repos = await listInstallationRepos(it.token).catch(() => ({ repositories: [] }));
+    const names = repos.repositories.map((r) => r.full_name);
+    return {
+      installed: true,
+      repoCount: mine.repository_selection === 'all' ? names.length : names.length,
+      repos: names.slice(0, 20),
+      detail: mine.repository_selection === 'all'
+        ? `Installed on @${login} with access to all repositories.`
+        : `Installed on @${login} · ${names.length} repo${names.length === 1 ? '' : 's'}: ${names.slice(0, 6).join(', ')}${names.length > 6 ? '…' : ''}`,
+    };
+  } catch (err) {
+    return { installed: false, detail: `Could not check installation: ${(err as Error).message.slice(0, 120)}` };
+  }
+}
+
 const dashboardDeps = {
   tenant,
+  mailer,
   clientId: process.env['GITHUB_OAUTH_CLIENT_ID'] ?? process.env['GITHUB_APP_CLIENT_ID'] ?? '',
   clientSecret: process.env['GITHUB_OAUTH_CLIENT_SECRET'] ?? '',
   sessionSecret: SECRET_KEY,
   publicUrl: PUBLIC_URL,
+  installUrl: process.env['INSTALL_URL'] ?? `https://github.com/apps/${APP_SLUG}/installations/new`,
+  adminLogins,
+  verifyInstall,
   log: (m: string) => console.log(m),
 };
+console.log(`  email: ${mailer.configured ? `on (${mailer.from})` : 'off (set RESEND_API_KEY)'}`);
+console.log(`  admins: ${[...adminLogins].join(', ') || 'none'}`);
 console.log(`  model credential: ${credential.isConfigured() ? credential.kind() : 'UNSET (runs will be refused)'}`);
 
 function json(res: ServerResponse, status: number, body: unknown): void {
@@ -244,10 +293,15 @@ async function handleWebhook(req: IncomingMessage, res: ServerResponse): Promise
     return json(res, 202, { status: 'unparseable' });
   }
 
+  // Per-repo trigger overrides (set in the dashboard) win over the defaults.
+  const rOwner = payload.repository?.owner?.login;
+  const rName = payload.repository?.name;
+  const dflt = { label: DEFAULT_CONFIG.trigger.label, slugs: DEFAULT_CONFIG.trigger.slugs, command: DEFAULT_CONFIG.trigger.command };
+  const triggers = rOwner && rName ? tenant.resolveTriggers(`${rOwner}/${rName}`, dflt) : { ...dflt, slugs: [...dflt.slugs] };
   const routed = routeIssueEvent(headers.event ?? '', payload, {
-    triggerLabel: DEFAULT_CONFIG.trigger.label,
-    slugs: DEFAULT_CONFIG.trigger.slugs,
-    command: DEFAULT_CONFIG.trigger.command,
+    triggerLabel: triggers.label,
+    slugs: triggers.slugs,
+    command: triggers.command,
   });
   if (!routed) return json(res, 202, { status: 'ignored', event: headers.event });
 
