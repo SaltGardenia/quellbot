@@ -88,6 +88,8 @@ if (DATABASE_URL) {
   tenant = new TenantStore(SECRET_KEY);
   console.log('  persistence: in-memory (set DATABASE_URL to persist)');
 }
+// Hydrate the repo id -> name cache so PR links resolve after a restart.
+for (const [id, name] of Object.entries(await store.repoNameMap())) repoNames.set(id, name);
 
 // Multi-tenant SaaS: invitations seeded from env (merged with persisted ones).
 for (const login of (process.env['INVITE_LOGINS'] ?? '').split(',').map((s) => s.trim()).filter(Boolean)) {
@@ -175,9 +177,10 @@ const dashboardData: DashboardData = {
   async run(login, _isAdmin, id): Promise<RunDetail | null> {
     const r = await store.getRun(id);
     if (!r || !ownedBy(r, login)) return null; // no cross-tenant access, ever
+    const events = (await store.listRunEvents(id, 50)).map((e) => ({ ts: e.ts.toISOString(), kind: e.kind, detail: e.detail }));
     return {
       ...toRow(r),
-      events: [],
+      events,
       policyVerdict: r.policyVerdict ?? null,
       report: r.report ?? null,
       budgetCents: r.budgetCents,
@@ -246,6 +249,7 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
   const actorLogin =
     source === 'slug_pattern' ? payload.issue?.user?.login ?? '' : payload.sender?.login ?? payload.issue?.user?.login ?? '';
   repoNames.set(String(payload.repository?.id ?? 0), `${owner}/${repo}`);
+  void store.rememberRepoName(BigInt(payload.repository?.id ?? 0), `${owner}/${repo}`);
 
   // Multi-tenant: the account that owns this installation is the org/user it's
   // installed on. Resolve the credential: repo override -> account -> deployment.

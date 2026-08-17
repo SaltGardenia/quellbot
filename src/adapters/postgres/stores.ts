@@ -166,6 +166,22 @@ export class PgRunStore implements RunStore {
     const rows = await this.sql`select name, sum(value)::int as value from counters group by name`;
     return Object.fromEntries(rows.map((r: any) => [r.name, r.value]));
   }
+
+  async listRunEvents(runId: string, limit = 50): Promise<Array<{ ts: Date; kind: string; detail: Record<string, unknown> }>> {
+    const rows = await this.sql`select ts, kind, detail from run_events where run_id = ${runId} order by ts asc limit ${limit}`;
+    return rows.map((r: any) => ({ ts: new Date(r.ts), kind: r.kind as string, detail: (r.detail ?? {}) as Record<string, unknown> }));
+  }
+
+  async rememberRepoName(repoId: bigint, fullName: string): Promise<void> {
+    await this.sql`
+      insert into repo_names (repo_id, full_name) values (${String(repoId)}, ${fullName})
+      on conflict (repo_id) do update set full_name = excluded.full_name`;
+  }
+
+  async repoNameMap(): Promise<Record<string, string>> {
+    const rows = await this.sql`select repo_id, full_name from repo_names`;
+    return Object.fromEntries(rows.map((r: any) => [String(r.repo_id), r.full_name as string]));
+  }
 }
 
 export class PgGatewayTokenStore implements GatewayTokenStore {

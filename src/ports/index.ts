@@ -118,6 +118,12 @@ export interface RunStore {
   listRuns(limit?: number): Promise<RunRecord[]>;
   /** Snapshot of the operational counters. */
   counterSnapshot(): Promise<Record<string, number>>;
+  /** A run's events, oldest first (for the run-detail timeline). */
+  listRunEvents(runId: string, limit?: number): Promise<Array<{ ts: Date; kind: string; detail: Record<string, unknown> }>>;
+  /** Durable repo id -> "owner/repo" name (so links survive restarts). */
+  rememberRepoName(repoId: bigint, fullName: string): Promise<void>;
+  /** All known repo id -> "owner/repo" mappings. */
+  repoNameMap(): Promise<Record<string, string>>;
 }
 
 export interface GatewayTokenState {

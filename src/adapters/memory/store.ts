@@ -33,6 +33,7 @@ export class MemoryRunStore implements RunStore {
   private readonly runs = new Map<string, RunRecord>();
   private readonly activeKey = new Map<string, string>(); // `${repoId}:${issue}` -> runId
   private readonly events = new Map<string, RunEvent[]>();
+  private readonly repoNames = new Map<string, string>();
   readonly counters = new Map<CounterName, number>();
 
   constructor(private readonly clock: Clock) {}
@@ -161,6 +162,16 @@ export class MemoryRunStore implements RunStore {
 
   async counterSnapshot(): Promise<Record<string, number>> {
     return Object.fromEntries(this.counters);
+  }
+
+  async listRunEvents(runId: string, limit = 50): Promise<Array<{ ts: Date; kind: string; detail: Record<string, unknown> }>> {
+    return (this.events.get(runId) ?? []).slice(-limit).map((e) => ({ ts: e.ts, kind: e.kind, detail: e.detail }));
+  }
+  async rememberRepoName(repoId: bigint, fullName: string): Promise<void> {
+    this.repoNames.set(String(repoId), fullName);
+  }
+  async repoNameMap(): Promise<Record<string, string>> {
+    return Object.fromEntries(this.repoNames);
   }
 
   /** Test/introspection helper. */

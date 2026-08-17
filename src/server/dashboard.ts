@@ -666,7 +666,8 @@ function viewRunDetail(r: RunDetail): string {
   const pct = r.budgetCents > 0 ? Math.min(100, Math.round((r.costCents / r.budgetCents) * 100)) : 0;
   const report = (r.report ?? {}) as { changedFiles?: string[]; summary?: string };
   const files = Array.isArray(report.changedFiles) ? report.changedFiles : [];
-  const pv = (r.policyVerdict ?? {}) as { allowed?: boolean; reasons?: string[] };
+  const pv = (r.policyVerdict ?? {}) as { pass?: boolean; allowed?: boolean; reasons?: string[] };
+  const gateOk = pv.pass ?? pv.allowed ?? (r.status === 'pr_opened' || r.status === 'publishing' ? true : undefined);
   return `
   <a href="/app/runs" class="backlink">← All runs</a>
   <div class="detailhead">
@@ -681,8 +682,12 @@ function viewRunDetail(r: RunDetail): string {
     <div class="detailcol">
       <div class="card">${pipelineCard(r.status)}</div>
       <div class="card fill">
-        <div class="cardtitle mb18">Agent log</div>
-        <div class="log">${events.length ? events.map((e) => `<div class="logline"><span class="faint">${rel(e.ts)}</span>  <span>${escapeHtml(e.kind)}${e.detail && Object.keys(e.detail).length ? ' ' + escapeHtml(JSON.stringify(e.detail).slice(0, 80)) : ''}</span></div>`).join('') : '<div class="logline faint">No agent events recorded for this run yet.</div>'}</div>
+        <div class="cardtitle mb18">Run timeline</div>
+        <div class="log">${events.length ? events.map((e) => {
+          const d = e.detail as { from?: string; to?: string };
+          const text = e.kind === 'state_change' && d.to ? `${d.from ?? ''} → ${d.to}` : e.kind;
+          return `<div class="logline"><span class="faint">${rel(e.ts)}</span>  <span>${escapeHtml(text)}</span></div>`;
+        }).join('') : '<div class="logline faint">No events recorded yet. Detailed agent logs run inside the sandbox and are not surfaced in v1.</div>'}</div>
       </div>
     </div>
     <div class="detailcol">
@@ -696,7 +701,7 @@ function viewRunDetail(r: RunDetail): string {
       <div class="card fill">
         <div class="cardtitle">Policy gate</div>
         <div class="dim sm mb12">Deterministic checks, run before any push.</div>
-        ${checkRow('Verdict', pv.allowed === undefined ? 'pending' : pv.allowed ? 'allowed' : 'blocked', pv.allowed === false ? 'bad' : pv.allowed ? 'ok' : 'dim')}
+        ${checkRow('Verdict', gateOk === undefined ? 'pending' : gateOk ? 'passed' : 'blocked', gateOk === false ? 'bad' : gateOk ? 'ok' : 'dim')}
         ${(pv.reasons ?? []).slice(0, 5).map((x) => checkRow(x, '', 'bad')).join('')}
         ${files.length ? `<div class="hair mt14 mb14"></div><div class="dim sm mb12">Changed files</div><div class="filelist">${files.map((f) => `<span class="mono sm">${escapeHtml(f)}</span>`).join('')}</div>` : ''}
       </div>
@@ -748,7 +753,7 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
     const spark = `<div class="spark rspark mt16">${buckets.map((bb, i) => `<span style="height:${Math.max(8, Math.round((bb / maxB) * 100))}%${i >= dayN - 3 && bb > 0 ? ';background:var(--accent)' : ''}"></span>`).join('')}</div>`;
     const stat = rr.length ? `${rr.length} run${rr.length === 1 ? '' : 's'} · ${prs} PR${prs === 1 ? '' : 's'} · ${money(spend)}` : 'no runs yet';
     return `<div class="card repocard">
-      <div class="row-c gap10">${ICON.repoSm}<span class="mono b repo-name">${escapeHtml(name)}</span><span class="pill ${custom ? 'ok' : 'dim'} ml-a"><span class="dot"></span>${custom ? 'Custom' : 'Default'}</span></div>
+      <div class="repohead">${ICON.repoSm}<span class="mono b repo-name">${escapeHtml(name)}</span><span class="pill ${custom ? 'ok' : 'dim'}"><span class="dot"></span>${custom ? 'Custom' : 'Default'}</span></div>
       <div class="tags mt14">${tags.map((t) => `<span class="tag">${escapeHtml(t)}</span>`).join('')}</div>
       ${spark}
       <div class="repofoot"><span class="dim sm">${stat}</span><a class="dim sm" href="/app/repositories?repo=${encodeURIComponent(name)}#form">Configure →</a></div>
@@ -1300,8 +1305,10 @@ main{padding:34px 40px 96px;width:100%}
 
 /* repos */
 .repogrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin-bottom:22px}
-.repocard .repoico{color:var(--faint)}
-.repo-name{font-size:14px;letter-spacing:-.01em}
+.repocard .repoico{color:var(--faint);margin-top:1px}
+.repohead{display:flex;align-items:flex-start;gap:10px}
+.repohead .pill{flex:none;margin-top:1px}
+.repo-name{flex:1;min-width:0;font-size:14px;letter-spacing:-.01em;line-height:1.35;overflow-wrap:anywhere;word-break:break-word}
 .rspark{height:34px}
 .modelform{display:flex;gap:10px;align-items:center}.modelform select{flex:1}
 .repofoot{display:flex;align-items:center;justify-content:space-between;padding-top:13px;margin-top:14px;border-top:1px solid var(--line);font-size:12.5px}

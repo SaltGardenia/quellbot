@@ -82,6 +82,12 @@ create table if not exists counters (
   primary key (day, name)
 );
 
+-- durable repo id -> "owner/repo" cache (so PR links survive restarts)
+create table if not exists repo_names (
+  repo_id   bigint primary key,
+  full_name text not null
+);
+
 -- ---------- multi-tenant ----------
 create table if not exists invites (
   login text primary key,
