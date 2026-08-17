@@ -1,24 +1,48 @@
 /**
- * The HTTP edge, on node:http only (zero runtime deps, boots anywhere).
+ * The HTTP edge (node:http only). Verifies the webhook signature, dedupes the
+ * delivery, routes the event, acknowledges with 202 immediately, then runs the
+ * fix pipeline in the background: mint an installation token, build the REST
+ * GitHub client, and drive evaluateTrigger -> executeRun with the local Claude
+ * runner. Point a smee tunnel at POST /webhooks/github.
  *
- * This is the control plane's front door. It demonstrates and enforces the
- * security-critical ingest path end to end: verify the webhook signature,
- * claim the delivery GUID for replay-dedup, route the event, and acknowledge
- * fast (real run processing is enqueued to the orchestrator, which needs the
- * live GitHub + runner adapters — see README "Local deploy").
- *
- * Run: `pnpm dev`  then  POST signed payloads to /webhooks/github.
+ * Run: `pnpm dev`  (after `.env` is populated and a tunnel is forwarding).
  */
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { loadEnv, envCredentialProvider } from '../shared/env.ts';
+import { readFileSync } from 'node:fs';
 import { verifyWebhook, routeIssueEvent } from './webhook.ts';
-import { MemoryRunStore, SystemClock } from '../adapters/memory/store.ts';
+import { MemoryRunStore, MemoryGatewayTokenStore, SystemClock } from '../adapters/memory/store.ts';
+import { RestGitHubClient } from '../adapters/github/rest-client.ts';
+import { LocalClaudeRunner } from '../adapters/runner/local-claude.ts';
+import { mintAppJwt, loadPrivateKey, createInstallationToken } from '../adapters/github/app-auth.ts';
+import { evaluateTrigger } from '../orchestrator/trigger.ts';
+import { executeRun } from '../orchestrator/run.ts';
+import { deploymentDefaults } from '../config/resolve.ts';
 import { DEFAULT_CONFIG } from '../config/schema.ts';
+import type { CredentialProvider, TriggerSource } from '../ports/index.ts';
 
-const env = loadEnv(process.env, false); // dev mode: boot without full secrets
+// --- load .env (no dependency) ---
+try {
+  for (const line of readFileSync('.env', 'utf8').split('\n')) {
+    const m = line.match(/^([A-Z0-9_]+)=(.*)$/);
+    if (m && process.env[m[1]!] === undefined) process.env[m[1]!] = m[2]!;
+  }
+} catch {
+  /* .env optional */
+}
+
+const PORT = Number.parseInt(process.env['PORT'] ?? '8788', 10);
+const WEBHOOK_SECRET = process.env['GITHUB_WEBHOOK_SECRET'] ?? 'dev-webhook-secret';
+const APP_ID = process.env['GITHUB_APP_ID'];
+const KEY_PATH = process.env['GITHUB_APP_PRIVATE_KEY_PATH'];
+const defaults = deploymentDefaults();
+
 const clock = new SystemClock();
 const store = new MemoryRunStore(clock);
-const credential = envCredentialProvider(env);
+const gatewayTokens = new MemoryGatewayTokenStore(clock);
+const runner = new LocalClaudeRunner();
+// Local mode: the agent runs via the user's `claude` CLI, so a model
+// credential is effectively present.
+const credential: CredentialProvider = { isConfigured: () => true, kind: () => 'claude_oauth_token' };
 
 function json(res: ServerResponse, status: number, body: unknown): void {
   const payload = JSON.stringify(body);
@@ -32,6 +56,72 @@ async function readRawBody(req: IncomingMessage): Promise<string> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
+interface IssuesPayload {
+  action?: string;
+  label?: { name?: string };
+  issue?: { number?: number; title?: string; body?: string | null; state?: string; user?: { login?: string }; pull_request?: unknown };
+  comment?: { body?: string; user?: { login?: string } };
+  sender?: { login?: string };
+  repository?: { name?: string; owner?: { login?: string }; id?: number };
+  installation?: { id?: number };
+}
+
+/** Background: mint a token and run the fix pipeline. Never throws to caller. */
+async function processTrigger(event: string, source: TriggerSource, guidance: string | null, payload: IssuesPayload): Promise<void> {
+  const owner = payload.repository?.owner?.login;
+  const repo = payload.repository?.name;
+  const issueNumber = payload.issue?.number;
+  const installationId = payload.installation?.id;
+  if (!owner || !repo || !issueNumber || !installationId || !APP_ID || !KEY_PATH) {
+    console.error('[process] missing owner/repo/issue/installation or App creds; skipping');
+    return;
+  }
+
+  // Actor: for a slug-on-open trigger it is the issue author; for a label or a
+  // command it is whoever performed the action (sender).
+  const actorLogin =
+    source === 'slug_pattern' ? payload.issue?.user?.login ?? '' : payload.sender?.login ?? payload.issue?.user?.login ?? '';
+
+  try {
+    const jwt = mintAppJwt(APP_ID, loadPrivateKey(KEY_PATH), Math.floor(clock.now().getTime() / 1000));
+    const { token } = await createInstallationToken(jwt, installationId);
+    const github = new RestGitHubClient({ owner, repo, token });
+
+    const defaultBranch = await github.getDefaultBranch();
+    console.log(`[process] ${owner}/${repo}#${issueNumber} via ${source} by @${actorLogin}`);
+
+    const decision = await evaluateTrigger(
+      {
+        deliveryGuid: `wh-${owner}-${repo}-${issueNumber}-${clock.now().getTime()}`,
+        installationId: BigInt(installationId),
+        repoId: BigInt(payload.repository?.id ?? 0),
+        repoDefaultBranch: defaultBranch,
+        installationActive: true,
+        repoActive: true,
+        issueNumber,
+        actorId: 0n,
+        actorLogin,
+        source,
+        guidance,
+        monthlyCapCents: defaults.monthlyCapCents,
+        perRunCapCents: defaults.perRunCapCents,
+        maxConcurrency: defaults.maxConcurrency,
+      },
+      { store, github, credential, clock },
+    );
+    console.log(`[process] trigger verdict: ${decision.verdict}`);
+    if (!decision.accepted) return;
+
+    const terminal = await executeRun(
+      { runId: decision.accepted.runId, repoFullName: `${owner}/${repo}`, config: decision.accepted.config, guidance: decision.accepted.guidance },
+      { store, github, runner, gatewayTokens, credential, clock },
+    );
+    console.log(`[process] terminal: ${terminal.status}${terminal.prNumber ? ` (PR #${terminal.prNumber})` : ''}`);
+  } catch (err) {
+    console.error('[process] error:', (err as Error).message);
+  }
+}
+
 async function handleWebhook(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const raw = await readRawBody(req);
   const headers = {
@@ -40,17 +130,15 @@ async function handleWebhook(req: IncomingMessage, res: ServerResponse): Promise
     deliveryGuid: req.headers['x-github-delivery'] as string | undefined,
   };
 
-  const verified = verifyWebhook(env.githubWebhookSecret, raw, headers);
+  const verified = verifyWebhook(WEBHOOK_SECRET, raw, headers);
   if (!verified.ok) {
     await store.bumpCounter('webhook_bad_signature');
     return json(res, 401, { error: verified.reason });
   }
-
-  // Replay dedup on the delivery GUID (Invariant 7).
   const fresh = await store.claimDelivery(headers.deliveryGuid!);
   if (!fresh) return json(res, 202, { status: 'duplicate_delivery' });
 
-  let payload: Record<string, unknown> = {};
+  let payload: IssuesPayload;
   try {
     payload = JSON.parse(raw);
   } catch {
@@ -62,24 +150,17 @@ async function handleWebhook(req: IncomingMessage, res: ServerResponse): Promise
     slugs: DEFAULT_CONFIG.trigger.slugs,
     command: DEFAULT_CONFIG.trigger.command,
   });
-
   if (!routed) return json(res, 202, { status: 'ignored', event: headers.event });
 
-  // A real deployment enqueues `run.execute` here (evaluateTrigger + executeRun
-  // behind the GitHub + runner adapters). In dev we acknowledge the routing so
-  // the ingest path is observable without live credentials.
-  return json(res, 202, {
-    status: 'accepted_for_processing',
-    source: routed.source,
-    guidance: routed.guidance,
-    credentialConfigured: credential.isConfigured(),
-  });
+  // Acknowledge fast; run the pipeline in the background.
+  json(res, 202, { status: 'accepted_for_processing', source: routed.source });
+  void processTrigger(headers.event ?? '', routed.source, routed.guidance, payload);
 }
 
 const server = createServer((req, res) => {
   const url = req.url ?? '/';
   if (req.method === 'GET' && url === '/healthz') {
-    return json(res, 200, { ok: true, service: 'quellbot', runner: env.runnerBackend, opsPage: env.opsToken !== null });
+    return json(res, 200, { ok: true, service: 'quellbot', appConfigured: Boolean(APP_ID && KEY_PATH) });
   }
   if (req.method === 'POST' && url === '/webhooks/github') {
     handleWebhook(req, res).catch((err) => {
@@ -91,8 +172,7 @@ const server = createServer((req, res) => {
   json(res, 404, { error: 'not_found' });
 });
 
-server.listen(env.port, () => {
-  console.log(`quellbot listening on :${env.port}  (runner=${env.runnerBackend}, credential=${credential.isConfigured() ? 'set' : 'unset'})`);
-  console.log(`  GET  /healthz`);
-  console.log(`  POST /webhooks/github`);
+server.listen(PORT, () => {
+  console.log(`quellbot listening on :${PORT}  (app=${APP_ID ?? 'unset'}, runner=local-claude)`);
+  console.log(`  POST /webhooks/github  <- point your smee tunnel here`);
 });

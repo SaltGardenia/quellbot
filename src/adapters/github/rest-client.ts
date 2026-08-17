@@ -1,0 +1,123 @@
+/**
+ * A GitHubClient that talks to the REST API with a per-run installation token
+ * (minted by app-auth). This is the real App write path: reads, reactions,
+ * comments, and PRs are all attributed to the installation (quellbot[bot]),
+ * and branch pushes re-point the clone's origin at a tokenized URL so the
+ * push carries the installation's identity too.
+ */
+import { execFileSync } from 'node:child_process';
+import type { GitHubClient, IssueContext, ProgressView, RepoPermission } from '../../ports/index.ts';
+import { renderProgressComment } from '../../orchestrator/render.ts';
+
+export interface RestClientOptions {
+  owner: string;
+  repo: string;
+  token: string; // installation access token
+  log?: (msg: string) => void;
+}
+
+export class RestGitHubClient implements GitHubClient {
+  private readonly slug: string;
+  private readonly log: (msg: string) => void;
+
+  constructor(private readonly opts: RestClientOptions) {
+    this.slug = `${opts.owner}/${opts.repo}`;
+    this.log = opts.log ?? ((m) => console.log(m));
+  }
+
+  private async api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+    const res = await fetch(`https://api.github.com${path}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${this.opts.token}`,
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'quellbot',
+        'X-GitHub-Api-Version': '2022-11-28',
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+      },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    const text = await res.text();
+    if (!res.ok) throw new Error(`GitHub ${method} ${path} -> ${res.status}: ${text.slice(0, 300)}`);
+    return (text ? JSON.parse(text) : {}) as T;
+  }
+
+  async resolveActorPermission(_repoId: bigint, userLogin: string): Promise<RepoPermission> {
+    try {
+      const res = await this.api<{ permission: string }>(`/repos/${this.slug}/collaborators/${userLogin}/permission`);
+      const p = res.permission;
+      return p === 'admin' || p === 'maintain' || p === 'write' || p === 'triage' || p === 'read' ? p : 'none';
+    } catch {
+      return 'none';
+    }
+  }
+
+  async getIssue(_repoId: bigint, issueNumber: number): Promise<IssueContext | null> {
+    try {
+      const r = await this.api<{ title: string; body: string | null; state: string; user: { login: string }; pull_request?: unknown }>(
+        `/repos/${this.slug}/issues/${issueNumber}`,
+      );
+      return {
+        number: issueNumber,
+        title: r.title,
+        body: r.body ?? null,
+        authorLogin: r.user.login,
+        state: r.state === 'closed' ? 'closed' : 'open',
+        isPullRequest: r.pull_request !== undefined,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  async fetchConfig(): Promise<unknown | null> {
+    // YAML parsing is out of scope for this adapter; absent or present both
+    // resolve to defaults here (a real deploy adds a YAML parse step).
+    return null;
+  }
+
+  async getDefaultBranch(): Promise<string> {
+    const r = await this.api<{ default_branch: string }>(`/repos/${this.slug}`);
+    return r.default_branch;
+  }
+
+  async react(_repoId: bigint, target: { issueNumber: number } | { commentId: number }): Promise<void> {
+    if ('issueNumber' in target) {
+      await this.api(`/repos/${this.slug}/issues/${target.issueNumber}/reactions`, 'POST', { content: 'eyes' });
+    }
+  }
+
+  async upsertProgressComment(_repoId: bigint, issueNumber: number, commentId: number | null, view: ProgressView): Promise<number> {
+    const body = renderProgressComment(view as Parameters<typeof renderProgressComment>[0]);
+    if (commentId) {
+      await this.api(`/repos/${this.slug}/issues/comments/${commentId}`, 'PATCH', { body });
+      return commentId;
+    }
+    const created = await this.api<{ id: number }>(`/repos/${this.slug}/issues/${issueNumber}/comments`, 'POST', { body });
+    return created.id;
+  }
+
+  async openPullRequest(input: { repoId: bigint; baseBranch: string; headBranch: string; title: string; body: string }): Promise<{ number: number; url: string }> {
+    const pr = await this.api<{ number: number; html_url: string }>(`/repos/${this.slug}/pulls`, 'POST', {
+      title: input.title,
+      body: input.body,
+      head: input.headBranch,
+      base: input.baseBranch,
+    });
+    this.log(`  [github] opened PR #${pr.number}: ${pr.html_url}`);
+    return { number: pr.number, url: pr.html_url };
+  }
+
+  async pushBranch(input: { repoId: bigint; branch: string; bundlePath: string; baseSha: string }): Promise<{ headSha: string }> {
+    // bundlePath is the LocalClaudeRunner clone dir. Push its HEAD to the
+    // target branch using the installation token as the credential.
+    const url = `https://x-access-token:${this.opts.token}@github.com/${this.slug}.git`;
+    execFileSync('git', ['-C', input.bundlePath, 'push', '--force-with-lease', url, `HEAD:refs/heads/${input.branch}`], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const headSha = execFileSync('git', ['-C', input.bundlePath, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    this.log(`  [github] pushed ${input.branch} (${headSha.slice(0, 12)}) as installation`);
+    return { headSha };
+  }
+}

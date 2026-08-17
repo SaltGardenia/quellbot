@@ -10,12 +10,31 @@
  * The clone directory is returned as `bundlePath` so the GitHub adapter can
  * push the committed branch from it.
  */
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { mkdtempSync, statSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RunnerBackend, RunResult, RunTask, FileChange } from '../../ports/index.ts';
 
+const pexec = promisify(execFile);
+
+/**
+ * Async command runner. CRITICAL for the server: the agent run takes ~1 minute,
+ * and a synchronous exec would block the event loop that whole time, starving
+ * the HTTP client (fetch) and breaking later GitHub calls.
+ */
+async function runAsync(cmd: string, args: string[], opts: { cwd?: string; timeout?: number } = {}): Promise<string> {
+  const { stdout } = await pexec(cmd, args, {
+    encoding: 'utf8',
+    maxBuffer: 32 * 1024 * 1024,
+    ...(opts.cwd ? { cwd: opts.cwd } : {}),
+    ...(opts.timeout ? { timeout: opts.timeout } : {}),
+  });
+  return stdout;
+}
+
+/** Sync runner, used only for sub-second git plumbing (safe not to block long). */
 function run(cmd: string, args: string[], opts: { cwd?: string; timeout?: number } = {}): string {
   return execFileSync(cmd, args, {
     encoding: 'utf8',
@@ -131,17 +150,17 @@ export class LocalClaudeRunner implements RunnerBackend {
     const dir = mkdtempSync(join(tmpdir(), `quellbot-${task.issue.number}-`));
     try {
       this.log(`  [runner] cloning ${task.repoFullName} -> ${dir}`);
-      run('gh', ['repo', 'clone', task.repoFullName, dir, '--', '--branch', task.baseBranch, '--depth', '1']);
+      await runAsync('gh', ['repo', 'clone', task.repoFullName, dir, '--', '--branch', task.baseBranch, '--depth', '1']);
       const baseRef = run('git', ['-C', dir, 'rev-parse', 'HEAD']).trim();
 
       this.log(`  [runner] running claude agent (this can take a minute)...`);
       const prompt = buildPrompt(task);
       let agentOutput = '';
       try {
-        agentOutput = execFileSync(
+        agentOutput = await runAsync(
           'claude',
           ['-p', prompt, '--permission-mode', 'bypassPermissions', '--max-turns', '40', ...(this.opts.claudeArgs ?? [])],
-          { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 32 * 1024 * 1024, timeout: this.opts.timeoutMs ?? 300_000 },
+          { cwd: dir, timeout: this.opts.timeoutMs ?? 300_000 },
         );
       } catch (err) {
         this.log(`  [runner] agent errored: ${(err as Error).message.slice(0, 160)}`);
