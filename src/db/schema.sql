@@ -94,6 +94,19 @@ create table if not exists accounts (
   invited_by text,
   created_at timestamptz not null default now()
 );
+alter table accounts add column if not exists role text;
+alter table accounts add column if not exists email text;
+
+-- Admin invites by email; the invite is bound to whatever GitHub login the
+-- recipient signs in with, so a link can be sent before their login is known.
+create table if not exists email_invites (
+  email        text primary key,
+  invited_by   text,
+  status       text not null default 'pending',  -- pending | accepted | revoked
+  github_login text,
+  created_at   timestamptz not null default now(),
+  accepted_at  timestamptz
+);
 
 create table if not exists installations_map (
   installation_id bigint primary key,
@@ -130,3 +143,9 @@ create table if not exists repo_settings (
   fly_last_four text,
   env jsonb
 );
+-- per-repo trigger overrides (label / opening-slug / comment command)
+alter table repo_settings add column if not exists trigger_label text;
+alter table repo_settings add column if not exists trigger_slug text;
+alter table repo_settings add column if not exists trigger_command text;
+-- which account configured this repo (for per-account listing in the dashboard)
+alter table repo_settings add column if not exists account_login text;

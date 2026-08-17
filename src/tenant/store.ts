@@ -27,6 +27,15 @@ export interface FlyConfig {
   lastFour: string;
 }
 
+export interface TriggerOverride {
+  /** Issue label that starts a fix (default `fix-me`). */
+  label?: string;
+  /** Title/body opening slug (default `fix:`). */
+  slug?: string;
+  /** Issue-comment command (default `/fix`). */
+  command?: string;
+}
+
 export interface RepoSettings {
   modelTier?: 'sonnet' | 'opus';
   budgetCents?: number;
@@ -36,16 +45,32 @@ export interface RepoSettings {
   fly?: FlyConfig;
   /** Arbitrary env the deployer wants injected for this repo's runs. */
   env?: Record<string, string>;
+  /** Per-repo trigger overrides (blank fields inherit the defaults). */
+  trigger?: TriggerOverride;
+  /** The account that owns/configured this repo (for dashboard listing). */
+  accountLogin?: string;
 }
 
 export interface Account {
   login: string;
   invitedBy: string;
   createdAt: Date;
+  role?: 'admin' | 'user';
+  email?: string;
+}
+
+export interface EmailInvite {
+  email: string;
+  invitedBy: string;
+  status: 'pending' | 'accepted' | 'revoked';
+  githubLogin?: string;
+  createdAt: Date;
+  acceptedAt?: Date;
 }
 
 export class TenantStore {
   private readonly invites = new Set<string>();
+  private readonly emailInvites = new Map<string, EmailInvite>(); // key: lowercased email
   private readonly accounts = new Map<string, Account>();
   private readonly accountCred = new Map<string, StoredCredential>();
   private readonly accountFly = new Map<string, FlyConfig>();
@@ -73,8 +98,23 @@ export class TenantStore {
     if (!this.sql) return;
     const sql = this.sql;
     for (const r of await sql`select login from invites`) this.invites.add(String(r['login']).toLowerCase());
-    for (const r of await sql`select login, invited_by, created_at from accounts`)
-      this.accounts.set(String(r['login']).toLowerCase(), { login: r['login'] as string, invitedBy: r['invited_by'] as string, createdAt: new Date(r['created_at'] as string) });
+    for (const r of await sql`select email, invited_by, status, github_login, created_at, accepted_at from email_invites`)
+      this.emailInvites.set(String(r['email']).toLowerCase(), {
+        email: r['email'] as string,
+        invitedBy: (r['invited_by'] as string) ?? 'admin',
+        status: (r['status'] as EmailInvite['status']) ?? 'pending',
+        ...(r['github_login'] ? { githubLogin: r['github_login'] as string } : {}),
+        createdAt: new Date(r['created_at'] as string),
+        ...(r['accepted_at'] ? { acceptedAt: new Date(r['accepted_at'] as string) } : {}),
+      });
+    for (const r of await sql`select login, invited_by, created_at, role, email from accounts`)
+      this.accounts.set(String(r['login']).toLowerCase(), {
+        login: r['login'] as string,
+        invitedBy: r['invited_by'] as string,
+        createdAt: new Date(r['created_at'] as string),
+        ...(r['role'] ? { role: r['role'] as 'admin' | 'user' } : {}),
+        ...(r['email'] ? { email: r['email'] as string } : {}),
+      });
     for (const r of await sql`select installation_id, account_login from installations_map`)
       this.installations.set(Number(r['installation_id']), String(r['account_login']).toLowerCase());
     for (const r of await sql`select * from account_credentials`)
@@ -88,6 +128,14 @@ export class TenantStore {
       if (r['cred_ciphertext']) s.credential = { kind: r['cred_kind'] as CredentialKind, ciphertext: r['cred_ciphertext'] as string, lastFour: r['cred_last_four'] as string, updatedAt: new Date(0) };
       if (r['fly_api_token_ciphertext']) s.fly = { apiTokenCiphertext: r['fly_api_token_ciphertext'] as string, app: r['fly_app'] as string, image: r['fly_image'] as string, lastFour: r['fly_last_four'] as string };
       if (r['env']) s.env = r['env'] as Record<string, string>;
+      if (r['trigger_label'] || r['trigger_slug'] || r['trigger_command']) {
+        s.trigger = {
+          ...(r['trigger_label'] ? { label: r['trigger_label'] as string } : {}),
+          ...(r['trigger_slug'] ? { slug: r['trigger_slug'] as string } : {}),
+          ...(r['trigger_command'] ? { command: r['trigger_command'] as string } : {}),
+        };
+      }
+      if (r['account_login']) s.accountLogin = r['account_login'] as string;
       this.repoSettings.set(String(r['repo_full_name']).toLowerCase(), s);
     }
   }
@@ -104,17 +152,69 @@ export class TenantStore {
     return [...this.invites];
   }
 
+  // --- email invitations (admin sends a link before the login is known) ---
+  createEmailInvite(email: string, invitedBy = 'admin'): EmailInvite {
+    const key = email.toLowerCase();
+    const existing = this.emailInvites.get(key);
+    const inv: EmailInvite = existing
+      ? { ...existing, status: 'pending', invitedBy }
+      : { email, invitedBy, status: 'pending', createdAt: new Date(0) };
+    this.emailInvites.set(key, inv);
+    this.p((sql) => sql`
+      insert into email_invites (email, invited_by, status) values (${key}, ${invitedBy}, 'pending')
+      on conflict (email) do update set invited_by = excluded.invited_by, status = 'pending'`);
+    return inv;
+  }
+  isEmailInvitePending(email: string): boolean {
+    return this.emailInvites.get(email.toLowerCase())?.status === 'pending';
+  }
+  listEmailInvites(): EmailInvite[] {
+    return [...this.emailInvites.values()].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  }
+  acceptEmailInvite(email: string, githubLogin: string): void {
+    const key = email.toLowerCase();
+    const inv = this.emailInvites.get(key);
+    if (inv) {
+      inv.status = 'accepted';
+      inv.githubLogin = githubLogin;
+      inv.acceptedAt = new Date(0);
+      this.p((sql) => sql`update email_invites set status = 'accepted', github_login = ${githubLogin.toLowerCase()}, accepted_at = now() where email = ${key}`);
+    }
+    // Bind the login so future logins pass the gate without the invite link.
+    this.invite(githubLogin, `email:${key}`);
+    this.ensureAccount(githubLogin, `email:${key}`, { email });
+  }
+  revokeEmailInvite(email: string): void {
+    const key = email.toLowerCase();
+    const inv = this.emailInvites.get(key);
+    if (inv) inv.status = 'revoked';
+    this.p((sql) => sql`update email_invites set status = 'revoked' where email = ${key}`);
+  }
+
   // --- accounts (created on first successful invited login) ---
-  ensureAccount(login: string, invitedBy = 'invite'): Account {
-    const existing = this.accounts.get(login.toLowerCase());
-    if (existing) return existing;
-    const acct: Account = { login, invitedBy, createdAt: new Date(0) };
-    this.accounts.set(login.toLowerCase(), acct);
-    this.p((sql) => sql`insert into accounts (login, invited_by) values (${login.toLowerCase()}, ${invitedBy}) on conflict do nothing`);
+  ensureAccount(login: string, invitedBy = 'invite', opts: { role?: 'admin' | 'user'; email?: string } = {}): Account {
+    const key = login.toLowerCase();
+    const existing = this.accounts.get(key);
+    if (existing) {
+      let changed = false;
+      if (opts.role && existing.role !== opts.role) { existing.role = opts.role; changed = true; }
+      if (opts.email && existing.email !== opts.email) { existing.email = opts.email; changed = true; }
+      if (changed) this.p((sql) => sql`update accounts set role = ${existing.role ?? null}, email = ${existing.email ?? null} where login = ${key}`);
+      return existing;
+    }
+    const acct: Account = { login, invitedBy, createdAt: new Date(0), ...(opts.role ? { role: opts.role } : {}), ...(opts.email ? { email: opts.email } : {}) };
+    this.accounts.set(key, acct);
+    this.p((sql) => sql`insert into accounts (login, invited_by, role, email) values (${key}, ${invitedBy}, ${opts.role ?? null}, ${opts.email ?? null}) on conflict (login) do update set role = coalesce(excluded.role, accounts.role), email = coalesce(excluded.email, accounts.email)`);
     return acct;
   }
   getAccount(login: string): Account | undefined {
     return this.accounts.get(login.toLowerCase());
+  }
+  setRole(login: string, role: 'admin' | 'user'): void {
+    this.ensureAccount(login, 'role', { role });
+  }
+  isAdmin(login: string): boolean {
+    return this.accounts.get(login.toLowerCase())?.role === 'admin';
   }
 
   // --- installation ownership ---
@@ -173,21 +273,44 @@ export class TenantStore {
   getRepoSettings(repoFullName: string): RepoSettings {
     return this.repoSettings.get(repoFullName.toLowerCase()) ?? {};
   }
+  /** All repos an account has configured (for the dashboard list). */
+  listRepoSettingsForAccount(login: string): Array<{ repo: string; settings: RepoSettings }> {
+    const key = login.toLowerCase();
+    return [...this.repoSettings.entries()]
+      .filter(([, s]) => s.accountLogin?.toLowerCase() === key)
+      .map(([repo, settings]) => ({ repo, settings }));
+  }
   setRepoSettings(repoFullName: string, patch: Partial<RepoSettings>): void {
     const cur = this.repoSettings.get(repoFullName.toLowerCase()) ?? {};
     const next = { ...cur, ...patch };
     this.repoSettings.set(repoFullName.toLowerCase(), next);
     this.p((sql) => sql`
-      insert into repo_settings (repo_full_name, model_tier, budget_cents, cred_kind, cred_ciphertext, cred_last_four, fly_api_token_ciphertext, fly_app, fly_image, fly_last_four, env)
+      insert into repo_settings (repo_full_name, model_tier, budget_cents, cred_kind, cred_ciphertext, cred_last_four, fly_api_token_ciphertext, fly_app, fly_image, fly_last_four, env, trigger_label, trigger_slug, trigger_command, account_login)
       values (${repoFullName.toLowerCase()}, ${next.modelTier ?? null}, ${next.budgetCents ?? null},
         ${next.credential?.kind ?? null}, ${next.credential?.ciphertext ?? null}, ${next.credential?.lastFour ?? null},
         ${next.fly?.apiTokenCiphertext ?? null}, ${next.fly?.app ?? null}, ${next.fly?.image ?? null}, ${next.fly?.lastFour ?? null},
-        ${next.env ? sql.json(next.env as never) : null})
+        ${next.env ? sql.json(next.env as never) : null},
+        ${next.trigger?.label ?? null}, ${next.trigger?.slug ?? null}, ${next.trigger?.command ?? null}, ${next.accountLogin ?? null})
       on conflict (repo_full_name) do update set
         model_tier = excluded.model_tier, budget_cents = excluded.budget_cents,
         cred_kind = excluded.cred_kind, cred_ciphertext = excluded.cred_ciphertext, cred_last_four = excluded.cred_last_four,
         fly_api_token_ciphertext = excluded.fly_api_token_ciphertext, fly_app = excluded.fly_app, fly_image = excluded.fly_image, fly_last_four = excluded.fly_last_four,
-        env = excluded.env`);
+        env = excluded.env,
+        trigger_label = excluded.trigger_label, trigger_slug = excluded.trigger_slug, trigger_command = excluded.trigger_command,
+        account_login = coalesce(excluded.account_login, repo_settings.account_login)`);
+  }
+
+  /** Resolved trigger config for a repo: overrides merged over the provided defaults. */
+  resolveTriggers(
+    repoFullName: string,
+    defaults: { label: string; slugs: readonly string[]; command: string },
+  ): { label: string; slugs: string[]; command: string } {
+    const t = this.repoSettings.get(repoFullName.toLowerCase())?.trigger;
+    return {
+      label: t?.label || defaults.label,
+      slugs: t?.slug ? [t.slug] : [...defaults.slugs],
+      command: t?.command || defaults.command,
+    };
   }
   setRepoCredential(repoFullName: string, kind: CredentialKind, plaintext: string): void {
     this.setRepoSettings(repoFullName, { credential: this.wrap(kind, plaintext) });
