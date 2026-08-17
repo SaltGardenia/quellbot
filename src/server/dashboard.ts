@@ -589,10 +589,34 @@ function runRow(r: RunRow): string {
   </a>`;
 }
 
+const STAGE: Record<string, number> = { queued: 0, preparing: 1, running: 2, policy_check: 3, publishing: 4, pr_opened: 5 };
+function pipelineCard(status: string): string {
+  const steps: Array<[string, string]> = [
+    ['Triggered', 'Issue matched a trigger word'],
+    ['Workspace staged', 'Cloned with a short-lived installation token'],
+    ['Agent working', 'Claude Code in a credential-free sandbox'],
+    ['Policy gate', 'Deterministic checks on the diff'],
+    ['Branch pushed', 'The control plane pushes; the sandbox never can'],
+    ['Pull request opened', 'For your review — quellbot never merges'],
+  ];
+  const live = isLive(status);
+  const tone = statusTone(status);
+  let stage = STAGE[status];
+  if (stage === undefined) stage = status === 'policy_blocked' ? 3 : 2; // terminal failures stop mid-pipeline
+  const rows = steps.map(([name, detail], i) => {
+    let glyph = '', cls = 'dim';
+    if (i < stage) { glyph = '✓'; cls = 'ok'; }
+    else if (i === stage) { if (live) { glyph = '•'; cls = 'accent'; } else if (tone === 'bad') { glyph = '!'; cls = 'bad'; } else { glyph = '✓'; cls = 'ok'; } }
+    const stem = i < steps.length - 1 ? '<span class="pstem"></span>' : '';
+    return `<div class="phase"><div class="prail"><span class="pnode ${cls}">${glyph}</span>${stem}</div><div class="pbody"><div class="b sm2">${name}</div><div class="dim sm mt2">${detail}</div></div></div>`;
+  }).join('');
+  return `<div class="cardtitle mb18">Pipeline</div><div class="pipeline">${rows}</div>`;
+}
+
 function viewRunDetail(r: RunDetail): string {
   const events = r.events.slice(-8);
   const pct = r.budgetCents > 0 ? Math.min(100, Math.round((r.costCents / r.budgetCents) * 100)) : 0;
-  const report = (r.report ?? {}) as { changedFiles?: string[]; summary?: string; verification?: unknown };
+  const report = (r.report ?? {}) as { changedFiles?: string[]; summary?: string };
   const files = Array.isArray(report.changedFiles) ? report.changedFiles : [];
   const pv = (r.policyVerdict ?? {}) as { allowed?: boolean; reasons?: string[] };
   return `
@@ -605,15 +629,15 @@ function viewRunDetail(r: RunDetail): string {
     </div>
     ${r.prNumber ? `<a class="btn btnp" href="https://github.com/${escapeAttr(r.repo)}/pull/${r.prNumber}" target="_blank" rel="noopener">${ICON.gh} View pull request</a>` : ''}
   </div>
-  <div class="grid2">
-    <div class="col">
-      <div class="card">
+  <div class="detailgrid">
+    <div class="detailcol">
+      <div class="card">${pipelineCard(r.status)}</div>
+      <div class="card fill">
         <div class="cardtitle mb18">Agent log</div>
-        <div class="log">${events.length ? events.map((e) => `<div class="logline"><span class="faint">${rel(e.ts)}</span>  <span>${escapeHtml(e.kind)}${e.detail && Object.keys(e.detail).length ? ' ' + escapeHtml(JSON.stringify(e.detail).slice(0, 80)) : ''}</span></div>`).join('') : '<div class="logline faint">No events recorded.</div>'}</div>
+        <div class="log">${events.length ? events.map((e) => `<div class="logline"><span class="faint">${rel(e.ts)}</span>  <span>${escapeHtml(e.kind)}${e.detail && Object.keys(e.detail).length ? ' ' + escapeHtml(JSON.stringify(e.detail).slice(0, 80)) : ''}</span></div>`).join('') : '<div class="logline faint">No agent events recorded for this run yet.</div>'}</div>
       </div>
-      ${files.length ? `<div class="card"><div class="cardtitle mb12">Changed files</div><div class="filelist">${files.map((f) => `<span class="mono sm">${escapeHtml(f)}</span>`).join('')}</div></div>` : ''}
     </div>
-    <div class="col">
+    <div class="detailcol">
       <div class="card">
         <div class="cardtitle">Cost</div>
         <div class="bignum mt12">${money(r.costCents)}<span class="dim sm nrm"> of ${money(r.budgetCents)} run cap</span></div>
@@ -621,11 +645,12 @@ function viewRunDetail(r: RunDetail): string {
         <div class="kv mt13"><span class="dim">Model</span><span class="mono">${escapeHtml(r.model.replace('claude-', ''))}</span></div>
         <div class="kv mt7"><span class="dim">Branch</span><span class="mono">${escapeHtml(r.branchName || '—')}</span></div>
       </div>
-      <div class="card">
+      <div class="card fill">
         <div class="cardtitle">Policy gate</div>
         <div class="dim sm mb12">Deterministic checks, run before any push.</div>
         ${checkRow('Verdict', pv.allowed === undefined ? 'pending' : pv.allowed ? 'allowed' : 'blocked', pv.allowed === false ? 'bad' : pv.allowed ? 'ok' : 'dim')}
-        ${(pv.reasons ?? []).slice(0, 4).map((x) => checkRow(x, '', 'bad')).join('')}
+        ${(pv.reasons ?? []).slice(0, 5).map((x) => checkRow(x, '', 'bad')).join('')}
+        ${files.length ? `<div class="hair mt14 mb14"></div><div class="dim sm mb12">Changed files</div><div class="filelist">${files.map((f) => `<span class="mono sm">${escapeHtml(f)}</span>`).join('')}</div>` : ''}
       </div>
     </div>
   </div>`;
@@ -1134,6 +1159,20 @@ main{padding:34px 40px 96px;width:100%}
 .backlink:hover{color:var(--ink)}
 .detailhead{display:flex;align-items:flex-start;gap:16px;margin-bottom:22px}
 .detail-title{margin:12px 0 6px;font-size:23px;font-weight:700;letter-spacing:-.028em}
+.detailgrid{display:grid;grid-template-columns:1.5fr 1fr;gap:16px;align-items:stretch}
+@media(max-width:820px){.detailgrid{grid-template-columns:1fr}}
+.detailcol{display:flex;flex-direction:column;gap:16px;min-width:0}
+.detailcol>.fill{flex:1;display:flex;flex-direction:column}
+.detailcol>.fill .log{flex:1}
+.pipeline{display:flex;flex-direction:column}
+.phase{display:flex;gap:13px}
+.prail{display:flex;flex-direction:column;align-items:center;flex:none}
+.pnode{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font:700 10px/1 var(--mono);border:1px solid var(--line2);background:var(--panel2);color:var(--faint)}
+.pnode.ok{background:var(--ok-soft);border-color:var(--ok-line);color:var(--ok)}
+.pnode.accent{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent);animation:qbpulse 1.1s infinite}
+.pnode.bad{background:var(--bad-soft);border-color:var(--bad-line);color:var(--bad)}
+.pstem{flex:1;width:1px;background:var(--line);min-height:14px}
+.pbody{padding-bottom:16px}
 .log{padding:2px 0;font:400 12.5px/1.85 var(--mono);color:var(--dim);background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
 .logline{white-space:pre-wrap}
 .filelist{display:flex;flex-direction:column;gap:7px;color:var(--dim)}
