@@ -403,6 +403,8 @@ button,.btn{display:inline-flex;align-items:center;gap:7px;background:var(--acce
   transition:transform .06s,filter .15s,background .15s}
 button:hover,.btn:hover{filter:brightness(1.08)}
 button:active,.btn:active{transform:translateY(1px)}
+button svg,.btn svg{width:18px;height:18px;flex:none}
+.gh-btn svg{width:20px;height:20px}
 .btn.ghost,button.ghost{background:var(--panel2);color:var(--ink);border-color:var(--line2)}
 .btn.ghost:hover,button.ghost:hover{background:#212227;filter:none}
 .btn.sm,button.sm{padding:6px 11px;font-size:13px;border-radius:9px}
