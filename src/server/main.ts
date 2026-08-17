@@ -24,8 +24,11 @@ import { DEFAULT_CONFIG } from '../config/schema.ts';
 import { envCredentialProvider, loadEnv } from '../shared/env.ts';
 import { handleGatewayProxy } from '../gateway/proxy.ts';
 import { opsPageHtml, type OpsState } from './ops.ts';
+import { handleDashboard } from './dashboard.ts';
+import { TenantStore } from '../tenant/store.ts';
+import { resolveRunCredential } from '../tenant/credentials.ts';
 import { timingSafeEqualStr } from '../shared/crypto.ts';
-import type { TriggerSource } from '../ports/index.ts';
+import type { TriggerSource, CredentialProvider } from '../ports/index.ts';
 
 // --- load .env (no dependency) ---
 try {
@@ -43,10 +46,26 @@ const APP_ID = process.env['GITHUB_APP_ID'];
 const KEY_PATH = process.env['GITHUB_APP_PRIVATE_KEY_PATH'];
 const OPS_TOKEN = process.env['OPS_TOKEN'];
 const RUNNER_BACKEND = process.env['RUNNER_BACKEND'] ?? 'local-claude';
+const SECRET_KEY = process.env['SECRET_KEY'] ?? WEBHOOK_SECRET; // encrypts tenant credentials
+const PUBLIC_URL = process.env['PUBLIC_URL'] ?? `http://localhost:${PORT}`;
 const defaults = deploymentDefaults();
 
 // repoId -> "owner/repo", populated as webhooks arrive, for the ops page.
 const repoNames = new Map<string, string>();
+
+// Multi-tenant SaaS state (invitation-based). Invites seeded from env.
+const tenant = new TenantStore(SECRET_KEY);
+for (const login of (process.env['INVITE_LOGINS'] ?? '').split(',').map((s) => s.trim()).filter(Boolean)) {
+  tenant.invite(login, 'env');
+}
+const dashboardDeps = {
+  tenant,
+  clientId: process.env['GITHUB_OAUTH_CLIENT_ID'] ?? process.env['GITHUB_APP_CLIENT_ID'] ?? '',
+  clientSecret: process.env['GITHUB_OAUTH_CLIENT_SECRET'] ?? '',
+  sessionSecret: SECRET_KEY,
+  publicUrl: PUBLIC_URL,
+  log: (m: string) => console.log(m),
+};
 
 const clock = new SystemClock();
 const store = new MemoryRunStore(clock);
@@ -96,6 +115,14 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
     source === 'slug_pattern' ? payload.issue?.user?.login ?? '' : payload.sender?.login ?? payload.issue?.user?.login ?? '';
   repoNames.set(String(payload.repository?.id ?? 0), `${owner}/${repo}`);
 
+  // Multi-tenant: the account that owns this installation is the org/user it's
+  // installed on. Resolve the credential: repo override -> account -> deployment.
+  tenant.linkInstallation(installationId, owner);
+  const repoFullName = `${owner}/${repo}`;
+  const resolved = resolveRunCredential(tenant, credential, tenant.accountForInstallation(installationId) ?? owner, repoFullName);
+  const runCredential: CredentialProvider = resolved ? resolved.provider : credential;
+  const repoSettings = tenant.getRepoSettings(repoFullName);
+
   try {
     const jwt = mintAppJwt(APP_ID, loadPrivateKey(KEY_PATH), Math.floor(clock.now().getTime() / 1000));
     const { token } = await createInstallationToken(jwt, installationId);
@@ -106,14 +133,14 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
     // own). 'local-claude' is the dev fallback (runs on this control-plane
     // host through the gateway). All three run the same agent flow.
     const backend = process.env['RUNNER_BACKEND'] ?? 'local-claude';
-    const modelToken = credential.secret();
+    const modelToken = runCredential.secret();
     let runnerForRun: RunnerBackend = runner;
     if (backend === 'fly-machines') {
       const flyToken = process.env['FLY_API_TOKEN'];
       const flyApp = process.env['FLY_SANDBOX_APP'];
       const image = process.env['SANDBOX_IMAGE_DIGEST'];
       if (flyToken && flyApp && image && modelToken) {
-        runnerForRun = new FlyMachinesRunner({ flyApiToken: flyToken, app: flyApp, image, cloneToken: token, modelToken, modelKind: credential.kind(), github });
+        runnerForRun = new FlyMachinesRunner({ flyApiToken: flyToken, app: flyApp, image, cloneToken: token, modelToken, modelKind: runCredential.kind(), github, ...(repoSettings.env ? { extraEnv: repoSettings.env } : {}) });
       } else {
         console.error('[process] RUNNER_BACKEND=fly-machines but FLY_API_TOKEN/FLY_SANDBOX_APP/SANDBOX_IMAGE_DIGEST/credential missing; falling back to local');
       }
@@ -129,8 +156,9 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
           ...(process.env['SSH_PORT'] ? { port: Number.parseInt(process.env['SSH_PORT'], 10) } : {}),
           cloneToken: token,
           modelToken,
-          modelKind: credential.kind(),
+          modelKind: runCredential.kind(),
           github,
+          ...(repoSettings.env ? { extraEnv: repoSettings.env } : {}),
         });
       } else {
         console.error('[process] RUNNER_BACKEND=ssh but SSH_HOST/SSH_USER/SSH_KEY_PATH/credential missing; falling back to local');
@@ -156,16 +184,16 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
         monthlyCapCents: defaults.monthlyCapCents,
         perRunCapCents: defaults.perRunCapCents,
         maxConcurrency: defaults.maxConcurrency,
-        defaultModelTier: (process.env['DEFAULT_MODEL_TIER'] === 'opus' ? 'opus' : 'sonnet'),
+        defaultModelTier: repoSettings.modelTier ?? (process.env['DEFAULT_MODEL_TIER'] === 'opus' ? 'opus' : 'sonnet'),
       },
-      { store, github, credential, clock },
+      { store, github, credential: runCredential, clock },
     );
     console.log(`[process] trigger verdict: ${decision.verdict}`);
     if (!decision.accepted) return;
 
     const terminal = await executeRun(
       { runId: decision.accepted.runId, repoFullName: `${owner}/${repo}`, config: decision.accepted.config, guidance: decision.accepted.guidance },
-      { store, github, runner: runnerForRun, gatewayTokens, credential, clock },
+      { store, github, runner: runnerForRun, gatewayTokens, credential: runCredential, clock },
     );
     console.log(`[process] terminal: ${terminal.status}${terminal.prNumber ? ` (PR #${terminal.prNumber})` : ''}`);
   } catch (err) {
@@ -253,6 +281,19 @@ async function buildOpsState(): Promise<OpsState> {
 
 const server = createServer((req, res) => {
   const url = req.url ?? '/';
+  // Invitation-based SaaS dashboard (OAuth login + per-account/repo config).
+  const path = url.split('?')[0] ?? '/';
+  if (path === '/' || path.startsWith('/auth') || path === '/app' || path.startsWith('/app/')) {
+    handleDashboard(req, res, dashboardDeps)
+      .then((handled) => {
+        if (!handled && !res.headersSent) json(res, 404, { error: 'not_found' });
+      })
+      .catch((err) => {
+        console.error('[dashboard] error', err);
+        if (!res.headersSent) json(res, 500, { error: 'internal' });
+      });
+    return;
+  }
   if (req.method === 'GET' && url === '/healthz') {
     return json(res, 200, { ok: true, service: 'quellbot', appConfigured: Boolean(APP_ID && KEY_PATH), credential: credential.isConfigured() });
   }

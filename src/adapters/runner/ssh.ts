@@ -40,6 +40,8 @@ export interface SshRunnerConfig {
   modelToken: string;
   modelKind: 'claude_oauth_token' | 'anthropic_api_key';
   github: RestGitHubClient;
+  /** Extra environment injected into the run (per-repo env from the dashboard). */
+  extraEnv?: Record<string, string>;
   log?: (msg: string) => void;
 }
 
@@ -75,6 +77,7 @@ export class SshRunner implements RunnerBackend {
       `TITLE_B64='${b64(task.issue.title)}'`,
       `BODY_B64='${b64(task.issue.body ?? '')}'`,
       `GUIDANCE_B64='${b64(task.guidance ?? '')}'`,
+      ...Object.entries(this.cfg.extraEnv ?? {}).map(([k, v]) => `${k}='${v.replace(/'/g, '')}'`),
       modelExport,
     ].join(' ');
 

@@ -28,6 +28,8 @@ export interface FlyRunnerConfig {
   modelKind: 'claude_oauth_token' | 'anthropic_api_key';
   /** GitHub client (control plane) used to inspect the pushed branch. */
   github: RestGitHubClient;
+  /** Extra environment injected into the run (per-repo env from the dashboard). */
+  extraEnv?: Record<string, string>;
   guest?: { cpus: number; memory_mb: number };
   log?: (msg: string) => void;
 }
@@ -79,6 +81,7 @@ export class FlyMachinesRunner implements RunnerBackend {
       GUIDANCE: task.guidance ?? '',
       MODEL: task.model,
       CLONE_TOKEN: this.cfg.cloneToken,
+      ...(this.cfg.extraEnv ?? {}),
       ...modelEnv,
     };
 
