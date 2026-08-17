@@ -96,6 +96,7 @@ create table if not exists accounts (
 );
 alter table accounts add column if not exists role text;
 alter table accounts add column if not exists email text;
+alter table accounts add column if not exists default_model text;
 
 -- Admin invites by email; the invite is bound to whatever GitHub login the
 -- recipient signs in with, so a link can be sent before their login is known.
@@ -158,3 +159,5 @@ alter table repo_settings add column if not exists trigger_slug text;
 alter table repo_settings add column if not exists trigger_command text;
 -- which account configured this repo (for per-account listing in the dashboard)
 alter table repo_settings add column if not exists account_login text;
+-- explicit model id override for this repo (full model id, e.g. claude-opus-5)
+alter table repo_settings add column if not exists model text;

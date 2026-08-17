@@ -22,7 +22,8 @@ import type { InstallStatus, DashboardData, RunRow, RunDetail } from './dashboar
 import { evaluateTrigger } from '../orchestrator/trigger.ts';
 import { executeRun } from '../orchestrator/run.ts';
 import { deploymentDefaults } from '../config/resolve.ts';
-import { DEFAULT_CONFIG } from '../config/schema.ts';
+import { DEFAULT_CONFIG, modelForTier } from '../config/schema.ts';
+import { listModels } from '../shared/models.ts';
 import { envCredentialProvider, loadEnv } from '../shared/env.ts';
 import { handleGatewayProxy } from '../gateway/proxy.ts';
 import { opsPageHtml, type OpsState } from './ops.ts';
@@ -197,6 +198,10 @@ const dashboardDeps = {
   installUrl: process.env['INSTALL_URL'] ?? `https://github.com/apps/${APP_SLUG}/installations/new`,
   adminLogins,
   verifyInstall,
+  listModels: () => {
+    const s = credential.isConfigured() ? credential.secret() : null;
+    return listModels(s ? { kind: credential.kind(), secret: s } : undefined);
+  },
   log: (m: string) => console.log(m),
 };
 console.log(`  email: ${mailer.configured ? `on (${mailer.from})` : 'off (set RESEND_API_KEY)'}`);
@@ -315,6 +320,12 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
         perRunCapCents: defaults.perRunCapCents,
         maxConcurrency: defaults.maxConcurrency,
         defaultModelTier: repoSettings.modelTier ?? (process.env['DEFAULT_MODEL_TIER'] === 'opus' ? 'opus' : 'sonnet'),
+        // Explicit model id: repo override -> account default -> platform default.
+        model: tenant.resolveModel(
+          accountLogin,
+          repoFullName,
+          process.env['DEFAULT_MODEL'] || modelForTier(process.env['DEFAULT_MODEL_TIER'] === 'opus' ? 'opus' : 'sonnet'),
+        ),
       },
       { store, github, credential: runCredential, clock },
     );

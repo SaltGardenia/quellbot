@@ -13,6 +13,7 @@ import { signCookie, verifyCookie, generateToken, timingSafeEqualStr } from '../
 import { verifyClaudeCredential, verifyFly } from '../shared/verify.ts';
 import type { TenantStore, RepoSettings } from '../tenant/store.ts';
 import type { Mailer } from '../shared/email.ts';
+import type { ModelInfo } from '../shared/models.ts';
 import type { CredentialKind } from '../domain/types.ts';
 
 export interface InstallStatus {
@@ -70,6 +71,7 @@ export interface DashboardDeps {
   installUrl: string;
   adminLogins: Set<string>;
   verifyInstall: (login: string) => Promise<InstallStatus>;
+  listModels: () => Promise<ModelInfo[]>;
   log?: (m: string) => void;
 }
 
@@ -297,8 +299,8 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       const repo = (body['repo'] ?? '').trim();
       if (repo.includes('/')) {
         const patch: Record<string, unknown> = { accountLogin: login };
-        const tier = body['modelTier'];
-        if (tier === 'sonnet' || tier === 'opus') patch['modelTier'] = tier;
+        const model = (body['model'] ?? '').trim();
+        patch['model'] = model || undefined; // '' = inherit account/platform default
         const budget = body['budgetCents'];
         if (budget) patch['budgetCents'] = Number.parseInt(budget, 10) || 0;
         const trigger: Record<string, string> = {};
@@ -328,6 +330,12 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       } else {
         redirect(res, '/app/repositories?repo=bad&msg=' + encodeURIComponent('Repository must be in owner/repo form.'));
       }
+      return true;
+    }
+    if (req.method === 'POST' && path === '/app/api/model') {
+      const body = await readBody(req);
+      deps.tenant.setAccountModel(login, (body['model'] ?? '').trim() || null);
+      redirect(res, '/app/repositories?model=ok');
       return true;
     }
     if (req.method === 'POST' && path === '/app/api/triggers') {
@@ -408,8 +416,11 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
     body = detail ? viewRunDetail(detail) : `<div class="card"><p class="dim">Run not found.</p></div>`;
   } else if (view === 'runs') body = viewRuns(snap, ctx.url);
   else if (view === 'repos') {
-    const inst = await deps.verifyInstall(login).catch((): InstallStatus => ({ installed: false, repos: [], detail: '' }));
-    body = viewRepos(deps, login, ctx.url, snap, inst);
+    const [inst, models] = await Promise.all([
+      deps.verifyInstall(login).catch((): InstallStatus => ({ installed: false, repos: [], detail: '' })),
+      deps.listModels().catch((): ModelInfo[] => []),
+    ]);
+    body = viewRepos(deps, login, ctx.url, snap, inst, models);
   } else if (view === 'conn') body = viewConnections(deps, login, ctx.url);
   else if (view === 'triggers') body = viewTriggers(deps, login, ctx.url);
   else if (view === 'usage') body = viewUsage(snap);
@@ -697,7 +708,7 @@ function checkRow(name: string, val: string, tone: string): string {
   return `<div class="checkrow"><span class="checkg ${tone}">${glyph}</span><span class="grow sm2">${escapeHtml(name)}</span>${val ? `<span class="mono sm faint">${escapeHtml(val)}</span>` : ''}</div>`;
 }
 
-function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot, inst: InstallStatus): string {
+function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot, inst: InstallStatus, models: ModelInfo[]): string {
   const overrides = deps.tenant.listRepoSettingsForAccount(login);
   const names = new Set<string>();
   (inst.repos ?? []).forEach((n) => names.add(n));
@@ -705,6 +716,15 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
   const list = [...names];
   const pre = url.searchParams.get('repo') ?? '';
   const preS = (pre ? deps.tenant.getRepoSettings(pre) : {}) as RepoSettings;
+  const curModel = deps.tenant.getAccountModel(login) ?? '';
+  const modelOpts = (selected: string, inheritLabel: string) =>
+    `<option value=""${selected ? '' : ' selected'}>${inheritLabel}</option>` +
+    models.map((m) => `<option value="${escapeAttr(m.id)}"${selected === m.id ? ' selected' : ''}>${escapeHtml(m.name)}</option>`).join('');
+  const defaultCard = `<div class="card">
+    <div class="row-c gap10"><div class="cardtitle">Default model</div><span class="dim sm ml-a">applies to all your repos</span></div>
+    <p class="dim sm mt4 mw62">The model quellbot runs unless a repository overrides it. This list is fetched live from Anthropic and cached, so new models show up on their own.</p>
+    <form method="POST" action="/app/api/model" class="modelform mt14"><select name="model" class="grow">${modelOpts(curModel, 'Platform default')}</select><button class="btn btnp" type="submit">Save</button></form>
+  </div>`;
 
   const cards = list.map((name) => {
     const s = deps.tenant.getRepoSettings(name);
@@ -713,7 +733,7 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
     const spend = rr.reduce((a, r) => a + r.costCents, 0);
     const custom = Boolean(s.modelTier || s.budgetCents || s.trigger || s.credential || s.fly || s.env);
     const tags: string[] = [];
-    if (s.modelTier) tags.push(s.modelTier);
+    if (s.model) tags.push(s.model.replace('claude-', '')); else if (s.modelTier) tags.push(s.modelTier);
     if (s.budgetCents) tags.push(`${s.budgetCents}¢/run`);
     if (s.trigger?.slug) tags.push(`slug:${s.trigger.slug}`);
     if (s.trigger?.label) tags.push(`label:${s.trigger.label}`);
@@ -741,11 +761,11 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
       ? `<div class="card"><div class="conn-head" style="padding:0"><div class="ico">${ICON.gh}</div><div class="grow min0"><div class="cardtitle">No repositories yet</div><p class="dim sm mt3">${escapeHtml(inst.detail || 'Install the quellbot App on your repositories to see them here.')}</p></div><a class="btn btnp" href="${escapeAttr(deps.installUrl)}" target="_blank" rel="noopener">Install on GitHub ↗</a></div></div>`
       : '';
 
-  const sel = (v: string) => (preS.modelTier === v ? ' selected' : '');
   const val = (v?: string | number) => (v || v === 0 ? ` value="${escapeAttr(String(v))}"` : '');
 
   return `
   ${flash(url)}
+  ${defaultCard}
   ${cardsBlock}
   <div class="card" id="form">
     <div class="cardtitle-lg">${pre ? 'Configure ' + escapeHtml(pre) : 'Add or override a repository'}</div>
@@ -753,7 +773,7 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
     <form method="POST" action="/app/api/repo">
       <div class="row2 mt20">
         <div class="field"><label>Repository <span class="faint">(owner/repo)</span></label><input name="repo" placeholder="acme/api"${val(pre)} required></div>
-        <div class="field"><label>Model</label><select name="modelTier"><option value=""${preS.modelTier ? '' : ' selected'}>Inherit (Sonnet)</option><option value="sonnet"${sel('sonnet')}>Sonnet — fast, cheap</option><option value="opus"${sel('opus')}>Opus — strongest</option></select></div>
+        <div class="field"><label>Model <span class="faint">(override)</span></label><select name="model">${modelOpts(preS.model ?? '', 'Inherit account default')}</select></div>
       </div>
       <div class="row2 mt14">
         <div class="field"><label>Per-run budget <span class="faint">(cents)</span></label><input name="budgetCents" type="number" placeholder="inherit · 100"${val(preS.budgetCents)} class="mono"></div>
@@ -1025,6 +1045,7 @@ function flash(url: URL): string {
   if (q.get('fly') === 'bad') return banner('bad', `Fly not saved — ${m}`);
   if (q.get('fly') === 'cleared') return banner('', 'Fly.io disconnected.');
   if (q.get('repo') === 'ok') return banner('ok', 'Repository settings saved.');
+  if (q.get('model') === 'ok') return banner('ok', 'Default model saved.');
   if (q.get('repo') === 'bad') return banner('bad', m);
   if (q.get('invite') === 'sent') return banner('ok', `Invitation emailed to ${m}.`);
   if (q.get('invite') === 'link') return banner('warn', `Invite created. Email isn't configured, so share this link:<br><code>${m}</code>`);
@@ -1282,6 +1303,7 @@ main{padding:34px 40px 96px;width:100%}
 .repocard .repoico{color:var(--faint)}
 .repo-name{font-size:14px;letter-spacing:-.01em}
 .rspark{height:34px}
+.modelform{display:flex;gap:10px;align-items:center}.modelform select{flex:1}
 .repofoot{display:flex;align-items:center;justify-content:space-between;padding-top:13px;margin-top:14px;border-top:1px solid var(--line);font-size:12.5px}
 .repofoot a:hover{color:var(--ink)}
 .tags{display:flex;gap:7px;flex-wrap:wrap}

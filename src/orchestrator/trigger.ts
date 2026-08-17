@@ -32,6 +32,8 @@ export interface TriggerInput {
   maxConcurrency: number;
   /** Deployment default model tier, used when the repo config doesn't set one. */
   defaultModelTier?: 'sonnet' | 'opus';
+  /** Explicit resolved model id (repo/account/platform); wins over the tier. */
+  model?: string;
 }
 
 export interface TriggerDecision {
@@ -172,7 +174,7 @@ export async function evaluateTrigger(
 
   // Everything passed: try to claim the single active-run slot for this issue.
   const budgetCents = Math.min(config.run.budgetCents ?? input.perRunCapCents, input.perRunCapCents);
-  const model = modelForTier(tier);
+  const model = input.model ?? modelForTier(tier);
   const insert = await store.insertRunIfNoActive({
     installationId: input.installationId,
     repoId: input.repoId,

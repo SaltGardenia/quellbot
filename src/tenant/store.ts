@@ -59,6 +59,8 @@ export interface RepoSettings {
   env?: Record<string, string>;
   /** Per-repo trigger overrides (blank fields inherit the defaults). */
   trigger?: TriggerOverride;
+  /** Explicit model id for this repo (full id, e.g. claude-opus-5). */
+  model?: string;
   /** The account that owns/configured this repo (for dashboard listing). */
   accountLogin?: string;
 }
@@ -69,6 +71,8 @@ export interface Account {
   createdAt: Date;
   role?: 'admin' | 'user';
   email?: string;
+  /** Account-wide default model id (applies to all the account's repos). */
+  defaultModel?: string;
 }
 
 export interface EmailInvite {
@@ -120,13 +124,14 @@ export class TenantStore {
         createdAt: new Date(r['created_at'] as string),
         ...(r['accepted_at'] ? { acceptedAt: new Date(r['accepted_at'] as string) } : {}),
       });
-    for (const r of await sql`select login, invited_by, created_at, role, email from accounts`)
+    for (const r of await sql`select login, invited_by, created_at, role, email, default_model from accounts`)
       this.accounts.set(String(r['login']).toLowerCase(), {
         login: r['login'] as string,
         invitedBy: r['invited_by'] as string,
         createdAt: new Date(r['created_at'] as string),
         ...(r['role'] ? { role: r['role'] as 'admin' | 'user' } : {}),
         ...(r['email'] ? { email: r['email'] as string } : {}),
+        ...(r['default_model'] ? { defaultModel: r['default_model'] as string } : {}),
       });
     for (const r of await sql`select installation_id, account_login from installations_map`)
       this.installations.set(Number(r['installation_id']), String(r['account_login']).toLowerCase());
@@ -155,6 +160,7 @@ export class TenantStore {
         };
       }
       if (r['account_login']) s.accountLogin = r['account_login'] as string;
+      if (r['model']) s.model = r['model'] as string;
       this.repoSettings.set(String(r['repo_full_name']).toLowerCase(), s);
     }
   }
@@ -304,19 +310,20 @@ export class TenantStore {
     const next = { ...cur, ...patch };
     this.repoSettings.set(repoFullName.toLowerCase(), next);
     this.p((sql) => sql`
-      insert into repo_settings (repo_full_name, model_tier, budget_cents, cred_kind, cred_ciphertext, cred_last_four, fly_api_token_ciphertext, fly_app, fly_image, fly_last_four, env, trigger_label, trigger_slug, trigger_command, account_login)
+      insert into repo_settings (repo_full_name, model_tier, budget_cents, cred_kind, cred_ciphertext, cred_last_four, fly_api_token_ciphertext, fly_app, fly_image, fly_last_four, env, trigger_label, trigger_slug, trigger_command, account_login, model)
       values (${repoFullName.toLowerCase()}, ${next.modelTier ?? null}, ${next.budgetCents ?? null},
         ${next.credential?.kind ?? null}, ${next.credential?.ciphertext ?? null}, ${next.credential?.lastFour ?? null},
         ${next.fly?.apiTokenCiphertext ?? null}, ${next.fly?.app ?? null}, ${next.fly?.image ?? null}, ${next.fly?.lastFour ?? null},
         ${next.env ? sql.json(next.env as never) : null},
-        ${next.trigger?.label ?? null}, ${next.trigger?.slug ?? null}, ${next.trigger?.command ?? null}, ${next.accountLogin ?? null})
+        ${next.trigger?.label ?? null}, ${next.trigger?.slug ?? null}, ${next.trigger?.command ?? null}, ${next.accountLogin ?? null}, ${next.model ?? null})
       on conflict (repo_full_name) do update set
         model_tier = excluded.model_tier, budget_cents = excluded.budget_cents,
         cred_kind = excluded.cred_kind, cred_ciphertext = excluded.cred_ciphertext, cred_last_four = excluded.cred_last_four,
         fly_api_token_ciphertext = excluded.fly_api_token_ciphertext, fly_app = excluded.fly_app, fly_image = excluded.fly_image, fly_last_four = excluded.fly_last_four,
         env = excluded.env,
         trigger_label = excluded.trigger_label, trigger_slug = excluded.trigger_slug, trigger_command = excluded.trigger_command,
-        account_login = coalesce(excluded.account_login, repo_settings.account_login)`);
+        account_login = coalesce(excluded.account_login, repo_settings.account_login),
+        model = excluded.model`);
   }
 
   // --- account-level trigger defaults (with on/off switches) ---
@@ -354,6 +361,23 @@ export class TenantStore {
     const slug = repo?.slug ?? acctSlug;
     const command = repo?.command ?? acctCommand;
     return { label, slugs: slug ? [slug] : [], command };
+  }
+
+  // --- model selection ---
+  getAccountModel(login: string): string | undefined {
+    return this.accounts.get(login.toLowerCase())?.defaultModel;
+  }
+  setAccountModel(login: string, model: string | null): void {
+    const key = login.toLowerCase();
+    const acct = this.ensureAccount(login);
+    if (model) acct.defaultModel = model; else delete acct.defaultModel;
+    this.p((sql) => sql`update accounts set default_model = ${model || null} where login = ${key}`);
+  }
+  /** Resolve the model id for a run: repo override -> account default -> platform default. */
+  resolveModel(accountLogin: string | undefined, repoFullName: string, platformDefault: string): string {
+    const repo = this.repoSettings.get(repoFullName.toLowerCase())?.model;
+    const acct = accountLogin ? this.accounts.get(accountLogin.toLowerCase())?.defaultModel : undefined;
+    return repo || acct || platformDefault;
   }
   setRepoCredential(repoFullName: string, kind: CredentialKind, plaintext: string): void {
     this.setRepoSettings(repoFullName, { credential: this.wrap(kind, plaintext) });
