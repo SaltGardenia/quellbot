@@ -36,6 +36,18 @@ export interface TriggerOverride {
   command?: string;
 }
 
+/** Per-account trigger defaults: each mechanism has an on/off switch + a word. */
+export interface AccountTriggers {
+  labelOn: boolean; label: string;
+  slugOn: boolean; slug: string;
+  commandOn: boolean; command: string;
+}
+export const DEFAULT_ACCOUNT_TRIGGERS: AccountTriggers = {
+  labelOn: true, label: 'fix-me',
+  slugOn: true, slug: 'fix:',
+  commandOn: true, command: '/fix',
+};
+
 export interface RepoSettings {
   modelTier?: 'sonnet' | 'opus';
   budgetCents?: number;
@@ -74,6 +86,7 @@ export class TenantStore {
   private readonly accounts = new Map<string, Account>();
   private readonly accountCred = new Map<string, StoredCredential>();
   private readonly accountFly = new Map<string, FlyConfig>();
+  private readonly accountTriggers = new Map<string, AccountTriggers>();
   private readonly repoSettings = new Map<string, RepoSettings>(); // key: owner/repo
   private readonly installations = new Map<number, string>(); // installationId -> accountLogin
 
@@ -121,6 +134,12 @@ export class TenantStore {
       this.accountCred.set(String(r['account_login']).toLowerCase(), { kind: r['kind'] as CredentialKind, ciphertext: r['ciphertext'] as string, lastFour: r['last_four'] as string, updatedAt: new Date(r['updated_at'] as string) });
     for (const r of await sql`select * from account_fly`)
       this.accountFly.set(String(r['account_login']).toLowerCase(), { apiTokenCiphertext: r['api_token_ciphertext'] as string, app: r['app'] as string, image: r['image'] as string, lastFour: r['last_four'] as string });
+    for (const r of await sql`select * from account_triggers`)
+      this.accountTriggers.set(String(r['account_login']).toLowerCase(), {
+        labelOn: r['label_on'] as boolean, label: r['label'] as string,
+        slugOn: r['slug_on'] as boolean, slug: r['slug'] as string,
+        commandOn: r['command_on'] as boolean, command: r['command'] as string,
+      });
     for (const r of await sql`select * from repo_settings`) {
       const s: RepoSettings = {};
       if (r['model_tier']) s.modelTier = r['model_tier'] as 'sonnet' | 'opus';
@@ -300,17 +319,41 @@ export class TenantStore {
         account_login = coalesce(excluded.account_login, repo_settings.account_login)`);
   }
 
-  /** Resolved trigger config for a repo: overrides merged over the provided defaults. */
+  // --- account-level trigger defaults (with on/off switches) ---
+  getAccountTriggers(login: string): AccountTriggers {
+    return this.accountTriggers.get(login.toLowerCase()) ?? { ...DEFAULT_ACCOUNT_TRIGGERS };
+  }
+  setAccountTriggers(login: string, t: AccountTriggers): void {
+    const key = login.toLowerCase();
+    this.accountTriggers.set(key, t);
+    this.p((sql) => sql`
+      insert into account_triggers (account_login, label_on, label, slug_on, slug, command_on, command)
+      values (${key}, ${t.labelOn}, ${t.label}, ${t.slugOn}, ${t.slug}, ${t.commandOn}, ${t.command})
+      on conflict (account_login) do update set
+        label_on = excluded.label_on, label = excluded.label,
+        slug_on = excluded.slug_on, slug = excluded.slug,
+        command_on = excluded.command_on, command = excluded.command, updated_at = now()`);
+  }
+
+  /**
+   * Resolved trigger words for a repo. Resolution per mechanism:
+   * repo override -> account default (respecting its on/off switch) -> global.
+   * A disabled mechanism yields an empty value so the router never matches it.
+   */
   resolveTriggers(
+    accountLogin: string | undefined,
     repoFullName: string,
     defaults: { label: string; slugs: readonly string[]; command: string },
   ): { label: string; slugs: string[]; command: string } {
-    const t = this.repoSettings.get(repoFullName.toLowerCase())?.trigger;
-    return {
-      label: t?.label || defaults.label,
-      slugs: t?.slug ? [t.slug] : [...defaults.slugs],
-      command: t?.command || defaults.command,
-    };
+    const at = accountLogin ? this.accountTriggers.get(accountLogin.toLowerCase()) : undefined;
+    const acctLabel = at ? (at.labelOn ? at.label : '') : defaults.label;
+    const acctSlug = at ? (at.slugOn ? at.slug : '') : (defaults.slugs[0] ?? '');
+    const acctCommand = at ? (at.commandOn ? at.command : '') : defaults.command;
+    const repo = this.repoSettings.get(repoFullName.toLowerCase())?.trigger;
+    const label = repo?.label ?? acctLabel;
+    const slug = repo?.slug ?? acctSlug;
+    const command = repo?.command ?? acctCommand;
+    return { label, slugs: slug ? [slug] : [], command };
   }
   setRepoCredential(repoFullName: string, kind: CredentialKind, plaintext: string): void {
     this.setRepoSettings(repoFullName, { credential: this.wrap(kind, plaintext) });

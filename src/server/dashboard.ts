@@ -78,7 +78,7 @@ const STATE = 'qb_state';
 const INVITE = 'qb_invite';
 const THEME = 'qb_theme';
 
-type View = 'overview' | 'runs' | 'run' | 'repos' | 'conn' | 'usage' | 'alerts' | 'invites';
+type View = 'overview' | 'runs' | 'run' | 'repos' | 'conn' | 'triggers' | 'usage' | 'alerts' | 'invites';
 
 // ------------------------------- plumbing -------------------------------
 
@@ -330,6 +330,16 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       }
       return true;
     }
+    if (req.method === 'POST' && path === '/app/api/triggers') {
+      const body = await readBody(req);
+      deps.tenant.setAccountTriggers(login, {
+        labelOn: body['labelOn'] === 'on', label: (body['label'] ?? '').trim() || 'fix-me',
+        slugOn: body['slugOn'] === 'on', slug: (body['slug'] ?? '').trim() || 'fix:',
+        commandOn: body['commandOn'] === 'on', command: (body['command'] ?? '').trim() || '/fix',
+      });
+      redirect(res, '/app/triggers?saved=1');
+      return true;
+    }
     if (req.method === 'POST' && path === '/app/api/invite') {
       if (!isAdmin) return json(res, 403, { error: 'admin_only' }), true;
       const body = await readBody(req);
@@ -362,6 +372,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     else if (path.startsWith('/app/run/')) { view = 'run'; runId = decodeURIComponent(path.slice('/app/run/'.length)); }
     else if (path === '/app/repositories') view = 'repos';
     else if (path === '/app/connections') view = 'conn';
+    else if (path === '/app/triggers') view = 'triggers';
     else if (path === '/app/usage') view = 'usage';
     else if (path === '/app/alerts') view = 'alerts';
     else if (path === '/app/invitations') view = 'invites';
@@ -400,6 +411,7 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
     const inst = await deps.verifyInstall(login).catch((): InstallStatus => ({ installed: false, repos: [], detail: '' }));
     body = viewRepos(deps, login, ctx.url, snap, inst);
   } else if (view === 'conn') body = viewConnections(deps, login, ctx.url);
+  else if (view === 'triggers') body = viewTriggers(deps, login, ctx.url);
   else if (view === 'usage') body = viewUsage(snap);
   else if (view === 'alerts') body = viewAlerts(ctx.url);
   else if (view === 'invites') body = viewInvites(deps, ctx.url);
@@ -411,6 +423,7 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
     run: ['Run detail', ''],
     repos: ['Repositories', humanCount(deps.tenant.listRepoSettingsForAccount(login).length, 'override')],
     conn: ['Connections', 'verified live'],
+    triggers: ['Triggers', 'account defaults'],
     usage: ['Usage & budget', monthLabel()],
     alerts: ['Alerts', ''],
     invites: ['Team & invites', humanCount(deps.tenant.listEmailInvites().length, 'invite')],
@@ -440,6 +453,7 @@ function shell(o: { view: View; title: string; sub: string; ctx: Ctx; activeCoun
       <div class="navdiv"></div>
       <div class="navsect">Settings</div>
       ${nav('conn', '/app/connections', 'Connections', NAV.conn)}
+      ${nav('triggers', '/app/triggers', 'Triggers', NAV.triggers)}
       ${nav('alerts', '/app/alerts', 'Alerts', NAV.alerts)}
       ${isAdmin ? nav('invites', '/app/invitations', 'Team & invites', NAV.invites) : ''}
     </nav>
@@ -807,6 +821,31 @@ function viewConnections(deps: DashboardDeps, login: string, url: URL): string {
   </div>`;
 }
 
+function viewTriggers(deps: DashboardDeps, login: string, url: URL): string {
+  const t = deps.tenant.getAccountTriggers(login);
+  const saved = url.searchParams.get('saved') ? banner('ok', 'Trigger defaults saved.') : '';
+  const row = (name: string, desc: string, onName: string, onVal: boolean, valName: string, valVal: string) => `
+    <div class="trow">
+      <div class="grow min0"><div class="b sm2">${name}</div><div class="dim sm mt2">${desc}</div>
+        <input class="triginput mono" name="${valName}" value="${escapeAttr(valVal)}" autocomplete="off"></div>
+      <label class="toggle"><input type="checkbox" name="${onName}"${onVal ? ' checked' : ''}><span class="tracka"><span class="knoba"></span></span></label>
+    </div>`;
+  return `${saved}
+  <div class="col">
+    <div class="card">
+      <div class="cardtitle-lg">Your trigger defaults</div>
+      <p class="dim sm mt4 mb6 mw62">These apply to every repository on your account. Turn a mechanism off to disable it entirely, or change the word it listens for. Per-repo overrides win over these.</p>
+      <form method="POST" action="/app/api/triggers">
+        ${row('Opening slug', 'Issues whose title or body starts with this word are fixed.', 'slugOn', t.slugOn, 'slug', t.slug)}
+        ${row('Label', 'Adding this label to an issue triggers a fix.', 'labelOn', t.labelOn, 'label', t.label)}
+        ${row('Comment command', 'Commenting this on an issue triggers a fix.', 'commandOn', t.commandOn, 'command', t.command)}
+        <div class="formactions mt20"><button class="btn btnp" type="submit">Save defaults</button></div>
+      </form>
+    </div>
+    <div class="card soft"><div class="dim sm">Resolution order: <b>per-repo override → your account default → global</b>. A disabled mechanism is skipped everywhere unless a specific repo re-enables it with its own value in Repositories → Configure.</div></div>
+  </div>`;
+}
+
 function viewUsage(snap: Snapshot): string {
   const pct = snap.monthlyCapCents > 0 ? Math.min(100, Math.round((snap.spendCents / snap.monthlyCapCents) * 100)) : 0;
   const byRepo = new Map<string, number>();
@@ -1051,6 +1090,7 @@ const NAV = {
   repos: `<svg viewBox="0 0 24 24" fill="none"><path d="M6 3h11a2 2 0 012 2v15l-3-2-3 2-3-2-3 2V5a2 2 0 011-1.7" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>`,
   usage: `<svg viewBox="0 0 24 24" fill="none"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>`,
   conn: `<svg viewBox="0 0 24 24" fill="none"><path d="M9 15l6-6M8 12l-2 2a3 3 0 104 4l2-2M16 12l2-2a3 3 0 10-4-4l-2 2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>`,
+  triggers: `<svg viewBox="0 0 24 24" fill="none"><path d="M13 2 4 14h7l-1 8 9-12h-7z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>`,
   alerts: `<svg viewBox="0 0 24 24" fill="none"><path d="M18 15V10a6 6 0 10-12 0v5l-1.6 2.4A.6.6 0 004.9 19h14.2a.6.6 0 00.5-1.6L18 15zM10 21.5a2.4 2.4 0 004 0" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   invites: `<svg viewBox="0 0 24 24" fill="none"><rect x="3" y="5" width="18" height="14" rx="2" stroke="currentColor" stroke-width="1.6"/><path d="M4 7l8 6 8-6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`,
 };
@@ -1278,6 +1318,18 @@ details>summary::-webkit-details-marker{display:none}
 .credchip{display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--ok-line);background:var(--ok-soft);border-radius:12px;font-size:13.5px}
 .testline{font-size:13px;color:var(--dim)}
 .testline.ok{color:var(--ok)}.testline.bad{color:var(--bad)}
+
+/* triggers */
+.trow{display:flex;align-items:flex-start;gap:16px;padding:16px 0;border-top:1px solid var(--line)}
+.trow:first-of-type{border-top:none}
+.triginput{max-width:240px;margin-top:10px}
+.toggle{flex:none;cursor:pointer;margin-top:2px;display:inline-block}
+.toggle input{position:absolute;opacity:0;width:0;height:0}
+.tracka{display:block;width:42px;height:24px;border-radius:999px;background:var(--panel3);border:1px solid var(--line2);position:relative;transition:background .16s,border-color .16s}
+.knoba{position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:var(--faint);transition:left .16s,background .16s}
+.toggle input:checked + .tracka{background:var(--accent);border-color:var(--accent)}
+.toggle input:checked + .tracka .knoba{left:20px;background:#fff}
+.toggle input:focus-visible + .tracka{box-shadow:0 0 0 3px var(--accent-soft)}
 
 /* alerts */
 .alertrow{display:flex;align-items:center;gap:16px;padding:15px 0;border-top:1px solid var(--line)}

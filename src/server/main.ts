@@ -358,7 +358,7 @@ async function handleWebhook(req: IncomingMessage, res: ServerResponse): Promise
   const rOwner = payload.repository?.owner?.login;
   const rName = payload.repository?.name;
   const dflt = { label: DEFAULT_CONFIG.trigger.label, slugs: DEFAULT_CONFIG.trigger.slugs, command: DEFAULT_CONFIG.trigger.command };
-  const triggers = rOwner && rName ? tenant.resolveTriggers(`${rOwner}/${rName}`, dflt) : { ...dflt, slugs: [...dflt.slugs] };
+  const triggers = rOwner && rName ? tenant.resolveTriggers(rOwner, `${rOwner}/${rName}`, dflt) : { ...dflt, slugs: [...dflt.slugs] };
   const routed = routeIssueEvent(headers.event ?? '', payload, {
     triggerLabel: triggers.label,
     slugs: triggers.slugs,

@@ -143,6 +143,15 @@ create table if not exists repo_settings (
   fly_last_four text,
   env jsonb
 );
+-- per-account trigger defaults (each with an on/off switch); overridden per repo
+create table if not exists account_triggers (
+  account_login text primary key,
+  label_on   boolean not null default true,  label   text not null default 'fix-me',
+  slug_on    boolean not null default true,  slug    text not null default 'fix:',
+  command_on boolean not null default true,  command text not null default '/fix',
+  updated_at timestamptz not null default now()
+);
+
 -- per-repo trigger overrides (label / opening-slug / comment command)
 alter table repo_settings add column if not exists trigger_label text;
 alter table repo_settings add column if not exists trigger_slug text;
