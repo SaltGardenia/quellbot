@@ -125,21 +125,58 @@ Layout:
 The full spec, plan, data model, and interface contracts live in
 [`.devcycle/features/001-issue-to-pr-agent/`](.devcycle/features/001-issue-to-pr-agent/).
 
+## Setting it up (real deployment)
+
+You run one small **control plane** (the webhook + PR logic) and pick **where
+the agent runs**. The control plane is stateless enough to sit on a tiny box,
+a Fly app, or your laptop behind a tunnel while testing.
+
+### 1. Register your GitHub App and connect a model credential
+`npx quellbot init` walks you through it: it registers a GitHub App under your
+account (permissions/events baked in), generates the webhook secret, and asks
+for your Claude credential — a subscription **OAuth token** (`claude
+setup-token`, recommended: flat-rate, predictable) or an **API key**. These
+land in your `.env`; quellbot never stores them anywhere else.
+
+### 2. Choose a runner (this is the main decision)
+
+| | **Fly** (`RUNNER_BACKEND=fly-machines`) | **SSH** (`RUNNER_BACKEND=ssh`) |
+|---|---|---|
+| Where the fix runs | A throwaway Fly Machine, created per issue and destroyed after (~1 min) | A host **you** already own (VPS, home server) |
+| You provide | A **Fly API token** | **host + user + SSH key**; `git` and `claude` installed on it |
+| Best when | You don't want to run a box | You already have one / want full control / no extra vendor |
+| Isolation | Fresh microVM every run | Your host (reused) |
+
+Both run the identical flow: clone with a short-lived installation token → run
+the **real Claude Code CLI** → push a bot branch → the control plane
+policy-gates it and opens the PR. The model credential is injected server-side
+via the gateway for API keys; for a subscription token in self-host mode it is
+passed to the runner (your own infra).
+
+- **Fly**: `./scripts/fly-deploy.sh` builds and pushes the sandbox image and
+  creates the sandbox app; then set `FLY_API_TOKEN`, `FLY_SANDBOX_APP`,
+  `SANDBOX_IMAGE_DIGEST` in `.env`.
+- **SSH**: set `SSH_HOST`, `SSH_USER`, `SSH_KEY_PATH` (a deploy key). Make sure
+  `git` and `claude` are installed on the host (`npm i -g @anthropic-ai/claude-code`).
+
+### 3. Install the App on your repos and go
+Install the App on the repositories you want, then open an issue whose title
+starts with `fix:` (or add the `fix-me` label). A bot PR appears in about a
+minute. Per-repo behavior is tuned in `.github/quellbot.yml`.
+
+> `local-claude` is a dev-only backend that runs the agent on the control-plane
+> host itself. Use it for hacking on quellbot, not for real deployments.
+
 ## Roadmap
 
-The MVP core is done and green. To reach a live run on a real repo, implement
-these adapters (each is a single file against an existing port):
-
-1. **Postgres `RunStore` + `GatewayTokenStore`** — the in-memory adapters in
-   `src/adapters/memory/` are the reference semantics (delivery dedup, active-run
-   uniqueness, state-guarded transitions, atomic debit). Port them to SQL.
-2. **Octokit `GitHubClient`** — installation tokens, issue/config reads, comment
-   upserts, branch push from a git bundle, PR open.
-3. **`RunnerBackend`** — `local-docker` first (a container running the Claude
-   Agent SDK against the gateway, egress-locked), then `fly-machines`.
-4. **Model gateway HTTP route** — wrap `src/gateway/meter.ts` in a passthrough to
-   the Anthropic Messages API, swapping in the deployment credential.
-5. **Setup CLI** (`npx quellbot init`) and deploy recipes.
+- **Persistence**: swap the in-memory `RunStore`/`GatewayTokenStore` for
+  Postgres (the in-memory adapters are the reference semantics).
+- **Stricter isolation**: keep the model credential in the gateway for the Fly
+  path too (needs the gateway publicly reachable), and gate-before-push via a
+  returned bundle rather than a quarantine branch.
+- **Surface verification + cost** from remote runs, and map budget/rate/
+  credential aborts to their own terminal states.
+- **`quellbot init`** interactive CLI to automate steps 1–2 end to end.
 
 ## License
 
