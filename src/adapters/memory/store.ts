@@ -177,6 +177,11 @@ export class MemoryGatewayTokenStore implements GatewayTokenStore {
     return { token };
   }
 
+  async lookup(tokenHash: Uint8Array): Promise<TokenRow | null> {
+    const row = this.byHash.get(Buffer.from(tokenHash).toString('hex'));
+    return row ? { ...row } : null;
+  }
+
   async debit(
     tokenHash: Uint8Array,
     costCents: number,

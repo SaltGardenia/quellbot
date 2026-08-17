@@ -18,7 +18,9 @@ import { evaluateTrigger } from '../orchestrator/trigger.ts';
 import { executeRun } from '../orchestrator/run.ts';
 import { deploymentDefaults } from '../config/resolve.ts';
 import { DEFAULT_CONFIG } from '../config/schema.ts';
-import type { CredentialProvider, TriggerSource } from '../ports/index.ts';
+import { envCredentialProvider, loadEnv } from '../shared/env.ts';
+import { handleGatewayProxy } from '../gateway/proxy.ts';
+import type { TriggerSource } from '../ports/index.ts';
 
 // --- load .env (no dependency) ---
 try {
@@ -40,9 +42,10 @@ const clock = new SystemClock();
 const store = new MemoryRunStore(clock);
 const gatewayTokens = new MemoryGatewayTokenStore(clock);
 const runner = new LocalClaudeRunner();
-// Local mode: the agent runs via the user's `claude` CLI, so a model
-// credential is effectively present.
-const credential: CredentialProvider = { isConfigured: () => true, kind: () => 'claude_oauth_token' };
+// Real credential from the deployment env (D8). The agent reaches it only
+// through the gateway; a run is refused if it is unset.
+const credential = envCredentialProvider(loadEnv(process.env, false));
+console.log(`  model credential: ${credential.isConfigured() ? credential.kind() : 'UNSET (runs will be refused)'}`);
 
 function json(res: ServerResponse, status: number, body: unknown): void {
   const payload = JSON.stringify(body);
@@ -160,7 +163,15 @@ async function handleWebhook(req: IncomingMessage, res: ServerResponse): Promise
 const server = createServer((req, res) => {
   const url = req.url ?? '/';
   if (req.method === 'GET' && url === '/healthz') {
-    return json(res, 200, { ok: true, service: 'quellbot', appConfigured: Boolean(APP_ID && KEY_PATH) });
+    return json(res, 200, { ok: true, service: 'quellbot', appConfigured: Boolean(APP_ID && KEY_PATH), credential: credential.isConfigured() });
+  }
+  if (url.startsWith('/gateway/')) {
+    const subpath = url.slice('/gateway'.length); // e.g. /v1/messages
+    handleGatewayProxy(req, res, subpath, { gatewayTokens, store, credential, log: (m) => console.log(m) }).catch((err) => {
+      console.error('[gateway] error', err);
+      if (!res.headersSent) json(res, 500, { error: 'internal' });
+    });
+    return;
   }
   if (req.method === 'POST' && url === '/webhooks/github') {
     handleWebhook(req, res).catch((err) => {

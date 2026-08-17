@@ -174,6 +174,11 @@ export async function executeRun(input: ExecuteInput, deps: RunDeps): Promise<Ru
       });
     }
 
+    // Refresh the metered cost the gateway accrued during the run so the PR
+    // reports the real number, not the pre-run zero.
+    const metered = await store.getRun(run.id);
+    if (metered) run.costCents = metered.costCents;
+
     // 4. publishing.
     run = await store.transitionRun(run.id, 'publishing', { policyVerdict: verdict });
     const branch = run.branchName ?? `quellbot/issue-${run.issueNumber}`;

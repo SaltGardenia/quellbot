@@ -37,6 +37,9 @@ export class StaticCredential implements CredentialProvider {
   kind(): CredentialKind {
     return this.credKind;
   }
+  secret(): string | null {
+    return this.configured ? 'test-secret' : null;
+  }
 }
 
 export interface FakeGitHubOptions {

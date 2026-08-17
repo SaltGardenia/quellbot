@@ -65,3 +65,43 @@ test('gateway: unknown token is rejected', async () => {
   const debit = await store.debit(sha256('nope'), 1);
   assert.deepEqual(debit, { ok: false, reason: 'missing' });
 });
+
+import { extractUsage } from '../src/gateway/proxy.ts';
+
+test('extractUsage: parses a streamed SSE transcript', () => {
+  const sse = [
+    'event: message_start',
+    'data: {"type":"message_start","message":{"usage":{"input_tokens":1200,"cache_read_input_tokens":300,"cache_creation_input_tokens":50,"output_tokens":1}}}',
+    '',
+    'event: message_delta',
+    'data: {"type":"message_delta","usage":{"output_tokens":8}}',
+    '',
+    'event: message_delta',
+    'data: {"type":"message_delta","usage":{"output_tokens":256}}',
+    '',
+    'data: [DONE]',
+  ].join('\n');
+  const usage = extractUsage(sse, 'text/event-stream; charset=utf-8');
+  assert.deepEqual(usage, { inputTokens: 1200, outputTokens: 256, cacheReadTokens: 300, cacheWriteTokens: 50 });
+});
+
+test('extractUsage: parses a non-streaming JSON body', () => {
+  const json = JSON.stringify({ id: 'msg_1', usage: { input_tokens: 500, output_tokens: 120 } });
+  assert.deepEqual(extractUsage(json, 'application/json'), { inputTokens: 500, outputTokens: 120, cacheReadTokens: 0, cacheWriteTokens: 0 });
+});
+
+test('extractUsage: returns null when no usage present', () => {
+  assert.equal(extractUsage('event: ping\ndata: {}', 'text/event-stream'), null);
+  assert.equal(extractUsage('not json', 'application/json'), null);
+});
+
+test('gateway store: lookup resolves token state', async () => {
+  const { MemoryGatewayTokenStore } = await import('../src/adapters/memory/store.ts');
+  const { sha256: sh } = await import('../src/shared/crypto.ts');
+  const store = new MemoryGatewayTokenStore(clock());
+  const { token } = await store.mint('run_lookup', 50, new Date('2026-08-17T13:00:00Z'));
+  const state = await store.lookup(sh(token));
+  assert.equal(state?.runId, 'run_lookup');
+  assert.equal(state?.budgetCents, 50);
+  assert.equal(await store.lookup(sh('nope')), null);
+});

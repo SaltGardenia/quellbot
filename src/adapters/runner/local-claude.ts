@@ -24,12 +24,17 @@ const pexec = promisify(execFile);
  * and a synchronous exec would block the event loop that whole time, starving
  * the HTTP client (fetch) and breaking later GitHub calls.
  */
-async function runAsync(cmd: string, args: string[], opts: { cwd?: string; timeout?: number } = {}): Promise<string> {
+async function runAsync(
+  cmd: string,
+  args: string[],
+  opts: { cwd?: string; timeout?: number; env?: NodeJS.ProcessEnv } = {},
+): Promise<string> {
   const { stdout } = await pexec(cmd, args, {
     encoding: 'utf8',
     maxBuffer: 32 * 1024 * 1024,
     ...(opts.cwd ? { cwd: opts.cwd } : {}),
     ...(opts.timeout ? { timeout: opts.timeout } : {}),
+    ...(opts.env ? { env: opts.env } : {}),
   });
   return stdout;
 }
@@ -146,21 +151,33 @@ export class LocalClaudeRunner implements RunnerBackend {
     this.log = opts.log ?? ((m) => console.log(m));
   }
 
-  async execute(task: RunTask): Promise<RunResult> {
+  async execute(task: RunTask, opts?: { deadline: Date; gatewayToken: string }): Promise<RunResult> {
     const dir = mkdtempSync(join(tmpdir(), `quellbot-${task.issue.number}-`));
     try {
       this.log(`  [runner] cloning ${task.repoFullName} -> ${dir}`);
       await runAsync('gh', ['repo', 'clone', task.repoFullName, dir, '--', '--branch', task.baseBranch, '--depth', '1']);
       const baseRef = run('git', ['-C', dir, 'rev-parse', 'HEAD']).trim();
 
-      this.log(`  [runner] running claude agent (this can take a minute)...`);
+      this.log(`  [runner] running claude agent through the gateway (this can take a minute)...`);
       const prompt = buildPrompt(task);
+
+      // Point the agent at the model gateway with the per-run token. The real
+      // credential is injected server-side; the sandbox never sees it. Strip
+      // any ambient credentials so the CLI cannot bypass the gateway.
+      const env: NodeJS.ProcessEnv = { ...process.env };
+      if (opts?.gatewayToken) {
+        env['ANTHROPIC_BASE_URL'] = process.env['GATEWAY_PUBLIC_URL'] ?? 'http://127.0.0.1:8788/gateway';
+        env['ANTHROPIC_AUTH_TOKEN'] = opts.gatewayToken;
+        delete env['ANTHROPIC_API_KEY'];
+        delete env['CLAUDE_CODE_OAUTH_TOKEN'];
+      }
+
       let agentOutput = '';
       try {
         agentOutput = await runAsync(
           'claude',
-          ['-p', prompt, '--permission-mode', 'bypassPermissions', '--max-turns', '40', ...(this.opts.claudeArgs ?? [])],
-          { cwd: dir, timeout: this.opts.timeoutMs ?? 300_000 },
+          ['-p', prompt, '--permission-mode', 'bypassPermissions', '--max-turns', '40', '--model', task.model, ...(this.opts.claudeArgs ?? [])],
+          { cwd: dir, timeout: this.opts.timeoutMs ?? 300_000, env },
         );
       } catch (err) {
         this.log(`  [runner] agent errored: ${(err as Error).message.slice(0, 160)}`);

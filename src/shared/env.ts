@@ -57,9 +57,14 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env, requireSecrets 
 }
 
 /** Deployment credential provider backed by env (D7/D8: no custody). */
-export function envCredentialProvider(env: Env) {
+export function envCredentialProvider(env: Env): {
+  isConfigured(): boolean;
+  kind(): CredentialKind;
+  secret(): string | null;
+} {
   return {
     isConfigured: () => env.modelCredential !== null && env.modelCredential.length > 0,
     kind: () => env.modelCredentialKind,
+    secret: () => env.modelCredential,
   };
 }

@@ -110,9 +110,19 @@ export interface RunStore {
   bumpCounter(name: CounterName, day?: string): Promise<void>;
 }
 
+export interface GatewayTokenState {
+  runId: string;
+  budgetCents: number;
+  spentCents: number;
+  revoked: boolean;
+  expiresAt: Date;
+}
+
 /** Per-run gateway token store; the debit is the atomic budget check (R14). */
 export interface GatewayTokenStore {
   mint(runId: string, budgetCents: number, expiresAt: Date): Promise<{ token: string }>;
+  /** Resolve a token hash to its run + budget state (null if unknown). */
+  lookup(tokenHash: Uint8Array): Promise<GatewayTokenState | null>;
   /** Atomic: succeeds only if not revoked and spent+cost <= budget. */
   debit(
     tokenHash: Uint8Array,
@@ -168,6 +178,11 @@ export interface GitHubClient {
 export interface CredentialProvider {
   isConfigured(): boolean;
   kind(): CredentialKind;
+  /**
+   * The raw credential, used ONLY by the model gateway to inject upstream.
+   * Never enters the sandbox. Null when unconfigured.
+   */
+  secret(): string | null;
 }
 
 /** The task handed to the sandbox. */
