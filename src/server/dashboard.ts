@@ -1,12 +1,12 @@
 /**
- * The quellbot dashboard: invitation-gated GitHub OAuth sign-in plus a proper
- * multi-view app (sidebar + separate pages for Overview, Connections,
- * Repositories, and Invitations) rather than one long scroll.
+ * The quellbot console. A faithful implementation of the Claude Design system
+ * in `design/DESIGN.md` (source of truth): a 262px sidebar + blurred header
+ * shell with Overview, Runs, Run detail, Repositories, Connections, Usage,
+ * Alerts, and Team & invites views, dark + light themes, Geist type.
  *
- * Each account connects GitHub (App install), a Claude credential, and
- * optionally their own Fly.io; every connection is verified live against the
- * provider API ("test on connect"). Admins invite new users by email.
- * Framework-free (raw req/res) so the node:http server mounts it with no deps.
+ * Server-rendered (raw node:http, zero deps). Real data comes from `deps.data`
+ * (runs, spend, counters); connections are verified live against the provider
+ * APIs ("test on connect"). Invitation-gated GitHub OAuth sign-in.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { signCookie, verifyCookie, generateToken, timingSafeEqualStr } from '../shared/crypto.ts';
@@ -22,9 +22,47 @@ export interface InstallStatus {
   detail: string;
 }
 
+/** A run as the console renders it (built by main.ts from the run store). */
+export interface RunRow {
+  id: string;
+  repo: string;
+  issue: number;
+  title: string;
+  status: string;
+  model: string;
+  costCents: number;
+  createdAt: string; // ISO
+  finishedAt: string | null;
+  prNumber: number | null;
+  subPhase?: string | null;
+}
+
+export interface RunDetail extends RunRow {
+  events: Array<{ ts: string; kind: string; detail: Record<string, unknown> }>;
+  policyVerdict: unknown;
+  report: unknown;
+  budgetCents: number;
+  baseBranch: string;
+  branchName: string | null;
+}
+
+export interface Snapshot {
+  runs: RunRow[];
+  spendCents: number;
+  monthlyCapCents: number;
+  perRunCapCents: number;
+  maxCalls: number;
+}
+
+export interface DashboardData {
+  snapshot(login: string, isAdmin: boolean): Promise<Snapshot>;
+  run(login: string, isAdmin: boolean, id: string): Promise<RunDetail | null>;
+}
+
 export interface DashboardDeps {
   tenant: TenantStore;
   mailer: Mailer;
+  data: DashboardData;
   clientId: string;
   clientSecret: string;
   sessionSecret: string;
@@ -38,8 +76,11 @@ export interface DashboardDeps {
 const COOKIE = 'qb_session';
 const STATE = 'qb_state';
 const INVITE = 'qb_invite';
+const THEME = 'qb_theme';
 
-type View = 'overview' | 'connections' | 'repositories' | 'invitations';
+type View = 'overview' | 'runs' | 'run' | 'repos' | 'conn' | 'usage' | 'alerts' | 'invites';
+
+// ------------------------------- plumbing -------------------------------
 
 function cookies(req: IncomingMessage): Record<string, string> {
   const out: Record<string, string> = {};
@@ -80,8 +121,12 @@ function json(res: ServerResponse, status: number, body: unknown): void {
 function cookie(name: string, value: string, maxAge: number): string {
   return `${name}=${encodeURIComponent(value)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}`;
 }
+function themeCookie(req: IncomingMessage): 'dark' | 'light' {
+  return cookies(req)[THEME] === 'light' ? 'light' : 'dark';
+}
 
-/** Handle any dashboard/auth route. Returns true if it handled the request. */
+// ------------------------------- routing -------------------------------
+
 export async function handleDashboard(req: IncomingMessage, res: ServerResponse, deps: DashboardDeps): Promise<boolean> {
   const url = new URL(req.url ?? '/', deps.publicUrl);
   const path = url.pathname;
@@ -93,7 +138,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
 
   if (path === '/auth/github') {
     if (!deps.clientId || !deps.clientSecret) {
-      html(res, 500, minimal('Not configured', 'This deployment is missing its GitHub OAuth credentials. An operator must set <code>GITHUB_APP_CLIENT_ID</code> and <code>GITHUB_OAUTH_CLIENT_SECRET</code>.'));
+      html(res, 500, minimalPage('Not configured', 'This deployment is missing its GitHub OAuth credentials. An operator must set <code>GITHUB_APP_CLIENT_ID</code> and <code>GITHUB_OAUTH_CLIENT_SECRET</code>.', themeCookie(req)));
       return true;
     }
     const state = generateToken().slice(0, 24);
@@ -114,7 +159,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     const jar = cookies(req);
     const jarState = jar[STATE];
     if (!code || !state || !jarState || !timingSafeEqualStr(state, jarState)) {
-      html(res, 400, minimal('Sign-in failed', 'Invalid or expired sign-in request. <a href="/auth/github">Try again</a>.'));
+      html(res, 400, signinPage(deps, themeCookie(req), 'signin', null));
       return true;
     }
     try {
@@ -140,7 +185,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       }
       const isAdmin = deps.adminLogins.has(login.toLowerCase());
       if (!isAdmin && !deps.tenant.isInvited(login) && !inviteEmail) {
-        html(res, 403, minimal('Not invited', `<b>@${escapeHtml(login)}</b> isn't on the invite list for this deployment. Ask an admin for an invite, then <a href="/auth/github">try again</a>.`));
+        html(res, 403, signinPage(deps, themeCookie(req), 'denied', login));
         return true;
       }
       if (inviteEmail) deps.tenant.acceptEmailInvite(inviteEmail, login);
@@ -152,7 +197,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       ]);
     } catch (err) {
       deps.log?.(`[oauth] ${(err as Error).message}`);
-      html(res, 502, minimal('Sign-in failed', 'Could not complete GitHub sign-in. Check the App OAuth config (client secret + callback URL).'));
+      html(res, 502, minimalPage('Sign-in failed', 'Could not complete GitHub sign-in. Check the App OAuth config (client secret + callback URL).', themeCookie(req)));
     }
     return true;
   }
@@ -163,14 +208,22 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
   }
 
   if (path === '/app' || path.startsWith('/app/')) {
+    const theme = themeCookie(req);
+    // Theme toggle works signed-in or out (the sign-in page has a toggle too).
+    if (path === '/app/theme') {
+      const to = url.searchParams.get('to') || '/app';
+      const next = theme === 'dark' ? 'light' : 'dark';
+      redirect(res, to.startsWith('/app') ? to : '/app', `${THEME}=${next}; SameSite=Lax; Path=/; Max-Age=31536000`);
+      return true;
+    }
     const login = sessionLogin(req, deps.sessionSecret);
     if (!login) {
-      html(res, 200, loginPage(deps));
+      html(res, 200, signinPage(deps, theme, url.searchParams.get('denied') ? 'denied' : 'signin', null));
       return true;
     }
     const isAdmin = deps.adminLogins.has(login.toLowerCase()) || deps.tenant.isAdmin(login);
 
-    // ---- live test endpoints (AJAX) ----
+    // live test endpoints
     if (req.method === 'GET' && path === '/app/api/test/github') {
       const s = await deps.verifyInstall(login);
       return json(res, 200, { ok: s.installed, detail: s.detail, repoCount: s.repoCount ?? 0 }), true;
@@ -186,7 +239,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       return json(res, 200, await verifyFly(f.apiToken, f.app)), true;
     }
 
-    // ---- connect actions (verify, then store) ----
+    // connect actions
     if (req.method === 'POST' && path === '/app/api/credential') {
       const body = await readBody(req);
       const kind = (body['kind'] === 'anthropic_api_key' ? 'anthropic_api_key' : 'claude_oauth_token') as CredentialKind;
@@ -285,297 +338,610 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       return true;
     }
 
-    // ---- views ----
+    // views
     let view: View = 'overview';
-    if (path === '/app/connections') view = 'connections';
-    else if (path === '/app/repositories') view = 'repositories';
-    else if (path === '/app/invitations') view = 'invitations';
-    else if (path !== '/app') {
-      redirect(res, '/app');
-      return true;
-    }
-    if (view === 'invitations' && !isAdmin) {
-      redirect(res, '/app');
-      return true;
-    }
-    html(res, 200, renderView(view, login, isAdmin, deps, url.searchParams));
+    let runId: string | null = null;
+    if (path === '/app/runs') view = 'runs';
+    else if (path.startsWith('/app/run/')) { view = 'run'; runId = decodeURIComponent(path.slice('/app/run/'.length)); }
+    else if (path === '/app/repositories') view = 'repos';
+    else if (path === '/app/connections') view = 'conn';
+    else if (path === '/app/usage') view = 'usage';
+    else if (path === '/app/alerts') view = 'alerts';
+    else if (path === '/app/invitations') view = 'invites';
+    else if (path !== '/app') { redirect(res, '/app'); return true; }
+    if (view === 'invites' && !isAdmin) { redirect(res, '/app'); return true; }
+
+    html(res, 200, await renderConsole(view, { login, isAdmin, theme, deps, url, runId }));
     return true;
   }
 
   return false;
 }
 
-// ============================ views ============================
+// ------------------------------- console render -------------------------------
 
-export function renderView(view: View, login: string, isAdmin: boolean, deps: DashboardDeps, q: URLSearchParams): string {
-  const built =
-    view === 'connections' ? viewConnections(deps, login, q)
-    : view === 'repositories' ? viewRepositories(deps, login, q)
-    : view === 'invitations' ? viewInvitations(deps, q)
-    : viewOverview(deps, login);
-  return shell(view, login, isAdmin, built);
+interface Ctx {
+  login: string;
+  isAdmin: boolean;
+  theme: 'dark' | 'light';
+  deps: DashboardDeps;
+  url: URL;
+  runId: string | null;
 }
 
-interface Built { title: string; body: string; script?: string }
+export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
+  const { deps, login, isAdmin } = ctx;
+  const snap = await deps.data.snapshot(login, isAdmin);
+  const activeCount = snap.runs.filter((r) => isLive(r.status)).length;
 
-function viewOverview(deps: DashboardDeps, login: string): Built {
-  const cred = deps.tenant.accountCredentialInfo(login);
-  const fly = deps.tenant.accountFlyInfo(login);
-  const repos = deps.tenant.listRepoSettingsForAccount(login);
-  const claudeDone = Boolean(cred);
-  const flyDone = Boolean(fly);
-  const base = (claudeDone ? 1 : 0) + (flyDone ? 1 : 0);
+  let body = '';
+  if (view === 'run' && ctx.runId) {
+    const detail = await deps.data.run(login, isAdmin, ctx.runId);
+    body = detail ? viewRunDetail(detail) : `<div class="card"><p class="dim">Run not found.</p></div>`;
+  } else if (view === 'runs') body = viewRuns(snap, ctx.url);
+  else if (view === 'repos') body = viewRepos(deps, login, ctx.url);
+  else if (view === 'conn') body = viewConnections(deps, login, ctx.url);
+  else if (view === 'usage') body = viewUsage(snap);
+  else if (view === 'alerts') body = viewAlerts(ctx.url);
+  else if (view === 'invites') body = viewInvites(deps, ctx.url);
+  else body = viewOverview(deps, login, snap);
 
-  const tile = (id: string, icon: string, name: string, pill: string, sub: string) => `
-    <a class="tile" href="/app/connections">
-      <div class="tile-ico">${icon}</div>
-      <div class="tile-body"><div class="tile-top"><span class="tile-name">${name}</span>${pill}</div><p>${sub}</p></div>
-      <span class="tile-arrow">→</span>
-    </a>`;
-
-  return {
-    title: 'Overview',
-    body: `
-      <p class="lead">Welcome back, <b>@${escapeHtml(login)}</b>. Connect the three things quellbot needs, then point it at your repositories.</p>
-      <div class="progress"><div class="bar"><span id="progbar" style="width:${Math.round((base / 3) * 100)}%"></span></div><span class="count" id="progcount" data-base="${base}">${base} of 3 connected</span></div>
-      <div class="tiles">
-        ${tile('github', ICON.github, 'GitHub', `<span class="pill testing" id="github-pill"><span class="dot"></span>Checking…</span>`, 'Install the App on your repositories.')}
-        ${tile('claude', ICON.claude, 'Claude', cred ? `<span class="pill ok"><span class="dot"></span>Connected</span>` : `<span class="pill"><span class="dot"></span>Not connected</span>`, cred ? `${escapeHtml(cred.kind)} · ${escapeHtml(cred.lastFour)}` : 'Bring your subscription token or API key.')}
-        ${tile('fly', ICON.fly, 'Fly.io', fly ? `<span class="pill ok"><span class="dot"></span>Connected</span>` : `<span class="pill"><span class="dot"></span>Default</span>`, fly ? `app ${escapeHtml(fly.app)}` : 'Optional — bring your own Fly Machines.')}
-      </div>
-      <div class="card soft">
-        <h3>How quellbot works</h3>
-        <ol class="steps">
-          <li>Open an issue whose title or body starts with <code>fix:</code> (or add the <code>fix-me</code> label, or comment <code>/fix</code>).</li>
-          <li>A Claude agent fixes it in a credential-free sandbox and runs your tests.</li>
-          <li>quellbot opens a pull request with the fix. It never merges or touches your default branch.</li>
-        </ol>
-        <div class="hstack"><a class="btn" href="/app/connections">Continue setup</a><a class="btn ghost" href="/app/repositories">Configure a repo</a></div>
-      </div>
-      ${repos.length ? `<p class="muted">${repos.length} repositor${repos.length === 1 ? 'y' : 'ies'} configured.</p>` : ''}
-    `,
-    script: `qbTestPill('github');`,
+  const titles: Record<View, [string, string]> = {
+    overview: ['Overview', humanCount(snap.runs.length, 'run')],
+    runs: ['Runs', `${activeCount} active`],
+    run: ['Run detail', ''],
+    repos: ['Repositories', humanCount(deps.tenant.listRepoSettingsForAccount(login).length, 'override')],
+    conn: ['Connections', 'verified live'],
+    usage: ['Usage & budget', monthLabel()],
+    alerts: ['Alerts', ''],
+    invites: ['Team & invites', humanCount(deps.tenant.listEmailInvites().length, 'invite')],
   };
+  const [title, sub] = titles[view];
+  return shell({ view, title, sub, ctx, activeCount, snap, body });
 }
 
-function viewConnections(deps: DashboardDeps, login: string, q: URLSearchParams): Built {
-  const cred = deps.tenant.accountCredentialInfo(login);
-  const fly = deps.tenant.accountFlyInfo(login);
-  const claudePill = cred ? `<span class="pill ok" id="claude-pill"><span class="dot"></span>Connected</span>` : `<span class="pill" id="claude-pill"><span class="dot"></span>Not connected</span>`;
-  const flyPill = fly ? `<span class="pill ok" id="fly-pill"><span class="dot"></span>Connected</span>` : `<span class="pill" id="fly-pill"><span class="dot"></span>Using default</span>`;
-
-  return {
-    title: 'Connections',
-    body: `
-    ${flashBanner(q)}
-    <div class="card" id="github">
-      <div class="card-head"><div class="ico">${ICON.github}</div><div class="ct"><h3>GitHub</h3><p>Install the quellbot App on the repositories you want it to fix.</p></div>
-        <div class="ca"><span class="pill testing" id="github-pill"><span class="dot"></span>Checking…</span><button class="ghost sm" onclick="qbTest('github')">Test</button></div></div>
-      <div class="body">
-        <a class="btn" href="${escapeAttr(deps.installUrl)}" target="_blank" rel="noopener">${ICON.github} Install / manage on GitHub</a>
-        <p class="testline" id="github-line">Checking your installations…</p>
-      </div>
-    </div>
-
-    <div class="card" id="claude">
-      <div class="card-head"><div class="ico">${ICON.claude}</div><div class="ct"><h3>Claude</h3><p>The agent that reads the issue and writes the fix.</p></div>
-        <div class="ca">${claudePill}<button class="ghost sm" onclick="qbTest('claude')">Test</button></div></div>
-      <div class="body">
-        <p class="testline" id="claude-line">${cred ? `Connected — ${escapeHtml(cred.kind)} <code>${escapeHtml(cred.lastFour)}</code>` : 'Not connected yet.'}</p>
-        <form method="POST" action="/app/api/credential">
-          <div class="row">
-            <div><label>Credential type</label><select name="kind"><option value="claude_oauth_token">Claude subscription token (recommended)</option><option value="anthropic_api_key">Anthropic API key</option></select></div>
-            <div><label>Token or key</label><input name="secret" type="password" placeholder="sk-ant-oat01-…" autocomplete="off"></div>
-          </div>
-          <div class="form-actions"><button type="submit">Connect &amp; test</button>${cred ? '<button type="submit" name="secret" value="" class="ghost">Disconnect</button>' : ''}</div>
-        </form>
-        <details><summary>How to get a subscription token</summary><ol><li>Install Claude Code: <code>npm i -g @anthropic-ai/claude-code</code></li><li>Run <code>claude setup-token</code> and log in with your Claude subscription.</li><li>Paste the <code>sk-ant-oat01-…</code> value above. Stored encrypted; never enters a sandbox.</li></ol></details>
-      </div>
-    </div>
-
-    <div class="card" id="fly">
-      <div class="card-head"><div class="ico">${ICON.fly}</div><div class="ct"><h3>Fly.io <span class="opt">· optional</span></h3><p>Run fixes in your own ephemeral Fly Machines instead of the default runner.</p></div>
-        <div class="ca">${flyPill}<button class="ghost sm" onclick="qbTest('fly')">Test</button></div></div>
-      <div class="body">
-        <p class="testline" id="fly-line">${fly ? `Connected — app <code>${escapeHtml(fly.app)}</code>, token <code>${escapeHtml(fly.lastFour)}</code>` : 'Runs use the deployment default. Connect your own Fly to isolate them.'}</p>
-        <form method="POST" action="/app/api/fly">
-          <label>Fly API token</label><input name="apiToken" type="password" placeholder="fm2_…" autocomplete="off">
-          <div class="row"><div><label>Sandbox app name</label><input name="app" placeholder="quellbot-sandbox"></div><div><label>Sandbox image ref</label><input name="image" placeholder="registry.fly.io/quellbot-sandbox:…"></div></div>
-          <div class="form-actions"><button type="submit">Connect &amp; test</button>${fly ? '<button type="submit" name="apiToken" value="" class="ghost">Disconnect</button>' : ''}</div>
-        </form>
-        <details><summary>How to connect your own Fly</summary><ol><li>Create a Fly account and add billing.</li><li>Run <code>fly tokens create org</code> and copy the token.</li><li>Build the sandbox image into a Fly app (<code>scripts/fly-deploy.sh</code>), then enter the app name and image ref above.</li></ol></details>
-      </div>
-    </div>`,
-    script: `qbTestPill('github');`,
+function shell(o: { view: View; title: string; sub: string; ctx: Ctx; activeCount: number; snap: Snapshot; body: string }): string {
+  const { ctx, snap } = o;
+  const { login, isAdmin, theme } = ctx;
+  const spendPct = o.snap.monthlyCapCents > 0 ? Math.min(100, Math.round((o.snap.spendCents / o.snap.monthlyCapCents) * 100)) : 0;
+  const nav = (v: View | 'run', href: string, label: string, icon: string, extra = '') => {
+    const on = o.view === v || (v === 'runs' && o.view === 'run');
+    return `<a href="${href}" class="navlink${on ? ' on' : ''}">${icon}<span>${label}</span>${extra}</a>`;
   };
-}
-
-function viewRepositories(deps: DashboardDeps, login: string, q: URLSearchParams): Built {
-  const repos = deps.tenant.listRepoSettingsForAccount(login);
-  return {
-    title: 'Repositories',
-    body: `
-    ${flashBanner(q)}
-    ${repos.length ? `<div class="card"><h3>Configured repositories</h3><div class="repolist">${repos.map((r) => repoRow(r.repo, r.settings)).join('')}</div></div>` : '<div class="card soft"><p class="muted">No per-repo overrides yet. quellbot uses your account defaults everywhere until you add one below.</p></div>'}
-    <div class="card">
-      <h3>Add / override a repository</h3>
-      <p class="muted" style="margin-top:2px">Override the model, budget, or trigger words for a single repo. Leave a field blank to inherit.</p>
-      <form method="POST" action="/app/api/repo">
-        <label>Repository <span class="opt">(owner/repo)</span></label><input name="repo" placeholder="acme/api" required>
-        <div class="row">
-          <div><label>Model</label><select name="modelTier"><option value="">inherit</option><option value="sonnet">Sonnet (fast, cheap)</option><option value="opus">Opus (strongest)</option></select></div>
-          <div><label>Per-run budget <span class="opt">(cents, API keys only)</span></label><input name="budgetCents" type="number" placeholder="inherit"></div>
-        </div>
-        <label class="section">Triggers</label>
-        <div class="row"><div><label>Label</label><input name="triggerLabel" placeholder="fix-me"></div><div><label>Opening slug</label><input name="triggerSlug" placeholder="fix:"></div></div>
-        <div class="row"><div><label>Comment command</label><input name="triggerCommand" placeholder="/fix"></div><div><label>Repo Claude override <span class="opt">(optional)</span></label><input name="repoSecret" type="password" placeholder="sk-ant-… (optional)" autocomplete="off"></div></div>
-        <label>Extra env for this repo's runs <span class="opt">(KEY=value per line)</span></label><textarea name="env" placeholder="NODE_ENV=test"></textarea>
-        <div class="form-actions"><button type="submit">Save repository</button></div>
-      </form>
-    </div>`,
-  };
-}
-
-function viewInvitations(deps: DashboardDeps, q: URLSearchParams): Built {
-  const invites = deps.tenant.listEmailInvites();
-  const rows = invites
-    .map((i) => `<tr><td>${escapeHtml(i.email)}</td><td><span class="chip ${i.status}">${i.status}</span></td><td class="muted">${i.githubLogin ? '@' + escapeHtml(i.githubLogin) : '—'}</td><td style="text-align:right">${i.status === 'pending' ? `<form method="POST" action="/app/api/invite/revoke" style="display:inline"><input type="hidden" name="email" value="${escapeAttr(i.email)}"><button class="danger sm" type="submit">Revoke</button></form>` : ''}</td></tr>`)
-    .join('');
-  return {
-    title: 'Invitations',
-    body: `
-    ${flashBanner(q)}
-    <div class="card">
-      <h3>Invite someone</h3>
-      <p class="muted" style="margin-top:2px">They accept by signing in with GitHub${deps.mailer.configured ? '.' : ' <span class="warnt">(email not configured — you\'ll get a link to share)</span>'}</p>
-      <form method="POST" action="/app/api/invite">
-        <div class="row"><div><label>Email address</label><input name="email" type="email" placeholder="teammate@company.com" required></div><div style="display:flex;align-items:flex-end"><button type="submit" style="width:100%;justify-content:center">Send invitation</button></div></div>
-      </form>
-    </div>
-    <div class="card">
-      <h3>Invitations</h3>
-      ${invites.length ? `<table class="invites"><tbody>${rows}</tbody></table>` : '<p class="muted" style="margin-top:8px">No invitations yet.</p>'}
-    </div>`,
-  };
-}
-
-function repoRow(repo: string, s: RepoSettings): string {
-  const tags: string[] = [];
-  if (s.modelTier) tags.push(s.modelTier);
-  if (s.budgetCents) tags.push(`${s.budgetCents}¢`);
-  if (s.trigger?.label) tags.push(`label:${s.trigger.label}`);
-  if (s.trigger?.slug) tags.push(`slug:${s.trigger.slug}`);
-  if (s.trigger?.command) tags.push(`cmd:${s.trigger.command}`);
-  if (s.credential) tags.push('repo-token');
-  if (s.fly) tags.push('own-fly');
-  return `<div class="repo"><span class="name">${escapeHtml(repo)}</span><div class="tags">${tags.map((t) => `<span class="tag">${escapeHtml(t)}</span>`).join('') || '<span class="tag">inherits defaults</span>'}</div></div>`;
-}
-
-// ============================ shell + chrome ============================
-
-function shell(active: View, login: string, isAdmin: boolean, built: Built): string {
-  const nav = (v: View, href: string, label: string, icon: string) =>
-    `<a href="${href}" class="${active === v ? 'active' : ''}">${icon}<span>${label}</span></a>`;
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>quellbot · ${built.title}</title><style>${STYLE}</style></head><body>
+  const recent = snap.runs.slice(0, 3);
+  return `<!doctype html><html lang="en" data-theme="${theme}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>quellbot · ${escapeHtml(o.title)}</title>${HEAD}</head><body>
 <div class="app">
   <aside class="side">
-    <div class="logo">${logo(26)}<span><b>quell</b><span class="q">bot</span></span></div>
+    <div class="side-logo">${LOGO(26)}<span><b>quell</b><span class="q">bot</span></span><span class="verchip">v0.1</span></div>
     <nav class="nav">
       ${nav('overview', '/app', 'Overview', NAV.overview)}
-      ${nav('connections', '/app/connections', 'Connections', NAV.connections)}
-      ${nav('repositories', '/app/repositories', 'Repositories', NAV.repositories)}
-      ${isAdmin ? nav('invitations', '/app/invitations', 'Invitations', NAV.invitations) : ''}
+      ${nav('runs', '/app/runs', 'Runs', NAV.runs, o.activeCount ? `<span class="navbadge">${o.activeCount}</span>` : '')}
+      ${nav('repos', '/app/repositories', 'Repositories', NAV.repos)}
+      ${nav('usage', '/app/usage', 'Usage & budget', NAV.usage)}
+      <div class="navdiv"></div>
+      <div class="navsect">Settings</div>
+      ${nav('conn', '/app/connections', 'Connections', NAV.conn)}
+      ${nav('alerts', '/app/alerts', 'Alerts', NAV.alerts)}
+      ${isAdmin ? nav('invites', '/app/invitations', 'Team & invites', NAV.invites) : ''}
     </nav>
-    <div class="foot">
-      <div class="acct">${isAdmin ? '<span class="badge">admin</span>' : ''}<span class="al">@${escapeHtml(login)}</span></div>
-      <a class="signout" href="/auth/logout">Sign out</a>
+    <div class="side-foot">
+      <div class="spendcard">
+        <div class="spendtop"><span class="dim">This month</span><span class="mono">${money(snap.spendCents)}</span></div>
+        <div class="track"><span style="width:${spendPct}%" class="fill-accent"></span></div>
+        <div class="faint sm">${spendPct}% of ${money(snap.monthlyCapCents)} monthly cap</div>
+      </div>
+      <div class="acct">
+        <div class="avatar">${escapeHtml(initials(login))}</div>
+        <div class="acct-id"><div class="acct-login">@${escapeHtml(login)}</div><div class="faint sm">${isAdmin ? 'Admin' : 'Member'}</div></div>
+        <a href="/auth/logout" class="faint sm signout">Sign out</a>
+      </div>
     </div>
   </aside>
   <div class="main">
-    <div class="topbar"><h1>${built.title}</h1><div class="spacer"></div><a class="topdoc" href="https://quellbot.vercel.app" target="_blank">Docs ↗</a></div>
-    <div class="content">${built.body}</div>
+    <header class="topbar">
+      <h1>${escapeHtml(o.title)}</h1>${o.sub ? `<span class="faint hsub">${escapeHtml(o.sub)}</span>` : ''}
+      <div class="grow"></div>
+      <div class="search"><svg viewBox="0 0 24 24" fill="none" width="15" height="15"><circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="1.7"/><path d="M16 16l4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg><span>Search runs, repos…</span><span class="kbd">⌘K</span></div>
+      <a class="iconbtn" href="/app/theme?to=${encodeURIComponent(ctx.url.pathname)}" title="Toggle theme">${theme === 'dark' ? ICON.sun : ICON.moon}</a>
+      <button class="iconbtn" id="bell" onclick="qbBell()" title="Recent activity"><span class="belldot"></span>${ICON.bell}</button>
+      <a class="topdoc" href="https://quellbot.vercel.app" target="_blank" rel="noopener">Docs ↗</a>
+    </header>
+    <div class="notifpop" id="notifpop" hidden>
+      <div class="notifhead"><span>Recent activity</span><a href="/app/runs" class="faint sm">All runs</a></div>
+      ${recent.length ? recent.map((r) => `<a href="/app/run/${encodeURIComponent(r.id)}" class="notifrow"><span class="dot" style="background:${toneVar(statusTone(r.status))}"></span><div><div class="notiftitle">${escapeHtml(r.title || 'Run ' + r.id.slice(0, 8))}</div><div class="faint sm mono">${escapeHtml(r.repo)}#${r.issue} · ${rel(r.createdAt)}</div></div></a>`).join('') : `<div class="notifrow faint sm">No activity yet.</div>`}
+    </div>
+    <main>${o.body}</main>
   </div>
 </div>
 <script>
+function qbBell(){var p=document.getElementById('notifpop');if(p)p.hidden=!p.hidden;}
+document.addEventListener('click',function(e){var p=document.getElementById('notifpop'),b=document.getElementById('bell');if(p&&!p.hidden&&!p.contains(e.target)&&b&&!b.contains(e.target))p.hidden=true;});
 async function qbTest(kind){
-  var pill=document.getElementById(kind+'-pill'), line=document.getElementById(kind+'-line'), prev=pill?pill.className:'';
+  var pill=document.getElementById(kind+'-pill'),line=document.getElementById(kind+'-line'),prev=pill?pill.className:'';
   if(pill){pill.className='pill testing';pill.innerHTML='<span class="dot"></span>Testing…';}
-  try{
-    var r=await fetch('/app/api/test/'+kind), d=await r.json();
-    if(pill){ if(d.ok){pill.className='pill ok';pill.innerHTML='<span class="dot"></span>'+(kind==='github'?('Installed'+(d.repoCount?' · '+d.repoCount:'')):'Connected');}
-      else{pill.className='pill '+(kind==='fly'?'warn':'bad');pill.innerHTML='<span class="dot"></span>'+(kind==='github'?'Not installed':(kind==='fly'?'Using default':'Not connected'));} }
-    if(line){line.className='testline '+(d.ok?'ok':(kind==='fly'?'warn':'bad'));line.textContent=d.detail||'';}
-    qbProgress();
-  }catch(e){ if(pill)pill.className=prev; if(line)line.textContent='Test failed: '+e.message; }
+  try{var r=await fetch('/app/api/test/'+kind),d=await r.json();
+    if(pill){if(d.ok){pill.className='pill ok';pill.innerHTML='<span class="dot"></span>'+(kind==='github'?('Installed'+(d.repoCount?' · '+d.repoCount+' repos':'')):'Connected');}
+      else{pill.className='pill '+(kind==='fly'?'dim':'bad');pill.innerHTML='<span class="dot"></span>'+(kind==='github'?'Not installed':(kind==='fly'?'Using default':'Not connected'));}}
+    if(line){line.className='testline '+(d.ok?'ok':(kind==='fly'?'':'bad'));line.textContent=d.detail||'';}
+  }catch(e){if(pill)pill.className=prev;if(line)line.textContent='Test failed: '+e.message;}
 }
-function qbTestPill(kind){ if(document.getElementById(kind+'-pill')) qbTest(kind); }
-function qbProgress(){
-  var c=document.getElementById('progcount'); if(!c)return;
-  var n=Number(c.dataset.base||0), gp=document.getElementById('github-pill');
-  if(gp&&gp.classList.contains('ok'))n++; n=Math.min(n,3);
-  var b=document.getElementById('progbar'); if(b)b.style.width=Math.round(n/3*100)+'%';
-  c.textContent=n+' of 3 connected';
-}
-window.addEventListener('DOMContentLoaded',function(){ ${built.script ?? ''} });
+window.addEventListener('DOMContentLoaded',function(){ if(document.getElementById('github-pill')) qbTest('github'); });
 </script>
 </body></html>`;
 }
 
-export function loginPage(deps: DashboardDeps): string {
+// ------------------------------- views -------------------------------
+
+function viewOverview(deps: DashboardDeps, login: string, snap: Snapshot): string {
+  const now = Date.now();
+  const in30 = snap.runs.filter((r) => now - Date.parse(r.createdAt) < 30 * 864e5);
+  const prs = in30.filter((r) => r.prNumber);
+  const noFix = in30.filter((r) => r.status === 'no_fix').length;
+  const blocked = in30.filter((r) => r.status === 'policy_blocked' || r.status === 'budget_exceeded').length;
+  const successPct = in30.length ? Math.round((prs.length / in30.length) * 100) : 0;
+  const spendPct = snap.monthlyCapCents > 0 ? Math.min(100, Math.round((snap.spendCents / snap.monthlyCapCents) * 100)) : 0;
+  const cred = deps.tenant.accountCredentialInfo(login);
+  const fly = deps.tenant.accountFlyInfo(login);
+  const setupLeft = cred ? 1 : 2; // github verified client-side; claude required + first repo
+  const recent = snap.runs.slice(0, 6);
+
+  // Real 14-day sparkline from run timestamps.
+  const days = 14;
+  const buckets = new Array(days).fill(0) as number[];
+  for (const r of in30) {
+    const d = Math.floor((now - Date.parse(r.createdAt)) / 864e5);
+    if (d >= 0 && d < days) buckets[days - 1 - d]! += 1;
+  }
+  const maxB = Math.max(1, ...buckets);
+  const spark = `<div class="spark">${buckets.map((b, i) => `<span style="height:${Math.max(8, Math.round((b / maxB) * 100))}%${i >= days - 3 ? ';background:var(--accent)' : ''}"></span>`).join('')}</div>`;
+  const last7 = in30.filter((r) => now - Date.parse(r.createdAt) < 7 * 864e5).length;
+
+  const setup = !cred
+    ? `<div class="setupbar">
+        <div class="setup-ico">${ICON.spark}</div>
+        <div class="grow"><div class="setup-t">Finish setting up quellbot</div><div class="dim sm">${setupLeft} step${setupLeft === 1 ? '' : 's'} left — connect a Claude credential and configure your first repository.</div></div>
+        <a class="btn btnp" href="/app/connections">Open setup</a>
+      </div>` : '';
+
+  const statCard = (kick: string, num: string, sub: string, chart: string) =>
+    `<div class="card stat"><div class="kick">${kick}</div><div class="statrow"><span class="statnum">${num}</span>${sub}</div>${chart}</div>`;
+
+  return `${setup}
+  <div class="stats">
+    ${statCard('Runs · 30d', String(in30.length), last7 ? `<span class="delta ok">+${last7} · 7d</span>` : `<span class="delta dim">no activity</span>`, spark)}
+    ${statCard('PRs opened', String(prs.length), `<span class="dim sm">of ${in30.length} runs</span>`, `<div class="dim sm statnote">${noFix} no-fix · ${blocked} blocked</div>`)}
+    ${statCard('Success rate', successPct + '%', `<span class="ok sm">${prs.length} merged-ready</span>`, `<div class="track mt15"><span class="fill-ok" style="width:${successPct}%"></span></div>`)}
+    ${statCard('Spend · 30d', money(snap.spendCents), `<span class="dim sm">of ${money(snap.monthlyCapCents)}</span>`, `<div class="track mt15"><span class="fill-accent" style="width:${spendPct}%"></span></div>`)}
+  </div>
+  <div class="grid2">
+    <div class="card p0">
+      <div class="cardrow"><div><div class="cardtitle">Live activity</div><div class="dim sm">Runs across your installed repositories</div></div><a href="/app/runs" class="dim sm">All runs →</a></div>
+      ${recent.length ? recent.map(activityRow).join('') : emptyState('No runs yet', 'Open a <code>fix:</code> issue on an installed repo and it will appear here.')}
+    </div>
+    <div class="col">
+      <div class="card">
+        <div class="cardtitle mb14">System status</div>
+        ${sysRow('GitHub App', 'Verified live', 'var(--ok)')}
+        ${sysRow('Claude', cred ? `${cred.kind} · ${cred.lastFour}` : 'Not connected', cred ? 'var(--ok)' : 'var(--faint)')}
+        ${sysRow('Fly.io runner', fly ? `app ${fly.app}` : 'Deployment default', fly ? 'var(--ok)' : 'var(--faint)')}
+        <a href="/app/connections" class="dim sm mt14 ib">Manage connections →</a>
+      </div>
+      <div class="card">
+        <div class="cardtitle">How a fix happens</div>
+        <div class="flow mt14">
+          ${flowStep('1', 'Issue is triggered', 'A <code>fix:</code> slug, the <code>fix-me</code> label, or a <code>/fix</code> comment.', true)}
+          ${flowStep('2', 'Agent works, credential-free', 'Claude Code runs in an isolated sandbox with deny-by-default egress.', true)}
+          ${flowStep('3', 'Policy gate, then a PR', 'Never merges, never touches your default branch or CI.', false)}
+        </div>
+      </div>
+    </div>
+  </div>`;
+}
+
+function activityRow(r: RunRow): string {
+  return `<a href="/app/run/${encodeURIComponent(r.id)}" class="actrow">
+    ${pill(r.status)}
+    <div class="grow min0"><div class="actrow-t">${escapeHtml(r.title || 'Run ' + r.id.slice(0, 8))}</div><div class="faint sm mono mt3">${escapeHtml(r.repo)}#${r.issue} · ${escapeHtml(r.model)}</div></div>
+    <div class="tar"><div class="mono b">${money(r.costCents)}</div><div class="faint sm mt4">${rel(r.createdAt)}</div></div>
+  </a>`;
+}
+function sysRow(name: string, detail: string, color: string): string {
+  return `<div class="sysrow"><span class="dot" style="background:${color}"></span><span class="grow b sm2">${escapeHtml(name)}</span><span class="dim sm tar">${escapeHtml(detail)}</span></div>`;
+}
+function flowStep(n: string, title: string, detail: string, stem: boolean): string {
+  return `<div class="fstep"><div class="fstep-rail"><span class="fnum">${n}</span>${stem ? '<span class="fstem"></span>' : ''}</div><div class="fbody"><div class="b sm2">${title}</div><div class="dim sm mt2">${detail}</div></div></div>`;
+}
+
+function viewRuns(snap: Snapshot, url: URL): string {
+  const filter = url.searchParams.get('filter') ?? 'all';
+  const active = ['queued', 'preparing', 'running', 'policy_check', 'publishing'];
+  const rows = snap.runs.filter((r) => {
+    if (filter === 'active') return active.includes(r.status);
+    if (filter === 'pr') return r.status === 'pr_opened';
+    if (filter === 'blocked') return r.status === 'policy_blocked' || r.status === 'budget_exceeded';
+    if (filter === 'nofix') return r.status === 'no_fix';
+    return true;
+  });
+  const chip = (id: string, label: string, count: number) =>
+    `<a href="/app/runs${id === 'all' ? '' : '?filter=' + id}" class="chip${filter === id ? ' on' : ''}">${label} <span class="mono sm">${count}</span></a>`;
+  const cAll = snap.runs.length;
+  const cActive = snap.runs.filter((r) => active.includes(r.status)).length;
+  const cPr = snap.runs.filter((r) => r.status === 'pr_opened').length;
+  const cBlocked = snap.runs.filter((r) => r.status === 'policy_blocked' || r.status === 'budget_exceeded').length;
+  const cNoFix = snap.runs.filter((r) => r.status === 'no_fix').length;
+  return `
+  <div class="chips">${chip('all', 'All', cAll)}${chip('active', 'Active', cActive)}${chip('pr', 'PR opened', cPr)}${chip('blocked', 'Blocked', cBlocked)}${chip('nofix', 'No fix', cNoFix)}</div>
+  <div class="card p0 scrollx">
+    <div class="runhead"><span>Status</span><span>Issue</span><span>Model</span><span>Cost</span><span>Duration</span><span>Result</span></div>
+    ${rows.length ? rows.map(runRow).join('') : emptyState('No runs', 'Runs will show up here as issues get triggered.')}
+  </div>`;
+}
+function runRow(r: RunRow): string {
+  const result = r.prNumber ? `PR #${r.prNumber}` : statusMeta(r.status).label;
+  const resClass = r.prNumber ? 'ok' : statusTone(r.status) === 'bad' ? 'bad' : 'dim';
+  return `<a href="/app/run/${encodeURIComponent(r.id)}" class="runrow">
+    ${pill(r.status)}
+    <span class="min0"><span class="runrow-t">${escapeHtml(r.title || 'Run ' + r.id.slice(0, 8))}</span><span class="faint sm mono block mt3">${escapeHtml(r.repo)}#${r.issue} · ${rel(r.createdAt)}</span></span>
+    <span class="mono sm dim">${escapeHtml(r.model.replace('claude-', ''))}</span>
+    <span class="mono sm b">${money(r.costCents)}</span>
+    <span class="mono sm dim">${dur(r.createdAt, r.finishedAt)}</span>
+    <span class="sm ${resClass}">${escapeHtml(result)}</span>
+  </a>`;
+}
+
+function viewRunDetail(r: RunDetail): string {
+  const events = r.events.slice(-8);
+  const pct = r.budgetCents > 0 ? Math.min(100, Math.round((r.costCents / r.budgetCents) * 100)) : 0;
+  const report = (r.report ?? {}) as { changedFiles?: string[]; summary?: string; verification?: unknown };
+  const files = Array.isArray(report.changedFiles) ? report.changedFiles : [];
+  const pv = (r.policyVerdict ?? {}) as { allowed?: boolean; reasons?: string[] };
+  return `
+  <a href="/app/runs" class="backlink">← All runs</a>
+  <div class="detailhead">
+    <div class="grow min0">
+      <div class="row-c gap10">${pill(r.status)}<span class="mono sm faint">${escapeHtml(r.id.slice(0, 14))}</span></div>
+      <h2 class="detail-title">${escapeHtml(r.title || 'Run ' + r.id.slice(0, 8))}</h2>
+      <div class="mono sm dim">${escapeHtml(r.repo)}#${r.issue} · started ${rel(r.createdAt)}</div>
+    </div>
+    ${r.prNumber ? `<a class="btn btnp" href="https://github.com/${escapeAttr(r.repo)}/pull/${r.prNumber}" target="_blank" rel="noopener">${ICON.gh} View pull request</a>` : ''}
+  </div>
+  <div class="grid2">
+    <div class="col">
+      <div class="card">
+        <div class="cardtitle mb18">Agent log</div>
+        <div class="log">${events.length ? events.map((e) => `<div class="logline"><span class="faint">${rel(e.ts)}</span>  <span>${escapeHtml(e.kind)}${e.detail && Object.keys(e.detail).length ? ' ' + escapeHtml(JSON.stringify(e.detail).slice(0, 80)) : ''}</span></div>`).join('') : '<div class="logline faint">No events recorded.</div>'}</div>
+      </div>
+      ${files.length ? `<div class="card"><div class="cardtitle mb12">Changed files</div><div class="filelist">${files.map((f) => `<span class="mono sm">${escapeHtml(f)}</span>`).join('')}</div></div>` : ''}
+    </div>
+    <div class="col">
+      <div class="card">
+        <div class="cardtitle">Cost</div>
+        <div class="bignum mt12">${money(r.costCents)}<span class="dim sm nrm"> of ${money(r.budgetCents)} run cap</span></div>
+        <div class="track mt10"><span style="width:${pct}%" class="fill-accent"></span></div>
+        <div class="kv mt13"><span class="dim">Model</span><span class="mono">${escapeHtml(r.model.replace('claude-', ''))}</span></div>
+        <div class="kv mt7"><span class="dim">Branch</span><span class="mono">${escapeHtml(r.branchName || '—')}</span></div>
+      </div>
+      <div class="card">
+        <div class="cardtitle">Policy gate</div>
+        <div class="dim sm mb12">Deterministic checks, run before any push.</div>
+        ${checkRow('Verdict', pv.allowed === undefined ? 'pending' : pv.allowed ? 'allowed' : 'blocked', pv.allowed === false ? 'bad' : pv.allowed ? 'ok' : 'dim')}
+        ${(pv.reasons ?? []).slice(0, 4).map((x) => checkRow(x, '', 'bad')).join('')}
+      </div>
+    </div>
+  </div>`;
+}
+function checkRow(name: string, val: string, tone: string): string {
+  const glyph = tone === 'ok' ? '✓' : tone === 'bad' ? '!' : '';
+  return `<div class="checkrow"><span class="checkg ${tone}">${glyph}</span><span class="grow sm2">${escapeHtml(name)}</span>${val ? `<span class="mono sm faint">${escapeHtml(val)}</span>` : ''}</div>`;
+}
+
+function viewRepos(deps: DashboardDeps, login: string, url: URL): string {
+  const repos = deps.tenant.listRepoSettingsForAccount(login);
+  const cards = repos.map((x) => {
+    const s = x.settings;
+    const tags: string[] = [];
+    if (s.modelTier) tags.push(s.modelTier); else tags.push('inherits defaults');
+    if (s.budgetCents) tags.push(`${s.budgetCents}¢/run`);
+    if (s.trigger?.slug) tags.push(`slug:${s.trigger.slug}`);
+    if (s.trigger?.label) tags.push(`label:${s.trigger.label}`);
+    if (s.trigger?.command) tags.push(`cmd:${s.trigger.command}`);
+    if (s.credential) tags.push('repo-token');
+    if (s.fly) tags.push('own-fly');
+    return `<div class="card repocard"><div class="row-c gap10">${ICON.repoSm}<span class="mono b repo-name">${escapeHtml(x.repo)}</span><span class="pill ok ml-a"><span class="dot"></span>Active</span></div>
+      <div class="tags mt14">${tags.map((t) => `<span class="tag">${escapeHtml(t)}</span>`).join('')}</div></div>`;
+  }).join('');
+  return `
+  ${flash(url)}
+  ${repos.length ? `<div class="repogrid">${cards}</div>` : ''}
+  <div class="card">
+    <div class="cardtitle-lg">Add or override a repository</div>
+    <p class="dim sm mt4 mw62">Override the model, budget, or trigger words for one repo. Blank fields inherit your account defaults.</p>
+    <form method="POST" action="/app/api/repo">
+      <div class="row2 mt20">
+        <div class="field"><label>Repository <span class="faint">(owner/repo)</span></label><input name="repo" placeholder="acme/api" required></div>
+        <div class="field"><label>Model</label><select name="modelTier"><option value="">Inherit (Sonnet)</option><option value="sonnet">Sonnet — fast, cheap</option><option value="opus">Opus — strongest</option></select></div>
+      </div>
+      <div class="row2 mt14">
+        <div class="field"><label>Per-run budget <span class="faint">(cents)</span></label><input name="budgetCents" type="number" placeholder="inherit · 100" class="mono"></div>
+        <div class="field"><label>Extra run env <span class="faint">(KEY=value per line)</span></label><input name="env" placeholder="NODE_ENV=test" class="mono"></div>
+      </div>
+      <div class="sectlabel mt22">Triggers</div>
+      <div class="row3">
+        <div class="field"><label>Label</label><input name="triggerLabel" placeholder="fix-me" class="mono"></div>
+        <div class="field"><label>Opening slug</label><input name="triggerSlug" placeholder="fix:" class="mono"></div>
+        <div class="field"><label>Comment command</label><input name="triggerCommand" placeholder="/fix" class="mono"></div>
+      </div>
+      <div class="formactions mt22"><button class="btn btnp" type="submit">Save repository</button></div>
+    </form>
+  </div>`;
+}
+
+function viewConnections(deps: DashboardDeps, login: string, url: URL): string {
+  const cred = deps.tenant.accountCredentialInfo(login);
+  const fly = deps.tenant.accountFlyInfo(login);
+  return `
+  ${flash(url)}
+  <div class="col">
+    <div class="card p0">
+      <div class="conn-head"><div class="ico">${ICON.gh}</div><div class="grow min0"><div class="cardtitle">GitHub</div><p class="dim sm mt3">Install the quellbot App on the repositories it should fix.</p></div>
+        <span class="pill testing" id="github-pill"><span class="dot"></span>Checking…</span></div>
+      <div class="conn-foot"><a class="btn btns" href="${escapeAttr(deps.installUrl)}" target="_blank" rel="noopener">Manage on GitHub ↗</a><span class="testline" id="github-line">Checking your installations…</span></div>
+    </div>
+
+    <div class="card p0">
+      <div class="conn-head"><div class="ico accent">${ICON.claude}</div><div class="grow min0"><div class="cardtitle">Claude</div><p class="dim sm mt3">The agent that reads the issue and writes the fix.</p></div>
+        <span class="pill ${cred ? 'ok' : ''}" id="claude-pill"><span class="dot"></span>${cred ? 'Connected' : 'Not connected'}</span></div>
+      <div class="cardpad bt">
+        ${cred ? `<div class="credchip"><span class="mono sm ok">${escapeHtml(cred.kind)}</span><span class="mono sm dim">••••${escapeHtml(cred.lastFour.replace(/^…/, ''))}</span><span class="ml-a dim sm">${cred.kind === 'claude_oauth_token' ? 'Subscription · flat rate' : 'API key · metered'}</span></div>` : ''}
+        <form method="POST" action="/app/api/credential">
+          <div class="row-cred mt${cred ? '18' : '0'}">
+            <div class="field"><label>Credential type</label><select name="kind"><option value="claude_oauth_token">Claude subscription token (recommended)</option><option value="anthropic_api_key">Anthropic API key</option></select></div>
+            <div class="field"><label>${cred ? 'Replace token or key' : 'Token or key'}</label><input name="secret" type="password" placeholder="sk-ant-oat01-…" autocomplete="off" class="mono"></div>
+          </div>
+          <div class="formactions mt18">
+            <button class="btn btnp" type="submit">Verify &amp; save</button>
+            <button class="btn btns" type="button" onclick="qbTest('claude')">Test connection</button>
+            ${cred ? '<button class="btn btnd ml-a" type="submit" name="secret" value="">Disconnect</button>' : ''}
+          </div>
+        </form>
+        <p class="testline mt10" id="claude-line">${cred ? `Connected — ${escapeHtml(cred.kind)}` : ''}</p>
+        <details class="mt16"><summary>How to get a subscription token</summary><ol class="howto"><li>Install Claude Code: <code>npm i -g @anthropic-ai/claude-code</code></li><li>Run <code>claude setup-token</code> and log in with your subscription.</li><li>Paste the <code>sk-ant-oat01-…</code> value. Stored encrypted; never enters a sandbox.</li></ol></details>
+      </div>
+    </div>
+
+    <div class="card p0">
+      <div class="conn-head"><div class="ico">${ICON.fly}</div><div class="grow min0"><div class="cardtitle">Fly.io <span class="faint nrm sm">· optional</span></div><p class="dim sm mt3">Run fixes in your own ephemeral Fly Machines instead of the deployment default.</p></div>
+        <span class="pill ${fly ? 'ok' : 'dim'}" id="fly-pill"><span class="dot"></span>${fly ? 'Connected' : 'Using default'}</span></div>
+      <div class="cardpad bt">
+        <form method="POST" action="/app/api/fly">
+          <div class="row3">
+            <div class="field"><label>Fly API token</label><input name="apiToken" type="password" placeholder="fm2_…" autocomplete="off" class="mono"></div>
+            <div class="field"><label>Sandbox app</label><input name="app" placeholder="quellbot-sandbox" value="${fly ? escapeAttr(fly.app) : ''}" class="mono"></div>
+            <div class="field"><label>Image ref</label><input name="image" placeholder="registry.fly.io/…" class="mono"></div>
+          </div>
+          <div class="formactions mt18"><button class="btn btnp" type="submit">Verify &amp; save</button><button class="btn btns" type="button" onclick="qbTest('fly')">Test connection</button>${fly ? '<button class="btn btnd ml-a" type="submit" name="apiToken" value="">Disconnect</button>' : ''}</div>
+        </form>
+        <p class="testline mt10" id="fly-line">${fly ? `Connected — app ${escapeHtml(fly.app)}, token ${escapeHtml(fly.lastFour)}` : ''}</p>
+      </div>
+    </div>
+  </div>`;
+}
+
+function viewUsage(snap: Snapshot): string {
+  const pct = snap.monthlyCapCents > 0 ? Math.min(100, Math.round((snap.spendCents / snap.monthlyCapCents) * 100)) : 0;
+  const byRepo = new Map<string, number>();
+  for (const r of snap.runs) byRepo.set(r.repo, (byRepo.get(r.repo) ?? 0) + r.costCents);
+  const repos = [...byRepo.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
+  const max = repos[0]?.[1] || 1;
+  return `
+  <div class="col">
+    <div class="card">
+      <div class="row-end">
+        <div><div class="kick">Spend this month</div><div class="bignum mt10">${money(snap.spendCents)}<span class="dim nrm sm"> of ${money(snap.monthlyCapCents)} cap</span></div></div>
+      </div>
+      <div class="track lg mt18"><span style="width:${pct}%" class="fill-accent"></span></div>
+      <div class="row-sb faint sm mt9"><span>${monthLabel()}</span><span>${pct}% used</span></div>
+    </div>
+    <div class="card">
+      <div class="cardtitle mb16">By repository</div>
+      ${repos.length ? repos.map(([name, cents]) => `<div class="mb15"><div class="row-sb sm mb7"><span class="mono">${escapeHtml(name)}</span><span class="mono b">${money(cents)}</span></div><div class="track"><span style="width:${Math.round((cents / max) * 100)}%" class="fill-accent"></span></div></div>`).join('') : emptyState('No spend yet', 'Costs appear here once runs complete.')}
+    </div>
+    <div class="card">
+      <div class="cardtitle">Budget caps</div>
+      <p class="dim sm mt4 mb18">Enforced by an atomic debit at the gateway — not by asking the agent nicely.</p>
+      <div class="row3">
+        <div class="field"><label>Per-run cap</label><input value="${money(snap.perRunCapCents)}" disabled class="mono"></div>
+        <div class="field"><label>Monthly cap</label><input value="${money(snap.monthlyCapCents)}" disabled class="mono"></div>
+        <div class="field"><label>Max model calls / run</label><input value="${snap.maxCalls}" disabled class="mono"></div>
+      </div>
+      <p class="faint sm mt12">Caps are set per deployment (env) and per repo. API-key runs are hard-capped; subscription runs are guarded by call count.</p>
+    </div>
+  </div>`;
+}
+
+function viewAlerts(url: URL): string {
+  const rule = (name: string, detail: string, on: boolean) =>
+    `<div class="alertrow"><div class="grow min0"><div class="b sm2">${name}</div><div class="dim sm mt2">${detail}</div></div><span class="switch${on ? ' on' : ''}"><span class="knob"></span></span></div>`;
+  return `${flash(url)}
+  <div class="col">
+    <div class="card">
+      <div class="cardtitle-lg">When should quellbot interrupt you?</div>
+      <p class="dim sm mt4 mb6">Everything else stays in the activity feed. <span class="faint">(Delivery wiring coming soon.)</span></p>
+      ${rule('Budget threshold reached', 'When monthly spend passes 80% of the cap.', true)}
+      ${rule('Policy gate blocked a push', 'A diff tried to touch CI, secrets, or out-of-allowlist paths.', true)}
+      ${rule('Run failed or timed out', 'Provider errors, timeouts, and refusals.', true)}
+      ${rule('Every pull request opened', 'Noisy on busy repos — GitHub already notifies reviewers.', false)}
+      ${rule('Weekly digest', 'Runs, PRs, merge rate, and spend, every Monday.', true)}
+    </div>
+  </div>`;
+}
+
+function viewInvites(deps: DashboardDeps, url: URL): string {
+  const invites = deps.tenant.listEmailInvites();
+  const rows = invites.map((i) => {
+    const tone = i.status === 'accepted' ? 'ok' : i.status === 'pending' ? 'warn' : 'dim';
+    return `<div class="person"><div class="avatar sm">${escapeHtml(initials(i.email))}</div><div class="grow min0"><div class="b sm2">${escapeHtml(i.email)}</div><div class="faint sm mono mt3">${i.githubLogin ? '@' + escapeHtml(i.githubLogin) : 'invited ' + rel(i.createdAt.toISOString())}</div></div><span class="pill ${tone}">${i.status}</span>${i.status === 'pending' ? `<form method="POST" action="/app/api/invite/revoke" class="inl"><input type="hidden" name="email" value="${escapeAttr(i.email)}"><button class="linkbad" type="submit">Revoke</button></form>` : '<span class="w60"></span>'}</div>`;
+  }).join('');
+  return `${flash(url)}
+  <div class="col">
+    <div class="card">
+      <div class="cardtitle-lg">Invite a teammate</div>
+      <p class="dim sm mt4 mb18">quellbot is invitation-only. They accept by signing in with GitHub${deps.mailer.configured ? '.' : ' <span class="warn">(email not configured — you\'ll get a link to share).</span>'}</p>
+      <form method="POST" action="/app/api/invite" class="inviteform">
+        <div class="field grow"><label>Email address</label><input name="email" type="email" placeholder="teammate@company.com" required></div>
+        <button class="btn btnp" type="submit">Send invitation</button>
+      </form>
+    </div>
+    <div class="card p0">
+      <div class="cardpad bb cardtitle">People &amp; invitations</div>
+      ${invites.length ? rows : `<div class="cardpad">${emptyState('No invitations yet', 'Invite a teammate by email above.')}</div>`}
+    </div>
+  </div>`;
+}
+
+// ------------------------------- sign-in -------------------------------
+
+export function signinPage(deps: DashboardDeps, theme: 'dark' | 'light', state: 'signin' | 'invite' | 'denied', login: string | null): string {
   const misconfigured = !deps.clientId || !deps.clientSecret;
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in · quellbot</title><style>${STYLE}</style></head><body>
-<div class="login-wrap"><div class="login-card">
-  ${logo(40)}
-  <h1>Sign in to quellbot</h1>
-  <p>quellbot is invitation-only. Sign in with the GitHub account you were invited with.</p>
-  ${misconfigured
-    ? `<div class="banner bad" style="text-align:left">This deployment hasn't finished OAuth setup yet. An operator must set the GitHub App client secret.</div>`
-    : `<a class="btn gh-btn" href="/auth/github">${ICON.github} Continue with GitHub</a>`}
-</div></div></body></html>`;
+  const left = state === 'denied'
+    ? `<div class="deny-ico">${ICON.warn}</div>
+       <h1>${login ? '@' + escapeHtml(login) : 'This account'} isn't on the invite list</h1>
+       <p class="lead">This is an invitation-only deployment. An admin has to add your GitHub account before you can sign in.</p>
+       <div class="card bd"><div class="dim sm">Ask an admin to send an invite to your email, then return here. If you're the operator, add your login to <code>ADMIN_LOGINS</code>.</div></div>
+       <a class="btn btns mt22" href="/auth/github">Try a different account</a>`
+    : `<h1>Sign in to quellbot</h1>
+       <p class="lead">This deployment is invitation-only. Use the GitHub account your invite was sent to.</p>
+       ${misconfigured
+        ? `<div class="card bad-note">This deployment hasn't finished OAuth setup yet — an operator must set the GitHub App client secret.</div>`
+        : `<a class="ghbtn" href="/auth/github">${ICON.gh} Continue with GitHub</a>`}
+       <div class="hr-label"><span></span><span class="mono">What happens next</span><span></span></div>
+       <div class="col gap12">
+         <div class="wn"><span class="fnum sm">1</span><span class="dim sm">GitHub confirms who you are — quellbot never sees your password.</span></div>
+         <div class="wn"><span class="fnum sm">2</span><span class="dim sm">Your invitation is matched, then the setup guide walks you through the three connections.</span></div>
+       </div>`;
+  return `<!doctype html><html lang="en" data-theme="${theme}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in · quellbot</title>${HEAD}</head><body>
+<div class="signin">
+  <div class="signin-left">
+    <div class="signin-brand">${LOGO(24)}<span><b>quell</b><span class="q">bot</span></span></div>
+    <a class="iconbtn signin-theme" href="/app/theme?to=/app">${theme === 'dark' ? ICON.sun : ICON.moon}</a>
+    <div class="signin-card">${left}</div>
+  </div>
+  <div class="signin-right">
+    <div class="glow"></div>
+    <div class="showcase">
+      <div class="kick">Issue → pull request</div>
+      <h2>The agent writes the fix. You still hold the merge button.</h2>
+      <p class="lead">Every run is credential-free, budget-capped, and passes a deterministic policy gate before a single line reaches your remote.</p>
+      <div class="card sc-card p0">
+        <div class="sc-bar"><span class="d"></span><span class="d"></span><span class="d"></span><span class="mono sm faint ml6">acme/api · issue #412</span></div>
+        <div class="sc-body">
+          <div class="row-c gap11"><span class="avatar sm">MK</span><div><div class="b sm2">fix: budget debit races when two runs start together</div><div class="faint sm mt3">opened 2 minutes ago</div></div></div>
+          <div class="hair"></div>
+          ${scStep('✓', 'Workspace cloned and staged', '0:08', 'ok')}
+          ${scStep('•', 'Agent working in the sandbox', '1:12', 'accent')}
+          ${scStep('', 'Policy gate', '—', 'dim')}
+          ${scStep('', 'Pull request opened for review', '—', 'dim')}
+        </div>
+      </div>
+      <div class="sc-stats"><div><div class="scn">7</div><div class="dim sm mt5">security invariants</div></div><div><div class="scn">0</div><div class="dim sm mt5">credentials in the sandbox</div></div><div><div class="scn">MIT</div><div class="dim sm mt5">self-hosted, your keys</div></div></div>
+    </div>
+  </div>
+</div></body></html>`;
+}
+function scStep(glyph: string, text: string, time: string, tone: string): string {
+  return `<div class="sc-step"><span class="checkg ${tone}">${glyph}</span><span class="grow sm ${tone === 'dim' ? 'faint' : ''}">${text}</span><span class="mono sm faint">${time}</span></div>`;
 }
 
-function minimal(title: string, body: string): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} · quellbot</title><style>${STYLE}</style></head><body>
-<div class="login-wrap"><div class="login-card">${logo(40)}<h1>${title}</h1><p>${body}</p></div></div></body></html>`;
+function minimalPage(title: string, body: string, theme: 'dark' | 'light'): string {
+  return `<!doctype html><html lang="en" data-theme="${theme}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)} · quellbot</title>${HEAD}</head><body>
+<div class="signin"><div class="signin-left"><div class="signin-brand">${LOGO(24)}<span><b>quell</b><span class="q">bot</span></span></div><div class="signin-card"><h1>${escapeHtml(title)}</h1><p class="lead">${body}</p></div></div><div class="signin-right"><div class="glow"></div></div></div></body></html>`;
 }
 
-// --------------------- brand + icons ---------------------
-function logo(size: number): string {
-  return `<svg class="mark" width="${size}" height="${size}" viewBox="0 0 64 64" aria-hidden="true"><path d="M7 32 14 19 21 45 28 24 34 36Q38 32 44 32H57" fill="none" stroke="#E0531F" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-}
-const ICON = {
-  github: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.58 2 12.25c0 4.53 2.87 8.37 6.84 9.73.5.09.68-.22.68-.49l-.01-1.9c-2.78.62-3.37-1.2-3.37-1.2-.46-1.18-1.11-1.5-1.11-1.5-.9-.63.07-.62.07-.62 1 .07 1.53 1.05 1.53 1.05.89 1.56 2.34 1.11 2.91.85.09-.66.35-1.11.63-1.36-2.22-.26-4.56-1.14-4.56-5.07 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05a9.3 9.3 0 0 1 5 0c1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.94-2.34 4.8-4.57 5.06.36.32.68.94.68 1.9l-.01 2.82c0 .27.18.59.69.49A10.02 10.02 0 0 0 22 12.25C22 6.58 17.52 2 12 2Z"/></svg>`,
-  claude: `<svg viewBox="0 0 24 24" fill="none"><path d="M12 2v20M2 12h20M5 5l14 14M19 5 5 19" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>`,
-  fly: `<svg viewBox="0 0 24 24" fill="none"><path d="M4 16c3 0 4-9 8-9s5 9 8 9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="9.5" r="2.2" fill="currentColor"/><path d="M6 20h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`,
-};
-const NAV = {
-  overview: `<svg viewBox="0 0 24 24" fill="none"><rect x="3" y="3" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.7"/><rect x="14" y="3" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.7"/><rect x="3" y="14" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.7"/><rect x="14" y="14" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.7"/></svg>`,
-  connections: `<svg viewBox="0 0 24 24" fill="none"><path d="M9 15l6-6M8 12l-2 2a3 3 0 104 4l2-2M16 12l2-2a3 3 0 10-4-4l-2 2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>`,
-  repositories: `<svg viewBox="0 0 24 24" fill="none"><path d="M6 3h11a2 2 0 012 2v15l-3-2-3 2-3-2-3 2V5a2 2 0 011-1.7" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>`,
-  invitations: `<svg viewBox="0 0 24 24" fill="none"><rect x="3" y="5" width="18" height="14" rx="2" stroke="currentColor" stroke-width="1.6"/><path d="M4 7l8 6 8-6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`,
-};
+// ------------------------------- shared bits -------------------------------
 
-function flashBanner(q: URLSearchParams): string {
+function pill(status: string): string {
+  const m = statusMeta(status);
+  return `<span class="pill ${m.tone}${m.live ? ' live' : ''}"><span class="dot"></span>${m.label}</span>`;
+}
+function statusMeta(status: string): { label: string; tone: 'ok' | 'warn' | 'bad' | 'dim'; live: boolean } {
+  const map: Record<string, { label: string; tone: 'ok' | 'warn' | 'bad' | 'dim'; live?: boolean }> = {
+    queued: { label: 'Queued', tone: 'dim', live: true },
+    preparing: { label: 'Preparing', tone: 'warn', live: true },
+    running: { label: 'Running', tone: 'warn', live: true },
+    policy_check: { label: 'Policy check', tone: 'warn', live: true },
+    publishing: { label: 'Publishing', tone: 'warn', live: true },
+    pr_opened: { label: 'PR opened', tone: 'ok' },
+    no_fix: { label: 'No fix', tone: 'dim' },
+    policy_blocked: { label: 'Policy blocked', tone: 'bad' },
+    budget_exceeded: { label: 'Budget exceeded', tone: 'bad' },
+    crashed: { label: 'Crashed', tone: 'bad' },
+    credential_invalid: { label: 'Credential invalid', tone: 'bad' },
+    rate_limited: { label: 'Rate limited', tone: 'bad' },
+    superseded: { label: 'Superseded', tone: 'dim' },
+  };
+  const m = map[status] ?? { label: status, tone: 'dim' as const };
+  return { label: m.label, tone: m.tone, live: Boolean(m.live) };
+}
+function statusTone(status: string): 'ok' | 'warn' | 'bad' | 'dim' {
+  return statusMeta(status).tone;
+}
+function isLive(status: string): boolean {
+  return statusMeta(status).live;
+}
+function toneVar(t: 'ok' | 'warn' | 'bad' | 'dim'): string {
+  return t === 'dim' ? 'var(--faint)' : `var(--${t})`;
+}
+function emptyState(title: string, body: string): string {
+  return `<div class="empty"><div class="b sm2">${title}</div><div class="dim sm mt4">${body}</div></div>`;
+}
+function flash(url: URL): string {
+  const q = url.searchParams;
   const msg = q.get('msg') ?? '';
-  const m = (t: string) => escapeHtml(t);
-  const map: Array<[string, string, string]> = [
-    ['claude', 'ok', `<div class="banner ok">✓ Claude connected. ${m(msg)}</div>`],
-    ['claude', 'bad', `<div class="banner bad">✗ Claude token not saved — ${m(msg)}</div>`],
-    ['claude', 'cleared', `<div class="banner">Claude credential disconnected.</div>`],
-    ['fly', 'ok', `<div class="banner ok">✓ Fly.io connected. ${m(msg)}</div>`],
-    ['fly', 'partial', `<div class="banner warn">${m(msg)}</div>`],
-    ['fly', 'bad', `<div class="banner bad">✗ Fly not saved — ${m(msg)}</div>`],
-    ['fly', 'cleared', `<div class="banner">Fly.io disconnected.</div>`],
-    ['repo', 'ok', `<div class="banner ok">✓ Repository settings saved.</div>`],
-    ['repo', 'bad', `<div class="banner bad">✗ ${m(msg)}</div>`],
-    ['invite', 'sent', `<div class="banner ok">✓ Invitation emailed to <b>${m(msg)}</b>.</div>`],
-    ['invite', 'link', `<div class="banner warn">Invite created. Email isn't configured, so share this link:<br><code>${m(msg)}</code></div>`],
-    ['invite', 'bad', `<div class="banner bad">✗ ${m(msg)}</div>`],
-  ];
-  for (const [k, v, out] of map) if (q.get(k) === v) return out;
+  const m = escapeHtml(msg);
+  if (q.get('claude') === 'ok') return banner('ok', `Claude connected. ${m}`);
+  if (q.get('claude') === 'bad') return banner('bad', `Claude token not saved — ${m}`);
+  if (q.get('claude') === 'cleared') return banner('', 'Claude credential disconnected.');
+  if (q.get('fly') === 'ok') return banner('ok', `Fly.io connected. ${m}`);
+  if (q.get('fly') === 'partial') return banner('warn', m);
+  if (q.get('fly') === 'bad') return banner('bad', `Fly not saved — ${m}`);
+  if (q.get('fly') === 'cleared') return banner('', 'Fly.io disconnected.');
+  if (q.get('repo') === 'ok') return banner('ok', 'Repository settings saved.');
+  if (q.get('repo') === 'bad') return banner('bad', m);
+  if (q.get('invite') === 'sent') return banner('ok', `Invitation emailed to ${m}.`);
+  if (q.get('invite') === 'link') return banner('warn', `Invite created. Email isn't configured, so share this link:<br><code>${m}</code>`);
+  if (q.get('invite') === 'bad') return banner('bad', m);
   return '';
 }
+function banner(tone: string, msg: string): string {
+  return `<div class="banner ${tone}">${msg}</div>`;
+}
 
+function money(cents: number): string {
+  return '$' + (Math.max(0, cents) / 100).toFixed(2);
+}
+function rel(iso: string): string {
+  const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
+  if (s < 60) return `${Math.floor(s)}s ago`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 864e2) return `${Math.floor(s / 3600)}h ago`;
+  return `${Math.floor(s / 864e2)}d ago`;
+}
+function dur(fromIso: string, toIso: string | null): string {
+  const end = toIso ? Date.parse(toIso) : Date.now();
+  const s = Math.max(0, (end - Date.parse(fromIso)) / 1000);
+  if (s < 60) return `${Math.floor(s)}s`;
+  return `${Math.floor(s / 60)}m ${Math.floor(s % 60)}s`;
+}
+function initials(s: string): string {
+  const base = s.replace(/@/g, '').split(/[^a-zA-Z0-9]/).filter(Boolean);
+  return ((base[0]?.[0] ?? '') + (base[1]?.[0] ?? base[0]?.[1] ?? '')).toUpperCase() || s.slice(0, 2).toUpperCase();
+}
+function humanCount(n: number, noun: string): string {
+  return `${n} ${noun}${n === 1 ? '' : 's'}`;
+}
+function monthLabel(): string {
+  return new Date().toLocaleString('en-US', { month: 'long', year: 'numeric' });
+}
 function escapeHtml(s: string): string {
   return s.replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c] as string));
 }
@@ -583,148 +949,294 @@ function escapeAttr(s: string): string {
   return s.replace(/["'<>&]/g, (c) => ({ '"': '&quot;', "'": '&#39;', '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c] as string));
 }
 
-const STYLE = `
-:root{
-  --bg:#0b0b0c; --bg2:#0f0f11; --panel:#141416; --panel2:#191a1d; --line:#26262b; --line2:#33333a;
-  --ink:#f4f3f1; --dim:#a3a29c; --faint:#6d6c67;
-  --accent:#e0531f; --accent-soft:rgba(224,83,31,.14); --accent-line:rgba(224,83,31,.42);
-  --ok:#4bb36b; --ok-soft:rgba(75,179,107,.13); --warn:#e0a94b; --warn-soft:rgba(224,169,75,.13);
-  --bad:#ef5b46; --bad-soft:rgba(239,91,70,.13);
-  --radius:14px; --mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,monospace;
-  --sans:ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
-}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 var(--sans);letter-spacing:-0.006em;-webkit-font-smoothing:antialiased}
-a{color:inherit}::selection{background:var(--accent-soft)}
+// ------------------------------- brand + icons -------------------------------
 
-.app{display:grid;grid-template-columns:248px 1fr;min-height:100vh}
-.side{position:sticky;top:0;height:100vh;display:flex;flex-direction:column;padding:20px 14px;border-right:1px solid var(--line);background:var(--bg2)}
-.side .logo{display:flex;align-items:center;gap:9px;font-size:17px;letter-spacing:-0.02em;padding:2px 8px 18px}
-.side .logo b{font-weight:800}.side .logo .q{color:var(--accent)}
+function LOGO(size: number): string {
+  return `<svg class="mark" width="${size}" height="${size}" viewBox="0 0 64 64" aria-hidden="true"><path d="M7 32 14 19 21 45 28 24 34 36Q38 32 44 32H57" fill="none" stroke="#E0531F" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+}
+const ICON = {
+  gh: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.58 2 12.25c0 4.53 2.87 8.37 6.84 9.73.5.09.68-.22.68-.49l-.01-1.9c-2.78.62-3.37-1.2-3.37-1.2-.46-1.18-1.11-1.5-1.11-1.5-.9-.63.07-.62.07-.62 1 .07 1.53 1.05 1.53 1.05.89 1.56 2.34 1.11 2.91.85.09-.66.35-1.11.63-1.36-2.22-.26-4.56-1.14-4.56-5.07 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05a9.3 9.3 0 0 1 5 0c1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.94-2.34 4.8-4.57 5.06.36.32.68.94.68 1.9l-.01 2.82c0 .27.18.59.69.49A10.02 10.02 0 0 0 22 12.25C22 6.58 17.52 2 12 2Z"/></svg>`,
+  claude: `<svg viewBox="0 0 24 24" fill="none"><path d="M12 2v20M2 12h20M5 5l14 14M19 5 5 19" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>`,
+  fly: `<svg viewBox="0 0 24 24" fill="none"><path d="M4 16c3 0 4-9 8-9s5 9 8 9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="9.5" r="2.2" fill="currentColor"/><path d="M6 20h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`,
+  repoSm: `<svg viewBox="0 0 24 24" fill="none" width="17" height="17" class="repoico"><path d="M6 3h11a2 2 0 012 2v15l-3-2-3 2-3-2-3 2V5a2 2 0 011-1.7" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>`,
+  spark: `<svg viewBox="0 0 24 24" fill="none"><path d="M12 3l2.4 5 5.6.8-4 3.9 1 5.5-5-2.6-5 2.6 1-5.5-4-3.9 5.6-.8z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>`,
+  sun: `<svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="4.2" stroke="currentColor" stroke-width="1.7"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.2 5.2l1.6 1.6M17.2 17.2l1.6 1.6M18.8 5.2l-1.6 1.6M6.8 17.2l-1.6 1.6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>`,
+  moon: `<svg viewBox="0 0 24 24" fill="none"><path d="M20 14.5A8 8 0 019.5 4 7 7 0 1020 14.5z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>`,
+  bell: `<svg viewBox="0 0 24 24" fill="none"><path d="M18 15V10a6 6 0 10-12 0v5l-1.6 2.4A.6.6 0 004.9 19h14.2a.6.6 0 00.5-1.6L18 15zM10 21.5a2.4 2.4 0 004 0" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  warn: `<svg viewBox="0 0 24 24" fill="none"><path d="M12 8v5M12 16.5v.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.6"/></svg>`,
+};
+const NAV = {
+  overview: `<svg viewBox="0 0 24 24" fill="none"><rect x="3" y="3" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.7"/><rect x="14" y="3" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.7"/><rect x="3" y="14" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.7"/><rect x="14" y="14" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.7"/></svg>`,
+  runs: `<svg viewBox="0 0 24 24" fill="none"><path d="M3 12h3.5l2.2-6 3.4 12 2.6-8 1.6 2H21" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  repos: `<svg viewBox="0 0 24 24" fill="none"><path d="M6 3h11a2 2 0 012 2v15l-3-2-3 2-3-2-3 2V5a2 2 0 011-1.7" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>`,
+  usage: `<svg viewBox="0 0 24 24" fill="none"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>`,
+  conn: `<svg viewBox="0 0 24 24" fill="none"><path d="M9 15l6-6M8 12l-2 2a3 3 0 104 4l2-2M16 12l2-2a3 3 0 10-4-4l-2 2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>`,
+  alerts: `<svg viewBox="0 0 24 24" fill="none"><path d="M18 15V10a6 6 0 10-12 0v5l-1.6 2.4A.6.6 0 004.9 19h14.2a.6.6 0 00.5-1.6L18 15zM10 21.5a2.4 2.4 0 004 0" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  invites: `<svg viewBox="0 0 24 24" fill="none"><rect x="3" y="5" width="18" height="14" rx="2" stroke="currentColor" stroke-width="1.6"/><path d="M4 7l8 6 8-6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`,
+};
+
+// ------------------------------- styles -------------------------------
+
+const HEAD = `<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Geist:wght@300..800&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet"><style>${STYLE()}</style>`;
+
+function STYLE(): string {
+  return `
+*{box-sizing:border-box}
+:root{
+  --bg:#0a0a0b;--bg2:#0e0e10;--panel:#141416;--panel2:#1a1b1e;--panel3:#212227;
+  --line:#252529;--line2:#33333a;--ink:#f5f4f2;--dim:#a2a19b;--faint:#6d6c67;
+  --accent:#e0531f;--accent-ink:#ff7a4d;--accent-soft:rgba(224,83,31,.14);--accent-line:rgba(224,83,31,.42);
+  --ok:#4bb36b;--ok-soft:rgba(75,179,107,.13);--ok-line:rgba(75,179,107,.35);
+  --warn:#e0a94b;--warn-soft:rgba(224,169,75,.13);--warn-line:rgba(224,169,75,.35);
+  --bad:#ef5b46;--bad-soft:rgba(239,91,70,.13);--bad-line:rgba(239,91,70,.35);
+  --shadow:0 1px 0 rgba(255,255,255,.02) inset,0 18px 40px -28px rgba(0,0,0,.9);
+  --mono:"Geist Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+  --sans:"Geist",ui-sans-serif,-apple-system,system-ui,sans-serif;
+}
+[data-theme="light"]{
+  --bg:#f7f6f3;--bg2:#fbfaf8;--panel:#ffffff;--panel2:#f4f2ee;--panel3:#ebe8e2;
+  --line:#e5e1d9;--line2:#d6d1c7;--ink:#171614;--dim:#6b6862;--faint:#96928a;
+  --accent:#c9451a;--accent-ink:#b83e15;--accent-soft:rgba(201,69,26,.10);--accent-line:rgba(201,69,26,.30);
+  --ok:#2f8f52;--ok-soft:rgba(47,143,82,.10);--ok-line:rgba(47,143,82,.28);
+  --warn:#a3760f;--warn-soft:rgba(163,118,15,.10);--warn-line:rgba(163,118,15,.28);
+  --bad:#c9392a;--bad-soft:rgba(201,57,42,.09);--bad-line:rgba(201,57,42,.26);
+  --shadow:0 1px 2px rgba(23,22,20,.04),0 14px 32px -26px rgba(23,22,20,.5);
+}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 15px/1.6 var(--sans);letter-spacing:-.006em;-webkit-font-smoothing:antialiased}
+a{color:inherit;text-decoration:none}
+::selection{background:var(--accent-soft)}
+.mono{font-family:var(--mono)}.b{font-weight:600}.nrm{font-weight:400}.dim{color:var(--dim)}.faint{color:var(--faint)}
+.sm{font-size:12.5px}.sm2{font-size:13.5px}.grow{flex:1}.min0{min-width:0}.ml-a{margin-left:auto}.ib{display:inline-block}.block{display:block}.tar{text-align:right}.inl{display:inline}
+.mt2{margin-top:2px}.mt3{margin-top:3px}.mt4{margin-top:4px}.mt5{margin-top:5px}.mt7{margin-top:7px}.mt9{margin-top:9px}.mt10{margin-top:10px}.mt12{margin-top:12px}.mt13{margin-top:13px}.mt14{margin-top:14px}.mt16{margin-top:16px}.mt18{margin-top:18px}.mt20{margin-top:20px}.mt22{margin-top:22px}
+.mb6{margin-bottom:6px}.mb7{margin-bottom:7px}.mb12{margin-bottom:12px}.mb14{margin-bottom:14px}.mb15{margin-bottom:15px}.mb16{margin-bottom:16px}.mb18{margin-bottom:18px}
+.mw62{max-width:62ch}.mw820{max-width:820px}.mw880{max-width:880px}.w60{width:60px}.ml6{margin-left:6px}
+.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}.accent{color:var(--accent)}
+code{font-family:var(--mono);font-size:12px;background:var(--panel2);border:1px solid var(--line);padding:2px 6px;border-radius:6px;color:var(--accent-ink)}
+@keyframes qbpulse{0%,100%{opacity:1}50%{opacity:.2}}
+@keyframes qbrise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+
+/* shell */
+.app{display:flex;min-height:100vh}
+.side{position:sticky;top:0;height:100vh;width:262px;flex:none;display:flex;flex-direction:column;padding:22px 14px 16px;border-right:1px solid var(--line);background:var(--bg2)}
+.side-logo{display:flex;align-items:center;gap:10px;padding:2px 10px 22px;font-size:17.5px;letter-spacing:-.03em}
+.side-logo b{font-weight:800}.side-logo .q{color:var(--accent)}
+.verchip{margin-left:auto;font:600 10px/1 var(--mono);letter-spacing:.06em;color:var(--faint);border:1px solid var(--line);padding:4px 6px;border-radius:6px}
 .nav{display:flex;flex-direction:column;gap:2px}
-.nav a{display:flex;align-items:center;gap:11px;padding:9px 10px;border-radius:9px;color:var(--dim);text-decoration:none;font-size:14px;font-weight:500;border:1px solid transparent;transition:background .12s,color .12s}
-.nav a svg{width:17px;height:17px;flex:none}
-.nav a:hover{background:var(--panel);color:var(--ink)}
-.nav a.active{background:var(--accent-soft);color:var(--ink);border-color:var(--accent-line)}
-.side .foot{margin-top:auto;padding:12px 8px 2px;border-top:1px solid var(--line);display:flex;align-items:center;gap:10px}
-.acct{display:flex;align-items:center;gap:7px;font-size:13px;color:var(--dim);min-width:0}
-.acct .al{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.badge{font-size:10px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--accent);background:var(--accent-soft);border:1px solid var(--accent-line);padding:1px 6px;border-radius:999px}
-.signout{margin-left:auto;color:var(--faint);font-size:13px;text-decoration:none;white-space:nowrap}
+.navlink{display:flex;align-items:center;gap:11px;padding:9px 11px;border-radius:10px;font-size:14px;font-weight:500;color:var(--dim);border:1px solid transparent;transition:background .12s,color .12s}
+.navlink svg{width:17px;height:17px;flex:none}
+.navlink:hover{background:var(--panel);color:var(--ink)}
+.navlink.on{background:var(--accent-soft);color:var(--ink);border-color:var(--accent-line)}
+.navbadge{margin-left:auto;font:600 11px/1 var(--mono);color:var(--warn);background:var(--warn-soft);border:1px solid var(--warn-line);padding:3px 7px;border-radius:999px}
+.navdiv{height:1px;background:var(--line);margin:12px 11px}
+.navsect{font:600 10.5px/1 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--faint);padding:4px 11px 8px}
+.side-foot{margin-top:auto;display:flex;flex-direction:column;gap:10px}
+.spendcard{border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:12px 13px}
+.spendtop{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12.5px}
+.track{height:6px;border-radius:999px;background:var(--panel3);overflow:hidden;margin:9px 0 7px}
+.track.lg{height:10px}
+.track>span{display:block;height:100%;border-radius:999px}
+.fill-accent{background:linear-gradient(90deg,var(--accent),#ff7a4d)}
+.fill-ok{background:var(--ok)}
+.acct{display:flex;align-items:center;gap:9px;padding-top:11px;border-top:1px solid var(--line)}
+.avatar{width:26px;height:26px;flex:none;border-radius:8px;background:var(--accent-soft);border:1px solid var(--accent-line);display:grid;place-items:center;font:700 11px/1 var(--mono);color:var(--accent)}
+.avatar.sm{width:32px;height:32px;border-radius:9px;background:var(--panel2);border-color:var(--line);color:var(--dim)}
+.acct-id{min-width:0;flex:1}.acct-login{font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .signout:hover{color:var(--ink)}
 
-.main{min-width:0;display:flex;flex-direction:column}
-.topbar{position:sticky;top:0;z-index:10;display:flex;align-items:center;gap:12px;padding:16px 30px;border-bottom:1px solid var(--line);background:rgba(11,11,12,.7);backdrop-filter:saturate(140%) blur(10px)}
-.topbar h1{font-size:19px;margin:0;font-weight:700;letter-spacing:-0.02em}
-.topbar .spacer{flex:1}
-.topdoc{color:var(--dim);font-size:13px;text-decoration:none}.topdoc:hover{color:var(--ink)}
-.content{padding:28px 30px 80px;max-width:820px;width:100%}
-.lead{font-size:15.5px;color:var(--dim);margin:0 0 22px;max-width:60ch}
-.lead b{color:var(--ink)}
-.muted{color:var(--dim);font-size:13.5px}.warnt{color:var(--warn)}
-.opt{color:var(--faint);font-weight:400}
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:14px;padding:14px 34px;border-bottom:1px solid var(--line);background:var(--bg);backdrop-filter:saturate(140%) blur(10px)}
+.topbar h1{margin:0;font-size:19px;font-weight:700;letter-spacing:-.024em}
+.hsub{font-size:13px}
+.search{display:flex;align-items:center;gap:8px;border:1px solid var(--line);background:var(--panel);border-radius:10px;padding:7px 10px;flex:0 1 230px;min-width:120px;color:var(--faint);font-size:13px}
+.search span:first-of-type{flex:1}
+.kbd{font:500 11px/1 var(--mono);border:1px solid var(--line2);border-radius:5px;padding:3px 5px}
+.iconbtn{display:grid;place-items:center;width:36px;height:36px;flex:none;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--dim);cursor:pointer;position:relative}
+.iconbtn:hover{color:var(--ink);border-color:var(--line2)}
+.iconbtn svg{width:17px;height:17px}
+.belldot{position:absolute;top:7px;right:8px;width:7px;height:7px;border-radius:50%;background:var(--accent);border:2px solid var(--panel)}
+.topdoc{font-size:13px;color:var(--dim);white-space:nowrap}.topdoc:hover{color:var(--ink)}
+main{padding:34px 40px 96px;width:100%}
+.notifpop{position:sticky;top:65px;z-index:30;align-self:flex-end;width:360px;margin:8px 34px 0;border:1px solid var(--line2);border-radius:14px;background:var(--panel);box-shadow:var(--shadow);overflow:hidden;animation:qbrise .18s ease both}
+.notifhead{display:flex;align-items:center;justify-content:space-between;padding:12px 15px;border-bottom:1px solid var(--line);font-size:13.5px;font-weight:700}
+.notifrow{display:flex;gap:11px;align-items:center;padding:12px 15px;border-bottom:1px solid var(--line)}
+.notifrow:hover{background:var(--panel2)}
+.notiftitle{font-size:13px;font-weight:600}
 
-.progress{display:flex;align-items:center;gap:14px;margin:0 0 26px}
-.bar{flex:1;height:7px;border-radius:999px;background:var(--panel2);overflow:hidden;border:1px solid var(--line)}
-.bar>span{display:block;height:100%;background:linear-gradient(90deg,var(--accent),#ff7a4d);border-radius:999px;transition:width .5s cubic-bezier(.2,.8,.2,1)}
-.count{font-size:13px;color:var(--dim);white-space:nowrap;font-variant-numeric:tabular-nums}
+/* pills */
+.pill{display:inline-flex;align-items:center;gap:6px;flex:none;white-space:nowrap;font:600 11.5px/1 var(--sans);padding:6px 10px;border-radius:999px;color:var(--faint);background:var(--panel2);border:1px solid var(--line2)}
+.pill .dot{width:6px;height:6px;border-radius:50%;background:currentColor}
+.pill.ok{color:var(--ok);background:var(--ok-soft);border-color:var(--ok-line)}
+.pill.warn{color:var(--warn);background:var(--warn-soft);border-color:var(--warn-line)}
+.pill.bad{color:var(--bad);background:var(--bad-soft);border-color:var(--bad-line)}
+.pill.dim{color:var(--faint);background:var(--panel2);border-color:var(--line2)}
+.pill.testing{color:var(--accent);background:var(--accent-soft);border-color:var(--accent-line)}
+.pill.live .dot,.pill.testing .dot{animation:qbpulse 1.1s infinite}
+.dot{width:8px;height:8px;border-radius:50%;flex:none}
 
-.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:0 0 20px}
-@media(max-width:720px){.tiles{grid-template-columns:1fr}}
-.tile{display:flex;align-items:center;gap:12px;padding:15px;border:1px solid var(--line);border-radius:12px;background:var(--panel);text-decoration:none;transition:border-color .15s,transform .06s}
-.tile:hover{border-color:var(--line2)}
-.tile-ico{width:34px;height:34px;flex:none;border-radius:9px;display:grid;place-items:center;background:var(--panel2);border:1px solid var(--line);color:var(--ink)}
-.tile-ico svg{width:18px;height:18px}
-.tile-body{flex:1;min-width:0}
-.tile-top{display:flex;align-items:center;gap:8px;justify-content:space-between}
-.tile-name{font-weight:700;font-size:14px}
-.tile-body p{margin:2px 0 0;font-size:12px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tile-arrow{color:var(--faint)}
+/* cards + generic */
+.card{border:1px solid var(--line);background:var(--panel);border-radius:16px;padding:20px 22px;box-shadow:var(--shadow)}
+.card.p0{padding:0;overflow:hidden}
+.card.bd{padding:16px 18px}
+.cardpad{padding:16px 20px}.bt{border-top:1px solid var(--line)}.bb{border-bottom:1px solid var(--line)}
+.cardtitle{font-size:15px;font-weight:700;letter-spacing:-.015em}
+.cardtitle-lg{font-size:16px;font-weight:700;letter-spacing:-.02em}
+.cardrow{display:flex;align-items:center;justify-content:space-between;padding:16px 20px;border-bottom:1px solid var(--line)}
+.col{display:flex;flex-direction:column;gap:16px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;align-items:start}
+.row-c{display:flex;align-items:center}.row-sb{display:flex;align-items:center;justify-content:space-between}.row-end{display:flex;align-items:flex-end;gap:16px}
+.gap10{gap:10px}.gap11{gap:11px}.gap12{gap:12px}
+.kick{font:600 11px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--faint)}
+.bignum{font-size:26px;font-weight:700;letter-spacing:-.03em}
+.empty{padding:40px 20px;text-align:center}
+.banner{border:1px solid var(--line2);background:var(--panel2);border-radius:12px;padding:12px 14px;margin-bottom:16px;font-size:14px}
+.banner.ok{border-color:var(--ok-line);background:var(--ok-soft);color:var(--ok)}
+.banner.bad{border-color:var(--bad-line);background:var(--bad-soft);color:var(--bad)}
+.banner.warn{border-color:var(--warn-line);background:var(--warn-soft);color:var(--warn)}
+.banner code{background:rgba(0,0,0,.2);word-break:break-all}
 
-.card{background:linear-gradient(180deg,var(--panel),var(--bg2));border:1px solid var(--line);border-radius:var(--radius);padding:20px 22px;margin-bottom:14px;box-shadow:0 1px 0 rgba(255,255,255,.02) inset,0 12px 30px -22px rgba(0,0,0,.7)}
-.card.soft{background:var(--panel)}
-.card>h3{margin:0 0 4px;font-size:15px;font-weight:700;letter-spacing:-0.01em}
-.card-head{display:flex;align-items:flex-start;gap:14px}
-.ico{width:38px;height:38px;flex:none;border-radius:10px;display:grid;place-items:center;background:var(--panel2);border:1px solid var(--line);color:var(--ink)}
-.ico svg{width:20px;height:20px}
-.card-head .ct{flex:1;min-width:0}
-.card-head h3{margin:0;font-size:16px;font-weight:700;letter-spacing:-0.01em}
-.card-head p{margin:3px 0 0;color:var(--dim);font-size:13.5px}
-.ca{display:flex;align-items:center;gap:8px;flex:none}
-.body{margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
-.steps{padding-left:18px;margin:6px 0 16px;color:var(--dim);font-size:14px}.steps li{margin:6px 0}
-.hstack{display:flex;gap:10px;flex-wrap:wrap}
+/* overview */
+.setupbar{display:flex;align-items:center;gap:16px;border:1px solid var(--accent-line);background:var(--accent-soft);border-radius:16px;padding:16px 18px;margin-bottom:22px}
+.setup-ico{width:38px;height:38px;flex:none;border-radius:11px;display:grid;place-items:center;background:var(--panel);border:1px solid var(--accent-line);color:var(--accent)}
+.setup-ico svg{width:19px;height:19px}.setup-t{font-size:14.5px;font-weight:700}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin-bottom:16px}
+.statrow{display:flex;align-items:baseline;gap:8px;margin-top:12px}
+.statnum{font-size:30px;font-weight:700;letter-spacing:-.03em}
+.delta{font-size:12.5px}.statnote{margin-top:12px}
+.spark{display:flex;align-items:flex-end;gap:3px;height:30px;margin-top:14px}
+.spark span{flex:1;border-radius:2px;background:var(--panel3);min-height:8%}
+.mt15{margin-top:15px}
+.actrow{display:flex;align-items:center;gap:14px;padding:14px 20px;border-bottom:1px solid var(--line);color:inherit}
+.actrow:last-child{border-bottom:none}.actrow:hover{background:var(--panel2)}
+.actrow-t{font-size:13.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sysrow{display:flex;align-items:center;gap:11px;padding:9px 0;border-top:1px solid var(--line)}
+.sysrow:first-of-type{border-top:none}
+.flow{display:flex;flex-direction:column}
+.fstep{display:flex;gap:12px}
+.fstep-rail{display:flex;flex-direction:column;align-items:center;flex:none}
+.fnum{width:22px;height:22px;border-radius:50%;border:1px solid var(--line2);background:var(--panel2);display:grid;place-items:center;font:600 11px/1 var(--mono);color:var(--dim)}
+.fnum.sm{width:18px;height:18px;font-size:10px}
+.fstem{flex:1;width:1px;background:var(--line)}
+.fbody{padding-bottom:16px}
 
-.pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;border:1px solid var(--line2);color:var(--dim);background:var(--panel2);white-space:nowrap}
-.pill .dot{width:7px;height:7px;border-radius:50%;background:var(--faint)}
-.pill.ok{color:var(--ok);background:var(--ok-soft);border-color:rgba(75,179,107,.35)}.pill.ok .dot{background:var(--ok)}
-.pill.warn{color:var(--warn);background:var(--warn-soft);border-color:rgba(224,169,75,.35)}.pill.warn .dot{background:var(--warn)}
-.pill.bad{color:var(--bad);background:var(--bad-soft);border-color:rgba(239,91,70,.35)}.pill.bad .dot{background:var(--bad)}
-.pill.testing .dot{background:var(--accent);animation:pulse 1s infinite}
-@keyframes pulse{0%,100%{opacity:1}50%{opacity:.25}}
-.testline{font-size:13px;color:var(--dim);margin:10px 0 0;min-height:18px}
-.testline.ok{color:var(--ok)}.testline.bad{color:var(--bad)}.testline.warn{color:var(--warn)}
+/* runs */
+.chips{display:flex;align-items:center;gap:8px;margin-bottom:16px;flex-wrap:wrap}
+.chip{font-size:13px;font-weight:500;padding:7px 13px;border-radius:999px;border:1px solid var(--line);background:var(--panel);color:var(--dim)}
+.chip:hover{color:var(--ink)}.chip.on{background:var(--accent-soft);border-color:var(--accent-line);color:var(--ink)}
+.scrollx{overflow-x:auto}
+.runhead,.runrow{display:grid;grid-template-columns:140px minmax(220px,2.4fr) 80px 80px 84px 110px;gap:14px;min-width:760px;align-items:center}
+.runhead{padding:11px 20px;border-bottom:1px solid var(--line);background:var(--panel2);font:600 10.5px/1 var(--mono);letter-spacing:.09em;text-transform:uppercase;color:var(--faint)}
+.runrow{padding:14px 20px;border-bottom:1px solid var(--line);color:inherit}
+.runrow:last-child{border-bottom:none}.runrow:hover{background:var(--panel2)}
+.runrow-t{font-size:13.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
 
-label{display:block;font-size:12.5px;color:var(--dim);margin:14px 0 6px;font-weight:500}
-label.section{color:var(--faint);text-transform:uppercase;font-size:11px;letter-spacing:.08em;margin-top:18px}
-input,select,textarea{width:100%;background:#0a0a0b;border:1px solid var(--line2);border-radius:10px;color:var(--ink);padding:10px 12px;font:14px/1.5 var(--sans);transition:border-color .15s,box-shadow .15s}
+/* run detail */
+.backlink{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--dim);margin-bottom:16px}
+.backlink:hover{color:var(--ink)}
+.detailhead{display:flex;align-items:flex-start;gap:16px;margin-bottom:22px}
+.detail-title{margin:12px 0 6px;font-size:23px;font-weight:700;letter-spacing:-.028em}
+.log{padding:2px 0;font:400 12.5px/1.85 var(--mono);color:var(--dim);background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.logline{white-space:pre-wrap}
+.filelist{display:flex;flex-direction:column;gap:7px;color:var(--dim)}
+.kv{display:flex;justify-content:space-between;font-size:12.5px;color:var(--dim)}
+.checkrow{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--line)}
+.checkrow:first-of-type{border-top:none}
+.checkg{width:16px;height:16px;flex:none;border-radius:50%;display:grid;place-items:center;font:700 10px/1 var(--mono)}
+.checkg.ok{background:var(--ok-soft);color:var(--ok)}.checkg.bad{background:var(--bad-soft);color:var(--bad)}.checkg.dim{background:var(--panel2);color:var(--faint)}.checkg.accent{background:var(--accent-soft);color:var(--accent)}
+
+/* repos */
+.repogrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin-bottom:22px}
+.repocard .repoico{color:var(--faint)}
+.repo-name{font-size:14px;letter-spacing:-.01em}
+.tags{display:flex;gap:7px;flex-wrap:wrap}
+.tag{font:500 11.5px/1 var(--mono);color:var(--dim);background:var(--panel2);border:1px solid var(--line);padding:5px 9px;border-radius:999px}
+
+/* forms */
+label{display:block;font-size:12.5px;color:var(--dim);margin-bottom:6px;font-weight:500}
+input,select,textarea{width:100%;background:var(--bg2);border:1px solid var(--line2);border-radius:10px;color:var(--ink);padding:10px 12px;font:400 14px/1.5 var(--sans);transition:border-color .15s,box-shadow .15s}
+input.mono,textarea.mono,input[type=password]{font:400 13px/1.5 var(--mono)}
 input::placeholder,textarea::placeholder{color:var(--faint)}
 input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent-line);box-shadow:0 0 0 3px var(--accent-soft)}
-input[type=password],textarea{font-family:var(--mono);font-size:13px}
-textarea{min-height:60px;resize:vertical}
-.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-@media(max-width:560px){.row{grid-template-columns:1fr}}
-
-button,.btn{display:inline-flex;align-items:center;gap:7px;background:var(--accent);color:#fff;border:1px solid transparent;border-radius:10px;padding:9px 15px;font:600 14px/1 var(--sans);cursor:pointer;text-decoration:none;transition:transform .06s,filter .15s,background .15s}
-button:hover,.btn:hover{filter:brightness(1.08)}button:active,.btn:active{transform:translateY(1px)}
-button svg,.btn svg{width:18px;height:18px;flex:none}.gh-btn svg{width:20px;height:20px}
-.btn.ghost,button.ghost{background:var(--panel2);color:var(--ink);border-color:var(--line2)}
-.btn.ghost:hover,button.ghost:hover{background:#212227;filter:none}
-.btn.sm,button.sm{padding:6px 11px;font-size:13px;border-radius:9px}
-button.danger{background:transparent;color:var(--bad);border-color:rgba(239,91,70,.4)}
-.form-actions{margin-top:16px;display:flex;gap:10px;flex-wrap:wrap}
-
-details{margin-top:14px}
-details>summary{cursor:pointer;color:var(--faint);font-size:13px;list-style:none;display:inline-flex;gap:6px;align-items:center}
+input:disabled{color:var(--dim);opacity:1}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px}
+.row-cred{display:grid;grid-template-columns:1fr 1.4fr;gap:14px}
+.sectlabel{font:600 10.5px/1 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--faint);margin-bottom:12px}
+.formactions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.field{min-width:0}
+@media(max-width:620px){.row2,.row3,.row-cred{grid-template-columns:1fr}}
+.btn{display:inline-flex;align-items:center;gap:8px;border-radius:10px;padding:10px 16px;white-space:nowrap;font:600 13.5px/1 var(--sans);cursor:pointer;border:1px solid transparent}
+.btn svg{width:16px;height:16px}
+.btnp{background:var(--accent);color:#fff}.btnp:hover{filter:brightness(1.08);color:#fff}
+.btns{background:var(--panel2);color:var(--ink);border-color:var(--line2)}.btns:hover{background:var(--panel3)}
+.btnd{background:transparent;color:var(--bad);border-color:var(--bad-line)}.btnd:hover{background:var(--bad-soft)}
+details>summary{cursor:pointer;color:var(--faint);font-size:13px;list-style:none}
 details>summary::-webkit-details-marker{display:none}
-details>summary::before{content:"›";transition:transform .2s;display:inline-block}
-details[open]>summary::before{transform:rotate(90deg)}
-details ol{margin:12px 0 0;padding-left:18px;color:var(--dim);font-size:13.5px}details ol li{margin:6px 0}
-code{font-family:var(--mono);font-size:12.5px;background:var(--panel2);border:1px solid var(--line);padding:1.5px 6px;border-radius:6px;color:#e9c9bb}
+.howto{margin:12px 0 0;padding-left:20px;color:var(--dim);font-size:13.5px;line-height:1.9}
 
-.banner{display:flex;align-items:flex-start;gap:10px;border-radius:12px;padding:12px 14px;margin:0 0 20px;font-size:14px;border:1px solid var(--line2);background:var(--panel2)}
-.banner.ok{border-color:rgba(75,179,107,.4);background:var(--ok-soft);color:#bfe6cd}
-.banner.bad{border-color:rgba(239,91,70,.4);background:var(--bad-soft);color:#f4c3ba}
-.banner.warn{border-color:rgba(224,169,75,.4);background:var(--warn-soft);color:#f0d9ac}
-.banner code{background:rgba(0,0,0,.25);color:inherit;word-break:break-all}
+/* connections */
+.conn-head{display:flex;align-items:flex-start;gap:15px;padding:20px 22px}
+.ico{width:40px;height:40px;flex:none;border-radius:11px;display:grid;place-items:center;background:var(--panel2);border:1px solid var(--line);color:var(--ink)}
+.ico.accent{color:var(--accent)}.ico svg{width:21px;height:21px}
+.conn-foot{padding:18px 22px;border-top:1px solid var(--line);background:var(--bg2);display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.credchip{display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--ok-line);background:var(--ok-soft);border-radius:12px;font-size:13.5px}
+.testline{font-size:13px;color:var(--dim)}
+.testline.ok{color:var(--ok)}.testline.bad{color:var(--bad)}
 
-.repolist{margin-top:12px}
-.repo{display:flex;align-items:center;gap:12px;padding:11px 13px;border:1px solid var(--line);border-radius:11px;background:var(--panel2);margin-bottom:8px;font-size:13.5px}
-.repo .name{font-weight:600;font-family:var(--mono);font-size:13px}
-.repo .tags{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto}
-.tag{font-size:11px;color:var(--dim);background:#0a0a0b;border:1px solid var(--line);padding:2px 8px;border-radius:999px}
+/* alerts */
+.alertrow{display:flex;align-items:center;gap:16px;padding:15px 0;border-top:1px solid var(--line)}
+.switch{flex:none;width:42px;height:24px;border-radius:999px;background:var(--panel3);border:1px solid var(--line2);position:relative;transition:background .16s}
+.switch.on{background:var(--accent);border-color:var(--accent)}
+.switch .knob{position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:var(--faint);transition:left .16s,background .16s}
+.switch.on .knob{left:20px;background:#fff}
 
-table.invites{width:100%;border-collapse:collapse;margin-top:6px;font-size:13.5px}
-table.invites td{padding:10px 8px;border-top:1px solid var(--line);vertical-align:middle}
-table.invites tr:first-child td{border-top:none}
-.chip{font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px}
-.chip.pending{color:var(--warn);background:var(--warn-soft)}.chip.accepted{color:var(--ok);background:var(--ok-soft)}.chip.revoked{color:var(--faint);background:var(--panel2)}
+/* team */
+.person{display:flex;align-items:center;gap:14px;padding:14px 22px;border-bottom:1px solid var(--line)}
+.person:last-child{border-bottom:none}
+.inviteform{display:flex;gap:12px;align-items:flex-end}
+.linkbad{background:none;border:none;color:var(--faint);font:400 12.5px/1 var(--sans);cursor:pointer;padding:0;width:60px;text-align:right}
+.linkbad:hover{color:var(--bad)}
 
-.login-wrap{min-height:100vh;display:grid;place-items:center;padding:24px;background:radial-gradient(1000px 500px at 50% -10%,rgba(224,83,31,.08),transparent 60%),var(--bg)}
-.login-card{max-width:400px;width:100%;text-align:center;background:linear-gradient(180deg,var(--panel),var(--bg2));border:1px solid var(--line);border-radius:18px;padding:38px 34px;box-shadow:0 30px 80px -40px rgba(0,0,0,.9)}
-.login-card .mark{margin:0 auto 16px;display:block}
-.login-card h1{font-size:23px;margin:0 0 8px}
-.login-card p{color:var(--dim);font-size:14.5px;margin:0 0 22px}
-.gh-btn{width:100%;justify-content:center;background:#fff;color:#0b0b0c;font-weight:700;padding:12px}
-.gh-btn:hover{filter:brightness(.94)}
+/* sign-in */
+.signin{min-height:100vh;display:grid;grid-template-columns:1fr 1fr}
+.signin-left{display:flex;flex-direction:column;justify-content:center;padding:48px 6vw;position:relative}
+.signin-brand{position:absolute;top:34px;left:6vw;display:flex;align-items:center;gap:10px;font-size:17px;letter-spacing:-.03em}
+.signin-brand b{font-weight:800}.signin-brand .q{color:var(--accent)}
+.signin-theme{position:absolute;top:30px;right:34px;width:34px;height:34px}
+.signin-card{max-width:400px;width:100%;margin:0 auto}
+.signin-card h1{margin:0 0 10px;font-size:31px;font-weight:700;letter-spacing:-.035em;line-height:1.15}
+.signin-card .lead{margin:0 0 28px;font-size:15px;color:var(--dim);line-height:1.6}
+.ghbtn{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;background:var(--ink);color:var(--bg);border-radius:12px;padding:14px;font:700 15px/1 var(--sans)}
+.ghbtn:hover{filter:brightness(.92);color:var(--bg)}.ghbtn svg{width:20px;height:20px}
+.hr-label{display:flex;align-items:center;gap:12px;margin:26px 0}
+.hr-label>span:first-child,.hr-label>span:last-child{flex:1;height:1px;background:var(--line)}
+.hr-label .mono{font:500 11px/1 var(--mono);letter-spacing:.09em;text-transform:uppercase;color:var(--faint)}
+.wn{display:flex;gap:11px;align-items:flex-start}
+.deny-ico{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;background:var(--bad-soft);border:1px solid var(--bad-line);color:var(--bad);margin-bottom:18px}
+.deny-ico svg{width:21px;height:21px}
+.bad-note{border-color:var(--bad-line);background:var(--bad-soft);color:var(--bad);padding:14px 16px}
+.signin-right{position:relative;overflow:hidden;border-left:1px solid var(--line);background:var(--bg2);display:flex;flex-direction:column;justify-content:center;padding:48px 5vw}
+.glow{position:absolute;inset:0;background:radial-gradient(900px 480px at 70% 8%,var(--accent-soft),transparent 62%);pointer-events:none}
+.showcase{position:relative;max-width:460px}
+.showcase .kick{color:var(--accent);letter-spacing:.1em}
+.showcase h2{margin:16px 0 14px;font-size:32px;font-weight:700;letter-spacing:-.038em;line-height:1.15}
+.showcase .lead{margin:0 0 30px;font-size:15px;color:var(--dim);line-height:1.65}
+.sc-card{box-shadow:0 24px 60px -40px rgba(0,0,0,.9)}
+.sc-bar{display:flex;align-items:center;gap:8px;padding:12px 15px;border-bottom:1px solid var(--line);background:var(--panel2)}
+.sc-bar .d{width:9px;height:9px;border-radius:50%;background:var(--line2)}
+.sc-body{padding:16px 18px;display:flex;flex-direction:column;gap:14px}
+.hair{height:1px;background:var(--line)}
+.sc-step{display:flex;align-items:center;gap:11px}
+.sc-stats{display:flex;gap:22px;margin-top:28px;flex-wrap:wrap}
+.scn{white-space:nowrap;font:700 19px/1 var(--sans);letter-spacing:-.02em}
+@media(max-width:900px){.signin{grid-template-columns:1fr}.signin-right{display:none}}
 
-@media(max-width:820px){
-  .app{grid-template-columns:1fr}
-  .side{position:static;height:auto;flex-direction:row;align-items:center;gap:8px;overflow-x:auto;border-right:none;border-bottom:1px solid var(--line);padding:12px 14px}
-  .side .logo{padding:0 8px 0 2px}
-  .nav{flex-direction:row;gap:4px}.nav a span{display:none}.nav a{padding:9px}
-  .side .foot{margin-top:0;margin-left:auto;border-top:none;padding:0}
-  .content{padding:22px 18px 70px}
-  .topbar{padding:14px 18px}
+/* responsive shell */
+@media(max-width:860px){
+  .app{flex-direction:column}
+  .side{position:static;height:auto;width:auto;flex-direction:row;align-items:center;gap:8px;overflow-x:auto;border-right:none;border-bottom:1px solid var(--line);padding:12px 14px}
+  .side-logo{padding:0 6px 0 2px}.verchip,.side-foot{display:none}
+  .nav{flex-direction:row;gap:4px}.navlink span,.navsect{display:none}.navdiv{display:none}.navlink{padding:9px}
+  main{padding:22px 18px 70px}.topbar{padding:14px 18px}.search{display:none}.notifpop{margin:8px 18px 0}
 }
 `;
+}
