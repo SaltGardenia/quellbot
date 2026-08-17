@@ -155,9 +155,12 @@ function ownedBy(r: RunRecord, login: string): boolean {
   return (tenant.accountForInstallation(Number(r.installationId)) ?? '').toLowerCase() === login.toLowerCase();
 }
 const dashboardData: DashboardData = {
-  async snapshot(login, isAdmin) {
+  // STRICT tenant isolation: an account only ever sees runs on installations it
+  // owns — admin status grants team management, never visibility into other
+  // tenants' runs, spend, or budgets. (System-wide view lives on /ops.)
+  async snapshot(login, _isAdmin) {
     const all = await store.listRuns(200);
-    const mine = isAdmin ? all : all.filter((r) => ownedBy(r, login));
+    const mine = all.filter((r) => ownedBy(r, login));
     const month = new Date().toISOString().slice(0, 7);
     const spendCents = mine.filter((r) => r.createdAt.toISOString().slice(0, 7) === month).reduce((a, r) => a + r.costCents, 0);
     return {
@@ -168,9 +171,9 @@ const dashboardData: DashboardData = {
       maxCalls: defaults.maxModelCallsPerRun,
     };
   },
-  async run(login, isAdmin, id): Promise<RunDetail | null> {
+  async run(login, _isAdmin, id): Promise<RunDetail | null> {
     const r = await store.getRun(id);
-    if (!r || (!isAdmin && !ownedBy(r, login))) return null;
+    if (!r || !ownedBy(r, login)) return null; // no cross-tenant access, ever
     return {
       ...toRow(r),
       events: [],
