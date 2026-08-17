@@ -121,6 +121,25 @@ export class RestGitHubClient implements GitHubClient {
     return { number: pr.number, url: pr.html_url };
   }
 
+  // --- pull-request review ---
+  async getPullRequest(n: number): Promise<{
+    additions: number; deletions: number; changed_files: number; title: string; body: string | null;
+    head: { ref: string }; base: { ref: string }; user: { login: string; type: string };
+  }> {
+    return this.api(`/repos/${this.slug}/pulls/${n}`);
+  }
+  async listPullFiles(n: number): Promise<Array<{ filename: string; additions: number; deletions: number; status: string; patch?: string }>> {
+    return this.api(`/repos/${this.slug}/pulls/${n}/files?per_page=100`);
+  }
+  async createReview(n: number, body: string, event: 'COMMENT' | 'APPROVE' | 'REQUEST_CHANGES' = 'COMMENT'): Promise<void> {
+    await this.api(`/repos/${this.slug}/pulls/${n}/reviews`, 'POST', { event, body });
+    this.log(`  [github] posted review on PR #${n}`);
+  }
+  async createIssueComment(n: number, body: string): Promise<void> {
+    await this.api(`/repos/${this.slug}/issues/${n}/comments`, 'POST', { body });
+    this.log(`  [github] commented on #${n}`);
+  }
+
   async pushBranch(input: { repoId: bigint; branch: string; bundlePath: string; baseSha: string }): Promise<{ headSha: string }> {
     // Remote runner (Fly/SSH): the sandbox already pushed the branch; just
     // resolve its head SHA.

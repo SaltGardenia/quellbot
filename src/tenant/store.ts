@@ -73,6 +73,10 @@ export interface Account {
   email?: string;
   /** Account-wide default model id (applies to all the account's repos). */
   defaultModel?: string;
+  /** Review new PRs on the account's repos (default on). */
+  prReviewOn?: boolean;
+  /** Skip review + ask to split when additions exceed this (default 7000). */
+  prReviewMaxAdds?: number;
 }
 
 export interface EmailInvite {
@@ -124,7 +128,7 @@ export class TenantStore {
         createdAt: new Date(r['created_at'] as string),
         ...(r['accepted_at'] ? { acceptedAt: new Date(r['accepted_at'] as string) } : {}),
       });
-    for (const r of await sql`select login, invited_by, created_at, role, email, default_model from accounts`)
+    for (const r of await sql`select login, invited_by, created_at, role, email, default_model, pr_review_on, pr_review_max_adds from accounts`)
       this.accounts.set(String(r['login']).toLowerCase(), {
         login: r['login'] as string,
         invitedBy: r['invited_by'] as string,
@@ -132,6 +136,8 @@ export class TenantStore {
         ...(r['role'] ? { role: r['role'] as 'admin' | 'user' } : {}),
         ...(r['email'] ? { email: r['email'] as string } : {}),
         ...(r['default_model'] ? { defaultModel: r['default_model'] as string } : {}),
+        ...(r['pr_review_on'] != null ? { prReviewOn: r['pr_review_on'] as boolean } : {}),
+        ...(r['pr_review_max_adds'] != null ? { prReviewMaxAdds: r['pr_review_max_adds'] as number } : {}),
       });
     for (const r of await sql`select installation_id, account_login from installations_map`)
       this.installations.set(Number(r['installation_id']), String(r['account_login']).toLowerCase());
@@ -373,6 +379,19 @@ export class TenantStore {
     if (model) acct.defaultModel = model; else delete acct.defaultModel;
     this.p((sql) => sql`update accounts set default_model = ${model || null} where login = ${key}`);
   }
+  // --- PR review settings ---
+  getPrReview(login: string): { on: boolean; maxAdds: number } {
+    const a = this.accounts.get(login.toLowerCase());
+    return { on: a?.prReviewOn ?? true, maxAdds: a?.prReviewMaxAdds ?? 7000 };
+  }
+  setPrReview(login: string, on: boolean, maxAdds: number): void {
+    const key = login.toLowerCase();
+    const acct = this.ensureAccount(login);
+    acct.prReviewOn = on;
+    acct.prReviewMaxAdds = maxAdds;
+    this.p((sql) => sql`update accounts set pr_review_on = ${on}, pr_review_max_adds = ${maxAdds} where login = ${key}`);
+  }
+
   /** Resolve the model id for a run: repo override -> account default -> platform default. */
   resolveModel(accountLogin: string | undefined, repoFullName: string, platformDefault: string): string {
     const repo = this.repoSettings.get(repoFullName.toLowerCase())?.model;

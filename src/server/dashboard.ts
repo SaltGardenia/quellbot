@@ -338,6 +338,14 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       redirect(res, '/app/repositories?model=ok');
       return true;
     }
+    if (req.method === 'POST' && path === '/app/api/prreview') {
+      const body = await readBody(req);
+      const on = body['on'] === 'on';
+      const maxAdds = Math.max(100, Number.parseInt(body['maxAdds'] ?? '', 10) || 7000);
+      deps.tenant.setPrReview(login, on, maxAdds);
+      redirect(res, '/app/triggers?saved=1');
+      return true;
+    }
     if (req.method === 'POST' && path === '/app/api/triggers') {
       const body = await readBody(req);
       deps.tenant.setAccountTriggers(login, {
@@ -848,7 +856,8 @@ function viewConnections(deps: DashboardDeps, login: string, url: URL): string {
 
 function viewTriggers(deps: DashboardDeps, login: string, url: URL): string {
   const t = deps.tenant.getAccountTriggers(login);
-  const saved = url.searchParams.get('saved') ? banner('ok', 'Trigger defaults saved.') : '';
+  const pr = deps.tenant.getPrReview(login);
+  const saved = url.searchParams.get('saved') ? banner('ok', 'Saved.') : '';
   const row = (name: string, desc: string, onName: string, onVal: boolean, valName: string, valVal: string) => `
     <div class="trow">
       <div class="grow min0"><div class="b sm2">${name}</div><div class="dim sm mt2">${desc}</div>
@@ -867,7 +876,22 @@ function viewTriggers(deps: DashboardDeps, login: string, url: URL): string {
         <div class="formactions mt20"><button class="btn btnp" type="submit">Save defaults</button></div>
       </form>
     </div>
-    <div class="card soft"><div class="dim sm">Resolution order: <b>per-repo override → your account default → global</b>. A disabled mechanism is skipped everywhere unless a specific repo re-enables it with its own value in Repositories → Configure.</div></div>
+    <div class="card">
+      <div class="cardtitle-lg">Pull request review</div>
+      <p class="dim sm mt4 mb6 mw62">When a new pull request opens on your repos, quellbot posts a Claude code review. Very large PRs get a "please split this" comment instead of a review. It never approves or blocks — a human still decides.</p>
+      <form method="POST" action="/app/api/prreview">
+        <div class="trow">
+          <div class="grow min0"><div class="b sm2">Review new pull requests</div><div class="dim sm mt2">Advisory review comment on every newly opened PR (skips quellbot's own fix PRs and other bots).</div></div>
+          <label class="toggle"><input type="checkbox" name="on"${pr.on ? ' checked' : ''}><span class="tracka"><span class="knoba"></span></span></label>
+        </div>
+        <div class="trow">
+          <div class="grow min0"><div class="b sm2">Skip &amp; ask to split above</div><div class="dim sm mt2">If additions exceed this, post a "break it apart" comment instead of reviewing.</div>
+            <input class="triginput mono" name="maxAdds" type="number" min="100" value="${pr.maxAdds}"></div>
+        </div>
+        <div class="formactions mt20"><button class="btn btnp" type="submit">Save</button></div>
+      </form>
+    </div>
+    <div class="card soft"><div class="dim sm">Trigger resolution: <b>per-repo override → your account default → global</b>. A disabled mechanism is skipped everywhere unless a specific repo re-enables it in Repositories → Configure.</div></div>
   </div>`;
 }
 

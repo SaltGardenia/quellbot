@@ -24,6 +24,7 @@ import { executeRun } from '../orchestrator/run.ts';
 import { deploymentDefaults } from '../config/resolve.ts';
 import { DEFAULT_CONFIG, modelForTier } from '../config/schema.ts';
 import { listModels } from '../shared/models.ts';
+import { reviewDiff, renderReviewMarkdown } from '../shared/review.ts';
 import { envCredentialProvider, loadEnv } from '../shared/env.ts';
 import { handleGatewayProxy } from '../gateway/proxy.ts';
 import { opsPageHtml, type OpsState } from './ops.ts';
@@ -231,6 +232,15 @@ interface IssuesPayload {
   sender?: { login?: string };
   repository?: { name?: string; owner?: { login?: string }; id?: number };
   installation?: { id?: number };
+  number?: number;
+  pull_request?: {
+    number?: number;
+    additions?: number;
+    title?: string;
+    body?: string | null;
+    head?: { ref?: string };
+    user?: { login?: string; type?: string };
+  };
 }
 
 /** Background: mint a token and run the fix pipeline. Never throws to caller. */
@@ -346,6 +356,64 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
   }
 }
 
+/** Background: review a newly opened pull request. Never throws to caller. */
+async function processPrReview(payload: IssuesPayload): Promise<void> {
+  const owner = payload.repository?.owner?.login;
+  const repo = payload.repository?.name;
+  const pr = payload.pull_request;
+  const prNumber = pr?.number ?? payload.number;
+  const installationId = payload.installation?.id;
+  if (!owner || !repo || !prNumber || !installationId || !APP_ID || !PRIVATE_KEY) return;
+  const repoFullName = `${owner}/${repo}`;
+  repoNames.set(String(payload.repository?.id ?? 0), repoFullName);
+  void store.rememberRepoName(BigInt(payload.repository?.id ?? 0), repoFullName);
+
+  const accountLogin = tenant.accountForInstallation(installationId) ?? owner;
+  const cfg = tenant.getPrReview(accountLogin);
+  if (!cfg.on) return;
+  // Never review our own fix PRs or other bots.
+  if ((pr?.head?.ref ?? '').startsWith('quellbot/') || pr?.user?.type === 'Bot') return;
+
+  try {
+    const jwt = mintAppJwt(APP_ID, PRIVATE_KEY, Math.floor(clock.now().getTime() / 1000));
+    const { token } = await createInstallationToken(jwt, installationId);
+    const github = new RestGitHubClient({ owner, repo, token });
+    const prData = await github.getPullRequest(prNumber);
+    const adds = prData.additions ?? 0;
+
+    if (adds > cfg.maxAdds) {
+      await github.createIssueComment(
+        prNumber,
+        `### quellbot review\n\nThis PR adds **${adds.toLocaleString()}** lines, over the **${cfg.maxAdds.toLocaleString()}**-line threshold, so I skipped the automated review. Large PRs are hard to review well and risky to merge — consider splitting it into smaller, focused PRs and I'll review each one.\n\n<sub>Threshold is configurable per account in the quellbot console.</sub>`,
+      );
+      console.log(`[review] ${repoFullName}#${prNumber} too big (${adds} > ${cfg.maxAdds})`);
+      return;
+    }
+
+    const files = await github.listPullFiles(prNumber);
+    let diff = '';
+    for (const f of files) {
+      if (f.patch) diff += `\n--- ${f.filename} (${f.status}, +${f.additions} -${f.deletions}) ---\n${f.patch}\n`;
+      if (diff.length > 180_000) { diff += '\n… (diff truncated for review)\n'; break; }
+    }
+    if (!diff.trim()) { console.log(`[review] ${repoFullName}#${prNumber} no textual diff; skipping`); return; }
+
+    const resolved = resolveRunCredential(tenant, credential, accountLogin, repoFullName);
+    const runCred = resolved ? resolved.provider : credential;
+    const secret = runCred.isConfigured() ? runCred.secret() : null;
+    if (!secret) { console.log('[review] no credential; skipping'); return; }
+    const model = tenant.resolveModel(accountLogin, repoFullName, process.env['DEFAULT_MODEL'] || modelForTier(process.env['DEFAULT_MODEL_TIER'] === 'opus' ? 'opus' : 'sonnet'));
+
+    console.log(`[review] ${repoFullName}#${prNumber} reviewing (+${adds}, model ${model})`);
+    const result = await reviewDiff({ kind: runCred.kind(), secret }, model, { title: prData.title, body: prData.body ?? '', diff });
+    if (!result) { console.log('[review] model returned no usable review; skipping'); return; }
+    await github.createReview(prNumber, renderReviewMarkdown(result, model));
+    console.log(`[review] ${repoFullName}#${prNumber} posted (${result.findings.length} findings)`);
+  } catch (err) {
+    console.error('[review] error:', (err as Error).message);
+  }
+}
+
 async function handleWebhook(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const raw = await readRawBody(req);
   const headers = {
@@ -367,6 +435,18 @@ async function handleWebhook(req: IncomingMessage, res: ServerResponse): Promise
     payload = JSON.parse(raw);
   } catch {
     return json(res, 202, { status: 'unparseable' });
+  }
+
+  // Pull-request review path (separate from the issue -> fix path).
+  if ((headers.event ?? '') === 'pull_request') {
+    const act = payload.action ?? '';
+    if (act === 'opened' || act === 'reopened' || act === 'ready_for_review') {
+      json(res, 202, { status: 'accepted_for_review' });
+      void processPrReview(payload);
+    } else {
+      json(res, 202, { status: 'ignored', event: 'pull_request', action: act });
+    }
+    return;
   }
 
   // Per-repo trigger overrides (set in the dashboard) win over the defaults.

@@ -103,6 +103,8 @@ create table if not exists accounts (
 alter table accounts add column if not exists role text;
 alter table accounts add column if not exists email text;
 alter table accounts add column if not exists default_model text;
+alter table accounts add column if not exists pr_review_on boolean not null default true;
+alter table accounts add column if not exists pr_review_max_adds int not null default 7000;
 
 -- Admin invites by email; the invite is bound to whatever GitHub login the
 -- recipient signs in with, so a link can be sent before their login is known.
