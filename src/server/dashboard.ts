@@ -135,6 +135,18 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       return true;
     }
 
+    // --- API: connect / clear the account's Fly.io ---
+    if (req.method === 'POST' && path === '/app/api/fly') {
+      const body = await readBody(req);
+      if (body['apiToken'] && body['app'] && body['image']) {
+        deps.tenant.setAccountFly(login, body['apiToken'], body['app'], body['image']);
+      } else if (!body['apiToken']) {
+        deps.tenant.clearAccountFly(login);
+      }
+      redirect(res, '/app');
+      return true;
+    }
+
     // --- API: per-repo settings ---
     if (req.method === 'POST' && path === '/app/api/repo') {
       const body = await readBody(req);
@@ -207,6 +219,7 @@ function loginPage(): string {
 
 function dashboardPage(login: string, tenant: TenantStore): string {
   const cred = tenant.accountCredentialInfo(login);
+  const fly = tenant.accountFlyInfo(login);
   const credStatus = cred
     ? `<span class="ok">Connected</span> — ${cred.kind} <code>${cred.lastFour}</code>`
     : `<span class="muted">Not connected</span>`;
@@ -235,6 +248,27 @@ function dashboardPage(login: string, tenant: TenantStore): string {
       <label>Token / key (leave blank and submit to disconnect)</label>
       <input name="secret" type="password" placeholder="sk-ant-oat01-…" autocomplete="off">
       <button type="submit">Save account credential</button>
+    </form>
+  </div>
+
+  <h2>Your Fly.io (where fixes run)</h2>
+  <div class="panel">
+    <p>Status: ${fly ? `<span class="ok">Connected</span> — app <code>${fly.app}</code>, token <code>${fly.lastFour}</code>` : `<span class="muted">Using the deployment's Fly (connect your own to isolate runs)</span>`}</p>
+    <details><summary class="muted">How to connect your own Fly</summary>
+      <ol>
+        <li>Create a Fly account and add billing.</li>
+        <li><code>fly auth token</code> — copy the token.</li>
+        <li>Build the sandbox image into your Fly app (we provide <code>scripts/fly-deploy.sh</code>), then paste the app name and image ref below.</li>
+      </ol>
+    </details>
+    <form method="POST" action="/app/api/fly">
+      <label>Fly API token (leave blank + submit to disconnect)</label>
+      <input name="apiToken" type="password" placeholder="fm2_…" autocomplete="off">
+      <label>Sandbox app name</label>
+      <input name="app" placeholder="quellbot-sandbox">
+      <label>Sandbox image ref</label>
+      <input name="image" placeholder="registry.fly.io/quellbot-sandbox:latest">
+      <button type="submit">Save Fly connection</button>
     </form>
   </div>
 

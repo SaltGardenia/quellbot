@@ -119,9 +119,12 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
   // installed on. Resolve the credential: repo override -> account -> deployment.
   tenant.linkInstallation(installationId, owner);
   const repoFullName = `${owner}/${repo}`;
-  const resolved = resolveRunCredential(tenant, credential, tenant.accountForInstallation(installationId) ?? owner, repoFullName);
+  const accountLogin = tenant.accountForInstallation(installationId) ?? owner;
+  const resolved = resolveRunCredential(tenant, credential, accountLogin, repoFullName);
   const runCredential: CredentialProvider = resolved ? resolved.provider : credential;
   const repoSettings = tenant.getRepoSettings(repoFullName);
+  // Each account can connect its own Fly; fall back to the deployment default.
+  const flyConfig = tenant.resolveFly(accountLogin, repoFullName);
 
   try {
     const jwt = mintAppJwt(APP_ID, loadPrivateKey(KEY_PATH), Math.floor(clock.now().getTime() / 1000));
@@ -136,9 +139,9 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
     const modelToken = runCredential.secret();
     let runnerForRun: RunnerBackend = runner;
     if (backend === 'fly-machines') {
-      const flyToken = process.env['FLY_API_TOKEN'];
-      const flyApp = process.env['FLY_SANDBOX_APP'];
-      const image = process.env['SANDBOX_IMAGE_DIGEST'];
+      const flyToken = flyConfig?.apiToken ?? process.env['FLY_API_TOKEN'];
+      const flyApp = flyConfig?.app ?? process.env['FLY_SANDBOX_APP'];
+      const image = flyConfig?.image ?? process.env['SANDBOX_IMAGE_DIGEST'];
       if (flyToken && flyApp && image && modelToken) {
         runnerForRun = new FlyMachinesRunner({ flyApiToken: flyToken, app: flyApp, image, cloneToken: token, modelToken, modelKind: runCredential.kind(), github, ...(repoSettings.env ? { extraEnv: repoSettings.env } : {}) });
       } else {

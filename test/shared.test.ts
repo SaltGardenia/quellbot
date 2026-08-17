@@ -126,3 +126,16 @@ test('tenant: no credential anywhere and no deployment default -> null', () => {
   none.markInvalid(); // isConfigured() false
   assert.equal(resolveRunCredential(t, none, 'acme', 'acme/api'), null);
 });
+
+test('tenant: account Fly connection resolves and round-trips', () => {
+  const t = new TenantStore('k');
+  assert.equal(t.resolveFly('acme', 'acme/api'), null);
+  t.setAccountFly('acme', 'fm2_ACCOUNT', 'acme-sandbox', 'registry.fly.io/acme-sandbox:latest');
+  const r = t.resolveFly('acme', 'acme/api');
+  assert.equal(r?.apiToken, 'fm2_ACCOUNT');
+  assert.equal(r?.app, 'acme-sandbox');
+  assert.equal(r?.image, 'registry.fly.io/acme-sandbox:latest');
+  assert.equal(t.accountFlyInfo('acme')?.lastFour, '…OUNT');
+  t.clearAccountFly('acme');
+  assert.equal(t.resolveFly('acme', 'acme/api'), null);
+});

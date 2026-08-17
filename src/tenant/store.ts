@@ -15,11 +15,22 @@ export interface StoredCredential {
   updatedAt: Date;
 }
 
+/** A connected Fly.io account: the API token (encrypted) + which app/image
+ * to launch sandbox machines in. Lets each tenant bring their own Fly. */
+export interface FlyConfig {
+  apiTokenCiphertext: string;
+  app: string;
+  image: string;
+  lastFour: string;
+}
+
 export interface RepoSettings {
   modelTier?: 'sonnet' | 'opus';
   budgetCents?: number;
   /** Optional repo-level credential override (wins over the account's). */
   credential?: StoredCredential;
+  /** Optional repo-level Fly override (wins over the account's). */
+  fly?: FlyConfig;
   /** Arbitrary env the deployer wants injected for this repo's runs. */
   env?: Record<string, string>;
 }
@@ -34,6 +45,7 @@ export class TenantStore {
   private readonly invites = new Set<string>();
   private readonly accounts = new Map<string, Account>();
   private readonly accountCred = new Map<string, StoredCredential>();
+  private readonly accountFly = new Map<string, FlyConfig>();
   private readonly repoSettings = new Map<string, RepoSettings>(); // key: owner/repo
   private readonly installations = new Map<number, string>(); // installationId -> accountLogin
 
@@ -81,6 +93,36 @@ export class TenantStore {
   accountCredentialInfo(login: string): { kind: CredentialKind; lastFour: string } | null {
     const c = this.accountCred.get(login.toLowerCase());
     return c ? { kind: c.kind, lastFour: c.lastFour } : null;
+  }
+
+  // --- account Fly.io connection ---
+  setAccountFly(login: string, apiToken: string, app: string, image: string): void {
+    this.accountFly.set(login.toLowerCase(), {
+      apiTokenCiphertext: encryptSecret(apiToken, this.encKey),
+      app,
+      image,
+      lastFour: '…' + apiToken.slice(-4),
+    });
+  }
+  clearAccountFly(login: string): void {
+    this.accountFly.delete(login.toLowerCase());
+  }
+  accountFlyInfo(login: string): { app: string; image: string; lastFour: string } | null {
+    const f = this.accountFly.get(login.toLowerCase());
+    return f ? { app: f.app, image: f.image, lastFour: f.lastFour } : null;
+  }
+
+  /** Resolve the Fly config for a run: repo override -> account -> null. */
+  resolveFly(
+    accountLogin: string | undefined,
+    repoFullName: string,
+  ): { apiToken: string; app: string; image: string } | null {
+    const repo = this.repoSettings.get(repoFullName.toLowerCase())?.fly;
+    const acct = accountLogin ? this.accountFly.get(accountLogin.toLowerCase()) : undefined;
+    const f = repo ?? acct;
+    if (!f) return null;
+    const apiToken = decryptSecret(f.apiTokenCiphertext, this.encKey);
+    return apiToken ? { apiToken, app: f.app, image: f.image } : null;
   }
 
   // --- per-repo settings ---
