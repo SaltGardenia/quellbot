@@ -152,6 +152,17 @@ export class MemoryRunStore implements RunStore {
     if (r) r.abortReason = reason;
   }
 
+  async listRuns(limit = 100): Promise<RunRecord[]> {
+    return [...this.runs.values()]
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+      .slice(0, limit)
+      .map((r) => structuredClone(r));
+  }
+
+  async counterSnapshot(): Promise<Record<string, number>> {
+    return Object.fromEntries(this.counters);
+  }
+
   /** Test/introspection helper. */
   eventsFor(runId: string): readonly RunEvent[] {
     return this.events.get(runId) ?? [];

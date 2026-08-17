@@ -114,6 +114,10 @@ export interface RunStore {
    * terminal state + comment (credential_invalid, rate_limited, budget_exceeded,
    * runaway_stopped). */
   recordAbort(runId: string, reason: string): Promise<void>;
+  /** Most-recent runs first (for the ops page). */
+  listRuns(limit?: number): Promise<RunRecord[]>;
+  /** Snapshot of the operational counters. */
+  counterSnapshot(): Promise<Record<string, number>>;
 }
 
 export interface GatewayTokenState {

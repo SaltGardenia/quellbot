@@ -23,6 +23,8 @@ import { deploymentDefaults } from '../config/resolve.ts';
 import { DEFAULT_CONFIG } from '../config/schema.ts';
 import { envCredentialProvider, loadEnv } from '../shared/env.ts';
 import { handleGatewayProxy } from '../gateway/proxy.ts';
+import { opsPageHtml, type OpsState } from './ops.ts';
+import { timingSafeEqualStr } from '../shared/crypto.ts';
 import type { TriggerSource } from '../ports/index.ts';
 
 // --- load .env (no dependency) ---
@@ -39,7 +41,12 @@ const PORT = Number.parseInt(process.env['PORT'] ?? '8788', 10);
 const WEBHOOK_SECRET = process.env['GITHUB_WEBHOOK_SECRET'] ?? 'dev-webhook-secret';
 const APP_ID = process.env['GITHUB_APP_ID'];
 const KEY_PATH = process.env['GITHUB_APP_PRIVATE_KEY_PATH'];
+const OPS_TOKEN = process.env['OPS_TOKEN'];
+const RUNNER_BACKEND = process.env['RUNNER_BACKEND'] ?? 'local-claude';
 const defaults = deploymentDefaults();
+
+// repoId -> "owner/repo", populated as webhooks arrive, for the ops page.
+const repoNames = new Map<string, string>();
 
 const clock = new SystemClock();
 const store = new MemoryRunStore(clock);
@@ -87,6 +94,7 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
   // command it is whoever performed the action (sender).
   const actorLogin =
     source === 'slug_pattern' ? payload.issue?.user?.login ?? '' : payload.sender?.login ?? payload.issue?.user?.login ?? '';
+  repoNames.set(String(payload.repository?.id ?? 0), `${owner}/${repo}`);
 
   try {
     const jwt = mintAppJwt(APP_ID, loadPrivateKey(KEY_PATH), Math.floor(clock.now().getTime() / 1000));
@@ -200,10 +208,64 @@ async function handleWebhook(req: IncomingMessage, res: ServerResponse): Promise
   void processTrigger(headers.event ?? '', routed.source, routed.guidance, payload);
 }
 
+function opsAuthed(url: string): boolean {
+  if (!OPS_TOKEN) return true; // no token set = open (dev)
+  const token = new URL(url, 'http://x').searchParams.get('token');
+  return token !== null && timingSafeEqualStr(token, OPS_TOKEN);
+}
+
+async function buildOpsState(): Promise<OpsState> {
+  const [runs, counters] = await Promise.all([store.listRuns(100), store.counterSnapshot()]);
+  return {
+    service: 'quellbot',
+    config: {
+      runnerBackend: RUNNER_BACKEND,
+      modelTier: process.env['DEFAULT_MODEL_TIER'] === 'opus' ? 'opus' : 'sonnet',
+      credentialKind: credential.kind(),
+      credentialConfigured: credential.isConfigured(),
+      appId: APP_ID ?? null,
+      perRunCapCents: defaults.perRunCapCents,
+      monthlyCapCents: defaults.monthlyCapCents,
+      maxConcurrency: defaults.maxConcurrency,
+      maxModelCallsPerRun: defaults.maxModelCallsPerRun,
+    },
+    counters,
+    runs: runs.map((r) => {
+      const repo = repoNames.get(String(r.repoId)) ?? String(r.repoId);
+      const named = repoNames.has(String(r.repoId));
+      return {
+        id: r.id,
+        repo,
+        issueNumber: r.issueNumber,
+        status: r.status,
+        subPhase: r.subPhase,
+        model: r.model,
+        costCents: r.costCents,
+        prNumber: r.prNumber,
+        prUrl: r.prNumber && named ? `https://github.com/${repo}/pull/${r.prNumber}` : null,
+        createdAt: r.createdAt.toISOString(),
+        finishedAt: r.finishedAt ? r.finishedAt.toISOString() : null,
+        errorCode: r.errorCode ?? r.abortReason ?? null,
+      };
+    }),
+  };
+}
+
 const server = createServer((req, res) => {
   const url = req.url ?? '/';
   if (req.method === 'GET' && url === '/healthz') {
     return json(res, 200, { ok: true, service: 'quellbot', appConfigured: Boolean(APP_ID && KEY_PATH), credential: credential.isConfigured() });
+  }
+  if (req.method === 'GET' && (url === '/ops' || url.startsWith('/ops?'))) {
+    if (!opsAuthed(url)) return json(res, 401, { error: 'ops_token_required' });
+    const html = opsPageHtml();
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-length': Buffer.byteLength(html) });
+    return res.end(html);
+  }
+  if (req.method === 'GET' && url.startsWith('/ops/api/state')) {
+    if (!opsAuthed(url)) return json(res, 401, { error: 'ops_token_required' });
+    buildOpsState().then((s) => json(res, 200, s)).catch((err) => json(res, 500, { error: String(err) }));
+    return;
   }
   if (url.startsWith('/gateway/')) {
     const subpath = url.slice('/gateway'.length); // e.g. /v1/messages
@@ -224,6 +286,7 @@ const server = createServer((req, res) => {
 });
 
 server.listen(PORT, () => {
-  console.log(`quellbot listening on :${PORT}  (app=${APP_ID ?? 'unset'}, runner=local-claude)`);
-  console.log(`  POST /webhooks/github  <- point your smee tunnel here`);
+  console.log(`quellbot listening on :${PORT}  (app=${APP_ID ?? 'unset'}, runner=${RUNNER_BACKEND})`);
+  console.log(`  POST /webhooks/github   <- point your smee tunnel here`);
+  console.log(`  GET  /ops               <- control panel${OPS_TOKEN ? ' (append ?token=…)' : ' (open; set OPS_TOKEN to lock)'}`);
 });
