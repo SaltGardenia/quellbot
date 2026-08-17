@@ -121,7 +121,7 @@ export class FlyMachinesRunner implements RunnerBackend {
           confidence: 'high',
         },
         changes,
-        bundlePath: `fly://${branch}`,
+        bundlePath: `remote://${branch}`,
         usage: { inputTokens: 0, outputTokens: 0 }, // OAuth-direct mode: no gateway metering
       };
     } catch (err) {

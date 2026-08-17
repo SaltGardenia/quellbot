@@ -122,10 +122,11 @@ export class RestGitHubClient implements GitHubClient {
   }
 
   async pushBranch(input: { repoId: bigint; branch: string; bundlePath: string; baseSha: string }): Promise<{ headSha: string }> {
-    // Fly runner: the sandbox already pushed the branch; just resolve its head.
-    if (input.bundlePath.startsWith('fly://')) {
+    // Remote runner (Fly/SSH): the sandbox already pushed the branch; just
+    // resolve its head SHA.
+    if (input.bundlePath.startsWith('remote://')) {
       const head = await this.branchHead(input.branch);
-      if (!head) throw new Error(`fly runner reported a branch that does not exist: ${input.branch}`);
+      if (!head) throw new Error(`remote runner reported a branch that does not exist: ${input.branch}`);
       return { headSha: head };
     }
     // Local runner: bundlePath is a clone dir. Push its HEAD using the token.

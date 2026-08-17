@@ -22,6 +22,12 @@ fail() { echo "QUELLBOT_RESULT=error"; echo "reason: $1" >&2; exit 1; }
 
 : "${REPO:?}" "${BASE_BRANCH:?}" "${RESULT_BRANCH:?}" "${ISSUE_NUMBER:?}" "${MODEL:?}" "${CLONE_TOKEN:?}"
 
+# Free-text fields may arrive base64-encoded (the SSH runner does this so
+# arbitrary issue text can never be shell-injected). Env values win if set.
+ISSUE_TITLE="${ISSUE_TITLE:-$(printf '%s' "${TITLE_B64:-}" | base64 -d 2>/dev/null || true)}"
+ISSUE_BODY="${ISSUE_BODY:-$(printf '%s' "${BODY_B64:-}" | base64 -d 2>/dev/null || true)}"
+GUIDANCE="${GUIDANCE:-$(printf '%s' "${GUIDANCE_B64:-}" | base64 -d 2>/dev/null || true)}"
+
 REMOTE="https://x-access-token:${CLONE_TOKEN}@github.com/${REPO}.git"
 git clone --depth 1 --branch "$BASE_BRANCH" "$REMOTE" /work/repo 2>/dev/null || fail "clone failed"
 cd /work/repo
