@@ -67,3 +67,15 @@ test('progress: in-progress shows the checklist with current phase bolded', () =
   assert.ok(out.includes('working on this'));
   assert.ok(out.includes('**Implementing the fix**'));
 });
+
+import { fallbackPrTitle } from '../src/orchestrator/run.ts';
+
+test('fallbackPrTitle: does not double a slug the title already has', () => {
+  assert.equal(fallbackPrTitle('fix: tokenizer crash', 1), 'fix: tokenizer crash (#1)');
+  assert.equal(fallbackPrTitle('Fix: Tokenizer crash', 2), 'Fix: Tokenizer crash (#2)');
+  assert.equal(fallbackPrTitle('bug: broken parser', 3), 'bug: broken parser (#3)');
+});
+
+test('fallbackPrTitle: adds a prefix when the title has none', () => {
+  assert.equal(fallbackPrTitle('Crash on empty input', 7), 'fix: Crash on empty input (#7)');
+});

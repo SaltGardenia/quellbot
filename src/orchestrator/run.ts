@@ -182,7 +182,7 @@ export async function executeRun(input: ExecuteInput, deps: RunDeps): Promise<Ru
       repoId: run.repoId,
       baseBranch,
       headBranch: branch,
-      title: report.prTitle ?? `fix: ${issue.title} (#${run.issueNumber})`,
+      title: report.prTitle ?? fallbackPrTitle(issue.title, run.issueNumber),
       body: renderPrBody({
         issueNumber: run.issueNumber,
         report,
@@ -206,6 +206,16 @@ export async function executeRun(input: ExecuteInput, deps: RunDeps): Promise<Ru
       detail: 'An unexpected error stopped this run.',
     });
   }
+}
+
+/**
+ * Fallback PR title when the agent did not supply one. Avoids doubling a slug
+ * prefix the issue title already carries (e.g. "fix: fix: ...").
+ */
+export function fallbackPrTitle(issueTitle: string, issueNumber: number): string {
+  const trimmed = issueTitle.trim();
+  const base = /^(fix|bug|patch)\b\s*[:\-]/i.test(trimmed) ? trimmed : `fix: ${trimmed}`;
+  return `${base} (#${issueNumber})`;
 }
 
 function renderNoFixDetail(report: RunReport): string {

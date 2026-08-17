@@ -17,7 +17,8 @@
     "typecheck": "tsc --noEmit",
     "check": "tsc --noEmit",
     "dev": "node --experimental-transform-types src/server/main.ts",
-    "demo": "node --experimental-transform-types scripts/demo.ts"
+    "demo": "node --experimental-transform-types scripts/demo.ts",
+    "dry-run": "node --experimental-transform-types scripts/dry-run.ts"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
