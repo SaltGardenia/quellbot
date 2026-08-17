@@ -14,6 +14,7 @@ import { MemoryRunStore, MemoryGatewayTokenStore, SystemClock } from '../adapter
 import { RestGitHubClient } from '../adapters/github/rest-client.ts';
 import { LocalClaudeRunner } from '../adapters/runner/local-claude.ts';
 import { FlyMachinesRunner } from '../adapters/runner/fly-machines.ts';
+import { SshRunner } from '../adapters/runner/ssh.ts';
 import type { RunnerBackend } from '../ports/index.ts';
 import { mintAppJwt, loadPrivateKey, createInstallationToken } from '../adapters/github/app-auth.ts';
 import { evaluateTrigger } from '../orchestrator/trigger.ts';
@@ -92,26 +93,39 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
     const { token } = await createInstallationToken(jwt, installationId);
     const github = new RestGitHubClient({ owner, repo, token });
 
-    // Choose the runner. Fly runs the agent in an ephemeral Machine (the token
-    // is passed to the machine); local runs it on this host through the gateway.
+    // Choose the runner from RUNNER_BACKEND. The two production paths are
+    // 'fly-machines' (ephemeral Fly Machine per run) and 'ssh' (a host you
+    // own). 'local-claude' is the dev fallback (runs on this control-plane
+    // host through the gateway). All three run the same agent flow.
+    const backend = process.env['RUNNER_BACKEND'] ?? 'local-claude';
+    const modelToken = credential.secret();
     let runnerForRun: RunnerBackend = runner;
-    if (process.env['RUNNER_BACKEND'] === 'fly-machines') {
+    if (backend === 'fly-machines') {
       const flyToken = process.env['FLY_API_TOKEN'];
       const flyApp = process.env['FLY_SANDBOX_APP'];
       const image = process.env['SANDBOX_IMAGE_DIGEST'];
-      const modelToken = credential.secret();
       if (flyToken && flyApp && image && modelToken) {
-        runnerForRun = new FlyMachinesRunner({
-          flyApiToken: flyToken,
-          app: flyApp,
-          image,
+        runnerForRun = new FlyMachinesRunner({ flyApiToken: flyToken, app: flyApp, image, cloneToken: token, modelToken, modelKind: credential.kind(), github });
+      } else {
+        console.error('[process] RUNNER_BACKEND=fly-machines but FLY_API_TOKEN/FLY_SANDBOX_APP/SANDBOX_IMAGE_DIGEST/credential missing; falling back to local');
+      }
+    } else if (backend === 'ssh') {
+      const host = process.env['SSH_HOST'];
+      const user = process.env['SSH_USER'];
+      const keyPath = process.env['SSH_KEY_PATH'];
+      if (host && user && keyPath && modelToken) {
+        runnerForRun = new SshRunner({
+          host,
+          user,
+          keyPath,
+          ...(process.env['SSH_PORT'] ? { port: Number.parseInt(process.env['SSH_PORT'], 10) } : {}),
           cloneToken: token,
           modelToken,
           modelKind: credential.kind(),
           github,
         });
       } else {
-        console.error('[process] RUNNER_BACKEND=fly-machines but FLY_API_TOKEN/FLY_SANDBOX_APP/SANDBOX_IMAGE_DIGEST/credential missing; falling back to local');
+        console.error('[process] RUNNER_BACKEND=ssh but SSH_HOST/SSH_USER/SSH_KEY_PATH/credential missing; falling back to local');
       }
     }
 
