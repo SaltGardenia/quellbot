@@ -48,6 +48,13 @@ const PORT = Number.parseInt(process.env['PORT'] ?? '8788', 10);
 const WEBHOOK_SECRET = process.env['GITHUB_WEBHOOK_SECRET'] ?? 'dev-webhook-secret';
 const APP_ID = process.env['GITHUB_APP_ID'];
 const KEY_PATH = process.env['GITHUB_APP_PRIVATE_KEY_PATH'];
+// The App private key can be provided inline (GITHUB_APP_PRIVATE_KEY, e.g. a Fly
+// secret) or via a file path (dev). Inline wins so containers need no .pem file.
+const PRIVATE_KEY = process.env['GITHUB_APP_PRIVATE_KEY']?.trim()
+  ? process.env['GITHUB_APP_PRIVATE_KEY'].replace(/\\n/g, '\n')
+  : KEY_PATH
+    ? loadPrivateKey(KEY_PATH)
+    : '';
 const OPS_TOKEN = process.env['OPS_TOKEN'];
 const RUNNER_BACKEND = process.env['RUNNER_BACKEND'] ?? 'local-claude';
 const SECRET_KEY = process.env['SECRET_KEY'] ?? WEBHOOK_SECRET; // encrypts tenant credentials
@@ -103,9 +110,9 @@ const APP_SLUG = process.env['GITHUB_APP_SLUG'] ?? 'quellbot';
 
 /** Live check that the quellbot App is installed for a user's account. */
 async function verifyInstall(login: string): Promise<InstallStatus> {
-  if (!APP_ID || !KEY_PATH) return { installed: false, detail: 'This deployment has no GitHub App configured.' };
+  if (!APP_ID || !PRIVATE_KEY) return { installed: false, detail: 'This deployment has no GitHub App configured.' };
   try {
-    const jwt = mintAppJwt(APP_ID, loadPrivateKey(KEY_PATH), Math.floor(clock.now().getTime() / 1000));
+    const jwt = mintAppJwt(APP_ID, PRIVATE_KEY, Math.floor(clock.now().getTime() / 1000));
     const installs = await listInstallations(jwt);
     const mine = installs.find((i) => i.account.login.toLowerCase() === login.toLowerCase());
     if (!mine) return { installed: false, detail: `The App isn't installed on @${login} yet. Click Install above.` };
@@ -170,7 +177,7 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
   const repo = payload.repository?.name;
   const issueNumber = payload.issue?.number;
   const installationId = payload.installation?.id;
-  if (!owner || !repo || !issueNumber || !installationId || !APP_ID || !KEY_PATH) {
+  if (!owner || !repo || !issueNumber || !installationId || !APP_ID || !PRIVATE_KEY) {
     console.error('[process] missing owner/repo/issue/installation or App creds; skipping');
     return;
   }
@@ -193,7 +200,7 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
   const flyConfig = tenant.resolveFly(accountLogin, repoFullName);
 
   try {
-    const jwt = mintAppJwt(APP_ID, loadPrivateKey(KEY_PATH), Math.floor(clock.now().getTime() / 1000));
+    const jwt = mintAppJwt(APP_ID, PRIVATE_KEY, Math.floor(clock.now().getTime() / 1000));
     const { token } = await createInstallationToken(jwt, installationId);
     const github = new RestGitHubClient({ owner, repo, token });
 
@@ -369,7 +376,7 @@ const server = createServer((req, res) => {
     return;
   }
   if (req.method === 'GET' && url === '/healthz') {
-    return json(res, 200, { ok: true, service: 'quellbot', appConfigured: Boolean(APP_ID && KEY_PATH), credential: credential.isConfigured() });
+    return json(res, 200, { ok: true, service: 'quellbot', appConfigured: Boolean(APP_ID && PRIVATE_KEY), credential: credential.isConfigured() });
   }
   if (req.method === 'GET' && (url === '/ops' || url.startsWith('/ops?'))) {
     if (!opsAuthed(url)) return json(res, 401, { error: 'ops_token_required' });
