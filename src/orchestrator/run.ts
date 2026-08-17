@@ -197,6 +197,11 @@ export async function executeRun(input: ExecuteInput, deps: RunDeps): Promise<Ru
     const verdict = runPolicyGate(result.changes, policyLimits(input.config));
     if (!verdict.pass) {
       await store.bumpCounter('policy_blocks');
+      // If the runner already pushed a branch (Fly sandbox), remove it so no
+      // blocked change lingers. No-op for the local runner (gate before push).
+      if (github.deleteBranch) {
+        await github.deleteBranch(run.repoId, run.branchName ?? `quellbot/issue-${run.issueNumber}`).catch(() => {});
+      }
       return finish('policy_blocked', { policyVerdict: verdict, report: result.report }, {
         reason: 'policy_blocked',
         detail: renderPolicyDetail(verdict.reasons.length),

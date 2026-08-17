@@ -186,6 +186,9 @@ export interface GitHubClient {
   /** Push the run's branch from a prepared workspace/bundle. */
   pushBranch(input: { repoId: bigint; branch: string; bundlePath: string; baseSha: string }): Promise<{ headSha: string }>;
   getDefaultBranch(repoId: bigint): Promise<string>;
+  /** Delete a branch (best-effort cleanup when a policy gate blocks a run
+   * whose runner already pushed, e.g. the Fly sandbox). Optional. */
+  deleteBranch?(repoId: bigint, branch: string): Promise<void>;
 }
 
 /** Whether the deployment has a usable model credential (D7/D8). */

@@ -7,7 +7,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { parse as parseYaml } from 'yaml';
-import type { GitHubClient, IssueContext, ProgressView, RepoPermission } from '../../ports/index.ts';
+import type { GitHubClient, IssueContext, ProgressView, RepoPermission, FileChange } from '../../ports/index.ts';
 import { renderProgressComment } from '../../orchestrator/render.ts';
 
 export interface RestClientOptions {
@@ -118,8 +118,13 @@ export class RestGitHubClient implements GitHubClient {
   }
 
   async pushBranch(input: { repoId: bigint; branch: string; bundlePath: string; baseSha: string }): Promise<{ headSha: string }> {
-    // bundlePath is the LocalClaudeRunner clone dir. Push its HEAD to the
-    // target branch using the installation token as the credential.
+    // Fly runner: the sandbox already pushed the branch; just resolve its head.
+    if (input.bundlePath.startsWith('fly://')) {
+      const head = await this.branchHead(input.branch);
+      if (!head) throw new Error(`fly runner reported a branch that does not exist: ${input.branch}`);
+      return { headSha: head };
+    }
+    // Local runner: bundlePath is a clone dir. Push its HEAD using the token.
     const url = `https://x-access-token:${this.opts.token}@github.com/${this.slug}.git`;
     execFileSync('git', ['-C', input.bundlePath, 'push', '--force-with-lease', url, `HEAD:refs/heads/${input.branch}`], {
       encoding: 'utf8',
@@ -128,5 +133,48 @@ export class RestGitHubClient implements GitHubClient {
     const headSha = execFileSync('git', ['-C', input.bundlePath, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
     this.log(`  [github] pushed ${input.branch} (${headSha.slice(0, 12)}) as installation`);
     return { headSha };
+  }
+
+  async deleteBranch(_repoId: bigint, branch: string): Promise<void> {
+    try {
+      await this.api(`/repos/${this.slug}/git/refs/heads/${branch}`, 'DELETE');
+      this.log(`  [github] deleted branch ${branch}`);
+    } catch {
+      /* 404 or already gone — best effort */
+    }
+  }
+
+  /** Head SHA of a branch, or null if it does not exist. */
+  async branchHead(branch: string): Promise<string | null> {
+    try {
+      const r = await this.api<{ object: { sha: string } }>(`/repos/${this.slug}/git/ref/heads/${encodeURIComponent(branch)}`);
+      return r.object.sha;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Diff base..head via the compare API, parsed into policy-gate FileChanges. */
+  async compareChanges(base: string, head: string): Promise<FileChange[]> {
+    const cmp = await this.api<{
+      files?: { filename: string; status: string; additions: number; deletions: number; patch?: string }[];
+    }>(`/repos/${this.slug}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`);
+    return (cmp.files ?? []).map((f) => {
+      const isBinary = f.patch === undefined && f.status !== 'removed';
+      const addedLines = (f.patch ?? '')
+        .split('\n')
+        .filter((l) => l.startsWith('+') && !l.startsWith('+++'))
+        .map((l) => l.slice(1));
+      return {
+        path: f.filename,
+        additions: f.additions,
+        deletions: f.deletions,
+        addedLines,
+        isBinary,
+        newSize: 0, // compare API does not expose blob size; binary-size ceiling is best-effort on Fly
+        isSymlink: false,
+        isSubmodule: false,
+      };
+    });
   }
 }

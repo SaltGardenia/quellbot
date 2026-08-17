@@ -13,6 +13,8 @@ import { verifyWebhook, routeIssueEvent } from './webhook.ts';
 import { MemoryRunStore, MemoryGatewayTokenStore, SystemClock } from '../adapters/memory/store.ts';
 import { RestGitHubClient } from '../adapters/github/rest-client.ts';
 import { LocalClaudeRunner } from '../adapters/runner/local-claude.ts';
+import { FlyMachinesRunner } from '../adapters/runner/fly-machines.ts';
+import type { RunnerBackend } from '../ports/index.ts';
 import { mintAppJwt, loadPrivateKey, createInstallationToken } from '../adapters/github/app-auth.ts';
 import { evaluateTrigger } from '../orchestrator/trigger.ts';
 import { executeRun } from '../orchestrator/run.ts';
@@ -90,6 +92,29 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
     const { token } = await createInstallationToken(jwt, installationId);
     const github = new RestGitHubClient({ owner, repo, token });
 
+    // Choose the runner. Fly runs the agent in an ephemeral Machine (the token
+    // is passed to the machine); local runs it on this host through the gateway.
+    let runnerForRun: RunnerBackend = runner;
+    if (process.env['RUNNER_BACKEND'] === 'fly-machines') {
+      const flyToken = process.env['FLY_API_TOKEN'];
+      const flyApp = process.env['FLY_SANDBOX_APP'];
+      const image = process.env['SANDBOX_IMAGE_DIGEST'];
+      const modelToken = credential.secret();
+      if (flyToken && flyApp && image && modelToken) {
+        runnerForRun = new FlyMachinesRunner({
+          flyApiToken: flyToken,
+          app: flyApp,
+          image,
+          cloneToken: token,
+          modelToken,
+          modelKind: credential.kind(),
+          github,
+        });
+      } else {
+        console.error('[process] RUNNER_BACKEND=fly-machines but FLY_API_TOKEN/FLY_SANDBOX_APP/SANDBOX_IMAGE_DIGEST/credential missing; falling back to local');
+      }
+    }
+
     const defaultBranch = await github.getDefaultBranch();
     console.log(`[process] ${owner}/${repo}#${issueNumber} via ${source} by @${actorLogin}`);
 
@@ -118,7 +143,7 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
 
     const terminal = await executeRun(
       { runId: decision.accepted.runId, repoFullName: `${owner}/${repo}`, config: decision.accepted.config, guidance: decision.accepted.guidance },
-      { store, github, runner, gatewayTokens, credential, clock },
+      { store, github, runner: runnerForRun, gatewayTokens, credential, clock },
     );
     console.log(`[process] terminal: ${terminal.status}${terminal.prNumber ? ` (PR #${terminal.prNumber})` : ''}`);
   } catch (err) {
