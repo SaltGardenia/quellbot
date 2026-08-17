@@ -26,9 +26,11 @@ import { handleGatewayProxy } from '../gateway/proxy.ts';
 import { opsPageHtml, type OpsState } from './ops.ts';
 import { handleDashboard } from './dashboard.ts';
 import { TenantStore } from '../tenant/store.ts';
+import postgres from 'postgres';
+import { PgRunStore, PgGatewayTokenStore } from '../adapters/postgres/stores.ts';
 import { resolveRunCredential } from '../tenant/credentials.ts';
 import { timingSafeEqualStr } from '../shared/crypto.ts';
-import type { TriggerSource, CredentialProvider } from '../ports/index.ts';
+import type { TriggerSource, CredentialProvider, RunStore, GatewayTokenStore } from '../ports/index.ts';
 
 // --- load .env (no dependency) ---
 try {
@@ -49,12 +51,35 @@ const RUNNER_BACKEND = process.env['RUNNER_BACKEND'] ?? 'local-claude';
 const SECRET_KEY = process.env['SECRET_KEY'] ?? WEBHOOK_SECRET; // encrypts tenant credentials
 const PUBLIC_URL = process.env['PUBLIC_URL'] ?? `http://localhost:${PORT}`;
 const defaults = deploymentDefaults();
+const DATABASE_URL = process.env['DATABASE_URL'];
+
+const clock = new SystemClock();
+const runner = new LocalClaudeRunner();
+const credential = envCredentialProvider(loadEnv(process.env, false));
 
 // repoId -> "owner/repo", populated as webhooks arrive, for the ops page.
 const repoNames = new Map<string, string>();
 
-// Multi-tenant SaaS state (invitation-based). Invites seeded from env.
-const tenant = new TenantStore(SECRET_KEY);
+// Persistence: Postgres (Supabase or any) when DATABASE_URL is set — durable
+// and safe across instances; otherwise in-memory for dev/tests.
+let store: RunStore;
+let gatewayTokens: GatewayTokenStore;
+let tenant: TenantStore;
+if (DATABASE_URL) {
+  const sql = postgres(DATABASE_URL);
+  store = new PgRunStore(sql);
+  gatewayTokens = new PgGatewayTokenStore(sql);
+  tenant = new TenantStore(SECRET_KEY, sql);
+  await tenant.load();
+  console.log('  persistence: postgres');
+} else {
+  store = new MemoryRunStore(clock);
+  gatewayTokens = new MemoryGatewayTokenStore(clock);
+  tenant = new TenantStore(SECRET_KEY);
+  console.log('  persistence: in-memory (set DATABASE_URL to persist)');
+}
+
+// Multi-tenant SaaS: invitations seeded from env (merged with persisted ones).
 for (const login of (process.env['INVITE_LOGINS'] ?? '').split(',').map((s) => s.trim()).filter(Boolean)) {
   tenant.invite(login, 'env');
 }
@@ -66,14 +91,6 @@ const dashboardDeps = {
   publicUrl: PUBLIC_URL,
   log: (m: string) => console.log(m),
 };
-
-const clock = new SystemClock();
-const store = new MemoryRunStore(clock);
-const gatewayTokens = new MemoryGatewayTokenStore(clock);
-const runner = new LocalClaudeRunner();
-// Real credential from the deployment env (D8). The agent reaches it only
-// through the gateway; a run is refused if it is unset.
-const credential = envCredentialProvider(loadEnv(process.env, false));
 console.log(`  model credential: ${credential.isConfigured() ? credential.kind() : 'UNSET (runs will be refused)'}`);
 
 function json(res: ServerResponse, status: number, body: unknown): void {

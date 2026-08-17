@@ -23,7 +23,8 @@
     "verify-app": "node --experimental-transform-types scripts/verify-app.ts",
     "docs:dev": "vitepress dev docs",
     "docs:build": "vitepress build docs",
-    "docs:preview": "vitepress preview docs"
+    "docs:preview": "vitepress preview docs",
+    "migrate": "node --experimental-transform-types scripts/migrate.ts"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
@@ -33,6 +34,7 @@
     "vitepress-plugin-mermaid": "^2.0.17"
   },
   "dependencies": {
+    "postgres": "^3.4.9",
     "yaml": "^2.9.0"
   },
   "pnpm": {
