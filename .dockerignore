@@ -1,0 +1,12 @@
+node_modules
+.git
+.env
+.env.*
+*.pem
+docs
+sandbox
+.vercel
+.vercelignore
+*.md
+.devcycle
+test
