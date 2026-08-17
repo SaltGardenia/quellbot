@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 64" role="img" aria-label="quellbot">
+  <path
+    d="M7 32 14 19 21 45 28 24 34 36Q38 32 44 32H57"
+    fill="none"
+    stroke="#E0531F"
+    stroke-width="5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <text
+    x="74"
+    y="42"
+    fill="#E0531F"
+    font-family="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"
+    font-size="30"
+    font-weight="700"
+    letter-spacing="-0.8"
+  >quellbot</text>
+</svg>

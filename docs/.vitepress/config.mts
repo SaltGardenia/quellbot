@@ -12,7 +12,10 @@ export default withMermaid(
     cleanUrls: true,
     ignoreDeadLinks: true,
 
+    head: [['link', { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' }]],
+
     themeConfig: {
+      logo: '/logo.svg',
       nav: [
         { text: 'Guide', link: '/guide/getting-started' },
         { text: 'Configuration', link: '/guide/configuration' },
