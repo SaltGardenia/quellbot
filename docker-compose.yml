@@ -1,0 +1,16 @@
+# Local development infrastructure. Postgres is the only stateful dependency;
+# in production this is your Supabase (or any) Postgres via DATABASE_URL.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: quellbot
+      POSTGRES_PASSWORD: quellbot
+      POSTGRES_DB: quellbot
+    ports:
+      - '5433:5432'
+    volumes:
+      - quellbot_pgdata:/var/lib/postgresql/data
+
+volumes:
+  quellbot_pgdata:

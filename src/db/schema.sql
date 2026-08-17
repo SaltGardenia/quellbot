@@ -1,0 +1,132 @@
+-- quellbot persistence schema. Idempotent; safe to run repeatedly.
+-- Works on any Postgres 14+ (local docker, Supabase, RDS, ...).
+
+-- ---------- runs & triggers ----------
+create table if not exists trigger_deliveries (
+  delivery_guid text primary key,
+  claimed_at    timestamptz not null default now()
+);
+
+create table if not exists trigger_events (
+  id              bigserial primary key,
+  delivery_guid   text,
+  repo_id         bigint not null,
+  issue_number    int not null,
+  source          text not null,
+  actor_id        bigint not null,
+  actor_login     text not null,
+  actor_permission text,
+  guidance        text,
+  verdict         text not null,
+  refusal_detail  text,
+  run_id          uuid,
+  received_at     timestamptz not null default now()
+);
+
+create table if not exists runs (
+  id            uuid primary key default gen_random_uuid(),
+  installation_id bigint not null,
+  repo_id       bigint not null,
+  issue_number  int not null,
+  trigger_event_id text not null default '',
+  status        text not null default 'queued',
+  sub_phase     text,
+  base_branch   text not null,
+  base_sha      text,
+  branch_name   text,
+  head_sha      text,
+  pr_number     int,
+  progress_comment_id bigint,
+  model         text not null,
+  budget_cents  int not null,
+  cost_cents    int not null default 0,
+  timeout_s     int not null,
+  policy_verdict jsonb,
+  report        jsonb,
+  error_code    text,
+  abort_reason  text,
+  superseded_by uuid,
+  created_at    timestamptz not null default now(),
+  finished_at   timestamptz
+);
+
+-- one active run per (repo, issue)
+create unique index if not exists runs_one_active
+  on runs (repo_id, issue_number)
+  where status in ('queued','preparing','running','policy_check','publishing');
+
+create index if not exists runs_by_installation on runs (installation_id, created_at desc);
+
+create table if not exists run_events (
+  id      bigserial primary key,
+  run_id  uuid not null references runs(id) on delete cascade,
+  ts      timestamptz not null default now(),
+  kind    text not null,
+  detail  jsonb not null default '{}'
+);
+
+create table if not exists gateway_tokens (
+  token_hash  bytea primary key,
+  run_id      uuid not null,
+  budget_cents int not null,
+  spent_cents int not null default 0,
+  call_count  int not null default 0,
+  revoked     boolean not null default false,
+  expires_at  timestamptz not null
+);
+
+create table if not exists counters (
+  day   date not null,
+  name  text not null,
+  value bigint not null default 0,
+  primary key (day, name)
+);
+
+-- ---------- multi-tenant ----------
+create table if not exists invites (
+  login text primary key,
+  invited_by text,
+  invited_at timestamptz not null default now()
+);
+
+create table if not exists accounts (
+  login text primary key,
+  invited_by text,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists installations_map (
+  installation_id bigint primary key,
+  account_login text not null
+);
+
+create table if not exists account_credentials (
+  account_login text primary key,
+  kind text not null,
+  ciphertext text not null,
+  last_four text not null,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists account_fly (
+  account_login text primary key,
+  api_token_ciphertext text not null,
+  app text not null,
+  image text not null,
+  last_four text not null,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists repo_settings (
+  repo_full_name text primary key,
+  model_tier text,
+  budget_cents int,
+  cred_kind text,
+  cred_ciphertext text,
+  cred_last_four text,
+  fly_api_token_ciphertext text,
+  fly_app text,
+  fly_image text,
+  fly_last_four text,
+  env jsonb
+);
