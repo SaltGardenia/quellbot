@@ -778,6 +778,7 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
 
   return `
   ${flash(url)}
+  <div class="col">
   ${defaultCard}
   ${cardsBlock}
   <div class="card" id="form">
@@ -800,6 +801,7 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
       </div>
       <div class="formactions mt22"><button class="btn btnp" type="submit">Save repository</button>${pre ? '<a class="btn btns" href="/app/repositories">Cancel</a>' : ''}</div>
     </form>
+  </div>
   </div>`;
 }
 
@@ -1183,7 +1185,14 @@ a{color:inherit;text-decoration:none}
 .ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}.accent{color:var(--accent)}
 code{font-family:var(--mono);font-size:12px;background:var(--panel2);border:1px solid var(--line);padding:2px 6px;border-radius:6px;color:var(--accent-ink)}
 @keyframes qbpulse{0%,100%{opacity:1}50%{opacity:.2}}
-@keyframes qbrise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@keyframes qbrise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+/* motion: a gentle content rise on load, physical hover lifts, spring toggles */
+main{animation:qbrise .28s cubic-bezier(.2,.8,.2,1) both}
+.card{transition:border-color .16s ease}
+.tile,.repocard{transition:border-color .16s ease,transform .16s cubic-bezier(.2,.8,.2,1),box-shadow .18s ease}
+.tile:hover,.repocard:hover{transform:translateY(-2px)}
+.notifpop{transform-origin:top right}
+@media (prefers-reduced-motion: reduce){*,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important;scroll-behavior:auto!important}}
 
 /* shell */
 .app{display:flex;min-height:100vh}
@@ -1328,7 +1337,7 @@ main{padding:34px 40px 96px;width:100%}
 .checkg.ok{background:var(--ok-soft);color:var(--ok)}.checkg.bad{background:var(--bad-soft);color:var(--bad)}.checkg.dim{background:var(--panel2);color:var(--faint)}.checkg.accent{background:var(--accent-soft);color:var(--accent)}
 
 /* repos */
-.repogrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin-bottom:22px}
+.repogrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
 .repocard .repoico{color:var(--faint);margin-top:1px}
 .repohead{display:flex;align-items:flex-start;gap:10px}
 .repohead .pill{flex:none;margin-top:1px}
@@ -1379,7 +1388,7 @@ details>summary::-webkit-details-marker{display:none}
 .toggle{flex:none;cursor:pointer;margin-top:2px;display:inline-block}
 .toggle input{position:absolute;opacity:0;width:0;height:0}
 .tracka{display:block;width:42px;height:24px;border-radius:999px;background:var(--panel3);border:1px solid var(--line2);position:relative;transition:background .16s,border-color .16s}
-.knoba{position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:var(--faint);transition:left .16s,background .16s}
+.knoba{position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:var(--faint);transition:left .24s cubic-bezier(.34,1.56,.64,1),background .16s}
 .toggle input:checked + .tracka{background:var(--accent);border-color:var(--accent)}
 .toggle input:checked + .tracka .knoba{left:20px;background:#fff}
 .toggle input:focus-visible + .tracka{box-shadow:0 0 0 3px var(--accent-soft)}
@@ -1388,7 +1397,7 @@ details>summary::-webkit-details-marker{display:none}
 .alertrow{display:flex;align-items:center;gap:16px;padding:15px 0;border-top:1px solid var(--line)}
 .switch{flex:none;width:42px;height:24px;border-radius:999px;background:var(--panel3);border:1px solid var(--line2);position:relative;transition:background .16s}
 .switch.on{background:var(--accent);border-color:var(--accent)}
-.switch .knob{position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:var(--faint);transition:left .16s,background .16s}
+.switch .knob{position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:var(--faint);transition:left .24s cubic-bezier(.34,1.56,.64,1),background .16s}
 .switch.on .knob{left:20px;background:#fff}
 
 /* team */
