@@ -1,0 +1,921 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@300..800&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+:root{
+  --bg:#0a0a0b; --bg2:#0e0e10; --panel:#141416; --panel2:#1a1b1e; --panel3:#212227;
+  --line:#252529; --line2:#33333a;
+  --ink:#f5f4f2; --dim:#a2a19b; --faint:#6d6c67;
+  --accent:#e0531f; --accent-ink:#ff7a4d; --accent-soft:rgba(224,83,31,.14); --accent-line:rgba(224,83,31,.42);
+  --ok:#4bb36b; --ok-soft:rgba(75,179,107,.13); --ok-line:rgba(75,179,107,.35);
+  --warn:#e0a94b; --warn-soft:rgba(224,169,75,.13); --warn-line:rgba(224,169,75,.35);
+  --bad:#ef5b46; --bad-soft:rgba(239,91,70,.13); --bad-line:rgba(239,91,70,.35);
+  --shadow:0 1px 0 rgba(255,255,255,.02) inset, 0 18px 40px -28px rgba(0,0,0,.9);
+  --mono:"Geist Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+[data-theme="light"]{
+  --bg:#f7f6f3; --bg2:#fbfaf8; --panel:#ffffff; --panel2:#f4f2ee; --panel3:#ebe8e2;
+  --line:#e5e1d9; --line2:#d6d1c7;
+  --ink:#171614; --dim:#6b6862; --faint:#96928a;
+  --accent:#c9451a; --accent-ink:#b83e15; --accent-soft:rgba(201,69,26,.10); --accent-line:rgba(201,69,26,.30);
+  --ok:#2f8f52; --ok-soft:rgba(47,143,82,.10); --ok-line:rgba(47,143,82,.28);
+  --warn:#a3760f; --warn-soft:rgba(163,118,15,.10); --warn-line:rgba(163,118,15,.28);
+  --bad:#c9392a; --bad-soft:rgba(201,57,42,.09); --bad-line:rgba(201,57,42,.26);
+  --shadow:0 1px 2px rgba(23,22,20,.04), 0 14px 32px -26px rgba(23,22,20,.5);
+}
+body{margin:0;background:#0a0a0b;font-family:"Geist",ui-sans-serif,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:var(--accent-ink);text-decoration:none}
+a:hover{color:var(--accent)}
+::selection{background:var(--accent-soft)}
+input,select,textarea,button{font-family:inherit}
+@keyframes qbpulse{0%,100%{opacity:1}50%{opacity:.2}}
+@keyframes qbrise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+</style>
+</helmet>
+
+<div data-theme="{{ theme }}" style="display:flex;min-height:100vh;background:var(--bg);color:var(--ink);font:400 15px/1.6 'Geist',ui-sans-serif,system-ui,sans-serif;letter-spacing:-.006em">
+
+  <aside style="position:sticky;top:0;height:100vh;width:262px;flex:none;display:flex;flex-direction:column;padding:22px 14px 16px;border-right:1px solid var(--line);background:var(--bg2)">
+    <div style="display:flex;align-items:center;gap:10px;padding:2px 10px 22px">
+      <svg width="26" height="26" viewBox="0 0 64 64" aria-hidden="true"><path d="M7 32 14 19 21 45 28 24 34 36Q38 32 44 32H57" fill="none" stroke="#E0531F" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+      <span style="font-size:17.5px;letter-spacing:-.03em"><b style="font-weight:800">quell</b><span style="color:var(--accent)">bot</span></span>
+      <span style="margin-left:auto;font:600 10px/1 var(--mono);letter-spacing:.06em;color:var(--faint);border:1px solid var(--line);padding:4px 6px;border-radius:6px">v0.1</span>
+    </div>
+
+    <nav style="display:flex;flex-direction:column;gap:2px">
+      <a href="#" onClick="{{ goOverview }}" style="display:flex;align-items:center;gap:11px;padding:9px 11px;border-radius:10px;font-size:14px;font-weight:500;border:1px solid {{ nav.overviewLine }};background:{{ nav.overviewBg }};color:{{ nav.overviewFg }};text-decoration:none">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" style="flex:none"><rect x="3" y="3" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.7"></rect><rect x="14" y="3" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.7"></rect><rect x="3" y="14" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.7"></rect><rect x="14" y="14" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.7"></rect></svg>
+        <span>Overview</span>
+      </a>
+      <a href="#" onClick="{{ goRuns }}" style="display:flex;align-items:center;gap:11px;padding:9px 11px;border-radius:10px;font-size:14px;font-weight:500;border:1px solid {{ nav.runsLine }};background:{{ nav.runsBg }};color:{{ nav.runsFg }};text-decoration:none">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" style="flex:none"><path d="M3 12h3.5l2.2-6 3.4 12 2.6-8 1.6 2H21" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+        <span>Runs</span>
+        <span style="margin-left:auto;font:600 11px/1 var(--mono);color:var(--warn);background:var(--warn-soft);border:1px solid var(--warn-line);padding:3px 7px;border-radius:999px">2</span>
+      </a>
+      <a href="#" onClick="{{ goRepos }}" style="display:flex;align-items:center;gap:11px;padding:9px 11px;border-radius:10px;font-size:14px;font-weight:500;border:1px solid {{ nav.reposLine }};background:{{ nav.reposBg }};color:{{ nav.reposFg }};text-decoration:none">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" style="flex:none"><path d="M6 3h11a2 2 0 012 2v15l-3-2-3 2-3-2-3 2V5a2 2 0 011-1.7" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"></path></svg>
+        <span>Repositories</span>
+      </a>
+      <a href="#" onClick="{{ goUsage }}" style="display:flex;align-items:center;gap:11px;padding:9px 11px;border-radius:10px;font-size:14px;font-weight:500;border:1px solid {{ nav.usageLine }};background:{{ nav.usageBg }};color:{{ nav.usageFg }};text-decoration:none">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" style="flex:none"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"></path></svg>
+        <span>Usage &amp; budget</span>
+      </a>
+
+      <div style="height:1px;background:var(--line);margin:12px 11px"></div>
+      <div style="font:600 10.5px/1 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--faint);padding:4px 11px 8px">Settings</div>
+
+      <a href="#" onClick="{{ goConn }}" style="display:flex;align-items:center;gap:11px;padding:9px 11px;border-radius:10px;font-size:14px;font-weight:500;border:1px solid {{ nav.connLine }};background:{{ nav.connBg }};color:{{ nav.connFg }};text-decoration:none">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" style="flex:none"><path d="M9 15l6-6M8 12l-2 2a3 3 0 104 4l2-2M16 12l2-2a3 3 0 10-4-4l-2 2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"></path></svg>
+        <span>Connections</span>
+      </a>
+      <a href="#" onClick="{{ goNotif }}" style="display:flex;align-items:center;gap:11px;padding:9px 11px;border-radius:10px;font-size:14px;font-weight:500;border:1px solid {{ nav.notifLine }};background:{{ nav.notifBg }};color:{{ nav.notifFg }};text-decoration:none">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" style="flex:none"><path d="M18 15V10a6 6 0 10-12 0v5l-1.6 2.4A.6.6 0 004.9 19h14.2a.6.6 0 00.5-1.6L18 15zM10 21.5a2.4 2.4 0 004 0" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+        <span>Alerts</span>
+      </a>
+      <a href="#" onClick="{{ goInvites }}" style="display:flex;align-items:center;gap:11px;padding:9px 11px;border-radius:10px;font-size:14px;font-weight:500;border:1px solid {{ nav.invitesLine }};background:{{ nav.invitesBg }};color:{{ nav.invitesFg }};text-decoration:none">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" style="flex:none"><rect x="3" y="5" width="18" height="14" rx="2" stroke="currentColor" stroke-width="1.6"></rect><path d="M4 7l8 6 8-6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"></path></svg>
+        <span>Team &amp; invites</span>
+      </a>
+    </nav>
+
+    <div style="margin-top:auto;display:flex;flex-direction:column;gap:10px">
+      <div style="border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:12px 13px">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+          <span style="font-size:12.5px;color:var(--dim)">This month</span>
+          <span style="font:600 12.5px/1 var(--mono);color:var(--ink)">$12.40</span>
+        </div>
+        <div style="height:6px;border-radius:999px;background:var(--panel3);overflow:hidden;margin:9px 0 7px">
+          <span style="display:block;height:100%;width:31%;border-radius:999px;background:linear-gradient(90deg,var(--accent),#ff7a4d)"></span>
+        </div>
+        <div style="font-size:11.5px;color:var(--faint)">31% of $40.00 monthly cap</div>
+      </div>
+      <div style="display:flex;align-items:center;gap:9px;padding-top:11px;border-top:1px solid var(--line)">
+        <div style="width:26px;height:26px;flex:none;border-radius:8px;background:var(--accent-soft);border:1px solid var(--accent-line);display:grid;place-items:center;font:700 11px/1 var(--mono);color:var(--accent)">AJ</div>
+        <div style="min-width:0;flex:1">
+          <div style="font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">@abdulmunimjemal</div>
+          <div style="font-size:11px;color:var(--faint)">Admin</div>
+        </div>
+        <a href="#" style="font-size:12.5px;color:var(--faint)" style-hover="color:var(--ink)">Sign out</a>
+      </div>
+    </div>
+  </aside>
+
+  <div style="flex:1;min-width:0;display:flex;flex-direction:column">
+    <header style="position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:14px;padding:14px 34px;border-bottom:1px solid var(--line);background:var(--bg);backdrop-filter:saturate(140%) blur(10px)">
+      <h1 style="margin:0;font-size:19px;font-weight:700;letter-spacing:-.024em">{{ pageTitle }}</h1>
+      <span style="font-size:13px;color:var(--faint)">{{ pageSub }}</span>
+      <div style="flex:1"></div>
+      <div style="display:flex;align-items:center;gap:8px;border:1px solid var(--line);background:var(--panel);border-radius:10px;padding:7px 10px;flex:0 1 230px;min-width:120px;color:var(--faint)">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="1.7"></circle><path d="M16 16l4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"></path></svg>
+        <span style="font-size:13px;flex:1">Search runs, repos…</span>
+        <span style="font:500 11px/1 var(--mono);border:1px solid var(--line2);border-radius:5px;padding:3px 5px">⌘K</span>
+      </div>
+      <button onClick="{{ toggleTheme }}" style="display:grid;place-items:center;width:36px;height:36px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--dim);cursor:pointer" style-hover="color:var(--ink);border-color:var(--line2)">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="4.2" stroke="currentColor" stroke-width="1.7"></circle><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.2 5.2l1.6 1.6M17.2 17.2l1.6 1.6M18.8 5.2l-1.6 1.6M6.8 17.2l-1.6 1.6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"></path></svg>
+      </button>
+      <button onClick="{{ toggleNotif }}" style="position:relative;display:grid;place-items:center;width:36px;height:36px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--dim);cursor:pointer" style-hover="color:var(--ink);border-color:var(--line2)">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none"><path d="M18 15V10a6 6 0 10-12 0v5l-1.6 2.4A.6.6 0 004.9 19h14.2a.6.6 0 00.5-1.6L18 15zM10 21.5a2.4 2.4 0 004 0" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+        <span style="position:absolute;top:7px;right:8px;width:7px;height:7px;border-radius:50%;background:var(--accent);border:2px solid var(--panel)"></span>
+      </button>
+      <a href="https://quellbot.vercel.app" target="_blank" rel="noopener" style="font-size:13px;color:var(--dim);white-space:nowrap;flex:none" style-hover="color:var(--ink)">Docs ↗</a>
+    </header>
+
+    <sc-if value="{{ notifOpen }}" hint-placeholder-val="{{ false }}">
+      <div style="position:sticky;top:65px;z-index:30;display:flex;justify-content:flex-end;padding:0 34px">
+        <div style="width:380px;margin-top:8px;border:1px solid var(--line2);border-radius:14px;background:var(--panel);box-shadow:var(--shadow);overflow:hidden;animation:qbrise .18s ease both">
+          <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 15px;border-bottom:1px solid var(--line)">
+            <span style="font-size:13.5px;font-weight:700">Notifications</span>
+            <a href="#" onClick="{{ goNotif }}" style="font-size:12.5px;color:var(--faint)">Alert settings</a>
+          </div>
+          <sc-for list="{{ notifications }}" as="n" hint-placeholder-count="3">
+            <div style="display:flex;gap:11px;padding:13px 15px;border-bottom:1px solid var(--line)">
+              <span style="width:8px;height:8px;border-radius:50%;flex:none;margin-top:7px;background:{{ n.color }}"></span>
+              <div style="min-width:0">
+                <div style="font-size:13.5px;font-weight:600;line-height:1.35">{{ n.title }}</div>
+                <div style="font-size:12.5px;color:var(--dim);line-height:1.45;margin-top:2px">{{ n.body }}</div>
+                <div style="font:500 11px/1 var(--mono);color:var(--faint);margin-top:6px">{{ n.when }}</div>
+              </div>
+            </div>
+          </sc-for>
+        </div>
+      </div>
+    </sc-if>
+
+    <main style="padding:32px 34px 90px;max-width:1180px;width:100%">
+
+      <!-- ===================== OVERVIEW ===================== -->
+      <sc-if value="{{ isOverview }}" hint-placeholder-val="{{ true }}">
+        <div>
+          <sc-if value="{{ showSetup }}" hint-placeholder-val="{{ false }}">
+            <div style="display:flex;align-items:center;gap:16px;border:1px solid var(--accent-line);background:var(--accent-soft);border-radius:16px;padding:16px 18px;margin-bottom:22px">
+              <div style="width:38px;height:38px;flex:none;border-radius:11px;display:grid;place-items:center;background:var(--panel);border:1px solid var(--accent-line);color:var(--accent)">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none"><path d="M12 3l2.4 5 5.6.8-4 3.9 1 5.5-5-2.6-5 2.6 1-5.5-4-3.9 5.6-.8z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"></path></svg>
+              </div>
+              <div style="flex:1;min-width:0">
+                <div style="font-size:14.5px;font-weight:700">Finish setting up quellbot</div>
+                <div style="font-size:13px;color:var(--dim);margin-top:2px">Two steps left — connect a Claude credential and configure your first repository.</div>
+              </div>
+              <button onClick="{{ openWizard }}" style="flex:none;background:var(--accent);color:#fff;border:none;border-radius:10px;padding:10px 16px;white-space:nowrap;font:600 13.5px/1 'Geist';cursor:pointer" style-hover="filter:brightness(1.08)">Open setup guide</button>
+            </div>
+          </sc-if>
+
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin-bottom:16px">
+            <div style="border:1px solid var(--line);background:var(--panel);border-radius:16px;padding:17px 18px;box-shadow:var(--shadow)">
+              <div style="font:600 11px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--faint)">Runs · 30d</div>
+              <div style="display:flex;align-items:baseline;gap:8px;margin-top:10px"><span style="font-size:28px;font-weight:700;letter-spacing:-.03em">34</span><span style="font-size:12.5px;color:var(--ok)">+9</span></div>
+              <div style="display:flex;align-items:flex-end;gap:3px;height:26px;margin-top:12px">
+                <sc-for list="{{ spark }}" as="s" hint-placeholder-count="14">
+                  <span style="flex:1;border-radius:2px;background:var(--panel3);height:{{ s.h }}"></span>
+                </sc-for>
+              </div>
+            </div>
+            <div style="border:1px solid var(--line);background:var(--panel);border-radius:16px;padding:17px 18px;box-shadow:var(--shadow)">
+              <div style="font:600 11px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--faint)">PRs opened</div>
+              <div style="display:flex;align-items:baseline;gap:8px;margin-top:10px"><span style="font-size:28px;font-weight:700;letter-spacing:-.03em">28</span><span style="font-size:12.5px;color:var(--dim)">of 34 runs</span></div>
+              <div style="font-size:12.5px;color:var(--dim);margin-top:14px">4 no-fix · 2 policy-blocked</div>
+            </div>
+            <div style="border:1px solid var(--line);background:var(--panel);border-radius:16px;padding:17px 18px;box-shadow:var(--shadow)">
+              <div style="font:600 11px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--faint)">Merge rate</div>
+              <div style="display:flex;align-items:baseline;gap:8px;margin-top:10px"><span style="font-size:28px;font-weight:700;letter-spacing:-.03em">82%</span><span style="font-size:12.5px;color:var(--ok)">23 merged</span></div>
+              <div style="height:6px;border-radius:999px;background:var(--panel3);overflow:hidden;margin-top:15px"><span style="display:block;height:100%;width:82%;background:var(--ok);border-radius:999px"></span></div>
+            </div>
+            <div style="border:1px solid var(--line);background:var(--panel);border-radius:16px;padding:17px 18px;box-shadow:var(--shadow)">
+              <div style="font:600 11px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--faint)">Spend · 30d</div>
+              <div style="display:flex;align-items:baseline;gap:8px;margin-top:10px"><span style="font-size:28px;font-weight:700;letter-spacing:-.03em">$12.40</span><span style="font-size:12.5px;color:var(--dim)">/ $40.00</span></div>
+              <div style="height:6px;border-radius:999px;background:var(--panel3);overflow:hidden;margin-top:15px"><span style="display:block;height:100%;width:31%;background:linear-gradient(90deg,var(--accent),#ff7a4d);border-radius:999px"></span></div>
+            </div>
+          </div>
+
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;align-items:start">
+            <div style="border:1px solid var(--line);background:var(--panel);border-radius:16px;box-shadow:var(--shadow);overflow:hidden">
+              <div style="display:flex;align-items:center;justify-content:space-between;padding:16px 18px;border-bottom:1px solid var(--line)">
+                <div>
+                  <div style="font-size:15px;font-weight:700;letter-spacing:-.015em">Live activity</div>
+                  <div style="font-size:12.5px;color:var(--dim);margin-top:1px">Runs across your installed repositories</div>
+                </div>
+                <a href="#" onClick="{{ goRuns }}" style="font-size:13px;color:var(--dim)" style-hover="color:var(--ink)">All runs →</a>
+              </div>
+              <sc-for list="{{ recentRuns }}" as="r" hint-placeholder-count="5">
+                <a href="#" onClick="{{ r.open }}" style="display:flex;align-items:center;gap:14px;padding:14px 18px;border-bottom:1px solid var(--line);text-decoration:none;color:inherit" style-hover="background:var(--panel2)">
+                  <span style="display:inline-flex;align-items:center;gap:6px;flex:none;white-space:nowrap;font:600 11.5px/1 'Geist';white-space:nowrap;padding:5px 9px;border-radius:999px;color:{{ r.fg }};background:{{ r.bg }};border:1px solid {{ r.line }}">
+                    <span style="width:6px;height:6px;border-radius:50%;background:{{ r.fg }};animation:{{ r.anim }}"></span>{{ r.statusLabel }}
+                  </span>
+                  <div style="min-width:0;flex:1">
+                    <div style="font-size:13.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ r.title }}</div>
+                    <div style="font:500 11.5px/1.4 var(--mono);color:var(--faint);margin-top:3px">{{ r.repo }}#{{ r.issue }} · {{ r.model }}</div>
+                  </div>
+                  <div style="text-align:right;flex:none">
+                    <div style="font:600 12.5px/1 var(--mono)">{{ r.cost }}</div>
+                    <div style="font-size:11.5px;color:var(--faint);margin-top:4px">{{ r.when }}</div>
+                  </div>
+                </a>
+              </sc-for>
+            </div>
+
+            <div style="display:flex;flex-direction:column;gap:16px">
+              <div style="border:1px solid var(--line);background:var(--panel);border-radius:16px;padding:18px;box-shadow:var(--shadow)">
+                <div style="font-size:15px;font-weight:700;letter-spacing:-.015em;margin-bottom:14px">System status</div>
+                <sc-for list="{{ connections }}" as="c" hint-placeholder-count="3">
+                  <div style="display:flex;align-items:center;gap:11px;padding:9px 0;border-top:1px solid var(--line)">
+                    <span style="width:8px;height:8px;border-radius:50%;flex:none;background:{{ c.color }}"></span>
+                    <span style="font-size:13.5px;font-weight:600;flex:1">{{ c.name }}</span>
+                    <span style="font-size:12.5px;color:var(--dim);text-align:right">{{ c.detail }}</span>
+                  </div>
+                </sc-for>
+                <a href="#" onClick="{{ goConn }}" style="display:inline-block;margin-top:14px;font-size:13px;color:var(--dim)" style-hover="color:var(--ink)">Manage connections →</a>
+              </div>
+
+              <div style="border:1px solid var(--line);background:var(--panel);border-radius:16px;padding:18px;box-shadow:var(--shadow)">
+                <div style="font-size:15px;font-weight:700;letter-spacing:-.015em">How a fix happens</div>
+                <div style="margin-top:14px;display:flex;flex-direction:column;gap:0">
+                  <div style="display:flex;gap:12px">
+                    <div style="display:flex;flex-direction:column;align-items:center;flex:none"><span style="width:22px;height:22px;border-radius:50%;border:1px solid var(--line2);background:var(--panel2);display:grid;place-items:center;font:600 11px/1 var(--mono);color:var(--dim)">1</span><span style="flex:1;width:1px;background:var(--line)"></span></div>
+                    <div style="padding-bottom:16px"><div style="font-size:13.5px;font-weight:600">Issue is triggered</div><div style="font-size:12.5px;color:var(--dim);margin-top:2px">A <code style="font-family:var(--mono);font-size:11.5px;background:var(--panel2);border:1px solid var(--line);padding:1px 5px;border-radius:5px">fix:</code> slug, the <code style="font-family:var(--mono);font-size:11.5px;background:var(--panel2);border:1px solid var(--line);padding:1px 5px;border-radius:5px">fix-me</code> label, or a <code style="font-family:var(--mono);font-size:11.5px;background:var(--panel2);border:1px solid var(--line);padding:1px 5px;border-radius:5px">/fix</code> comment.</div></div>
+                  </div>
+                  <div style="display:flex;gap:12px">
+                    <div style="display:flex;flex-direction:column;align-items:center;flex:none"><span style="width:22px;height:22px;border-radius:50%;border:1px solid var(--line2);background:var(--panel2);display:grid;place-items:center;font:600 11px/1 var(--mono);color:var(--dim)">2</span><span style="flex:1;width:1px;background:var(--line)"></span></div>
+                    <div style="padding-bottom:16px"><div style="font-size:13.5px;font-weight:600">Agent works, credential-free</div><div style="font-size:12.5px;color:var(--dim);margin-top:2px">Claude Code runs in an isolated sandbox with deny-by-default egress.</div></div>
+                  </div>
+                  <div style="display:flex;gap:12px">
+                    <div style="display:flex;flex-direction:column;align-items:center;flex:none"><span style="width:22px;height:22px;border-radius:50%;border:1px solid var(--line2);background:var(--panel2);display:grid;place-items:center;font:600 11px/1 var(--mono);color:var(--dim)">3</span></div>
+                    <div><div style="font-size:13.5px;font-weight:600">Policy gate, then a PR</div><div style="font-size:12.5px;color:var(--dim);margin-top:2px">Never merges, never touches your default branch or CI.</div></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </sc-if>
+
+      <!-- ===================== RUNS LIST ===================== -->
+      <sc-if value="{{ isRuns }}" hint-placeholder-val="{{ false }}">
+        <div>
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:16px;flex-wrap:wrap">
+            <sc-for list="{{ filters }}" as="f" hint-placeholder-count="5">
+              <a href="#" onClick="{{ f.click }}" style="font-size:13px;font-weight:500;padding:7px 13px;border-radius:999px;text-decoration:none;border:1px solid {{ f.line }};background:{{ f.bg }};color:{{ f.fg }}">{{ f.label }} <span style="font-family:var(--mono);font-size:11.5px;opacity:.7">{{ f.count }}</span></a>
+            </sc-for>
+            <div style="flex:1"></div>
+            <select style="background:var(--panel);border:1px solid var(--line);border-radius:9px;color:var(--dim);padding:7px 11px;font-size:13px">
+              <option>All repositories</option><option>acme/api</option><option>acme/web</option><option>acme/infra</option>
+            </select>
+          </div>
+
+          <div style="border:1px solid var(--line);background:var(--panel);border-radius:16px;box-shadow:var(--shadow);overflow-x:auto">
+            <div style="display:grid;grid-template-columns:minmax(120px,140px) minmax(200px,2.4fr) minmax(0,80px) minmax(0,80px) minmax(0,80px) minmax(0,110px);min-width:760px;gap:14px;padding:11px 18px;border-bottom:1px solid var(--line);background:var(--panel2);font:600 10.5px/1 var(--mono);letter-spacing:.09em;text-transform:uppercase;color:var(--faint)">
+              <span>Status</span><span>Issue</span><span>Model</span><span>Cost</span><span>Duration</span><span>Result</span>
+            </div>
+            <sc-for list="{{ runs }}" as="r" hint-placeholder-count="8">
+              <a href="#" onClick="{{ r.open }}" style="display:grid;grid-template-columns:minmax(120px,140px) minmax(200px,2.4fr) minmax(0,80px) minmax(0,80px) minmax(0,80px) minmax(0,110px);min-width:760px;gap:14px;align-items:center;padding:14px 18px;border-bottom:1px solid var(--line);text-decoration:none;color:inherit" style-hover="background:var(--panel2)">
+                <span style="display:inline-flex;align-items:center;gap:6px;justify-self:start;white-space:nowrap;font:600 11.5px/1 'Geist';white-space:nowrap;padding:5px 9px;border-radius:999px;color:{{ r.fg }};background:{{ r.bg }};border:1px solid {{ r.line }}">
+                  <span style="width:6px;height:6px;border-radius:50%;background:{{ r.fg }};animation:{{ r.anim }}"></span>{{ r.statusLabel }}
+                </span>
+                <span style="min-width:0">
+                  <span style="display:block;font-size:13.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ r.title }}</span>
+                  <span style="display:block;font:500 11.5px/1.4 var(--mono);color:var(--faint);margin-top:3px">{{ r.repo }}#{{ r.issue }} · {{ r.when }}</span>
+                </span>
+                <span style="font:500 12px/1 var(--mono);color:var(--dim)">{{ r.model }}</span>
+                <span style="font:600 12.5px/1 var(--mono)">{{ r.cost }}</span>
+                <span style="font:500 12.5px/1 var(--mono);color:var(--dim)">{{ r.dur }}</span>
+                <span style="font-size:12.5px;color:{{ r.resultFg }};font-weight:500">{{ r.result }}</span>
+              </a>
+            </sc-for>
+          </div>
+        </div>
+      </sc-if>
+
+      <!-- ===================== RUN DETAIL ===================== -->
+      <sc-if value="{{ isRunDetail }}" hint-placeholder-val="{{ false }}">
+        <div>
+          <a href="#" onClick="{{ goRuns }}" style="display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--dim);margin-bottom:16px" style-hover="color:var(--ink)">← All runs</a>
+          <div style="display:flex;align-items:flex-start;gap:16px;margin-bottom:22px">
+            <div style="flex:1;min-width:0">
+              <div style="display:flex;align-items:center;gap:10px">
+                <span style="display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font:600 11.5px/1 'Geist';white-space:nowrap;padding:6px 10px;border-radius:999px;color:{{ run.fg }};background:{{ run.bg }};border:1px solid {{ run.line }}">
+                  <span style="width:6px;height:6px;border-radius:50%;background:{{ run.fg }};animation:{{ run.anim }}"></span>{{ run.statusLabel }}
+                </span>
+                <span style="font:500 12px/1 var(--mono);color:var(--faint)">{{ run.id }}</span>
+              </div>
+              <h2 style="margin:12px 0 6px;font-size:23px;font-weight:700;letter-spacing:-.028em;text-wrap:pretty">{{ run.title }}</h2>
+              <div style="font:500 13px/1 var(--mono);color:var(--dim)">{{ run.repo }}#{{ run.issue }} · started {{ run.when }}</div>
+            </div>
+            <div style="display:flex;gap:9px;flex:none">
+              <button style="background:var(--panel);color:var(--ink);border:1px solid var(--line2);border-radius:10px;padding:10px 15px;white-space:nowrap;font:600 13.5px/1 'Geist';cursor:pointer" style-hover="background:var(--panel2)">Re-run</button>
+              <a href="#" style="display:inline-flex;align-items:center;gap:7px;background:var(--accent);color:#fff;border-radius:10px;padding:10px 15px;white-space:nowrap;font:600 13.5px/1 'Geist'" style-hover="filter:brightness(1.08);color:#fff">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.58 2 12.25c0 4.53 2.87 8.37 6.84 9.73.5.09.68-.22.68-.49l-.01-1.9c-2.78.62-3.37-1.2-3.37-1.2-.46-1.18-1.11-1.5-1.11-1.5-.9-.63.07-.62.07-.62 1 .07 1.53 1.05 1.53 1.05.89 1.56 2.34 1.11 2.91.85.09-.66.35-1.11.63-1.36-2.22-.26-4.56-1.14-4.56-5.07 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05a9.3 9.3 0 0 1 5 0c1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.94-2.34 4.8-4.57 5.06.36.32.68.94.68 1.9l-.01 2.82c0 .27.18.59.69.49A10.02 10.02 0 0 0 22 12.25C22 6.58 17.52 2 12 2Z"></path></svg>
+                View pull request
+              </a>
+            </div>
+          </div>
+
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;align-items:start">
+            <div style="display:flex;flex-direction:column;gap:16px">
+              <div style="border:1px solid var(--line);background:var(--panel);border-radius:16px;padding:20px;box-shadow:var(--shadow)">
+                <div style="font-size:15px;font-weight:700;letter-spacing:-.015em;margin-bottom:18px">Pipeline</div>
+                <sc-for list="{{ phases }}" as="p" hint-placeholder-count="6">
+                  <div style="display:flex;gap:13px">
+                    <div style="display:flex;flex-direction:column;align-items:center;flex:none">
+                      <span style="width:20px;height:20px;border-radius:50%;display:grid;place-items:center;border:1px solid {{ p.line }};background:{{ p.bg }};color:{{ p.fg }};font:700 10px/1 var(--mono);animation:{{ p.anim }}">{{ p.glyph }}</span>
+                      <span style="flex:1;width:1px;background:var(--line);min-height:{{ p.stem }}"></span>
+                    </div>
+                    <div style="padding-bottom:16px;flex:1;min-width:0">
+                      <div style="display:flex;align-items:baseline;gap:10px">
+                        <span style="font-size:13.5px;font-weight:600;color:{{ p.titleFg }}">{{ p.name }}</span>
+                        <span style="font:500 11.5px/1 var(--mono);color:var(--faint);margin-left:auto">{{ p.time }}</span>
+                      </div>
+                      <div style="font-size:12.5px;color:var(--dim);margin-top:3px">{{ p.detail }}</div>
+                    </div>
+                  </div>
+                </sc-for>
+              </div>
+
+              <div style="border:1px solid var(--line);background:var(--panel);border-radius:16px;box-shadow:var(--shadow);overflow:hidden">
+                <div style="display:flex;align-items:center;justify-content:space-between;padding:15px 20px;border-bottom:1px solid var(--line)">
+                  <span style="font-size:15px;font-weight:700;letter-spacing:-.015em">Agent log</span>
+                  <span style="font:500 11.5px/1 var(--mono);color:var(--faint)">tail · 6 lines</span>
+                </div>
+                <div style="padding:15px 20px;font:400 12.5px/1.85 var(--mono);color:var(--dim);background:var(--bg2)">
+                  <sc-for list="{{ logLines }}" as="l" hint-placeholder-count="6">
+                    <div style="white-space:pre-wrap"><span style="color:var(--faint)">{{ l.t }}</span>  <span style="color:{{ l.fg }}">{{ l.text }}</span></div>
+                  </sc-for>
+                </div>
+              </div>
+            </div>
+
+            <div style="display:flex;flex-direction:column;gap:16px">
+              <div style="border:1px solid var(--line);background:var(--panel);border-radius:16px;padding:18px;box-shadow:var(--shadow)">
+                <div style="font-size:15px;font-weight:700;letter-spacing:-.015em">Cost</div>
+                <div style="display:flex;align-items:baseline;gap:8px;margin:12px 0 10px"><span style="font-size:26px;font-weight:700;letter-spacing:-.03em">$0.38</span><span style="font-size:12.5px;color:var(--dim)">of $1.00 run cap</span></div>
+                <div style="height:6px;border-radius:999px;background:var(--panel3);overflow:hidden"><span style="display:block;height:100%;width:38%;background:linear-gradient(90deg,var(--accent),#ff7a4d);border-radius:999px"></span></div>
+                <div style="display:flex;justify-content:space-between;font-size:12.5px;color:var(--dim);margin-top:13px"><span>Model calls</span><span style="font-family:var(--mono)">7 / 40</span></div>
+                <div style="display:flex;justify-content:space-between;font-size:12.5px;color:var(--dim);margin-top:7px"><span>Tokens</span><span style="font-family:var(--mono)">184k in · 12k out</span></div>
+              </div>
+
+              <div style="border:1px solid var(--line);background:var(--panel);border-radius:16px;padding:18px;box-shadow:var(--shadow)">
+                <div style="font-size:15px;font-weight:700;letter-spacing:-.015em;margin-bottom:4px">Policy gate</div>
+                <div style="font-size:12.5px;color:var(--dim);margin-bottom:12px">Deterministic checks, run before any push.</div>
+                <sc-for list="{{ checks }}" as="c" hint-placeholder-count="5">
+                  <div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--line)">
+                    <span style="width:16px;height:16px;flex:none;border-radius:50%;display:grid;place-items:center;background:{{ c.bg }};color:{{ c.fg }};font:700 10px/1 var(--mono)">{{ c.glyph }}</span>
+                    <span style="font-size:13px;flex:1">{{ c.name }}</span>
+                    <span style="font:500 11.5px/1 var(--mono);color:var(--faint)">{{ c.val }}</span>
+                  </div>
+                </sc-for>
+              </div>
+
+              <div style="border:1px solid var(--line);background:var(--panel);border-radius:16px;padding:18px;box-shadow:var(--shadow)">
+                <div style="font-size:15px;font-weight:700;letter-spacing:-.015em;margin-bottom:12px">Diff</div>
+                <div style="display:flex;align-items:center;gap:10px;font:500 12.5px/1 var(--mono)">
+                  <span style="color:var(--ok)">+64</span><span style="color:var(--bad)">−18</span>
+                  <span style="display:flex;gap:2px;margin-left:auto">
+                    <span style="width:9px;height:9px;border-radius:2px;background:var(--ok)"></span><span style="width:9px;height:9px;border-radius:2px;background:var(--ok)"></span><span style="width:9px;height:9px;border-radius:2px;background:var(--ok)"></span><span style="width:9px;height:9px;border-radius:2px;background:var(--bad)"></span><span style="width:9px;height:9px;border-radius:2px;background:var(--panel3)"></span>
+                  </span>
+                </div>
+                <div style="margin-top:13px;display:flex;flex-direction:column;gap:7px;font:500 12px/1.4 var(--mono);color:var(--dim)">
+                  <span>src/gateway/meter.ts</span><span>src/domain/budget.ts</span><span>test/gateway.test.ts</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </sc-if>
+
+      <!-- ===================== REPOSITORIES ===================== -->
+      <sc-if value="{{ isRepos }}" hint-placeholder-val="{{ false }}">
+        <div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin-bottom:22px">
+            <sc-for list="{{ repos }}" as="r" hint-placeholder-count="4">
+              <div style="border:1px solid var(--line);background:var(--panel);border-radius:16px;padding:18px;box-shadow:var(--shadow)">
+                <div style="display:flex;align-items:center;gap:10px">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" style="color:var(--faint);flex:none"><path d="M6 3h11a2 2 0 012 2v15l-3-2-3 2-3-2-3 2V5a2 2 0 011-1.7" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"></path></svg>
+                  <span style="font:600 14px/1 var(--mono);letter-spacing:-.01em">{{ r.name }}</span>
+                  <span style="margin-left:auto;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font:600 11.5px/1 'Geist';white-space:nowrap;padding:5px 9px;border-radius:999px;color:{{ r.fg }};background:{{ r.bg }};border:1px solid {{ r.line }}">{{ r.state }}</span>
+                </div>
+                <div style="display:flex;gap:7px;flex-wrap:wrap;margin-top:14px">
+                  <sc-for list="{{ r.tags }}" as="t" hint-placeholder-count="3">
+                    <span style="font:500 11.5px/1 var(--mono);color:var(--dim);background:var(--panel2);border:1px solid var(--line);padding:5px 9px;border-radius:999px">{{ t.label }}</span>
+                  </sc-for>
+                </div>
+                <div style="display:flex;align-items:flex-end;gap:3px;height:34px;margin-top:16px">
+                  <sc-for list="{{ r.spark }}" as="s" hint-placeholder-count="12">
+                    <span style="flex:1;border-radius:2px;background:{{ s.c }};height:{{ s.h }}"></span>
+                  </sc-for>
+                </div>
+                <div style="display:flex;align-items:center;justify-content:space-between;margin-top:14px;padding-top:13px;border-top:1px solid var(--line);font-size:12.5px;color:var(--dim)">
+                  <span>{{ r.stat }}</span>
+                  <a href="#" style="color:var(--dim)" style-hover="color:var(--ink)">Configure →</a>
+                </div>
+              </div>
+            </sc-for>
+          </div>
+
+          <div style="border:1px solid var(--line);background:var(--panel);border-radius:16px;padding:22px;box-shadow:var(--shadow)">
+            <div style="font-size:16px;font-weight:700;letter-spacing:-.02em">Add or override a repository</div>
+            <p style="margin:4px 0 0;font-size:13.5px;color:var(--dim);max-width:62ch">Override the model, budget, or trigger words for one repo. Blank fields inherit your account defaults.</p>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:20px">
+              <div>
+                <label style="display:block;font-size:12.5px;color:var(--dim);margin-bottom:6px;font-weight:500">Repository <span style="color:var(--faint)">(owner/repo)</span></label>
+                <input placeholder="acme/api" style="width:100%;background:var(--bg2);border:1px solid var(--line2);border-radius:10px;color:var(--ink);padding:10px 12px;font:400 14px/1.5 'Geist'">
+              </div>
+              <div>
+                <label style="display:block;font-size:12.5px;color:var(--dim);margin-bottom:6px;font-weight:500">Model</label>
+                <select style="width:100%;background:var(--bg2);border:1px solid var(--line2);border-radius:10px;color:var(--ink);padding:10px 12px;font:400 14px/1.5 'Geist'"><option>Inherit (Sonnet)</option><option>Sonnet — fast, cheap</option><option>Opus — strongest</option></select>
+              </div>
+              <div>
+                <label style="display:block;font-size:12.5px;color:var(--dim);margin-bottom:6px;font-weight:500">Per-run budget <span style="color:var(--faint)">(cents)</span></label>
+                <input placeholder="inherit · 100" style="width:100%;background:var(--bg2);border:1px solid var(--line2);border-radius:10px;color:var(--ink);padding:10px 12px;font:400 13px/1.5 var(--mono)">
+              </div>
+              <div>
+                <label style="display:block;font-size:12.5px;color:var(--dim);margin-bottom:6px;font-weight:500">Extra run env <span style="color:var(--faint)">(KEY=value per line)</span></label>
+                <input placeholder="NODE_ENV=test" style="width:100%;background:var(--bg2);border:1px solid var(--line2);border-radius:10px;color:var(--ink);padding:10px 12px;font:400 13px/1.5 var(--mono)">
+              </div>
+            </div>
+            <div style="font:600 10.5px/1 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--faint);margin:22px 0 12px">Triggers</div>
+            <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px">
+              <div><label style="display:block;font-size:12.5px;color:var(--dim);margin-bottom:6px;font-weight:500">Label</label><input placeholder="fix-me" style="width:100%;background:var(--bg2);border:1px solid var(--line2);border-radius:10px;color:var(--ink);padding:10px 12px;font:400 13px/1.5 var(--mono)"></div>
+              <div><label style="display:block;font-size:12.5px;color:var(--dim);margin-bottom:6px;font-weight:500">Opening slug</label><input placeholder="fix:" style="width:100%;background:var(--bg2);border:1px solid var(--line2);border-radius:10px;color:var(--ink);padding:10px 12px;font:400 13px/1.5 var(--mono)"></div>
+              <div><label style="display:block;font-size:12.5px;color:var(--dim);margin-bottom:6px;font-weight:500">Comment command</label><input placeholder="/fix" style="width:100%;background:var(--bg2);border:1px solid var(--line2);border-radius:10px;color:var(--ink);padding:10px 12px;font:400 13px/1.5 var(--mono)"></div>
+            </div>
+            <div style="display:flex;gap:10px;margin-top:22px">
+              <button style="background:var(--accent);color:#fff;border:none;border-radius:10px;padding:11px 18px;white-space:nowrap;font:600 14px/1 'Geist';cursor:pointer" style-hover="filter:brightness(1.08)">Save repository</button>
+              <button style="background:var(--panel2);color:var(--ink);border:1px solid var(--line2);border-radius:10px;padding:11px 18px;white-space:nowrap;font:600 14px/1 'Geist';cursor:pointer" style-hover="background:var(--panel3)">Cancel</button>
+            </div>
+          </div>
+        </div>
+      </sc-if>
+
+      <!-- ===================== CONNECTIONS ===================== -->
+      <sc-if value="{{ isConn }}" hint-placeholder-val="{{ false }}">
+        <div style="display:flex;flex-direction:column;gap:16px">
+          <div style="border:1px solid var(--line);background:var(--panel);border-radius:16px;box-shadow:var(--shadow);overflow:hidden">
+            <div style="display:flex;align-items:flex-start;gap:15px;padding:20px 22px">
+              <div style="width:40px;height:40px;flex:none;border-radius:11px;display:grid;place-items:center;background:var(--panel2);border:1px solid var(--line)">
+                <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.58 2 12.25c0 4.53 2.87 8.37 6.84 9.73.5.09.68-.22.68-.49l-.01-1.9c-2.78.62-3.37-1.2-3.37-1.2-.46-1.18-1.11-1.5-1.11-1.5-.9-.63.07-.62.07-.62 1 .07 1.53 1.05 1.53 1.05.89 1.56 2.34 1.11 2.91.85.09-.66.35-1.11.63-1.36-2.22-.26-4.56-1.14-4.56-5.07 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05a9.3 9.3 0 0 1 5 0c1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.94-2.34 4.8-4.57 5.06.36.32.68.94.68 1.9l-.01 2.82c0 .27.18.59.69.49A10.02 10.02 0 0 0 22 12.25C22 6.58 17.52 2 12 2Z"></path></svg>
+              </div>
+              <div style="flex:1;min-width:0">
+                <div style="font-size:16px;font-weight:700;letter-spacing:-.018em">GitHub</div>
+                <p style="margin:3px 0 0;font-size:13.5px;color:var(--dim)">Install the quellbot App on the repositories it should fix.</p>
+              </div>
+              <span style="display:inline-flex;align-items:center;gap:6px;flex:none;white-space:nowrap;font:600 11.5px/1 'Geist';white-space:nowrap;padding:6px 10px;border-radius:999px;color:var(--ok);background:var(--ok-soft);border:1px solid var(--ok-line)"><span style="width:6px;height:6px;border-radius:50%;background:var(--ok)"></span>Installed · 4 repos</span>
+            </div>
+            <div style="padding:18px 22px;border-top:1px solid var(--line);background:var(--bg2);display:flex;align-items:center;gap:12px">
+              <a href="#" style="display:inline-flex;align-items:center;gap:8px;background:var(--panel);color:var(--ink);border:1px solid var(--line2);border-radius:10px;padding:10px 15px;white-space:nowrap;font:600 13.5px/1 'Geist'" style-hover="background:var(--panel2);color:var(--ink)">Manage on GitHub ↗</a>
+              <span style="font-size:13px;color:var(--ok)">Verified 2 minutes ago — acme/api, acme/web, acme/infra, acme/docs</span>
+            </div>
+          </div>
+
+          <div style="border:1px solid var(--line);background:var(--panel);border-radius:16px;box-shadow:var(--shadow);overflow:hidden">
+            <div style="display:flex;align-items:flex-start;gap:15px;padding:20px 22px">
+              <div style="width:40px;height:40px;flex:none;border-radius:11px;display:grid;place-items:center;background:var(--panel2);border:1px solid var(--line);color:var(--accent)">
+                <svg width="21" height="21" viewBox="0 0 24 24" fill="none"><path d="M12 2v20M2 12h20M5 5l14 14M19 5 5 19" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"></path></svg>
+              </div>
+              <div style="flex:1;min-width:0">
+                <div style="font-size:16px;font-weight:700;letter-spacing:-.018em">Claude</div>
+                <p style="margin:3px 0 0;font-size:13.5px;color:var(--dim)">The agent that reads the issue and writes the fix.</p>
+              </div>
+              <span style="display:inline-flex;align-items:center;gap:6px;flex:none;white-space:nowrap;font:600 11.5px/1 'Geist';white-space:nowrap;padding:6px 10px;border-radius:999px;color:var(--ok);background:var(--ok-soft);border:1px solid var(--ok-line)"><span style="width:6px;height:6px;border-radius:50%;background:var(--ok)"></span>Connected</span>
+            </div>
+            <div style="padding:20px 22px;border-top:1px solid var(--line)">
+              <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--ok-line);background:var(--ok-soft);border-radius:12px;font-size:13.5px;color:var(--ink)">
+                <span style="font:600 12px/1 var(--mono);color:var(--ok)">claude_oauth_token</span>
+                <span style="font:500 12.5px/1 var(--mono);color:var(--dim)">••••••••3f9a</span>
+                <span style="margin-left:auto;font-size:12.5px;color:var(--dim)">Subscription · flat rate</span>
+              </div>
+              <div style="display:grid;grid-template-columns:1fr 1.4fr;gap:14px;margin-top:18px">
+                <div>
+                  <label style="display:block;font-size:12.5px;color:var(--dim);margin-bottom:6px;font-weight:500">Credential type</label>
+                  <select style="width:100%;background:var(--bg2);border:1px solid var(--line2);border-radius:10px;color:var(--ink);padding:10px 12px;font:400 14px/1.5 'Geist'"><option>Claude subscription token (recommended)</option><option>Anthropic API key</option></select>
+                </div>
+                <div>
+                  <label style="display:block;font-size:12.5px;color:var(--dim);margin-bottom:6px;font-weight:500">Replace token or key</label>
+                  <input type="password" placeholder="sk-ant-oat01-…" style="width:100%;background:var(--bg2);border:1px solid var(--line2);border-radius:10px;color:var(--ink);padding:10px 12px;font:400 13px/1.5 var(--mono)">
+                </div>
+              </div>
+              <div style="display:flex;gap:10px;margin-top:18px;align-items:center">
+                <button style="background:var(--accent);color:#fff;border:none;border-radius:10px;padding:10px 16px;white-space:nowrap;font:600 13.5px/1 'Geist';cursor:pointer" style-hover="filter:brightness(1.08)">Verify &amp; save</button>
+                <button style="background:var(--panel2);color:var(--ink);border:1px solid var(--line2);border-radius:10px;padding:10px 16px;white-space:nowrap;font:600 13.5px/1 'Geist';cursor:pointer" style-hover="background:var(--panel3)">Test connection</button>
+                <button style="background:transparent;color:var(--bad);border:1px solid var(--bad-line);border-radius:10px;padding:10px 16px;white-space:nowrap;font:600 13.5px/1 'Geist';cursor:pointer;margin-left:auto" style-hover="background:var(--bad-soft)">Disconnect</button>
+              </div>
+              <details style="margin-top:16px">
+                <summary style="cursor:pointer;color:var(--faint);font-size:13px">How to get a subscription token</summary>
+                <ol style="margin:12px 0 0;padding-left:20px;color:var(--dim);font-size:13.5px;line-height:1.9">
+                  <li>Install Claude Code: <code style="font-family:var(--mono);font-size:12px;background:var(--panel2);border:1px solid var(--line);padding:2px 6px;border-radius:6px">npm i -g @anthropic-ai/claude-code</code></li>
+                  <li>Run <code style="font-family:var(--mono);font-size:12px;background:var(--panel2);border:1px solid var(--line);padding:2px 6px;border-radius:6px">claude setup-token</code> and log in with your subscription.</li>
+                  <li>Paste the <code style="font-family:var(--mono);font-size:12px;background:var(--panel2);border:1px solid var(--line);padding:2px 6px;border-radius:6px">sk-ant-oat01-…</code> value. Stored encrypted; never enters a sandbox.</li>
+                </ol>
+              </details>
+            </div>
+          </div>
+
+          <div style="border:1px solid var(--line);background:var(--panel);border-radius:16px;box-shadow:var(--shadow);overflow:hidden">
+            <div style="display:flex;align-items:flex-start;gap:15px;padding:20px 22px">
+              <div style="width:40px;height:40px;flex:none;border-radius:11px;display:grid;place-items:center;background:var(--panel2);border:1px solid var(--line);color:var(--dim)">
+                <svg width="21" height="21" viewBox="0 0 24 24" fill="none"><path d="M4 16c3 0 4-9 8-9s5 9 8 9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path><circle cx="12" cy="9.5" r="2.2" fill="currentColor"></circle><path d="M6 20h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"></path></svg>
+              </div>
+              <div style="flex:1;min-width:0">
+                <div style="font-size:16px;font-weight:700;letter-spacing:-.018em">Fly.io <span style="color:var(--faint);font-weight:400;font-size:13px">· optional</span></div>
+                <p style="margin:3px 0 0;font-size:13.5px;color:var(--dim)">Run fixes in your own ephemeral Fly Machines instead of the deployment default.</p>
+              </div>
+              <span style="display:inline-flex;align-items:center;gap:6px;flex:none;white-space:nowrap;font:600 11.5px/1 'Geist';white-space:nowrap;padding:6px 10px;border-radius:999px;color:var(--dim);background:var(--panel2);border:1px solid var(--line2)"><span style="width:6px;height:6px;border-radius:50%;background:var(--faint)"></span>Using default</span>
+            </div>
+            <div style="padding:20px 22px;border-top:1px solid var(--line)">
+              <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px">
+                <div><label style="display:block;font-size:12.5px;color:var(--dim);margin-bottom:6px;font-weight:500">Fly API token</label><input type="password" placeholder="fm2_…" style="width:100%;background:var(--bg2);border:1px solid var(--line2);border-radius:10px;color:var(--ink);padding:10px 12px;font:400 13px/1.5 var(--mono)"></div>
+                <div><label style="display:block;font-size:12.5px;color:var(--dim);margin-bottom:6px;font-weight:500">Sandbox app</label><input placeholder="quellbot-sandbox" style="width:100%;background:var(--bg2);border:1px solid var(--line2);border-radius:10px;color:var(--ink);padding:10px 12px;font:400 13px/1.5 var(--mono)"></div>
+                <div><label style="display:block;font-size:12.5px;color:var(--dim);margin-bottom:6px;font-weight:500">Image ref</label><input placeholder="registry.fly.io/…" style="width:100%;background:var(--bg2);border:1px solid var(--line2);border-radius:10px;color:var(--ink);padding:10px 12px;font:400 13px/1.5 var(--mono)"></div>
+              </div>
+              <div style="display:flex;gap:10px;margin-top:18px">
+                <button style="background:var(--accent);color:#fff;border:none;border-radius:10px;padding:10px 16px;white-space:nowrap;font:600 13.5px/1 'Geist';cursor:pointer" style-hover="filter:brightness(1.08)">Verify &amp; save</button>
+                <button style="background:var(--panel2);color:var(--ink);border:1px solid var(--line2);border-radius:10px;padding:10px 16px;white-space:nowrap;font:600 13.5px/1 'Geist';cursor:pointer" style-hover="background:var(--panel3)">Test connection</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </sc-if>
+
+      <!-- ===================== USAGE ===================== -->
+      <sc-if value="{{ isUsage }}" hint-placeholder-val="{{ false }}">
+        <div style="display:flex;flex-direction:column;gap:16px">
+          <div style="border:1px solid var(--line);background:var(--panel);border-radius:16px;padding:22px;box-shadow:var(--shadow)">
+            <div style="display:flex;align-items:flex-end;gap:16px">
+              <div>
+                <div style="font:600 11px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--faint)">Spend this month</div>
+                <div style="display:flex;align-items:baseline;gap:10px;margin-top:10px"><span style="font-size:38px;font-weight:700;letter-spacing:-.035em">$12.40</span><span style="font-size:14px;color:var(--dim)">of $40.00 cap</span></div>
+              </div>
+              <div style="flex:1"></div>
+              <div style="text-align:right"><div style="font-size:13px;color:var(--dim)">Projected month-end</div><div style="font:600 17px/1.4 var(--mono)">$21.80</div></div>
+            </div>
+            <div style="height:10px;border-radius:999px;background:var(--panel3);overflow:hidden;margin-top:18px;display:flex">
+              <span style="display:block;height:100%;width:31%;background:linear-gradient(90deg,var(--accent),#ff7a4d)"></span>
+              <span style="display:block;height:100%;width:23%;background:var(--accent-soft)"></span>
+            </div>
+            <div style="display:flex;justify-content:space-between;font-size:12.5px;color:var(--faint);margin-top:9px"><span>Aug 1</span><span>Today · Aug 17</span><span>Aug 31</span></div>
+          </div>
+
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;align-items:start">
+            <div style="border:1px solid var(--line);background:var(--panel);border-radius:16px;padding:20px;box-shadow:var(--shadow)">
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:20px">
+                <span style="font-size:15px;font-weight:700;letter-spacing:-.015em">Daily spend</span>
+                <span style="font:500 12px/1 var(--mono);color:var(--faint)">last 17 days</span>
+              </div>
+              <div style="display:flex;align-items:flex-end;gap:6px;height:150px">
+                <sc-for list="{{ dailySpend }}" as="d" hint-placeholder-count="17">
+                  <span style="flex:1;display:flex;flex-direction:column;justify-content:flex-end;height:100%">
+                    <span style="width:100%;border-radius:3px 3px 0 0;background:{{ d.c }};height:{{ d.h }}"></span>
+                  </span>
+                </sc-for>
+              </div>
+              <div style="display:flex;justify-content:space-between;font:500 11.5px/1 var(--mono);color:var(--faint);margin-top:10px"><span>Aug 1</span><span>Aug 9</span><span>Aug 17</span></div>
+            </div>
+
+            <div style="border:1px solid var(--line);background:var(--panel);border-radius:16px;padding:20px;box-shadow:var(--shadow)">
+              <div style="font-size:15px;font-weight:700;letter-spacing:-.015em;margin-bottom:16px">By repository</div>
+              <sc-for list="{{ repoSpend }}" as="r" hint-placeholder-count="4">
+                <div style="margin-bottom:15px">
+                  <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:7px"><span style="font-family:var(--mono);font-size:12.5px">{{ r.name }}</span><span style="font:600 12.5px/1 var(--mono)">{{ r.cost }}</span></div>
+                  <div style="height:6px;border-radius:999px;background:var(--panel3);overflow:hidden"><span style="display:block;height:100%;border-radius:999px;background:var(--accent);width:{{ r.w }}"></span></div>
+                </div>
+              </sc-for>
+              <div style="border-top:1px solid var(--line);padding-top:14px;margin-top:4px;display:flex;justify-content:space-between;font-size:13px"><span style="color:var(--dim)">Avg cost / PR</span><span style="font:600 13px/1 var(--mono)">$0.44</span></div>
+            </div>
+          </div>
+
+          <div style="border:1px solid var(--line);background:var(--panel);border-radius:16px;padding:22px;box-shadow:var(--shadow)">
+            <div style="font-size:15px;font-weight:700;letter-spacing:-.015em">Budget caps</div>
+            <p style="margin:4px 0 18px;font-size:13.5px;color:var(--dim)">Enforced by an atomic debit at the gateway — not by asking the agent nicely.</p>
+            <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px">
+              <div><label style="display:block;font-size:12.5px;color:var(--dim);margin-bottom:6px;font-weight:500">Per-run cap</label><input value="$1.00" style="width:100%;background:var(--bg2);border:1px solid var(--line2);border-radius:10px;color:var(--ink);padding:10px 12px;font:400 13px/1.5 var(--mono)"></div>
+              <div><label style="display:block;font-size:12.5px;color:var(--dim);margin-bottom:6px;font-weight:500">Monthly cap</label><input value="$40.00" style="width:100%;background:var(--bg2);border:1px solid var(--line2);border-radius:10px;color:var(--ink);padding:10px 12px;font:400 13px/1.5 var(--mono)"></div>
+              <div><label style="display:block;font-size:12.5px;color:var(--dim);margin-bottom:6px;font-weight:500">Max model calls / run</label><input value="40" style="width:100%;background:var(--bg2);border:1px solid var(--line2);border-radius:10px;color:var(--ink);padding:10px 12px;font:400 13px/1.5 var(--mono)"></div>
+            </div>
+          </div>
+        </div>
+      </sc-if>
+
+      <!-- ===================== ALERTS ===================== -->
+      <sc-if value="{{ isNotif }}" hint-placeholder-val="{{ false }}">
+        <div style="display:flex;flex-direction:column;gap:16px;max-width:820px">
+          <div style="border:1px solid var(--line);background:var(--panel);border-radius:16px;padding:22px;box-shadow:var(--shadow)">
+            <div style="font-size:16px;font-weight:700;letter-spacing:-.02em">When should quellbot interrupt you?</div>
+            <p style="margin:4px 0 6px;font-size:13.5px;color:var(--dim)">Everything else stays in the activity feed.</p>
+            <sc-for list="{{ alertRules }}" as="a" hint-placeholder-count="5">
+              <div style="display:flex;align-items:center;gap:16px;padding:15px 0;border-top:1px solid var(--line)">
+                <div style="flex:1;min-width:0">
+                  <div style="font-size:14px;font-weight:600">{{ a.name }}</div>
+                  <div style="font-size:12.5px;color:var(--dim);margin-top:2px">{{ a.detail }}</div>
+                </div>
+                <a href="#" onClick="{{ a.toggle }}" style="flex:none;width:42px;height:24px;border-radius:999px;background:{{ a.trackBg }};border:1px solid {{ a.trackLine }};position:relative;display:block">
+                  <span style="position:absolute;top:2px;left:{{ a.knobX }};width:18px;height:18px;border-radius:50%;background:{{ a.knobBg }};transition:left .16s ease"></span>
+                </a>
+              </div>
+            </sc-for>
+          </div>
+
+          <div style="border:1px solid var(--line);background:var(--panel);border-radius:16px;padding:22px;box-shadow:var(--shadow)">
+            <div style="font-size:16px;font-weight:700;letter-spacing:-.02em;margin-bottom:16px">Delivery</div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
+              <div><label style="display:block;font-size:12.5px;color:var(--dim);margin-bottom:6px;font-weight:500">Email</label><input value="lead@acme.dev" style="width:100%;background:var(--bg2);border:1px solid var(--line2);border-radius:10px;color:var(--ink);padding:10px 12px;font:400 14px/1.5 'Geist'"></div>
+              <div><label style="display:block;font-size:12.5px;color:var(--dim);margin-bottom:6px;font-weight:500">Slack / webhook URL</label><input placeholder="https://hooks.slack.com/…" style="width:100%;background:var(--bg2);border:1px solid var(--line2);border-radius:10px;color:var(--ink);padding:10px 12px;font:400 13px/1.5 var(--mono)"></div>
+            </div>
+            <div style="display:flex;gap:10px;margin-top:18px">
+              <button style="background:var(--accent);color:#fff;border:none;border-radius:10px;padding:10px 16px;white-space:nowrap;font:600 13.5px/1 'Geist';cursor:pointer" style-hover="filter:brightness(1.08)">Save</button>
+              <button style="background:var(--panel2);color:var(--ink);border:1px solid var(--line2);border-radius:10px;padding:10px 16px;white-space:nowrap;font:600 13.5px/1 'Geist';cursor:pointer" style-hover="background:var(--panel3)">Send test alert</button>
+            </div>
+          </div>
+        </div>
+      </sc-if>
+
+      <!-- ===================== TEAM ===================== -->
+      <sc-if value="{{ isInvites }}" hint-placeholder-val="{{ false }}">
+        <div style="display:flex;flex-direction:column;gap:16px;max-width:880px">
+          <div style="border:1px solid var(--line);background:var(--panel);border-radius:16px;padding:22px;box-shadow:var(--shadow)">
+            <div style="font-size:16px;font-weight:700;letter-spacing:-.02em">Invite a teammate</div>
+            <p style="margin:4px 0 18px;font-size:13.5px;color:var(--dim)">quellbot is invitation-only. They accept by signing in with GitHub.</p>
+            <div style="display:flex;gap:12px;align-items:flex-end">
+              <div style="flex:1"><label style="display:block;font-size:12.5px;color:var(--dim);margin-bottom:6px;font-weight:500">Email address</label><input placeholder="teammate@company.com" style="width:100%;background:var(--bg2);border:1px solid var(--line2);border-radius:10px;color:var(--ink);padding:10px 12px;font:400 14px/1.5 'Geist'"></div>
+              <div style="width:170px"><label style="display:block;font-size:12.5px;color:var(--dim);margin-bottom:6px;font-weight:500">Role</label><select style="width:100%;background:var(--bg2);border:1px solid var(--line2);border-radius:10px;color:var(--ink);padding:10px 12px;font:400 14px/1.5 'Geist'"><option>Member</option><option>Admin</option></select></div>
+              <button style="background:var(--accent);color:#fff;border:none;border-radius:10px;padding:11px 18px;white-space:nowrap;font:600 14px/1 'Geist';cursor:pointer" style-hover="filter:brightness(1.08)">Send invitation</button>
+            </div>
+          </div>
+
+          <div style="border:1px solid var(--line);background:var(--panel);border-radius:16px;box-shadow:var(--shadow);overflow:hidden">
+            <div style="padding:18px 22px;border-bottom:1px solid var(--line);font-size:15px;font-weight:700;letter-spacing:-.015em">People &amp; invitations</div>
+            <sc-for list="{{ people }}" as="p" hint-placeholder-count="4">
+              <div style="display:flex;align-items:center;gap:14px;padding:14px 22px;border-bottom:1px solid var(--line)">
+                <div style="width:32px;height:32px;flex:none;border-radius:9px;background:var(--panel2);border:1px solid var(--line);display:grid;place-items:center;font:700 11.5px/1 var(--mono);color:var(--dim)">{{ p.initials }}</div>
+                <div style="flex:1;min-width:0">
+                  <div style="font-size:13.5px;font-weight:600">{{ p.email }}</div>
+                  <div style="font:500 11.5px/1 var(--mono);color:var(--faint);margin-top:3px">{{ p.login }}</div>
+                </div>
+                <span style="white-space:nowrap;font:600 11.5px/1 'Geist';white-space:nowrap;padding:5px 10px;border-radius:999px;color:{{ p.fg }};background:{{ p.bg }};border:1px solid {{ p.line }}">{{ p.status }}</span>
+                <span style="font-size:12.5px;color:var(--dim);width:80px;text-align:right">{{ p.role }}</span>
+                <a href="#" style="font-size:12.5px;color:var(--faint);width:60px;text-align:right" style-hover="color:var(--bad)">{{ p.action }}</a>
+              </div>
+            </sc-for>
+          </div>
+        </div>
+      </sc-if>
+    </main>
+  </div>
+
+  <!-- ===================== SETUP WIZARD ===================== -->
+  <sc-if value="{{ wizardOpen }}" hint-placeholder-val="{{ false }}">
+    <div style="position:fixed;inset:0;z-index:100;background:rgba(4,4,5,.72);backdrop-filter:blur(6px);display:grid;place-items:center;padding:32px">
+      <div style="width:100%;max-width:720px;border:1px solid var(--line2);background:var(--panel);border-radius:20px;box-shadow:0 40px 90px -50px rgba(0,0,0,.95);overflow:hidden;animation:qbrise .2s ease both">
+        <div style="display:flex;align-items:center;gap:12px;padding:20px 24px;border-bottom:1px solid var(--line)">
+          <svg width="22" height="22" viewBox="0 0 64 64" aria-hidden="true"><path d="M7 32 14 19 21 45 28 24 34 36Q38 32 44 32H57" fill="none" stroke="#E0531F" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+          <span style="font-size:15px;font-weight:700;letter-spacing:-.02em">Set up quellbot</span>
+          <a href="#" onClick="{{ closeWizard }}" style="margin-left:auto;font-size:13px;color:var(--faint)" style-hover="color:var(--ink)">Skip for now</a>
+        </div>
+        <div style="display:flex;gap:6px;padding:16px 24px 0">
+          <sc-for list="{{ wizSteps }}" as="w" hint-placeholder-count="3">
+            <span style="flex:1;height:3px;border-radius:999px;background:{{ w.c }}"></span>
+          </sc-for>
+        </div>
+        <div style="padding:22px 24px 26px">
+          <div style="font:600 11px/1 var(--mono);letter-spacing:.09em;text-transform:uppercase;color:var(--accent)">{{ wiz.kicker }}</div>
+          <h2 style="margin:12px 0 8px;font-size:24px;font-weight:700;letter-spacing:-.03em">{{ wiz.title }}</h2>
+          <p style="margin:0;font-size:14.5px;color:var(--dim);max-width:60ch;line-height:1.65">{{ wiz.body }}</p>
+          <div style="margin-top:20px;border:1px solid var(--line);background:var(--bg2);border-radius:14px;padding:18px">
+            <sc-for list="{{ wiz.items }}" as="i" hint-placeholder-count="3">
+              <div style="display:flex;gap:11px;align-items:flex-start;padding:8px 0">
+                <span style="width:18px;height:18px;flex:none;border-radius:50%;display:grid;place-items:center;background:var(--accent-soft);border:1px solid var(--accent-line);color:var(--accent);font:700 10px/1 var(--mono);margin-top:2px">{{ i.n }}</span>
+                <span style="font-size:13.5px;color:var(--dim);line-height:1.6">{{ i.text }}</span>
+              </div>
+            </sc-for>
+          </div>
+          <div style="display:flex;align-items:center;gap:10px;margin-top:22px">
+            <a href="#" onClick="{{ wizBack }}" style="font-size:13.5px;color:var(--faint)" style-hover="color:var(--ink)">Back</a>
+            <div style="flex:1"></div>
+            <span style="font:500 12px/1 var(--mono);color:var(--faint)">{{ wiz.counter }}</span>
+            <button onClick="{{ wizNext }}" style="background:var(--accent);color:#fff;border:none;border-radius:10px;padding:11px 20px;white-space:nowrap;font:600 14px/1 'Geist';cursor:pointer" style-hover="filter:brightness(1.08)">{{ wiz.cta }}</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+</div>
+
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;theme&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;dark&quot;,&quot;light&quot;],&quot;default&quot;:&quot;dark&quot;,&quot;tsType&quot;:&quot;'dark'|'light'&quot;},&quot;initialView&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;overview&quot;,&quot;runs&quot;,&quot;run&quot;,&quot;repos&quot;,&quot;conn&quot;,&quot;usage&quot;,&quot;notif&quot;,&quot;invites&quot;],&quot;default&quot;:&quot;overview&quot;,&quot;tsType&quot;:&quot;string&quot;},&quot;showWizard&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;}}">
+const TONE = {
+  ok:   { fg: 'var(--ok)',   bg: 'var(--ok-soft)',   line: 'var(--ok-line)' },
+  warn: { fg: 'var(--warn)', bg: 'var(--warn-soft)', line: 'var(--warn-line)' },
+  bad:  { fg: 'var(--bad)',  bg: 'var(--bad-soft)',  line: 'var(--bad-line)' },
+  dim:  { fg: 'var(--faint)',bg: 'var(--panel2)',    line: 'var(--line2)' },
+};
+
+const RUNS = [
+  { id: 'run_9fk2a1', repo: 'acme/api', issue: 412, title: 'Budget debit races when two runs start together', status: 'running', phase: 'agent', tone: 'warn', label: 'Running · agent', model: 'sonnet', cost: '$0.38', dur: '1m 12s', when: '2m ago', result: 'in progress', resultTone: 'dim' },
+  { id: 'run_9fj7c4', repo: 'acme/web', issue: 388, title: 'Dark-mode toggle resets on route change', status: 'policy_check', tone: 'warn', label: 'Policy check', model: 'sonnet', cost: '$0.21', dur: '48s', when: '6m ago', result: 'in progress', resultTone: 'dim' },
+  { id: 'run_9fh0b8', repo: 'acme/api', issue: 407, title: 'Webhook replay dedup drops valid deliveries', status: 'pr_opened', tone: 'ok', label: 'PR opened', model: 'sonnet', cost: '$0.44', dur: '2m 04s', when: '38m ago', result: 'PR #1204', resultTone: 'ok' },
+  { id: 'run_9ff4d2', repo: 'acme/infra', issue: 91, title: 'Bump sandbox image to node 22.6', status: 'policy_blocked', tone: 'bad', label: 'Policy blocked', model: 'sonnet', cost: '$0.12', dur: '39s', when: '1h ago', result: 'workflow edit', resultTone: 'bad' },
+  { id: 'run_9fd8e5', repo: 'acme/web', issue: 371, title: 'Empty state flashes before data loads', status: 'pr_opened', tone: 'ok', label: 'PR opened', model: 'sonnet', cost: '$0.29', dur: '1m 41s', when: '3h ago', result: 'PR #1201', resultTone: 'ok' },
+  { id: 'run_9fc1a7', repo: 'acme/docs', issue: 22, title: 'Broken anchor links in the runners guide', status: 'pr_opened', tone: 'ok', label: 'PR opened', model: 'sonnet', cost: '$0.08', dur: '31s', when: '5h ago', result: 'PR #1199', resultTone: 'ok' },
+  { id: 'run_9fb6f0', repo: 'acme/api', issue: 402, title: 'Retry storm on provider 529', status: 'no_fix', tone: 'dim', label: 'No fix', model: 'opus', cost: '$0.71', dur: '4m 18s', when: '9h ago', result: 'needs human', resultTone: 'dim' },
+  { id: 'run_9fa3c9', repo: 'acme/api', issue: 399, title: 'Gateway meter undercounts cached tokens', status: 'budget_exceeded', tone: 'bad', label: 'Budget exceeded', model: 'opus', cost: '$1.00', dur: '3m 02s', when: '1d ago', result: 'cap reached', resultTone: 'bad' },
+];
+
+const WIZ = [
+  { kicker: 'Step 1 of 3', title: 'Install the GitHub App', body: 'quellbot reads issues and opens pull requests through your own GitHub App. Nothing is written to your default branch and CI workflows are permanently off-limits.', cta: 'I installed it', items: [
+    { n: '1', text: 'Open the install page and pick the repositories quellbot may fix.' },
+    { n: '2', text: 'Grant read on issues and write on pull requests — nothing else is requested.' },
+    { n: '3', text: 'Come back here; the connection is verified live against the GitHub API.' } ] },
+  { kicker: 'Step 2 of 3', title: 'Connect a Claude credential', body: 'A subscription OAuth token is recommended — flat rate and predictable. An API key works too and is metered against your hard budget caps.', cta: 'Continue', items: [
+    { n: '1', text: 'Run claude setup-token locally and copy the sk-ant-oat01-… value.' },
+    { n: '2', text: 'Paste it under Connections. It is stored encrypted and never enters a sandbox.' },
+    { n: '3', text: 'quellbot verifies it against the provider before saving.' } ] },
+  { kicker: 'Step 3 of 3', title: 'Trigger your first fix', body: 'Per-repo behaviour lives in .github/quellbot.yml, or you can override model, budget, and trigger words right here in the console.', cta: 'Finish setup', items: [
+    { n: '1', text: 'Open an issue whose title starts with fix: on an installed repo.' },
+    { n: '2', text: 'Watch it move through the pipeline on the Runs page.' },
+    { n: '3', text: 'Review the pull request. quellbot never merges for you.' } ] },
+];
+
+class Component extends DCLogic {
+  state = {
+    view: this.props.initialView ?? 'overview',
+    theme: this.props.theme ?? 'dark',
+    runId: 'run_9fk2a1',
+    filter: 'all',
+    notifOpen: false,
+    wizard: Boolean(this.props.showWizard),
+    wizStep: 0,
+    alerts: { budget: true, blocked: true, failed: true, opened: false, digest: true },
+  };
+
+  go = (view) => (e) => { if (e) e.preventDefault(); this.setState({ view, notifOpen: false }); };
+  openRun = (id) => (e) => { if (e) e.preventDefault(); this.setState({ view: 'run', runId: id, notifOpen: false }); };
+  setFilter = (f) => (e) => { if (e) e.preventDefault(); this.setState({ filter: f }); };
+  toggleAlert = (k) => (e) => { if (e) e.preventDefault(); this.setState((s) => ({ alerts: { ...s.alerts, [k]: !s.alerts[k] } })); };
+
+  navStyle(v) {
+    const on = this.state.view === v || (v === 'runs' && this.state.view === 'run');
+    return on
+      ? { bg: 'var(--accent-soft)', fg: 'var(--ink)', line: 'var(--accent-line)' }
+      : { bg: 'transparent', fg: 'var(--dim)', line: 'transparent' };
+  }
+
+  decorate(r) {
+    const t = TONE[r.tone];
+    return { ...r, statusLabel: r.label, fg: t.fg, bg: t.bg, line: t.line,
+      anim: (r.status === 'running' || r.status === 'policy_check') ? 'qbpulse 1.1s infinite' : 'none',
+      result: r.result, resultFg: TONE[r.resultTone].fg === 'var(--faint)' ? 'var(--dim)' : TONE[r.resultTone].fg,
+      open: this.openRun(r.id) };
+  }
+
+  renderVals() {
+    const { view, theme, filter, alerts } = this.state;
+    const nav = {};
+    for (const [k, v] of Object.entries({ overview: 'overview', runs: 'runs', repos: 'repos', usage: 'usage', conn: 'conn', notif: 'notif', invites: 'invites' })) {
+      const s = this.navStyle(v);
+      nav[k + 'Bg'] = s.bg; nav[k + 'Fg'] = s.fg; nav[k + 'Line'] = s.line;
+    }
+
+    const titles = {
+      overview: ['Overview', 'acme engineering'],
+      runs: ['Runs', '2 active'],
+      run: ['Run detail', ''],
+      repos: ['Repositories', '4 installed'],
+      usage: ['Usage & budget', 'August 2026'],
+      conn: ['Connections', 'verified live'],
+      notif: ['Alerts', ''],
+      invites: ['Team & invites', '4 people'],
+    };
+    const [pageTitle, pageSub] = titles[view] ?? titles.overview;
+
+    const all = RUNS.map((r) => this.decorate(r));
+    const active = ['running', 'policy_check', 'queued'];
+    const filtered = filter === 'all' ? all
+      : filter === 'active' ? all.filter((r) => active.includes(r.status))
+      : filter === 'pr' ? all.filter((r) => r.status === 'pr_opened')
+      : filter === 'blocked' ? all.filter((r) => r.status === 'policy_blocked' || r.status === 'budget_exceeded')
+      : all.filter((r) => r.status === 'no_fix');
+
+    const chip = (id, label, count) => {
+      const on = filter === id;
+      return { label, count, click: this.setFilter(id),
+        bg: on ? 'var(--accent-soft)' : 'var(--panel)', fg: on ? 'var(--ink)' : 'var(--dim)',
+        line: on ? 'var(--accent-line)' : 'var(--line)' };
+    };
+
+    const run = all.find((r) => r.id === this.state.runId) ?? all[0];
+
+    const alertRule = (k, name, detail) => {
+      const on = alerts[k];
+      return { name, detail, toggle: this.toggleAlert(k),
+        trackBg: on ? 'var(--accent)' : 'var(--panel3)', trackLine: on ? 'var(--accent)' : 'var(--line2)',
+        knobX: on ? '20px' : '2px', knobBg: on ? '#fff' : 'var(--faint)' };
+    };
+
+    const bars = [30, 55, 20, 70, 45, 80, 35, 60, 25, 90, 50, 65, 40, 75];
+    const daily = [22, 48, 12, 66, 34, 78, 40, 55, 18, 96, 60, 44, 70, 30, 52, 84, 38];
+
+    const w = WIZ[this.state.wizStep];
+
+    return {
+      theme, nav, pageTitle, pageSub,
+      isOverview: view === 'overview', isRuns: view === 'runs', isRunDetail: view === 'run',
+      isRepos: view === 'repos', isConn: view === 'conn', isUsage: view === 'usage',
+      isNotif: view === 'notif', isInvites: view === 'invites',
+      showSetup: true,
+      goOverview: this.go('overview'), goRuns: this.go('runs'), goRepos: this.go('repos'),
+      goUsage: this.go('usage'), goConn: this.go('conn'), goNotif: this.go('notif'), goInvites: this.go('invites'),
+      toggleTheme: (e) => { if (e) e.preventDefault(); this.setState((s) => ({ theme: s.theme === 'dark' ? 'light' : 'dark' })); },
+      toggleNotif: (e) => { if (e) e.preventDefault(); this.setState((s) => ({ notifOpen: !s.notifOpen })); },
+      notifOpen: this.state.notifOpen,
+
+      notifications: [
+        { color: 'var(--bad)', title: 'Policy gate blocked a push', body: 'acme/infra#91 tried to edit .github/workflows/ci.yml.', when: '1h ago' },
+        { color: 'var(--warn)', title: 'Run hit its budget cap', body: 'acme/api#399 stopped at $1.00 before finishing.', when: '1d ago' },
+        { color: 'var(--ok)', title: '3 pull requests opened today', body: 'acme/api, acme/web, acme/docs.', when: '5h ago' },
+      ],
+
+      recentRuns: all.slice(0, 5),
+      runs: filtered,
+      spark: bars.map((h) => ({ h: h + '%' })),
+      connections: [
+        { name: 'GitHub App', detail: 'Installed · 4 repos', color: 'var(--ok)' },
+        { name: 'Claude', detail: 'Subscription token', color: 'var(--ok)' },
+        { name: 'Fly.io runner', detail: 'Deployment default', color: 'var(--faint)' },
+      ],
+      filters: [chip('all', 'All', 34), chip('active', 'Active', 2), chip('pr', 'PR opened', 24), chip('blocked', 'Blocked', 5), chip('nofix', 'No fix', 3)],
+
+      run,
+      phases: [
+        { name: 'Triggered', detail: 'fix: slug detected on issue #412', time: '14:02:11', glyph: '✓', fg: 'var(--ok)', bg: 'var(--ok-soft)', line: 'var(--ok-line)', titleFg: 'var(--ink)', stem: '10px', anim: 'none' },
+        { name: 'Workspace staged', detail: 'Cloned with a short-lived installation token', time: '14:02:19', glyph: '✓', fg: 'var(--ok)', bg: 'var(--ok-soft)', line: 'var(--ok-line)', titleFg: 'var(--ink)', stem: '10px', anim: 'none' },
+        { name: 'Agent working', detail: 'Claude Code in a credential-free sandbox · 7 model calls', time: 'now', glyph: '•', fg: 'var(--accent)', bg: 'var(--accent-soft)', line: 'var(--accent-line)', titleFg: 'var(--ink)', stem: '10px', anim: 'qbpulse 1.1s infinite' },
+        { name: 'Policy gate', detail: 'Waiting on the diff', time: '—', glyph: '', fg: 'var(--faint)', bg: 'var(--panel2)', line: 'var(--line2)', titleFg: 'var(--faint)', stem: '10px', anim: 'none' },
+        { name: 'Branch pushed', detail: 'Control plane pushes; the sandbox never can', time: '—', glyph: '', fg: 'var(--faint)', bg: 'var(--panel2)', line: 'var(--line2)', titleFg: 'var(--faint)', stem: '10px', anim: 'none' },
+        { name: 'Pull request opened', detail: 'For your review — quellbot never merges', time: '—', glyph: '', fg: 'var(--faint)', bg: 'var(--panel2)', line: 'var(--line2)', titleFg: 'var(--faint)', stem: '0px', anim: 'none' },
+      ],
+      logLines: [
+        { t: '14:02:21', text: 'read src/gateway/meter.ts (218 lines)', fg: 'var(--dim)' },
+        { t: '14:02:44', text: 'read src/domain/budget.ts (96 lines)', fg: 'var(--dim)' },
+        { t: '14:03:02', text: 'hypothesis: debit is read-modify-write, not atomic', fg: 'var(--ink)' },
+        { t: '14:03:26', text: 'edit src/gateway/meter.ts +41 −12', fg: 'var(--ok)' },
+        { t: '14:03:51', text: 'run pnpm test — 76 passed, 0 failed', fg: 'var(--ok)' },
+        { t: '14:04:08', text: 'edit test/gateway.test.ts +23 −6', fg: 'var(--ok)' },
+      ],
+      checks: [
+        { name: 'No workflow edits', val: 'pass', glyph: '✓', fg: 'var(--ok)', bg: 'var(--ok-soft)' },
+        { name: 'No secrets in diff', val: 'pass', glyph: '✓', fg: 'var(--ok)', bg: 'var(--ok-soft)' },
+        { name: 'Diff size', val: '82 / 400', glyph: '✓', fg: 'var(--ok)', bg: 'var(--ok-soft)' },
+        { name: 'No symlinks or submodules', val: 'pass', glyph: '✓', fg: 'var(--ok)', bg: 'var(--ok-soft)' },
+        { name: 'Paths in allowlist', val: 'pending', glyph: '', fg: 'var(--faint)', bg: 'var(--panel2)' },
+      ],
+
+      repos: [
+        { name: 'acme/api', state: 'Active', fg: 'var(--ok)', bg: 'var(--ok-soft)', line: 'var(--ok-line)', stat: '18 runs · 14 PRs · $6.20', tags: [{ label: 'sonnet' }, { label: '100¢/run' }, { label: 'slug:fix:' }, { label: 'label:fix-me' }], spark: [40, 70, 30, 90, 55, 20, 80, 45, 65, 35, 75, 50].map((h, i) => ({ h: h + '%', c: i > 8 ? 'var(--accent)' : 'var(--panel3)' })) },
+        { name: 'acme/web', state: 'Active', fg: 'var(--ok)', bg: 'var(--ok-soft)', line: 'var(--ok-line)', stat: '9 runs · 8 PRs · $3.10', tags: [{ label: 'inherits defaults' }], spark: [20, 45, 60, 25, 70, 40, 30, 85, 50, 35, 60, 25].map((h, i) => ({ h: h + '%', c: i > 8 ? 'var(--accent)' : 'var(--panel3)' })) },
+        { name: 'acme/infra', state: 'Paused', fg: 'var(--warn)', bg: 'var(--warn-soft)', line: 'var(--warn-line)', stat: '4 runs · 1 PR · $1.90', tags: [{ label: 'opus' }, { label: 'own-fly' }, { label: 'repo-token' }], spark: [15, 30, 10, 45, 20, 35, 12, 28, 18, 22, 14, 26].map((h, i) => ({ h: h + '%', c: i > 8 ? 'var(--warn)' : 'var(--panel3)' })) },
+        { name: 'acme/docs', state: 'Active', fg: 'var(--ok)', bg: 'var(--ok-soft)', line: 'var(--ok-line)', stat: '3 runs · 3 PRs · $1.20', tags: [{ label: 'sonnet' }, { label: 'cmd:/fix' }], spark: [10, 25, 15, 35, 20, 45, 25, 30, 40, 20, 50, 30].map((h, i) => ({ h: h + '%', c: i > 8 ? 'var(--accent)' : 'var(--panel3)' })) },
+      ],
+
+      dailySpend: daily.map((h, i) => ({ h: h + '%', c: i === 16 ? 'var(--accent)' : 'var(--accent-soft)' })),
+      repoSpend: [
+        { name: 'acme/api', cost: '$6.20', w: '100%' },
+        { name: 'acme/web', cost: '$3.10', w: '50%' },
+        { name: 'acme/infra', cost: '$1.90', w: '31%' },
+        { name: 'acme/docs', cost: '$1.20', w: '19%' },
+      ],
+
+      alertRules: [
+        alertRule('budget', 'Budget threshold reached', 'When monthly spend passes 80% of the cap.'),
+        alertRule('blocked', 'Policy gate blocked a push', 'A diff tried to touch CI, secrets, or out-of-allowlist paths.'),
+        alertRule('failed', 'Run failed or timed out', 'Provider errors, timeouts, and refusals.'),
+        alertRule('opened', 'Every pull request opened', 'Noisy on busy repos — GitHub already notifies reviewers.'),
+        alertRule('digest', 'Weekly digest', 'Runs, PRs, merge rate, and spend, every Monday.'),
+      ],
+
+      people: [
+        { initials: 'AJ', email: 'abdulmunim@acme.dev', login: '@abdulmunimjemal', status: 'Active', role: 'Admin', action: '', fg: 'var(--ok)', bg: 'var(--ok-soft)', line: 'var(--ok-line)' },
+        { initials: 'MK', email: 'maya@acme.dev', login: '@mayakenzo', status: 'Active', role: 'Member', action: 'Remove', fg: 'var(--ok)', bg: 'var(--ok-soft)', line: 'var(--ok-line)' },
+        { initials: 'TR', email: 'tomas@acme.dev', login: '—', status: 'Pending', role: 'Member', action: 'Revoke', fg: 'var(--warn)', bg: 'var(--warn-soft)', line: 'var(--warn-line)' },
+        { initials: 'SL', email: 'sam@contractor.io', login: '—', status: 'Revoked', role: 'Member', action: '', fg: 'var(--faint)', bg: 'var(--panel2)', line: 'var(--line2)' },
+      ],
+
+      wizardOpen: this.state.wizard,
+      wizSteps: WIZ.map((_, i) => ({ c: i <= this.state.wizStep ? 'var(--accent)' : 'var(--panel3)' })),
+      wiz: { ...w, counter: (this.state.wizStep + 1) + ' / 3' },
+      openWizard: (e) => { if (e) e.preventDefault(); this.setState({ wizard: true, wizStep: 0 }); },
+      closeWizard: (e) => { if (e) e.preventDefault(); this.setState({ wizard: false }); },
+      wizBack: (e) => { if (e) e.preventDefault(); this.setState((s) => (s.wizStep === 0 ? { wizard: false } : { wizStep: s.wizStep - 1 })); },
+      wizNext: (e) => { if (e) e.preventDefault(); this.setState((s) => (s.wizStep >= 2 ? { wizard: false } : { wizStep: s.wizStep + 1 })); },
+    };
+  }
+}
+
+</script>
+</body>
+</html>
