@@ -19,6 +19,18 @@ RUN useradd -m runner
 COPY entrypoint.sh /usr/local/bin/quellbot-entrypoint
 RUN chmod +x /usr/local/bin/quellbot-entrypoint
 
+# quellbot's house methodology: a fix-discipline skill, a verifier subagent,
+# and the official Claude Code plugins (code-review + language servers) enabled
+# via settings. First-party + offline-friendly (see design/DESIGN + methodology).
+COPY --chown=runner:runner claude-home/ /home/runner/.claude/
+
 USER runner
+# Best-effort pre-fetch of the official plugins so runs don't pay for it. If the
+# builder can't reach the marketplace, enabledPlugins fetches them at run time.
+RUN claude plugin marketplace add anthropics/claude-plugins-official 2>/dev/null || true; \
+    claude plugin install code-review@claude-plugins-official -y --scope user 2>/dev/null || true; \
+    claude plugin install typescript-lsp@claude-plugins-official -y --scope user 2>/dev/null || true; \
+    claude plugin install pyright-lsp@claude-plugins-official -y --scope user 2>/dev/null || true
+
 WORKDIR /work
 ENTRYPOINT ["/usr/local/bin/quellbot-entrypoint"]

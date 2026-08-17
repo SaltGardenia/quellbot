@@ -404,8 +404,10 @@ async function processPrReview(payload: IssuesPayload): Promise<void> {
     if (!secret) { console.log('[review] no credential; skipping'); return; }
     const model = tenant.resolveModel(accountLogin, repoFullName, process.env['DEFAULT_MODEL'] || modelForTier(process.env['DEFAULT_MODEL_TIER'] === 'opus' ? 'opus' : 'sonnet'));
 
-    console.log(`[review] ${repoFullName}#${prNumber} reviewing (+${adds}, model ${model})`);
-    const result = await reviewDiff({ kind: runCred.kind(), secret }, model, { title: prData.title, body: prData.body ?? '', diff });
+    // Convention-aware review: feed the repo's own CLAUDE.md / AGENTS.md.
+    const conventions = (await github.getFileText('CLAUDE.md', prData.base?.ref)) ?? (await github.getFileText('AGENTS.md', prData.base?.ref)) ?? undefined;
+    console.log(`[review] ${repoFullName}#${prNumber} reviewing (+${adds}, model ${model}${conventions ? ', +conventions' : ''})`);
+    const result = await reviewDiff({ kind: runCred.kind(), secret }, model, { title: prData.title, body: prData.body ?? '', diff, ...(conventions ? { conventions } : {}) });
     if (!result) { console.log('[review] model returned no usable review; skipping'); return; }
     await github.createReview(prNumber, renderReviewMarkdown(result, model));
     console.log(`[review] ${repoFullName}#${prNumber} posted (${result.findings.length} findings)`);

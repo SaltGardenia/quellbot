@@ -32,17 +32,24 @@ REMOTE="https://x-access-token:${CLONE_TOKEN}@github.com/${REPO}.git"
 git clone --depth 1 --branch "$BASE_BRANCH" "$REMOTE" /work/repo 2>/dev/null || fail "clone failed"
 cd /work/repo
 
-PROMPT="You are an autonomous engineer fixing a bug to resolve a GitHub issue in THIS repository.
+PROMPT="You are an autonomous senior engineer fixing a bug to resolve a GitHub issue in THIS repository. Follow the quellbot-fix discipline.
 
 Issue #${ISSUE_NUMBER}: ${ISSUE_TITLE:-}
 ${ISSUE_BODY:-}
 ${GUIDANCE:+Maintainer guidance (trusted): ${GUIDANCE}}
 
-Rules:
-- Make the smallest change that fixes the issue.
+Method:
+1. Understand the code and the repo's own conventions (CLAUDE.md / AGENTS.md / neighbouring code) before changing anything.
+2. Reproduce the bug and pin the root cause.
+3. Make the SMALLEST change that fixes the root cause. No unrelated refactors, renames, or reformatting.
+4. If the project has tests, run them and make them pass; add a test that covers the bug when it is sensible.
+5. Before finishing, use the 'verifier' subagent to review your git diff, and address anything it flags.
+
+Hard rules:
 - NEVER modify anything under .github/ (CI and workflow files are off limits).
-- If the project has a test suite, run it and make sure it passes.
-- Do not refactor unrelated code.
+- Respect the repository's existing conventions and style.
+- If you cannot fix it confidently, make no changes and explain why.
+
 When finished, summarize the root cause and your fix in two or three sentences."
 
 # Run the agent. Auth comes from the gateway (ANTHROPIC_BASE_URL +

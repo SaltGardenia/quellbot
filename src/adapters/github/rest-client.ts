@@ -139,6 +139,15 @@ export class RestGitHubClient implements GitHubClient {
     await this.api(`/repos/${this.slug}/issues/${n}/comments`, 'POST', { body });
     this.log(`  [github] commented on #${n}`);
   }
+  /** Read a text file from the repo (for CLAUDE.md/AGENTS.md conventions). Null if absent. */
+  async getFileText(path: string, ref?: string): Promise<string | null> {
+    try {
+      const r = await this.api<{ content?: string; encoding?: string }>(`/repos/${this.slug}/contents/${path}${ref ? `?ref=${encodeURIComponent(ref)}` : ''}`);
+      return r.content && r.encoding === 'base64' ? Buffer.from(r.content, 'base64').toString('utf8') : null;
+    } catch {
+      return null;
+    }
+  }
 
   async pushBranch(input: { repoId: bigint; branch: string; bundlePath: string; baseSha: string }): Promise<{ headSha: string }> {
     // Remote runner (Fly/SSH): the sandbox already pushed the branch; just
