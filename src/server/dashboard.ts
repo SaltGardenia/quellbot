@@ -223,19 +223,36 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     }
     const isAdmin = deps.adminLogins.has(login.toLowerCase()) || deps.tenant.isAdmin(login);
 
-    // live test endpoints
-    if (req.method === 'GET' && path === '/app/api/test/github') {
+    // live test endpoints. POST tests the value typed into the form (before
+    // saving, nothing is stored); with no typed value it falls back to the
+    // saved credential. GitHub is always the live install check.
+    if (path === '/app/api/test/github') {
       const s = await deps.verifyInstall(login);
       return json(res, 200, { ok: s.installed, detail: s.detail, repoCount: s.repoCount ?? 0 }), true;
     }
-    if (req.method === 'GET' && path === '/app/api/test/claude') {
+    if (path === '/app/api/test/claude') {
+      let kind: CredentialKind = 'claude_oauth_token';
+      let secret = '';
+      if (req.method === 'POST') {
+        const b = await readBody(req);
+        secret = (b['secret'] ?? '').trim();
+        kind = b['kind'] === 'anthropic_api_key' ? 'anthropic_api_key' : 'claude_oauth_token';
+      }
+      if (secret) return json(res, 200, await verifyClaudeCredential(kind, secret)), true;
       const c = deps.tenant.resolveCredential(login, '');
-      if (!c) return json(res, 200, { ok: false, detail: 'No Claude credential connected yet.' }), true;
+      if (!c) return json(res, 200, { ok: false, detail: 'Enter a token above, or connect one, then test.' }), true;
       return json(res, 200, await verifyClaudeCredential(c.kind, c.secret)), true;
     }
-    if (req.method === 'GET' && path === '/app/api/test/fly') {
+    if (path === '/app/api/test/fly') {
+      let apiToken = '', app = '';
+      if (req.method === 'POST') {
+        const b = await readBody(req);
+        apiToken = (b['apiToken'] ?? '').trim();
+        app = (b['app'] ?? '').trim();
+      }
+      if (apiToken) return json(res, 200, await verifyFly(apiToken, app || undefined)), true;
       const f = deps.tenant.resolveFly(login, '');
-      if (!f) return json(res, 200, { ok: false, detail: 'No Fly.io connected — runs use the deployment default.' }), true;
+      if (!f) return json(res, 200, { ok: false, detail: 'Enter a token above, or connect one, then test.' }), true;
       return json(res, 200, await verifyFly(f.apiToken, f.app)), true;
     }
 
@@ -379,8 +396,10 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
     const detail = await deps.data.run(login, isAdmin, ctx.runId);
     body = detail ? viewRunDetail(detail) : `<div class="card"><p class="dim">Run not found.</p></div>`;
   } else if (view === 'runs') body = viewRuns(snap, ctx.url);
-  else if (view === 'repos') body = viewRepos(deps, login, ctx.url);
-  else if (view === 'conn') body = viewConnections(deps, login, ctx.url);
+  else if (view === 'repos') {
+    const inst = await deps.verifyInstall(login).catch((): InstallStatus => ({ installed: false, repos: [], detail: '' }));
+    body = viewRepos(deps, login, ctx.url, snap, inst);
+  } else if (view === 'conn') body = viewConnections(deps, login, ctx.url);
   else if (view === 'usage') body = viewUsage(snap);
   else if (view === 'alerts') body = viewAlerts(ctx.url);
   else if (view === 'invites') body = viewInvites(deps, ctx.url);
@@ -459,7 +478,11 @@ document.addEventListener('click',function(e){var p=document.getElementById('not
 async function qbTest(kind){
   var pill=document.getElementById(kind+'-pill'),line=document.getElementById(kind+'-line'),prev=pill?pill.className:'';
   if(pill){pill.className='pill testing';pill.innerHTML='<span class="dot"></span>Testing…';}
-  try{var r=await fetch('/app/api/test/'+kind),d=await r.json();
+  try{
+    var opts={};
+    if(kind==='claude'){var s=document.getElementById('claude-secret'),k=document.getElementById('claude-kind');if(s){var b=new URLSearchParams();b.set('secret',(s.value||'').trim());b.set('kind',k?k.value:'claude_oauth_token');opts={method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:b.toString()};}}
+    else if(kind==='fly'){var t=document.getElementById('fly-token'),a=document.getElementById('fly-app');if(t){var b2=new URLSearchParams();b2.set('apiToken',(t.value||'').trim());b2.set('app',a?(a.value||'').trim():'');opts={method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:b2.toString()};}}
+    var r=await fetch('/app/api/test/'+kind,opts),d=await r.json();
     if(pill){if(d.ok){pill.className='pill ok';pill.innerHTML='<span class="dot"></span>'+(kind==='github'?('Installed'+(d.repoCount?' · '+d.repoCount+' repos':'')):'Connected');}
       else{pill.className='pill '+(kind==='fly'?'dim':'bad');pill.innerHTML='<span class="dot"></span>'+(kind==='github'?'Not installed':(kind==='fly'?'Using default':'Not connected'));}}
     if(line){line.className='testline '+(d.ok?'ok':(kind==='fly'?'':'bad'));line.textContent=d.detail||'';}
@@ -660,43 +683,75 @@ function checkRow(name: string, val: string, tone: string): string {
   return `<div class="checkrow"><span class="checkg ${tone}">${glyph}</span><span class="grow sm2">${escapeHtml(name)}</span>${val ? `<span class="mono sm faint">${escapeHtml(val)}</span>` : ''}</div>`;
 }
 
-function viewRepos(deps: DashboardDeps, login: string, url: URL): string {
-  const repos = deps.tenant.listRepoSettingsForAccount(login);
-  const cards = repos.map((x) => {
-    const s = x.settings;
+function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot, inst: InstallStatus): string {
+  const overrides = deps.tenant.listRepoSettingsForAccount(login);
+  const names = new Set<string>();
+  (inst.repos ?? []).forEach((n) => names.add(n));
+  overrides.forEach((o) => names.add(o.repo));
+  const list = [...names];
+  const pre = url.searchParams.get('repo') ?? '';
+  const preS = (pre ? deps.tenant.getRepoSettings(pre) : {}) as RepoSettings;
+
+  const cards = list.map((name) => {
+    const s = deps.tenant.getRepoSettings(name);
+    const rr = snap.runs.filter((r) => r.repo.toLowerCase() === name.toLowerCase());
+    const prs = rr.filter((r) => r.prNumber).length;
+    const spend = rr.reduce((a, r) => a + r.costCents, 0);
+    const custom = Boolean(s.modelTier || s.budgetCents || s.trigger || s.credential || s.fly || s.env);
     const tags: string[] = [];
-    if (s.modelTier) tags.push(s.modelTier); else tags.push('inherits defaults');
+    if (s.modelTier) tags.push(s.modelTier);
     if (s.budgetCents) tags.push(`${s.budgetCents}¢/run`);
     if (s.trigger?.slug) tags.push(`slug:${s.trigger.slug}`);
     if (s.trigger?.label) tags.push(`label:${s.trigger.label}`);
     if (s.trigger?.command) tags.push(`cmd:${s.trigger.command}`);
     if (s.credential) tags.push('repo-token');
     if (s.fly) tags.push('own-fly');
-    return `<div class="card repocard"><div class="row-c gap10">${ICON.repoSm}<span class="mono b repo-name">${escapeHtml(x.repo)}</span><span class="pill ok ml-a"><span class="dot"></span>Active</span></div>
-      <div class="tags mt14">${tags.map((t) => `<span class="tag">${escapeHtml(t)}</span>`).join('')}</div></div>`;
+    if (!tags.length) tags.push('inherits defaults');
+    const dayN = 12;
+    const buckets = new Array(dayN).fill(0) as number[];
+    for (const r of rr) { const d = Math.floor((Date.now() - Date.parse(r.createdAt)) / 864e5); if (d >= 0 && d < dayN) buckets[dayN - 1 - d]! += 1; }
+    const maxB = Math.max(1, ...buckets);
+    const spark = `<div class="spark rspark mt16">${buckets.map((bb, i) => `<span style="height:${Math.max(8, Math.round((bb / maxB) * 100))}%${i >= dayN - 3 && bb > 0 ? ';background:var(--accent)' : ''}"></span>`).join('')}</div>`;
+    const stat = rr.length ? `${rr.length} run${rr.length === 1 ? '' : 's'} · ${prs} PR${prs === 1 ? '' : 's'} · ${money(spend)}` : 'no runs yet';
+    return `<div class="card repocard">
+      <div class="row-c gap10">${ICON.repoSm}<span class="mono b repo-name">${escapeHtml(name)}</span><span class="pill ${custom ? 'ok' : 'dim'} ml-a"><span class="dot"></span>${custom ? 'Custom' : 'Default'}</span></div>
+      <div class="tags mt14">${tags.map((t) => `<span class="tag">${escapeHtml(t)}</span>`).join('')}</div>
+      ${spark}
+      <div class="repofoot"><span class="dim sm">${stat}</span><a class="dim sm" href="/app/repositories?repo=${encodeURIComponent(name)}#form">Configure →</a></div>
+    </div>`;
   }).join('');
+
+  const cardsBlock = list.length
+    ? `<div class="repogrid">${cards}</div>`
+    : inst.installed === false
+      ? `<div class="card"><div class="conn-head" style="padding:0"><div class="ico">${ICON.gh}</div><div class="grow min0"><div class="cardtitle">No repositories yet</div><p class="dim sm mt3">${escapeHtml(inst.detail || 'Install the quellbot App on your repositories to see them here.')}</p></div><a class="btn btnp" href="${escapeAttr(deps.installUrl)}" target="_blank" rel="noopener">Install on GitHub ↗</a></div></div>`
+      : '';
+
+  const sel = (v: string) => (preS.modelTier === v ? ' selected' : '');
+  const val = (v?: string | number) => (v || v === 0 ? ` value="${escapeAttr(String(v))}"` : '');
+
   return `
   ${flash(url)}
-  ${repos.length ? `<div class="repogrid">${cards}</div>` : ''}
-  <div class="card">
-    <div class="cardtitle-lg">Add or override a repository</div>
+  ${cardsBlock}
+  <div class="card" id="form">
+    <div class="cardtitle-lg">${pre ? 'Configure ' + escapeHtml(pre) : 'Add or override a repository'}</div>
     <p class="dim sm mt4 mw62">Override the model, budget, or trigger words for one repo. Blank fields inherit your account defaults.</p>
     <form method="POST" action="/app/api/repo">
       <div class="row2 mt20">
-        <div class="field"><label>Repository <span class="faint">(owner/repo)</span></label><input name="repo" placeholder="acme/api" required></div>
-        <div class="field"><label>Model</label><select name="modelTier"><option value="">Inherit (Sonnet)</option><option value="sonnet">Sonnet — fast, cheap</option><option value="opus">Opus — strongest</option></select></div>
+        <div class="field"><label>Repository <span class="faint">(owner/repo)</span></label><input name="repo" placeholder="acme/api"${val(pre)} required></div>
+        <div class="field"><label>Model</label><select name="modelTier"><option value=""${preS.modelTier ? '' : ' selected'}>Inherit (Sonnet)</option><option value="sonnet"${sel('sonnet')}>Sonnet — fast, cheap</option><option value="opus"${sel('opus')}>Opus — strongest</option></select></div>
       </div>
       <div class="row2 mt14">
-        <div class="field"><label>Per-run budget <span class="faint">(cents)</span></label><input name="budgetCents" type="number" placeholder="inherit · 100" class="mono"></div>
+        <div class="field"><label>Per-run budget <span class="faint">(cents)</span></label><input name="budgetCents" type="number" placeholder="inherit · 100"${val(preS.budgetCents)} class="mono"></div>
         <div class="field"><label>Extra run env <span class="faint">(KEY=value per line)</span></label><input name="env" placeholder="NODE_ENV=test" class="mono"></div>
       </div>
       <div class="sectlabel mt22">Triggers</div>
       <div class="row3">
-        <div class="field"><label>Label</label><input name="triggerLabel" placeholder="fix-me" class="mono"></div>
-        <div class="field"><label>Opening slug</label><input name="triggerSlug" placeholder="fix:" class="mono"></div>
-        <div class="field"><label>Comment command</label><input name="triggerCommand" placeholder="/fix" class="mono"></div>
+        <div class="field"><label>Label</label><input name="triggerLabel" placeholder="fix-me"${val(preS.trigger?.label)} class="mono"></div>
+        <div class="field"><label>Opening slug</label><input name="triggerSlug" placeholder="fix:"${val(preS.trigger?.slug)} class="mono"></div>
+        <div class="field"><label>Comment command</label><input name="triggerCommand" placeholder="/fix"${val(preS.trigger?.command)} class="mono"></div>
       </div>
-      <div class="formactions mt22"><button class="btn btnp" type="submit">Save repository</button></div>
+      <div class="formactions mt22"><button class="btn btnp" type="submit">Save repository</button>${pre ? '<a class="btn btns" href="/app/repositories">Cancel</a>' : ''}</div>
     </form>
   </div>`;
 }
@@ -720,8 +775,8 @@ function viewConnections(deps: DashboardDeps, login: string, url: URL): string {
         ${cred ? `<div class="credchip"><span class="mono sm ok">${escapeHtml(cred.kind)}</span><span class="mono sm dim">••••${escapeHtml(cred.lastFour.replace(/^…/, ''))}</span><span class="ml-a dim sm">${cred.kind === 'claude_oauth_token' ? 'Subscription · flat rate' : 'API key · metered'}</span></div>` : ''}
         <form method="POST" action="/app/api/credential">
           <div class="row-cred mt${cred ? '18' : '0'}">
-            <div class="field"><label>Credential type</label><select name="kind"><option value="claude_oauth_token">Claude subscription token (recommended)</option><option value="anthropic_api_key">Anthropic API key</option></select></div>
-            <div class="field"><label>${cred ? 'Replace token or key' : 'Token or key'}</label><input name="secret" type="password" placeholder="sk-ant-oat01-…" autocomplete="off" class="mono"></div>
+            <div class="field"><label>Credential type</label><select name="kind" id="claude-kind"><option value="claude_oauth_token">Claude subscription token (recommended)</option><option value="anthropic_api_key">Anthropic API key</option></select></div>
+            <div class="field"><label>${cred ? 'Replace token or key' : 'Token or key'}</label><input name="secret" id="claude-secret" type="password" placeholder="sk-ant-oat01-…" autocomplete="off" class="mono"></div>
           </div>
           <div class="formactions mt18">
             <button class="btn btnp" type="submit">Verify &amp; save</button>
@@ -740,8 +795,8 @@ function viewConnections(deps: DashboardDeps, login: string, url: URL): string {
       <div class="cardpad bt">
         <form method="POST" action="/app/api/fly">
           <div class="row3">
-            <div class="field"><label>Fly API token</label><input name="apiToken" type="password" placeholder="fm2_…" autocomplete="off" class="mono"></div>
-            <div class="field"><label>Sandbox app</label><input name="app" placeholder="quellbot-sandbox" value="${fly ? escapeAttr(fly.app) : ''}" class="mono"></div>
+            <div class="field"><label>Fly API token</label><input name="apiToken" id="fly-token" type="password" placeholder="fm2_…" autocomplete="off" class="mono"></div>
+            <div class="field"><label>Sandbox app</label><input name="app" id="fly-app" placeholder="quellbot-sandbox" value="${fly ? escapeAttr(fly.app) : ''}" class="mono"></div>
             <div class="field"><label>Image ref</label><input name="image" placeholder="registry.fly.io/…" class="mono"></div>
           </div>
           <div class="formactions mt18"><button class="btn btnp" type="submit">Verify &amp; save</button><button class="btn btns" type="button" onclick="qbTest('fly')">Test connection</button>${fly ? '<button class="btn btnd ml-a" type="submit" name="apiToken" value="">Disconnect</button>' : ''}</div>
@@ -1186,6 +1241,9 @@ main{padding:34px 40px 96px;width:100%}
 .repogrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin-bottom:22px}
 .repocard .repoico{color:var(--faint)}
 .repo-name{font-size:14px;letter-spacing:-.01em}
+.rspark{height:34px}
+.repofoot{display:flex;align-items:center;justify-content:space-between;padding-top:13px;margin-top:14px;border-top:1px solid var(--line);font-size:12.5px}
+.repofoot a:hover{color:var(--ink)}
 .tags{display:flex;gap:7px;flex-wrap:wrap}
 .tag{font:500 11.5px/1 var(--mono);color:var(--dim);background:var(--panel2);border:1px solid var(--line);padding:5px 9px;border-radius:999px}
 
