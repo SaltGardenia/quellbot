@@ -59,6 +59,7 @@ const PRIVATE_KEY = process.env['GITHUB_APP_PRIVATE_KEY']?.trim()
     : '';
 const OPS_TOKEN = process.env['OPS_TOKEN'];
 const RUNNER_BACKEND = process.env['RUNNER_BACKEND'] ?? 'local-claude';
+const REQUIRE_OWN_FLY = process.env['REQUIRE_OWN_FLY'] !== 'false'; // SaaS: each account brings its own Fly runner
 const SECRET_KEY = process.env['SECRET_KEY'] ?? WEBHOOK_SECRET; // encrypts tenant credentials
 const PUBLIC_URL = process.env['PUBLIC_URL'] ?? `http://localhost:${PORT}`;
 const defaults = deploymentDefaults();
@@ -269,7 +270,7 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
   const resolved = resolveRunCredential(tenant, credential, accountLogin, repoFullName);
   const runCredential: CredentialProvider = resolved ? resolved.provider : credential;
   const repoSettings = tenant.getRepoSettings(repoFullName);
-  // Each account can connect its own Fly; fall back to the deployment default.
+  // Each account brings its own Fly runner (repo override -> account).
   const flyConfig = tenant.resolveFly(accountLogin, repoFullName);
 
   try {
@@ -284,10 +285,17 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
     const backend = process.env['RUNNER_BACKEND'] ?? 'local-claude';
     const modelToken = runCredential.secret();
     let runnerForRun: RunnerBackend = runner;
+    // SaaS: every account must bring its own Fly runner. Refuse with a helpful
+    // comment instead of running fixes on the operator's account.
+    if (REQUIRE_OWN_FLY && backend === 'fly-machines' && !flyConfig) {
+      await github.createIssueComment(issueNumber, "### quellbot\n\nThis account hasn't connected a **Fly.io runner** yet, so I can't run fixes here. Fixes run in your own ephemeral Fly Machines \u2014 connect yours in the console under **Connections \u2192 Fly.io** (API token, sandbox app, and image ref), then re-trigger.\n\nSetup guide: https://quellbot.vercel.app/#guide").catch(() => {});
+      console.log(`[process] ${owner}/${repo}#${issueNumber} refused: no Fly runner for @${accountLogin}`);
+      return;
+    }
     if (backend === 'fly-machines') {
-      const flyToken = flyConfig?.apiToken ?? process.env['FLY_API_TOKEN'];
-      const flyApp = flyConfig?.app ?? process.env['FLY_SANDBOX_APP'];
-      const image = flyConfig?.image ?? process.env['SANDBOX_IMAGE_DIGEST'];
+      const flyToken = flyConfig?.apiToken ?? (REQUIRE_OWN_FLY ? undefined : process.env['FLY_API_TOKEN']);
+      const flyApp = flyConfig?.app ?? (REQUIRE_OWN_FLY ? undefined : process.env['FLY_SANDBOX_APP']);
+      const image = flyConfig?.image ?? (REQUIRE_OWN_FLY ? undefined : process.env['SANDBOX_IMAGE_DIGEST']);
       if (flyToken && flyApp && image && modelToken) {
         runnerForRun = new FlyMachinesRunner({ flyApiToken: flyToken, app: flyApp, image, cloneToken: token, modelToken, modelKind: runCredential.kind(), github, ...(repoSettings.env ? { extraEnv: repoSettings.env } : {}) });
       } else {

@@ -517,7 +517,7 @@ async function qbTest(kind){
     else if(kind==='fly'){var t=document.getElementById('fly-token'),a=document.getElementById('fly-app');if(t){var b2=new URLSearchParams();b2.set('apiToken',(t.value||'').trim());b2.set('app',a?(a.value||'').trim():'');opts={method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:b2.toString()};}}
     var r=await fetch('/app/api/test/'+kind,opts),d=await r.json();
     if(pill){if(d.ok){pill.className='pill ok';pill.innerHTML='<span class="dot"></span>'+(kind==='github'?('Installed'+(d.repoCount?' · '+d.repoCount+' repos':'')):'Connected');}
-      else{pill.className='pill '+(kind==='fly'?'dim':'bad');pill.innerHTML='<span class="dot"></span>'+(kind==='github'?'Not installed':(kind==='fly'?'Using default':'Not connected'));}}
+      else{pill.className='pill '+(kind==='fly'?'warn':'bad');pill.innerHTML='<span class="dot"></span>'+(kind==='github'?'Not installed':(kind==='fly'?'Required':'Not connected'));}}
     if(line){line.className='testline '+(d.ok?'ok':(kind==='fly'?'':'bad'));line.textContent=d.detail||'';}
   }catch(e){if(pill)pill.className=prev;if(line)line.textContent='Test failed: '+e.message;}
 }
@@ -538,7 +538,7 @@ function viewOverview(deps: DashboardDeps, login: string, snap: Snapshot): strin
   const spendPct = snap.monthlyCapCents > 0 ? Math.min(100, Math.round((snap.spendCents / snap.monthlyCapCents) * 100)) : 0;
   const cred = deps.tenant.accountCredentialInfo(login);
   const fly = deps.tenant.accountFlyInfo(login);
-  const setupLeft = cred ? 1 : 2; // github verified client-side; claude required + first repo
+  const setupLeft = (cred ? 0 : 1) + (fly ? 0 : 1) + 1; // claude, fly runner, first repo
   const recent = snap.runs.slice(0, 6);
 
   // Real 14-day sparkline from run timestamps.
@@ -552,10 +552,10 @@ function viewOverview(deps: DashboardDeps, login: string, snap: Snapshot): strin
   const spark = `<div class="spark">${buckets.map((b, i) => `<span style="height:${Math.max(8, Math.round((b / maxB) * 100))}%${i >= days - 3 ? ';background:var(--accent)' : ''}"></span>`).join('')}</div>`;
   const last7 = in30.filter((r) => now - Date.parse(r.createdAt) < 7 * 864e5).length;
 
-  const setup = !cred
+  const setup = (!cred || !fly)
     ? `<div class="setupbar">
         <div class="setup-ico">${ICON.spark}</div>
-        <div class="grow"><div class="setup-t">Finish setting up quellbot</div><div class="dim sm">${setupLeft} step${setupLeft === 1 ? '' : 's'} left — connect a Claude credential and configure your first repository.</div></div>
+        <div class="grow"><div class="setup-t">Finish setting up quellbot</div><div class="dim sm">${setupLeft} step${setupLeft === 1 ? '' : 's'} left — connect a Claude credential, a Fly.io runner, and configure your first repository.</div></div>
         <a class="btn btnp" href="/app/connections">Open setup</a>
       </div>` : '';
 
@@ -579,7 +579,7 @@ function viewOverview(deps: DashboardDeps, login: string, snap: Snapshot): strin
         <div class="cardtitle mb14">System status</div>
         ${sysRow('GitHub App', 'Verified live', 'var(--ok)')}
         ${sysRow('Claude', cred ? `${cred.kind} · ${cred.lastFour}` : 'Not connected', cred ? 'var(--ok)' : 'var(--faint)')}
-        ${sysRow('Fly.io runner', fly ? `app ${fly.app}` : 'Deployment default', fly ? 'var(--ok)' : 'var(--faint)')}
+        ${sysRow('Fly.io runner', fly ? `app ${fly.app}` : 'Not connected — required', fly ? 'var(--ok)' : 'var(--warn)')}
         <a href="/app/connections" class="dim sm mt14 ib">Manage connections →</a>
       </div>
       <div class="card">
@@ -839,8 +839,8 @@ function viewConnections(deps: DashboardDeps, login: string, url: URL): string {
     </div>
 
     <div class="card p0">
-      <div class="conn-head"><div class="ico">${ICON.fly}</div><div class="grow min0"><div class="cardtitle">Fly.io <span class="faint nrm sm">· optional</span></div><p class="dim sm mt3">Run fixes in your own ephemeral Fly Machines instead of the deployment default.</p></div>
-        <span class="pill ${fly ? 'ok' : 'dim'}" id="fly-pill"><span class="dot"></span>${fly ? 'Connected' : 'Using default'}</span></div>
+      <div class="conn-head"><div class="ico">${ICON.fly}</div><div class="grow min0"><div class="cardtitle">Fly.io <span class="warn nrm sm">· required</span></div><p class="dim sm mt3">Fixes run in your own ephemeral Fly Machines. Connect Fly to start fixing issues — nothing runs without it.</p></div>
+        <span class="pill ${fly ? 'ok' : 'warn'}" id="fly-pill"><span class="dot"></span>${fly ? 'Connected' : 'Required'}</span></div>
       <div class="cardpad bt">
         <form method="POST" action="/app/api/fly">
           <div class="row3">
