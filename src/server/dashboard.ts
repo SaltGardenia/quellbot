@@ -72,6 +72,7 @@ export interface DashboardDeps {
   adminLogins: Set<string>;
   verifyInstall: (login: string) => Promise<InstallStatus>;
   listModels: () => Promise<ModelInfo[]>;
+  flyDefaults: { app: string; image: string };
   log?: (m: string) => void;
 }
 
@@ -276,19 +277,20 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     if (req.method === 'POST' && path === '/app/api/fly') {
       const body = await readBody(req);
       const apiToken = (body['apiToken'] ?? '').trim();
-      const app = (body['app'] ?? '').trim();
-      const image = (body['image'] ?? '').trim();
       if (!apiToken) {
         deps.tenant.clearAccountFly(login);
         redirect(res, '/app/connections?fly=cleared');
         return true;
       }
-      const v = await verifyFly(apiToken, app || undefined);
+      // Only the token is required; the sandbox app + image default (overridable).
+      const app = (body['app'] ?? '').trim() || deps.flyDefaults.app;
+      const image = (body['image'] ?? '').trim() || deps.flyDefaults.image;
+      const v = await verifyFly(apiToken, app || undefined); // verify before saving
       if (v.ok && app && image) {
         deps.tenant.setAccountFly(login, apiToken, app, image);
         redirect(res, `/app/connections?fly=ok&msg=${encodeURIComponent(v.detail)}`);
       } else if (v.ok) {
-        redirect(res, `/app/connections?fly=partial&msg=${encodeURIComponent('Token valid. Enter the app name and image ref to save.')}`);
+        redirect(res, `/app/connections?fly=partial&msg=${encodeURIComponent('Token valid, but this deployment has no default sandbox image. Add an image ref under Advanced.')}`);
       } else {
         redirect(res, `/app/connections?fly=bad&msg=${encodeURIComponent(v.detail)}`);
       }
@@ -839,15 +841,18 @@ function viewConnections(deps: DashboardDeps, login: string, url: URL): string {
     </div>
 
     <div class="card p0">
-      <div class="conn-head"><div class="ico">${ICON.fly}</div><div class="grow min0"><div class="cardtitle">Fly.io <span class="warn nrm sm">· required</span></div><p class="dim sm mt3">Fixes run in your own ephemeral Fly Machines. Connect Fly to start fixing issues — nothing runs without it.</p></div>
+      <div class="conn-head"><div class="ico">${ICON.fly}</div><div class="grow min0"><div class="cardtitle">Fly.io <span class="warn nrm sm">· required</span></div><p class="dim sm mt3">Fixes run in your own ephemeral Fly Machines. Just paste your Fly API token — the sandbox app and image default automatically (override under Advanced).</p></div>
         <span class="pill ${fly ? 'ok' : 'warn'}" id="fly-pill"><span class="dot"></span>${fly ? 'Connected' : 'Required'}</span></div>
       <div class="cardpad bt">
         <form method="POST" action="/app/api/fly">
-          <div class="row3">
-            <div class="field"><label>Fly API token</label><input name="apiToken" id="fly-token" type="password" placeholder="fm2_…" autocomplete="off" class="mono"></div>
-            <div class="field"><label>Sandbox app</label><input name="app" id="fly-app" placeholder="quellbot-sandbox" value="${fly ? escapeAttr(fly.app) : ''}" class="mono"></div>
-            <div class="field"><label>Image ref</label><input name="image" placeholder="registry.fly.io/…" class="mono"></div>
-          </div>
+          <label>Fly API token</label><input name="apiToken" id="fly-token" type="password" placeholder="fm2_…" autocomplete="off" class="mono">
+          <details class="mt14"><summary>Advanced — sandbox app &amp; image (optional)</summary>
+            <div class="row2 mt12">
+              <div class="field"><label>Sandbox app</label><input name="app" id="fly-app" placeholder="${escapeAttr(deps.flyDefaults.app || 'quellbot-sandbox')}" value="${fly ? escapeAttr(fly.app) : ''}" class="mono"></div>
+              <div class="field"><label>Image ref</label><input name="image" placeholder="uses deployment default" class="mono"></div>
+            </div>
+            <p class="faint sm mt6">Leave blank to use the deployment defaults.</p>
+          </details>
           <div class="formactions mt18"><button class="btn btnp" type="submit">Verify &amp; save</button><button class="btn btns" type="button" onclick="qbTest('fly')">Test connection</button>${fly ? '<button class="btn btnd ml-a" type="submit" name="apiToken" value="">Disconnect</button>' : ''}</div>
         </form>
         <p class="testline mt10" id="fly-line">${fly ? `Connected — app ${escapeHtml(fly.app)}, token ${escapeHtml(fly.lastFour)}` : ''}</p>

@@ -203,6 +203,10 @@ const dashboardDeps = {
   installUrl: process.env['INSTALL_URL'] ?? `https://github.com/apps/${APP_SLUG}/installations/new`,
   adminLogins,
   verifyInstall,
+  flyDefaults: {
+    app: process.env['DEFAULT_SANDBOX_APP'] ?? process.env['FLY_SANDBOX_APP'] ?? 'quellbot-sandbox',
+    image: process.env['DEFAULT_SANDBOX_IMAGE'] ?? process.env['SANDBOX_IMAGE_DIGEST'] ?? '',
+  },
   listModels: () => {
     const s = credential.isConfigured() ? credential.secret() : null;
     return listModels(s ? { kind: credential.kind(), secret: s } : undefined);
@@ -285,17 +289,18 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
     const backend = process.env['RUNNER_BACKEND'] ?? 'local-claude';
     const modelToken = runCredential.secret();
     let runnerForRun: RunnerBackend = runner;
-    // SaaS: every account must bring its own Fly runner. Refuse with a helpful
-    // comment instead of running fixes on the operator's account.
-    if (REQUIRE_OWN_FLY && backend === 'fly-machines' && !flyConfig) {
+    // SaaS: each account brings its own Fly runner. The deployment default Fly
+    // is allowed only for admin accounts (and when REQUIRE_OWN_FLY is off).
+    const flyDefaultAllowed = !REQUIRE_OWN_FLY || adminLogins.has(accountLogin.toLowerCase()) || tenant.isAdmin(accountLogin);
+    if (backend === 'fly-machines' && !flyConfig && !flyDefaultAllowed) {
       await github.createIssueComment(issueNumber, "### quellbot\n\nThis account hasn't connected a **Fly.io runner** yet, so I can't run fixes here. Fixes run in your own ephemeral Fly Machines \u2014 connect yours in the console under **Connections \u2192 Fly.io** (API token, sandbox app, and image ref), then re-trigger.\n\nSetup guide: https://quellbot.vercel.app/#guide").catch(() => {});
       console.log(`[process] ${owner}/${repo}#${issueNumber} refused: no Fly runner for @${accountLogin}`);
       return;
     }
     if (backend === 'fly-machines') {
-      const flyToken = flyConfig?.apiToken ?? (REQUIRE_OWN_FLY ? undefined : process.env['FLY_API_TOKEN']);
-      const flyApp = flyConfig?.app ?? (REQUIRE_OWN_FLY ? undefined : process.env['FLY_SANDBOX_APP']);
-      const image = flyConfig?.image ?? (REQUIRE_OWN_FLY ? undefined : process.env['SANDBOX_IMAGE_DIGEST']);
+      const flyToken = flyConfig?.apiToken ?? (flyDefaultAllowed ? process.env['FLY_API_TOKEN'] : undefined);
+      const flyApp = flyConfig?.app ?? (flyDefaultAllowed ? process.env['FLY_SANDBOX_APP'] : undefined);
+      const image = flyConfig?.image ?? (flyDefaultAllowed ? process.env['SANDBOX_IMAGE_DIGEST'] : undefined);
       if (flyToken && flyApp && image && modelToken) {
         runnerForRun = new FlyMachinesRunner({ flyApiToken: flyToken, app: flyApp, image, cloneToken: token, modelToken, modelKind: runCredential.kind(), github, ...(repoSettings.env ? { extraEnv: repoSettings.env } : {}) });
       } else {
