@@ -494,7 +494,7 @@ function shell(o: { view: View; title: string; sub: string; ctx: Ctx; activeCoun
       <h1>${escapeHtml(o.title)}</h1>${o.sub ? `<span class="faint hsub">${escapeHtml(o.sub)}</span>` : ''}
       <div class="grow"></div>
       <div class="search"><svg viewBox="0 0 24 24" fill="none" width="15" height="15"><circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="1.7"/><path d="M16 16l4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg><span>Search runs, repos…</span><span class="kbd">⌘K</span></div>
-      <a class="iconbtn" href="/app/theme?to=${encodeURIComponent(ctx.url.pathname)}" title="Toggle theme">${theme === 'dark' ? ICON.sun : ICON.moon}</a>
+      <button class="iconbtn" onclick="qbTheme()" title="Toggle theme"><span class="ic-sun">${ICON.sun}</span><span class="ic-moon">${ICON.moon}</span></button>
       <button class="iconbtn" id="bell" onclick="qbBell()" title="Recent activity"><span class="belldot"></span>${ICON.bell}</button>
       <a class="topdoc" href="https://quellbot.vercel.app" target="_blank" rel="noopener">Docs ↗</a>
     </header>
@@ -993,7 +993,7 @@ export function signinPage(deps: DashboardDeps, theme: 'dark' | 'light', state: 
 <div class="signin">
   <div class="signin-left">
     <div class="signin-brand">${LOGO(24)}<span><b>quell</b><span class="q">bot</span></span></div>
-    <a class="iconbtn signin-theme" href="/app/theme?to=/app">${theme === 'dark' ? ICON.sun : ICON.moon}</a>
+    <button class="iconbtn signin-theme" onclick="qbTheme()" title="Toggle theme"><span class="ic-sun">${ICON.sun}</span><span class="ic-moon">${ICON.moon}</span></button>
     <div class="signin-card">${left}</div>
   </div>
   <div class="signin-right">
@@ -1149,7 +1149,7 @@ const NAV = {
 
 // ------------------------------- styles -------------------------------
 
-const HEAD = `<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Geist:wght@300..800&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet"><style>${STYLE()}</style>`;
+const HEAD = `<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Geist:wght@300..800&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet"><style>${STYLE()}</style><script>function qbTheme(){var e=document.documentElement,n=e.getAttribute('data-theme')==='light'?'dark':'light';e.setAttribute('data-theme',n);try{localStorage.setItem('qb_theme',n);}catch(x){}document.cookie='qb_theme='+n+'; Path=/; Max-Age=31536000; SameSite=Lax';}</script>`;
 
 function STYLE(): string {
   return `
@@ -1232,6 +1232,10 @@ main{animation:qbrise .28s cubic-bezier(.2,.8,.2,1) both}
 .iconbtn{display:grid;place-items:center;width:36px;height:36px;flex:none;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--dim);cursor:pointer;position:relative}
 .iconbtn:hover{color:var(--ink);border-color:var(--line2)}
 .iconbtn svg{width:17px;height:17px}
+.iconbtn .ic-sun,.iconbtn .ic-moon{display:inline-flex}
+.iconbtn .ic-moon{display:none}
+[data-theme="light"] .iconbtn .ic-sun{display:none}
+[data-theme="light"] .iconbtn .ic-moon{display:inline-flex}
 .belldot{position:absolute;top:7px;right:8px;width:7px;height:7px;border-radius:50%;background:var(--accent);border:2px solid var(--panel)}
 .topdoc{font-size:13px;color:var(--dim);white-space:nowrap}.topdoc:hover{color:var(--ink)}
 main{padding:34px 40px 96px;width:100%}
