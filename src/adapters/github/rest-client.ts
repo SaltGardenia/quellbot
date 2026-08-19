@@ -139,6 +139,32 @@ export class RestGitHubClient implements GitHubClient {
     await this.api(`/repos/${this.slug}/issues/${n}/comments`, 'POST', { body });
     this.log(`  [github] commented on #${n}`);
   }
+
+  /** Post an issue/PR comment and return its id (for later in-place edits). */
+  async postIssueComment(n: number, body: string): Promise<number> {
+    const c = await this.api<{ id: number }>(`/repos/${this.slug}/issues/${n}/comments`, 'POST', { body });
+    return c.id;
+  }
+  async editIssueComment(commentId: number, body: string): Promise<void> {
+    await this.api(`/repos/${this.slug}/issues/comments/${commentId}`, 'PATCH', { body });
+  }
+  async listIssueComments(n: number): Promise<Array<{ id: number; body: string; user: { login: string } }>> {
+    return this.api(`/repos/${this.slug}/issues/${n}/comments?per_page=100`);
+  }
+  /** A review with a summary body plus inline comments anchored to diff lines. */
+  async createReviewWithComments(
+    n: number,
+    body: string,
+    comments: Array<{ path: string; line: number; side: 'RIGHT' | 'LEFT'; body: string }>,
+  ): Promise<void> {
+    await this.api(`/repos/${this.slug}/pulls/${n}/reviews`, 'POST', { event: 'COMMENT', body, comments });
+    this.log(`  [github] review + ${comments.length} inline comment(s) on PR #${n}`);
+  }
+  /** Reply to an existing review (inline) comment, threading under it. */
+  async replyToReviewComment(n: number, inReplyToId: number, body: string): Promise<void> {
+    await this.api(`/repos/${this.slug}/pulls/${n}/comments/${inReplyToId}/replies`, 'POST', { body });
+    this.log(`  [github] replied to review comment ${inReplyToId} on PR #${n}`);
+  }
   /** Read a text file from the repo (for CLAUDE.md/AGENTS.md conventions). Null if absent. */
   async getFileText(path: string, ref?: string): Promise<string | null> {
     try {

@@ -24,7 +24,7 @@ import { executeRun } from '../orchestrator/run.ts';
 import { deploymentDefaults } from '../config/resolve.ts';
 import { DEFAULT_CONFIG, modelForTier } from '../config/schema.ts';
 import { listModels } from '../shared/models.ts';
-import { reviewDiff, renderReviewMarkdown } from '../shared/review.ts';
+import { reviewDiff, renderProgress, renderSummaryComment, inlineBody, answerComment, REVIEW_MARKER, type Finding } from '../shared/review.ts';
 import { envCredentialProvider, loadEnv } from '../shared/env.ts';
 import { handleGatewayProxy } from '../gateway/proxy.ts';
 import { opsPageHtml, type OpsState } from './ops.ts';
@@ -112,6 +112,10 @@ const mailer = createMailer({
   replyTo: process.env['MAIL_REPLY_TO'],
 });
 const APP_SLUG = process.env['GITHUB_APP_SLUG'] ?? 'quellbot';
+const BOT_HANDLE = (process.env['BOT_HANDLE'] ?? APP_SLUG).toLowerCase();
+function mentionsBot(text: string | undefined): boolean {
+  return !!text && new RegExp('@' + BOT_HANDLE + '\\b', 'i').test(text);
+}
 
 /** Live check that the quellbot App is installed for a user's account. */
 async function verifyInstall(login: string): Promise<InstallStatus> {
@@ -235,7 +239,7 @@ interface IssuesPayload {
   action?: string;
   label?: { name?: string };
   issue?: { number?: number; title?: string; body?: string | null; state?: string; user?: { login?: string }; pull_request?: unknown };
-  comment?: { body?: string; user?: { login?: string } };
+  comment?: { body?: string; user?: { login?: string; type?: string }; id?: number; in_reply_to_id?: number; path?: string; diff_hunk?: string };
   sender?: { login?: string };
   repository?: { name?: string; owner?: { login?: string }; id?: number };
   installation?: { id?: number };
@@ -371,8 +375,61 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
   }
 }
 
-/** Background: review a newly opened pull request. Never throws to caller. */
-async function processPrReview(payload: IssuesPayload): Promise<void> {
+/** Read the set of diff lines we can attach inline comments to (RIGHT side). */
+function commentableLines(files: Array<{ filename: string; patch?: string }>): Map<string, Set<number>> {
+  const map = new Map<string, Set<number>>();
+  for (const f of files) {
+    if (!f.patch) continue;
+    const set = new Set<number>();
+    let newLine = 0;
+    for (const raw of f.patch.split('\n')) {
+      if (raw.startsWith('@@')) { const m = /\+(\d+)/.exec(raw); newLine = m ? parseInt(m[1]!, 10) : newLine; continue; }
+      const c = raw[0];
+      if (c === '\\') continue;       // "\ No newline at end of file"
+      if (c === '-') continue;        // removed line, no new-side number
+      if (c === '+' || c === ' ' || raw === '') { set.add(newLine); newLine++; }
+    }
+    map.set(f.filename, set);
+  }
+  return map;
+}
+
+/** Find quellbot's own summary comment on a PR (so re-reviews update it in place). */
+async function findReviewComment(github: RestGitHubClient, prNumber: number): Promise<number | null> {
+  try {
+    const cs = await github.listIssueComments(prNumber);
+    const hit = cs.find((c) => (c.user?.login ?? '').endsWith('[bot]') && (c.body ?? '').includes(REVIEW_MARKER));
+    return hit ? hit.id : null;
+  } catch { return null; }
+}
+
+async function editOrComment(github: RestGitHubClient, prNumber: number, id: number | null, body: string): Promise<void> {
+  if (id) { try { await github.editIssueComment(id, body); return; } catch { /* fall through to a fresh comment */ } }
+  await github.postIssueComment(prNumber, body).catch(() => {});
+}
+
+/** Resolve the model credential + model id + repo conventions for a PR account. */
+async function reviewContext(github: RestGitHubClient, accountLogin: string, repoFullName: string, baseRef?: string): Promise<{ cred: { kind: 'claude_oauth_token' | 'anthropic_api_key'; secret: string }; model: string; conventions?: string } | null> {
+  const resolved = resolveRunCredential(tenant, credential, accountLogin, repoFullName);
+  const runCred = resolved ? resolved.provider : credential;
+  const secret = runCred.isConfigured() ? runCred.secret() : null;
+  if (!secret) return null;
+  const model = tenant.resolveModel(accountLogin, repoFullName, process.env['DEFAULT_MODEL'] || modelForTier(process.env['DEFAULT_MODEL_TIER'] === 'opus' ? 'opus' : 'sonnet'));
+  const conventions = (await github.getFileText('CLAUDE.md', baseRef)) ?? (await github.getFileText('AGENTS.md', baseRef)) ?? undefined;
+  return { cred: { kind: runCred.kind(), secret }, model, ...(conventions ? { conventions } : {}) };
+}
+
+function collectDiff(files: Array<{ filename: string; status?: string; additions?: number; deletions?: number; patch?: string }>, cap = 180_000): string {
+  let diff = '';
+  for (const f of files) {
+    if (f.patch) diff += `\n--- ${f.filename} (${f.status ?? 'modified'}, +${f.additions ?? 0} -${f.deletions ?? 0}) ---\n${f.patch}\n`;
+    if (diff.length > cap) { diff += '\n… (diff truncated for review)\n'; break; }
+  }
+  return diff;
+}
+
+/** Background: review a pull request. Shows live progress, posts inline comments plus a summary. Never throws to caller. */
+async function processPrReview(payload: IssuesPayload, reReview = false): Promise<void> {
   const owner = payload.repository?.owner?.login;
   const repo = payload.repository?.name;
   const pr = payload.pull_request;
@@ -389,45 +446,130 @@ async function processPrReview(payload: IssuesPayload): Promise<void> {
   // Never review our own fix PRs or other bots.
   if ((pr?.head?.ref ?? '').startsWith('quellbot/') || pr?.user?.type === 'Bot') return;
 
+  let progressId: number | null = null;
   try {
     const jwt = mintAppJwt(APP_ID, PRIVATE_KEY, Math.floor(clock.now().getTime() / 1000));
     const { token } = await createInstallationToken(jwt, installationId);
     const github = new RestGitHubClient({ owner, repo, token });
+
+    // Live progress: eyes reaction + a single comment we edit in place (reused across re-reviews).
+    await github.react(0n, { issueNumber: prNumber }).catch(() => {});
+    progressId = await findReviewComment(github, prNumber);
+    if (progressId) await github.editIssueComment(progressId, renderProgress('reading', reReview)).catch(() => {});
+    else progressId = await github.postIssueComment(prNumber, renderProgress('reading', reReview)).catch(() => null);
+
     const prData = await github.getPullRequest(prNumber);
     const adds = prData.additions ?? 0;
-
     if (adds > cfg.maxAdds) {
-      await github.createIssueComment(
-        prNumber,
-        `### quellbot review\n\nThis PR adds **${adds.toLocaleString()}** lines, over the **${cfg.maxAdds.toLocaleString()}**-line threshold, so I skipped the automated review. Large PRs are hard to review well and risky to merge — consider splitting it into smaller, focused PRs and I'll review each one.\n\n<sub>Threshold is configurable per account in the quellbot console.</sub>`,
-      );
+      const msg = `### quellbot review\n\nThis PR adds **${adds.toLocaleString()}** lines, over the **${cfg.maxAdds.toLocaleString()}**-line threshold, so I skipped the automated review. Large PRs are hard to review well and risky to merge; please split it into smaller, focused PRs and I will review each one.\n\n<sub>Threshold is configurable per account in the quellbot console.</sub>\n${REVIEW_MARKER}`;
+      await editOrComment(github, prNumber, progressId, msg);
       console.log(`[review] ${repoFullName}#${prNumber} too big (${adds} > ${cfg.maxAdds})`);
       return;
     }
 
     const files = await github.listPullFiles(prNumber);
-    let diff = '';
-    for (const f of files) {
-      if (f.patch) diff += `\n--- ${f.filename} (${f.status}, +${f.additions} -${f.deletions}) ---\n${f.patch}\n`;
-      if (diff.length > 180_000) { diff += '\n… (diff truncated for review)\n'; break; }
+    const diff = collectDiff(files);
+    if (!diff.trim()) {
+      await editOrComment(github, prNumber, progressId, `### quellbot review\n\nNothing textual to review in this diff.\n${REVIEW_MARKER}`);
+      console.log(`[review] ${repoFullName}#${prNumber} no textual diff; skipping`);
+      return;
     }
-    if (!diff.trim()) { console.log(`[review] ${repoFullName}#${prNumber} no textual diff; skipping`); return; }
 
-    const resolved = resolveRunCredential(tenant, credential, accountLogin, repoFullName);
-    const runCred = resolved ? resolved.provider : credential;
-    const secret = runCred.isConfigured() ? runCred.secret() : null;
-    if (!secret) { console.log('[review] no credential; skipping'); return; }
-    const model = tenant.resolveModel(accountLogin, repoFullName, process.env['DEFAULT_MODEL'] || modelForTier(process.env['DEFAULT_MODEL_TIER'] === 'opus' ? 'opus' : 'sonnet'));
+    const ctx = await reviewContext(github, accountLogin, repoFullName, prData.base?.ref);
+    if (!ctx) { console.log('[review] no credential; skipping'); return; }
+    if (progressId) await github.editIssueComment(progressId, renderProgress('reviewing', reReview)).catch(() => {});
+    console.log(`[review] ${repoFullName}#${prNumber} reviewing (+${adds}, model ${ctx.model}${ctx.conventions ? ', +conventions' : ''}${reReview ? ', re-review' : ''})`);
+    const result = await reviewDiff(ctx.cred, ctx.model, { title: prData.title, body: prData.body ?? '', diff, ...(ctx.conventions ? { conventions: ctx.conventions } : {}) });
+    if (!result) {
+      await editOrComment(github, prNumber, progressId, `### quellbot review\n\nI could not produce a usable review this time, so nothing was posted to the diff.\n\n<sub>quellbot · advisory. This can happen on very large or unusual diffs.</sub>\n${REVIEW_MARKER}`);
+      console.log('[review] model returned no usable review');
+      return;
+    }
 
-    // Convention-aware review: feed the repo's own CLAUDE.md / AGENTS.md.
-    const conventions = (await github.getFileText('CLAUDE.md', prData.base?.ref)) ?? (await github.getFileText('AGENTS.md', prData.base?.ref)) ?? undefined;
-    console.log(`[review] ${repoFullName}#${prNumber} reviewing (+${adds}, model ${model}${conventions ? ', +conventions' : ''})`);
-    const result = await reviewDiff({ kind: runCred.kind(), secret }, model, { title: prData.title, body: prData.body ?? '', diff, ...(conventions ? { conventions } : {}) });
-    if (!result) { console.log('[review] model returned no usable review; skipping'); return; }
-    await github.createReview(prNumber, renderReviewMarkdown(result, model));
-    console.log(`[review] ${repoFullName}#${prNumber} posted (${result.findings.length} findings)`);
+    // Anchor findings to diff lines where we can; the rest go into the summary.
+    const commentable = commentableLines(files);
+    let placed: Array<{ path: string; line: number; side: 'RIGHT'; body: string }> = [];
+    let unplaced: Finding[] = [];
+    for (const f of result.findings) {
+      if (f.line && commentable.get(f.file)?.has(f.line)) placed.push({ path: f.file, line: f.line, side: 'RIGHT', body: inlineBody(f) });
+      else unplaced.push(f);
+    }
+    if (placed.length) {
+      const body = `### quellbot review\n\n${result.summary}\n\n<sub>Inline notes on the diff below. Full summary in quellbot's comment. Model \`${ctx.model}\`.</sub>`;
+      try {
+        await github.createReviewWithComments(prNumber, body, placed);
+      } catch (e) {
+        console.error('[review] inline post failed, folding into summary:', (e as Error).message);
+        unplaced = [...result.findings];
+        placed = [];
+      }
+    }
+    await editOrComment(github, prNumber, progressId, renderSummaryComment(result, ctx.model, unplaced, { reReview, placedCount: placed.length }));
+    console.log(`[review] ${repoFullName}#${prNumber} posted (${placed.length} inline, ${unplaced.length} summary)`);
   } catch (err) {
     console.error('[review] error:', (err as Error).message);
+  }
+}
+
+/** A human @-mentioned quellbot in a PR comment: reply conversationally, grounded in the diff. */
+async function processPrCommentReply(payload: IssuesPayload): Promise<void> {
+  const owner = payload.repository?.owner?.login;
+  const repo = payload.repository?.name;
+  const prNumber = payload.issue?.number;
+  const installationId = payload.installation?.id;
+  const question = payload.comment?.body ?? '';
+  const commenter = payload.comment?.user?.login ?? '';
+  if (!owner || !repo || !prNumber || !installationId || !APP_ID || !PRIVATE_KEY) return;
+  if (commenter.endsWith('[bot]')) return; // never reply to bots (including ourselves)
+  const repoFullName = `${owner}/${repo}`;
+  const accountLogin = tenant.accountForInstallation(installationId) ?? owner;
+  if (!tenant.getPrReview(accountLogin).on) return;
+  try {
+    const jwt = mintAppJwt(APP_ID, PRIVATE_KEY, Math.floor(clock.now().getTime() / 1000));
+    const { token } = await createInstallationToken(jwt, installationId);
+    const github = new RestGitHubClient({ owner, repo, token });
+    const prData = await github.getPullRequest(prNumber);
+    const files = await github.listPullFiles(prNumber);
+    const ctx = await reviewContext(github, accountLogin, repoFullName, prData.base?.ref);
+    if (!ctx) return;
+    const answer = await answerComment(ctx.cred, ctx.model, { title: prData.title, body: prData.body ?? '', diff: collectDiff(files, 150_000), ...(ctx.conventions ? { conventions: ctx.conventions } : {}), question });
+    if (!answer) return;
+    await github.postIssueComment(prNumber, `${answer}\n\n<sub>quellbot · advisory · model \`${ctx.model}\`.</sub>`);
+    console.log(`[review] replied to @mention on ${repoFullName}#${prNumber}`);
+  } catch (err) {
+    console.error('[review] comment reply error:', (err as Error).message);
+  }
+}
+
+/** A human @-mentioned quellbot on an inline review comment: reply in that thread. */
+async function processReviewCommentReply(payload: IssuesPayload): Promise<void> {
+  const owner = payload.repository?.owner?.login;
+  const repo = payload.repository?.name;
+  const prNumber = payload.pull_request?.number;
+  const installationId = payload.installation?.id;
+  const c = payload.comment;
+  const question = c?.body ?? '';
+  const commenter = c?.user?.login ?? '';
+  if (!owner || !repo || !prNumber || !installationId || !APP_ID || !PRIVATE_KEY || !c?.id) return;
+  if (commenter.endsWith('[bot]')) return;
+  const repoFullName = `${owner}/${repo}`;
+  const accountLogin = tenant.accountForInstallation(installationId) ?? owner;
+  if (!tenant.getPrReview(accountLogin).on) return;
+  try {
+    const jwt = mintAppJwt(APP_ID, PRIVATE_KEY, Math.floor(clock.now().getTime() / 1000));
+    const { token } = await createInstallationToken(jwt, installationId);
+    const github = new RestGitHubClient({ owner, repo, token });
+    const prData = await github.getPullRequest(prNumber);
+    const files = await github.listPullFiles(prNumber);
+    const ctx = await reviewContext(github, accountLogin, repoFullName, prData.base?.ref);
+    if (!ctx) return;
+    const q = `On \`${c.path ?? '(file)'}\`:\n\`\`\`diff\n${(c.diff_hunk ?? '').slice(0, 4000)}\n\`\`\`\nThe comment: ${question}`;
+    const answer = await answerComment(ctx.cred, ctx.model, { title: prData.title, body: prData.body ?? '', diff: collectDiff(files, 120_000), ...(ctx.conventions ? { conventions: ctx.conventions } : {}), question: q });
+    if (!answer) return;
+    await github.replyToReviewComment(prNumber, c.in_reply_to_id ?? c.id, `${answer}\n\n<sub>quellbot · advisory.</sub>`);
+    console.log(`[review] replied to review-comment mention on ${repoFullName}#${prNumber}`);
+  } catch (err) {
+    console.error('[review] review-comment reply error:', (err as Error).message);
   }
 }
 
@@ -459,10 +601,32 @@ async function handleWebhook(req: IncomingMessage, res: ServerResponse): Promise
     const act = payload.action ?? '';
     if (act === 'opened' || act === 'reopened' || act === 'ready_for_review') {
       json(res, 202, { status: 'accepted_for_review' });
-      void processPrReview(payload);
+      void processPrReview(payload, false);
+    } else if (act === 'synchronize') {
+      // New commits pushed to the PR: re-review, updating the same summary in place.
+      json(res, 202, { status: 'accepted_for_rereview' });
+      void processPrReview(payload, true);
     } else {
       json(res, 202, { status: 'ignored', event: 'pull_request', action: act });
     }
+    return;
+  }
+
+  // Inline review-comment replies: only when quellbot is @-mentioned.
+  if ((headers.event ?? '') === 'pull_request_review_comment') {
+    if ((payload.action ?? '') === 'created' && mentionsBot(payload.comment?.body)) {
+      json(res, 202, { status: 'accepted_review_comment' });
+      void processReviewCommentReply(payload);
+    } else {
+      json(res, 202, { status: 'ignored', event: 'pull_request_review_comment' });
+    }
+    return;
+  }
+
+  // A PR conversation comment that @-mentions quellbot: reply (not the /fix path).
+  if ((headers.event ?? '') === 'issue_comment' && (payload.action ?? '') === 'created' && payload.issue?.pull_request && mentionsBot(payload.comment?.body)) {
+    json(res, 202, { status: 'accepted_pr_comment' });
+    void processPrCommentReply(payload);
     return;
   }
 
