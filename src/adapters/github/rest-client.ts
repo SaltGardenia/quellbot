@@ -124,12 +124,17 @@ export class RestGitHubClient implements GitHubClient {
   // --- pull-request review ---
   async getPullRequest(n: number): Promise<{
     additions: number; deletions: number; changed_files: number; title: string; body: string | null;
-    head: { ref: string }; base: { ref: string }; user: { login: string; type: string };
+    head: { ref: string; sha: string }; base: { ref: string }; user: { login: string; type: string };
   }> {
     return this.api(`/repos/${this.slug}/pulls/${n}`);
   }
   async listPullFiles(n: number): Promise<Array<{ filename: string; additions: number; deletions: number; status: string; patch?: string }>> {
     return this.api(`/repos/${this.slug}/pulls/${n}/files?per_page=100`);
+  }
+  /** Check runs on a commit (CI status). Used to fold failing checks into a review. */
+  async listCheckRuns(ref: string): Promise<Array<{ name: string; status: string; conclusion: string | null }>> {
+    const r = await this.api<{ check_runs?: Array<{ name: string; status: string; conclusion: string | null }> }>(`/repos/${this.slug}/commits/${ref}/check-runs?per_page=100`);
+    return r.check_runs ?? [];
   }
   async createReview(n: number, body: string, event: 'COMMENT' | 'APPROVE' | 'REQUEST_CHANGES' = 'COMMENT'): Promise<void> {
     await this.api(`/repos/${this.slug}/pulls/${n}/reviews`, 'POST', { event, body });

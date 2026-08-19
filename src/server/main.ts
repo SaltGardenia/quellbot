@@ -510,7 +510,13 @@ async function processPrReview(payload: IssuesPayload, reReview = false): Promis
     if (!ctx) { console.log('[review] no credential; skipping'); return; }
     if (progressId) await github.editIssueComment(progressId, renderProgress('reviewing', reReview)).catch(() => {});
     console.log(`[review] ${repoFullName}#${prNumber} reviewing (+${adds}, model ${ctx.model}${ctx.conventions ? ', +conventions' : ''}${reReview ? ', re-review' : ''})`);
-    const result = await reviewDiff(ctx.cred, ctx.model, { title: prData.title, body: prData.body ?? '', diff, ...(ctx.conventions ? { conventions: ctx.conventions } : {}) });
+    let ciFailures = '';
+    try {
+      const checks = await github.listCheckRuns(prData.head.sha);
+      const failed = checks.filter((c) => c.conclusion === 'failure' || c.conclusion === 'timed_out');
+      if (failed.length) ciFailures = failed.map((c) => `- ${c.name}`).join('\n');
+    } catch { /* CI status is best-effort context */ }
+    const result = await reviewDiff(ctx.cred, ctx.model, { title: prData.title, body: prData.body ?? '', diff, ...(ctx.conventions ? { conventions: ctx.conventions } : {}), ...(ciFailures ? { ciFailures } : {}) });
     if (!result) {
       await editOrComment(github, prNumber, progressId, `### quellbot review\n\nI could not produce a usable review this time, so nothing was posted to the diff.\n\n<sub>quellbot · advisory. This can happen on very large or unusual diffs.</sub>\n${REVIEW_MARKER}`);
       console.log('[review] model returned no usable review');
