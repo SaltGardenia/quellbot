@@ -201,6 +201,15 @@ export class RestGitHubClient implements GitHubClient {
     await this.api(`/repos/${this.slug}/commits/${sha}/comments`, 'POST', { body });
     this.log(`  [github] commented on commit ${sha.slice(0, 7)}`);
   }
+
+  /** Open/closed PRs whose head is this commit. Used to tell a CI run (open PR) from a CD run (merge commit). */
+  async listPullsForSha(sha: string): Promise<Array<{ number: number; state: string }>> {
+    return this.api(`/repos/${this.slug}/commits/${sha}/pulls?per_page=100`);
+  }
+  /** All inline review comments on a PR (with thread links), so a reply can read the whole thread. */
+  async listReviewComments(n: number): Promise<Array<{ id: number; in_reply_to_id?: number; user: { login: string }; body: string; path?: string; diff_hunk?: string }>> {
+    return this.api(`/repos/${this.slug}/pulls/${n}/comments?per_page=100`);
+  }
   /** Read a text file from the repo (for CLAUDE.md/AGENTS.md conventions). Null if absent. */
   async getFileText(path: string, ref?: string): Promise<string | null> {
     try {

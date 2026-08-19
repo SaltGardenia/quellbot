@@ -61,13 +61,18 @@ export async function analyzeCiFailure(
   }
 }
 
-/** Wrap the triage in the quellbot comment shell. */
-export function renderCiComment(analysis: string, model: string, runUrl: string): string {
+/** Wrap the triage in the quellbot comment shell. `kind` distinguishes a PR CI run from a post-merge CD run. */
+export function renderCiComment(analysis: string, model: string, runUrl: string, kind: 'ci' | 'cd' = 'ci'): string {
   const link = runUrl ? ` <a href="${runUrl}">View the run</a>.` : '';
+  const head = kind === 'cd' ? 'quellbot · deploy failure' : 'quellbot · CI triage';
+  const note = kind === 'cd'
+    ? `\n\n_This ran on a merge commit with no open PR, so quellbot treats it as a deploy (CD) failure: here is the analysis, but it will not offer an automatic code fix._`
+    : '';
   return [
-    `### quellbot · CI triage`,
+    `### ${head}`,
     ``,
     analysis,
+    note,
     ``,
     `<sub>Automated triage of a failed workflow · model \`${model}\` · advisory only.${link}</sub>`,
   ].join('\n');

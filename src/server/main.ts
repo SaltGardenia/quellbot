@@ -570,7 +570,12 @@ async function processPrCommentReply(payload: IssuesPayload): Promise<void> {
     const files = await github.listPullFiles(prNumber);
     const ctx = await reviewContext(github, accountLogin, repoFullName, prData.base?.ref);
     if (!ctx) return;
-    const answer = await answerComment(ctx.cred, ctx.model, { title: prData.title, body: prData.body ?? '', diff: collectDiff(files, 150_000), ...(ctx.conventions ? { conventions: ctx.conventions } : {}), question });
+    let thread = '';
+    try {
+      const cs = await github.listIssueComments(prNumber);
+      thread = cs.map((c) => `${c.user?.login ?? '?'}: ${c.body ?? ''}`).join('\n\n---\n\n');
+    } catch { /* thread context is best-effort */ }
+    const answer = await answerComment(ctx.cred, ctx.model, { title: prData.title, body: prData.body ?? '', diff: collectDiff(files, 150_000), ...(ctx.conventions ? { conventions: ctx.conventions } : {}), ...(thread ? { thread } : {}), question });
     if (!answer) return;
     await github.postIssueComment(prNumber, `${answer}\n\n<sub>quellbot · advisory · model \`${ctx.model}\`.</sub>`);
     console.log(`[review] replied to @mention on ${repoFullName}#${prNumber}`);
@@ -602,8 +607,18 @@ async function processReviewCommentReply(payload: IssuesPayload): Promise<void> 
     const files = await github.listPullFiles(prNumber);
     const ctx = await reviewContext(github, accountLogin, repoFullName, prData.base?.ref);
     if (!ctx) return;
+    let thread = '';
+    try {
+      const all = await github.listReviewComments(prNumber);
+      const rootId = c.in_reply_to_id ?? c.id;
+      thread = all
+        .filter((x) => x.id === rootId || x.in_reply_to_id === rootId)
+        .sort((a, b) => a.id - b.id)
+        .map((x) => `${x.user?.login ?? '?'}: ${x.body ?? ''}`)
+        .join('\n\n---\n\n');
+    } catch { /* thread context is best-effort */ }
     const q = `On \`${c.path ?? '(file)'}\`:\n\`\`\`diff\n${(c.diff_hunk ?? '').slice(0, 4000)}\n\`\`\`\nThe comment: ${question}`;
-    const answer = await answerComment(ctx.cred, ctx.model, { title: prData.title, body: prData.body ?? '', diff: collectDiff(files, 120_000), ...(ctx.conventions ? { conventions: ctx.conventions } : {}), question: q });
+    const answer = await answerComment(ctx.cred, ctx.model, { title: prData.title, body: prData.body ?? '', diff: collectDiff(files, 120_000), ...(ctx.conventions ? { conventions: ctx.conventions } : {}), ...(thread ? { thread } : {}), question: q });
     if (!answer) return;
     await github.replyToReviewComment(prNumber, c.in_reply_to_id ?? c.id, `${answer}\n\n<sub>quellbot · advisory.</sub>`);
     console.log(`[review] replied to review-comment mention on ${repoFullName}#${prNumber}`);
@@ -643,8 +658,16 @@ async function processCiFailure(payload: IssuesPayload): Promise<void> {
       .join('\n');
     const logs = await github.getJobLogs(failedJobs[0]!.id);
 
-    // The change that triggered the run: PR diff if it belongs to a PR, else the commit diff.
-    const prNum = run.pull_requests?.[0]?.number;
+    // CI vs CD: an OPEN PR on the head commit means CI (comment on the PR). A merge commit
+    // on the default branch with no open PR means CD (notify on the commit, no fix offer).
+    let prNum: number | undefined;
+    try {
+      const pulls = run.head_sha ? await github.listPullsForSha(run.head_sha) : [];
+      prNum = pulls.find((pp) => pp.state === 'open')?.number ?? run.pull_requests?.map((pp) => pp.number).find(Boolean);
+    } catch {
+      prNum = run.pull_requests?.[0]?.number;
+    }
+    const kind: 'ci' | 'cd' = prNum ? 'ci' : 'cd';
     let diff = '';
     let changeTitle: string | undefined;
     if (prNum) {
@@ -671,10 +694,10 @@ async function processCiFailure(payload: IssuesPayload): Promise<void> {
       ...(ctx.conventions ? { conventions: ctx.conventions } : {}),
     });
     if (!analysis) { console.log('[ci] model returned no triage; skipping'); return; }
-    const body = renderCiComment(analysis, ctx.model, run.html_url ?? '');
+    const body = renderCiComment(analysis, ctx.model, run.html_url ?? '', kind);
     if (prNum) await github.createIssueComment(prNum, body);
     else if (run.head_sha) await github.createCommitComment(run.head_sha, body);
-    console.log(`[ci] ${repoFullName} run ${run.id} triaged -> ${prNum ? `PR #${prNum}` : `commit ${(run.head_sha ?? '').slice(0, 7)}`}`);
+    console.log(`[ci] ${repoFullName} run ${run.id} triaged (${kind}) -> ${prNum ? `PR #${prNum}` : `commit ${(run.head_sha ?? '').slice(0, 7)}`}`);
   } catch (err) {
     console.error('[ci] error:', (err as Error).message);
   }
