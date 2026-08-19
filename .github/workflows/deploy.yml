@@ -1,0 +1,45 @@
+name: Deploy (Fly.io)
+
+# Continuous deployment of the control plane. Runs on every push to main
+# (i.e. every merged PR), or on demand. This is a CD workflow: quellbot
+# classifies runs on merge commits with no open PR as deploys, so it will
+# not offer a code fix if this one fails, it will only report.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}   # manual redeploy / rollback of the current commit
+
+# Least privilege: deploying only needs to read the repo.
+permissions:
+  contents: read
+
+# Serialize deploys so two never overlap (also a CD signal, not just hygiene).
+concurrency:
+  group: deploy-quellbot
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy control plane
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # Both third-party actions are pinned to a commit SHA (not a floating
+      # tag) for supply-chain safety.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1
+      - name: Deploy to Fly.io
+        run: flyctl deploy --remote-only
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      # Belt and suspenders: Fly already gates the deploy on machine health,
+      # this also fails the run if the app is not answering after rollout.
+      - name: Smoke check
+        run: |
+          for i in $(seq 1 10); do
+            if curl -fsS https://quellbot.fly.dev/healthz | grep -q '"ok":true'; then
+              echo "healthy"; exit 0
+            fi
+            sleep 6
+          done
+          echo "healthz did not report ok after deploy"; exit 1
