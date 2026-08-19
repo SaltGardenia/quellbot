@@ -207,6 +207,8 @@ const dashboardDeps = {
     app: process.env['DEFAULT_SANDBOX_APP'] ?? process.env['FLY_SANDBOX_APP'] ?? 'quellbot-sandbox',
     image: process.env['DEFAULT_SANDBOX_IMAGE'] ?? process.env['SANDBOX_IMAGE_DIGEST'] ?? '',
   },
+  // Open GitHub sign-up by default; set REQUIRE_INVITE=true to gate on invites.
+  openSignup: process.env['REQUIRE_INVITE'] !== 'true',
   listModels: () => {
     const s = credential.isConfigured() ? credential.secret() : null;
     return listModels(s ? { kind: credential.kind(), secret: s } : undefined);

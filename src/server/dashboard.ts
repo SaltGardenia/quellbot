@@ -73,6 +73,7 @@ export interface DashboardDeps {
   verifyInstall: (login: string) => Promise<InstallStatus>;
   listModels: () => Promise<ModelInfo[]>;
   flyDefaults: { app: string; image: string };
+  openSignup: boolean;
   log?: (m: string) => void;
 }
 
@@ -187,7 +188,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
         if (email && deps.tenant.isEmailInvitePending(email)) inviteEmail = email;
       }
       const isAdmin = deps.adminLogins.has(login.toLowerCase());
-      if (!isAdmin && !deps.tenant.isInvited(login) && !inviteEmail) {
+      if (!isAdmin && !deps.openSignup && !deps.tenant.isInvited(login) && !inviteEmail) {
         html(res, 403, signinPage(deps, themeCookie(req), 'denied', login));
         return true;
       }
@@ -985,14 +986,14 @@ export function signinPage(deps: DashboardDeps, theme: 'dark' | 'light', state: 
        <div class="card bd"><div class="dim sm">Ask an admin to send an invite to your email, then return here. If you're the operator, add your login to <code>ADMIN_LOGINS</code>.</div></div>
        <a class="btn btns mt22" href="/auth/github">Try a different account</a>`
     : `<h1>Sign in to quellbot</h1>
-       <p class="lead">This deployment is invitation-only. Use the GitHub account your invite was sent to.</p>
+       <p class="lead">Sign in with your GitHub account to get started. New here? Signing in creates your account, no invitation needed.</p>
        ${misconfigured
         ? `<div class="card bad-note">This deployment hasn't finished OAuth setup yet — an operator must set the GitHub App client secret.</div>`
         : `<a class="ghbtn" href="/auth/github">${ICON.gh} Continue with GitHub</a>`}
        <div class="hr-label"><span></span><span class="mono">What happens next</span><span></span></div>
        <div class="col gap12">
-         <div class="wn"><span class="fnum sm">1</span><span class="dim sm">GitHub confirms who you are — quellbot never sees your password.</span></div>
-         <div class="wn"><span class="fnum sm">2</span><span class="dim sm">Your invitation is matched, then the setup guide walks you through the three connections.</span></div>
+         <div class="wn"><span class="fnum sm">1</span><span class="dim sm">GitHub confirms who you are; quellbot never sees your password.</span></div>
+         <div class="wn"><span class="fnum sm">2</span><span class="dim sm">Your account is created, then the setup guide walks you through the three connections.</span></div>
        </div>`;
   return `<!doctype html><html lang="en" data-theme="${theme}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in · quellbot</title>${HEAD}</head><body>
 <div class="signin">
