@@ -12,7 +12,7 @@ function globToRegExp(glob: string): RegExp {
     const c = glob[i]!;
     if (c === '*') {
       if (glob[i + 1] === '*') {
-        // '**' — match across path separators. Consume an optional trailing '/'.
+        // '**' - match across path separators. Consume an optional trailing '/'.
         i++;
         if (glob[i + 1] === '/') i++;
         re += '.*';

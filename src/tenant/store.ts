@@ -81,6 +81,10 @@ export interface Account {
   prReviewMaxAdds?: number;
   /** Triage failed CI runs on the account's repos (default on). */
   ciTriageOn?: boolean;
+  /** Account budget caps; null/undefined means use the deployment env default. */
+  monthlyCapCents?: number;
+  perRunCapCents?: number;
+  maxModelCallsPerRun?: number;
 }
 
 export interface EmailInvite {
@@ -132,7 +136,7 @@ export class TenantStore {
         createdAt: new Date(r['created_at'] as string),
         ...(r['accepted_at'] ? { acceptedAt: new Date(r['accepted_at'] as string) } : {}),
       });
-    for (const r of await sql`select login, invited_by, created_at, role, email, default_model, pr_review_on, pr_review_max_adds, ci_triage_on from accounts`)
+    for (const r of await sql`select login, invited_by, created_at, role, email, default_model, pr_review_on, pr_review_max_adds, ci_triage_on, monthly_cap_cents, per_run_cap_cents, max_model_calls_per_run from accounts`)
       this.accounts.set(String(r['login']).toLowerCase(), {
         login: r['login'] as string,
         invitedBy: r['invited_by'] as string,
@@ -143,6 +147,9 @@ export class TenantStore {
         ...(r['pr_review_on'] != null ? { prReviewOn: r['pr_review_on'] as boolean } : {}),
         ...(r['pr_review_max_adds'] != null ? { prReviewMaxAdds: r['pr_review_max_adds'] as number } : {}),
         ...(r['ci_triage_on'] != null ? { ciTriageOn: r['ci_triage_on'] as boolean } : {}),
+        ...(r['monthly_cap_cents'] != null ? { monthlyCapCents: r['monthly_cap_cents'] as number } : {}),
+        ...(r['per_run_cap_cents'] != null ? { perRunCapCents: r['per_run_cap_cents'] as number } : {}),
+        ...(r['max_model_calls_per_run'] != null ? { maxModelCallsPerRun: r['max_model_calls_per_run'] as number } : {}),
       });
     for (const r of await sql`select installation_id, account_login from installations_map`)
       this.installations.set(Number(r['installation_id']), String(r['account_login']).toLowerCase());
@@ -408,6 +415,27 @@ export class TenantStore {
     const key = login.toLowerCase();
     this.ensureAccount(login).ciTriageOn = on;
     this.p((sql) => sql`update accounts set ci_triage_on = ${on} where login = ${key}`);
+  }
+  /** Resolve budget caps: the account value if set, else the deployment default.
+   * monthlyCapCents and perRunCapCents are configurable per account. maxCalls is
+   * currently a deployment-level ceiling (the gateway enforces a single global
+   * per-run call cap), so a per-account value is not yet enforced; the column is
+   * reserved for a future gateway-token change. */
+  getBudget(login: string, defaults: { monthlyCapCents: number; perRunCapCents: number; maxModelCallsPerRun: number }): { monthlyCapCents: number; perRunCapCents: number; maxCalls: number } {
+    const a = this.accounts.get(login.toLowerCase());
+    return {
+      monthlyCapCents: a?.monthlyCapCents ?? defaults.monthlyCapCents,
+      perRunCapCents: a?.perRunCapCents ?? defaults.perRunCapCents,
+      maxCalls: a?.maxModelCallsPerRun ?? defaults.maxModelCallsPerRun,
+    };
+  }
+  /** Set account budget caps. Undefined fields are left unchanged; null clears back to the default. */
+  setBudget(login: string, b: { monthlyCapCents?: number | null; perRunCapCents?: number | null }): void {
+    const key = login.toLowerCase();
+    const acct = this.ensureAccount(login);
+    if (b.monthlyCapCents !== undefined) { if (b.monthlyCapCents === null) delete acct.monthlyCapCents; else acct.monthlyCapCents = b.monthlyCapCents; }
+    if (b.perRunCapCents !== undefined) { if (b.perRunCapCents === null) delete acct.perRunCapCents; else acct.perRunCapCents = b.perRunCapCents; }
+    this.p((sql) => sql`update accounts set monthly_cap_cents = ${acct.monthlyCapCents ?? null}, per_run_cap_cents = ${acct.perRunCapCents ?? null} where login = ${key}`);
   }
 
   /** Resolve the model id for a run: repo override -> account default -> platform default. */

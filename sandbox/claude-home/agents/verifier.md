@@ -20,4 +20,4 @@ Run `git diff` (and `git status`) to see exactly what changed. Review only the d
 
 ## Output
 
-Give a short verdict: **APPROVE** (ready to push) or **REVISE** (with a specific, ordered list of what must change). Be concrete — cite file and line. If you would not merge it, say REVISE.
+Give a short verdict: **APPROVE** (ready to push) or **REVISE** (with a specific, ordered list of what must change). Be concrete - cite file and line. If you would not merge it, say REVISE.

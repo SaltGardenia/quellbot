@@ -5,7 +5,7 @@
  * Messages API calls here with a per-run bearer token. The gateway:
  *   1. validates the run token and checks the budget,
  *   2. swaps the bearer token for the deployment's real credential (OAuth
- *      subscription token or API key) — the real credential never reaches the
+ *      subscription token or API key) - the real credential never reaches the
  *      sandbox,
  *   3. forwards the request verbatim to api.anthropic.com (so the CLI's own
  *      Claude Code identity headers satisfy OAuth validation),

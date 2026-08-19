@@ -9,6 +9,9 @@
  */
 import type postgres from 'postgres';
 import type {
+  Alert,
+  AlertStore,
+  AlertType,
   GatewayTokenStore,
   InsertRunResult,
   NewRun,
@@ -235,4 +238,49 @@ export class PgGatewayTokenStore implements GatewayTokenStore {
   async revoke(runId: string): Promise<void> {
     await this.sql`update gateway_tokens set revoked = true where run_id = ${runId}`;
   }
+}
+
+
+export class PgAlertStore implements AlertStore {
+  constructor(private readonly sql: Sql) {}
+
+  async raise(a: { account: string; type: AlertType; message: string; repo?: string; runId?: string }): Promise<Alert> {
+    const rows = await this.sql`
+      insert into alerts (account, type, message, repo, run_id)
+      values (${a.account.toLowerCase()}, ${a.type}, ${a.message}, ${a.repo ?? null}, ${a.runId ?? null})
+      returning *`;
+    return rowToAlert(rows[0]!);
+  }
+  async list(account: string, limit = 100): Promise<Alert[]> {
+    const rows = await this.sql`select * from alerts where account = ${account.toLowerCase()} order by created_at desc limit ${limit}`;
+    return rows.map(rowToAlert);
+  }
+  async unreadCount(account: string): Promise<number> {
+    const rows = await this.sql`select count(*)::int as n from alerts where account = ${account.toLowerCase()} and read_at is null`;
+    return rows[0]!['n'] as number;
+  }
+  async dismiss(account: string, id: string): Promise<void> {
+    await this.sql`update alerts set read_at = now() where id = ${id} and account = ${account.toLowerCase()}`; // account in WHERE = isolation
+  }
+  async lastEmailedAt(account: string, type: AlertType): Promise<Date | null> {
+    const rows = await this.sql`select email_sent_at from alerts where account = ${account.toLowerCase()} and type = ${type} and email_sent_at is not null order by email_sent_at desc limit 1`;
+    return rows[0] ? new Date(rows[0]['email_sent_at'] as string) : null;
+  }
+  async markEmailed(id: string): Promise<void> {
+    await this.sql`update alerts set email_sent_at = now() where id = ${id}`;
+  }
+}
+
+function rowToAlert(r: Record<string, unknown>): Alert {
+  return {
+    id: String(r['id']),
+    account: r['account'] as string,
+    type: r['type'] as AlertType,
+    message: r['message'] as string,
+    ...(r['repo'] ? { repo: r['repo'] as string } : {}),
+    ...(r['run_id'] ? { runId: r['run_id'] as string } : {}),
+    createdAt: new Date(r['created_at'] as string),
+    ...(r['read_at'] ? { readAt: new Date(r['read_at'] as string) } : {}),
+    ...(r['email_sent_at'] ? { emailSentAt: new Date(r['email_sent_at'] as string) } : {}),
+  };
 }

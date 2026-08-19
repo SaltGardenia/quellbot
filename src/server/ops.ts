@@ -96,10 +96,10 @@ export function opsPageHtml(): string {
 </main>
 <script>
 const cents = c => '$' + (c/100).toFixed(2);
-const ago = iso => { if(!iso) return '—'; const s=(Date.now()-new Date(iso))/1000;
+const ago = iso => { if(!iso) return '-'; const s=(Date.now()-new Date(iso))/1000;
   if(s<60) return Math.round(s)+'s ago'; if(s<3600) return Math.round(s/60)+'m ago';
   return Math.round(s/3600)+'h ago'; };
-function dur(a,b){ if(!a) return '—'; const e=(b?new Date(b):new Date())-new Date(a);
+function dur(a,b){ if(!a) return '-'; const e=(b?new Date(b):new Date())-new Date(a);
   return Math.max(0,Math.round(e/1000))+'s'; }
 function card(k,v,small){ return '<div class="card"><div class="k">'+k+'</div><div class="v'+(small?' small':'')+'">'+v+'</div></div>'; }
 async function tick(){
@@ -113,7 +113,7 @@ async function tick(){
       card('Runner', '<code>'+c.runnerBackend+'</code>', true) +
       card('Model tier', c.modelTier, true) +
       card('Credential', '<span class="dot '+(c.credentialConfigured?'on':'off')+'"></span>'+c.credentialKind, true) +
-      card('GitHub App', c.appId ? ('#'+c.appId) : '—', true) +
+      card('GitHub App', c.appId ? ('#'+c.appId) : '-', true) +
       card('Per-run cap', cents(c.perRunCapCents), true) +
       card('Monthly cap', cents(c.monthlyCapCents), true) +
       card('Max calls/run', c.maxModelCallsPerRun, true);
@@ -129,7 +129,7 @@ async function tick(){
         '<td><code>'+run.model+'</code></td>' +
         '<td class="num">'+cents(run.costCents)+'</td>' +
         '<td class="num">'+dur(run.createdAt,run.finishedAt)+'</td>' +
-        '<td>'+(run.prUrl?('<a href="'+run.prUrl+'" target="_blank">PR #'+run.prNumber+'</a>'):(run.errorCode?('<code>'+run.errorCode+'</code>'):'—'))+'</td>' +
+        '<td>'+(run.prUrl?('<a href="'+run.prUrl+'" target="_blank">PR #'+run.prNumber+'</a>'):(run.errorCode?('<code>'+run.errorCode+'</code>'):'-'))+'</td>' +
         '<td>'+ago(run.createdAt)+'</td>' +
       '</tr>').join('') + '</tbody></table>'
     ) : '<div class="empty">No runs yet. Open a <code>fix:</code> issue on an installed repo.</div>';

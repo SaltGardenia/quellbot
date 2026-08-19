@@ -12,6 +12,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { signCookie, verifyCookie, generateToken, timingSafeEqualStr } from '../shared/crypto.ts';
 import { verifyClaudeCredential, verifyFly } from '../shared/verify.ts';
 import type { TenantStore, RepoSettings } from '../tenant/store.ts';
+import type { Alert, AlertStore } from '../ports/index.ts';
 import type { Mailer } from '../shared/email.ts';
 import type { ModelInfo } from '../shared/models.ts';
 import type { CredentialKind } from '../domain/types.ts';
@@ -64,6 +65,7 @@ export interface DashboardDeps {
   tenant: TenantStore;
   mailer: Mailer;
   data: DashboardData;
+  alerts: AlertStore;
   clientId: string;
   clientSecret: string;
   sessionSecret: string;
@@ -364,6 +366,28 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       redirect(res, '/app/triggers?saved=1');
       return true;
     }
+    if (req.method === 'POST' && path === '/app/api/budget') {
+      const body = await readBody(req);
+      const toCents = (v?: string): number | null | undefined => {
+        const t = (v ?? '').trim();
+        if (!t) return null; // blank clears back to the deployment default
+        const n = Number.parseFloat(t);
+        return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : undefined; // invalid = leave unchanged
+      };
+      const patch: { monthlyCapCents?: number | null; perRunCapCents?: number | null } = {};
+      const m = toCents(body['monthlyCap']); if (m !== undefined) patch.monthlyCapCents = m;
+      const r = toCents(body['perRunCap']); if (r !== undefined) patch.perRunCapCents = r;
+      deps.tenant.setBudget(login, patch);
+      redirect(res, '/app/usage?saved=1');
+      return true;
+    }
+    if (req.method === 'POST' && path === '/app/api/alerts/dismiss') {
+      const body = await readBody(req);
+      const id = (body['id'] ?? '').trim();
+      if (id) await deps.alerts.dismiss(login, id); // account-scoped inside the store
+      redirect(res, '/app/alerts');
+      return true;
+    }
     if (req.method === 'POST' && path === '/app/api/triggers') {
       const body = await readBody(req);
       deps.tenant.setAccountTriggers(login, {
@@ -435,6 +459,7 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
   const { deps, login, isAdmin } = ctx;
   const snap = await deps.data.snapshot(login, isAdmin);
   const activeCount = snap.runs.filter((r) => isLive(r.status)).length;
+  const unread = await deps.alerts.unreadCount(login).catch(() => 0);
 
   let body = '';
   if (view === 'run' && ctx.runId) {
@@ -449,8 +474,8 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
     body = viewRepos(deps, login, ctx.url, snap, inst, models);
   } else if (view === 'conn') body = viewConnections(deps, login, ctx.url);
   else if (view === 'triggers') body = viewTriggers(deps, login, ctx.url);
-  else if (view === 'usage') body = viewUsage(snap);
-  else if (view === 'alerts') body = viewAlerts(ctx.url);
+  else if (view === 'usage') body = viewUsage(snap, ctx.url);
+  else if (view === 'alerts') body = viewAlerts(await deps.alerts.list(login).catch(() => []), ctx.url);
   else if (view === 'invites') body = viewInvites(deps, ctx.url);
   else body = viewOverview(deps, login, snap);
 
@@ -466,10 +491,10 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
     invites: ['Team & invites', humanCount(deps.tenant.listEmailInvites().length, 'invite')],
   };
   const [title, sub] = titles[view];
-  return shell({ view, title, sub, ctx, activeCount, snap, body });
+  return shell({ view, title, sub, ctx, activeCount, snap, body, unread });
 }
 
-function shell(o: { view: View; title: string; sub: string; ctx: Ctx; activeCount: number; snap: Snapshot; body: string }): string {
+function shell(o: { view: View; title: string; sub: string; ctx: Ctx; activeCount: number; snap: Snapshot; body: string; unread: number }): string {
   const { ctx, snap } = o;
   const { login, isAdmin, theme } = ctx;
   const spendPct = o.snap.monthlyCapCents > 0 ? Math.min(100, Math.round((o.snap.spendCents / o.snap.monthlyCapCents) * 100)) : 0;
@@ -491,7 +516,7 @@ function shell(o: { view: View; title: string; sub: string; ctx: Ctx; activeCoun
       <div class="navsect">Settings</div>
       ${nav('conn', '/app/connections', 'Connections', NAV.conn)}
       ${nav('triggers', '/app/triggers', 'Triggers', NAV.triggers)}
-      ${nav('alerts', '/app/alerts', 'Alerts', NAV.alerts)}
+      ${nav('alerts', '/app/alerts', 'Alerts', NAV.alerts, o.unread ? `<span class="navbadge">${o.unread}</span>` : '')}
       ${isAdmin ? nav('invites', '/app/invitations', 'Team & invites', NAV.invites) : ''}
     </nav>
     <div class="side-foot">
@@ -573,7 +598,7 @@ function viewOverview(deps: DashboardDeps, login: string, snap: Snapshot): strin
   const setup = (!cred || !fly)
     ? `<div class="setupbar">
         <div class="setup-ico">${ICON.spark}</div>
-        <div class="grow"><div class="setup-t">Finish setting up quellbot</div><div class="dim sm">${setupLeft} step${setupLeft === 1 ? '' : 's'} left — connect a Claude credential, a Fly.io runner, and configure your first repository.</div></div>
+        <div class="grow"><div class="setup-t">Finish setting up quellbot</div><div class="dim sm">${setupLeft} step${setupLeft === 1 ? '' : 's'} left - connect a Claude credential, a Fly.io runner, and configure your first repository.</div></div>
         <a class="btn btnp" href="/app/connections">Open setup</a>
       </div>` : '';
 
@@ -597,7 +622,7 @@ function viewOverview(deps: DashboardDeps, login: string, snap: Snapshot): strin
         <div class="cardtitle mb14">System status</div>
         ${sysRow('GitHub App', 'Verified live', 'var(--ok)')}
         ${sysRow('Claude', cred ? `${cred.kind} · ${cred.lastFour}` : 'Not connected', cred ? 'var(--ok)' : 'var(--faint)')}
-        ${sysRow('Fly.io runner', fly ? `app ${fly.app}` : 'Not connected — required', fly ? 'var(--ok)' : 'var(--warn)')}
+        ${sysRow('Fly.io runner', fly ? `app ${fly.app}` : 'Not connected - required', fly ? 'var(--ok)' : 'var(--warn)')}
         <a href="/app/connections" class="dim sm mt14 ib">Manage connections →</a>
       </div>
       <div class="card">
@@ -671,7 +696,7 @@ function pipelineCard(status: string): string {
     ['Agent working', 'Claude Code in a credential-free sandbox'],
     ['Policy gate', 'Deterministic checks on the diff'],
     ['Branch pushed', 'The control plane pushes; the sandbox never can'],
-    ['Pull request opened', 'For your review — quellbot never merges'],
+    ['Pull request opened', 'For your review - quellbot never merges'],
   ];
   const live = isLive(status);
   const tone = statusTone(status);
@@ -722,7 +747,7 @@ function viewRunDetail(r: RunDetail): string {
         <div class="bignum mt12">${money(r.costCents)}<span class="dim sm nrm"> of ${money(r.budgetCents)} run cap</span></div>
         <div class="track mt10"><span style="width:${pct}%" class="fill-accent"></span></div>
         <div class="kv mt13"><span class="dim">Model</span><span class="mono">${escapeHtml(r.model.replace('claude-', ''))}</span></div>
-        <div class="kv mt7"><span class="dim">Branch</span><span class="mono">${escapeHtml(r.branchName || '—')}</span></div>
+        <div class="kv mt7"><span class="dim">Branch</span><span class="mono">${escapeHtml(r.branchName || '-')}</span></div>
       </div>
       <div class="card fill">
         <div class="cardtitle">Policy gate</div>
@@ -882,18 +907,18 @@ function viewConnections(deps: DashboardDeps, login: string, url: URL): string {
             ${cred ? '<button class="btn btnd ml-a" type="submit" name="secret" value="">Disconnect</button>' : ''}
           </div>
         </form>
-        <p class="testline mt10" id="claude-line">${cred ? `Connected — ${escapeHtml(cred.kind)}` : ''}</p>
+        <p class="testline mt10" id="claude-line">${cred ? `Connected - ${escapeHtml(cred.kind)}` : ''}</p>
         <details class="mt16"><summary>How to get a subscription token</summary><ol class="howto"><li>Install Claude Code: <code>npm i -g @anthropic-ai/claude-code</code></li><li>Run <code>claude setup-token</code> and log in with your subscription.</li><li>Paste the <code>sk-ant-oat01-…</code> value. Stored encrypted; never enters a sandbox.</li></ol></details>
       </div>
     </div>
 
     <div class="card p0">
-      <div class="conn-head"><div class="ico">${ICON.fly}</div><div class="grow min0"><div class="cardtitle">Fly.io <span class="warn nrm sm">· required</span></div><p class="dim sm mt3">Fixes run in your own ephemeral Fly Machines. Just paste your Fly API token — the sandbox app and image default automatically (override under Advanced).</p></div>
+      <div class="conn-head"><div class="ico">${ICON.fly}</div><div class="grow min0"><div class="cardtitle">Fly.io <span class="warn nrm sm">· required</span></div><p class="dim sm mt3">Fixes run in your own ephemeral Fly Machines. Just paste your Fly API token - the sandbox app and image default automatically (override under Advanced).</p></div>
         <span class="pill ${fly ? 'ok' : 'warn'}" id="fly-pill"><span class="dot"></span>${fly ? 'Connected' : 'Required'}</span></div>
       <div class="cardpad bt">
         <form method="POST" action="/app/api/fly">
           <label>Fly API token</label><input name="apiToken" id="fly-token" type="password" placeholder="fm2_…" autocomplete="off" class="mono">
-          <details class="mt14"><summary>Advanced — sandbox app &amp; image (optional)</summary>
+          <details class="mt14"><summary>Advanced - sandbox app &amp; image (optional)</summary>
             <div class="row2 mt12">
               <div class="field"><label>Sandbox app</label><input name="app" id="fly-app" placeholder="${escapeAttr(deps.flyDefaults.app || 'quellbot-sandbox')}" value="${fly ? escapeAttr(fly.app) : ''}" class="mono"></div>
               <div class="field"><label>Image ref</label><input name="image" placeholder="uses deployment default" class="mono"></div>
@@ -902,7 +927,7 @@ function viewConnections(deps: DashboardDeps, login: string, url: URL): string {
           </details>
           <div class="formactions mt18"><button class="btn btnp" type="submit">Verify &amp; save</button><button class="btn btns" type="button" onclick="qbTest('fly')">Test connection</button>${fly ? '<button class="btn btnd ml-a" type="submit" name="apiToken" value="">Disconnect</button>' : ''}</div>
         </form>
-        <p class="testline mt10" id="fly-line">${fly ? `Connected — app ${escapeHtml(fly.app)}, token ${escapeHtml(fly.lastFour)}` : ''}</p>
+        <p class="testline mt10" id="fly-line">${fly ? `Connected - app ${escapeHtml(fly.app)}, token ${escapeHtml(fly.lastFour)}` : ''}</p>
       </div>
     </div>
   </div>`;
@@ -933,7 +958,7 @@ function viewTriggers(deps: DashboardDeps, login: string, url: URL): string {
     </div>
     <div class="card">
       <div class="cardtitle-lg">Pull request review</div>
-      <p class="dim sm mt4 mb6 mw62">When a new pull request opens on your repos, quellbot posts a Claude code review. Very large PRs get a "please split this" comment instead of a review. It never approves or blocks — a human still decides.</p>
+      <p class="dim sm mt4 mb6 mw62">When a new pull request opens on your repos, quellbot posts a Claude code review. Very large PRs get a "please split this" comment instead of a review. It never approves or blocks - a human still decides.</p>
       <form method="POST" action="/app/api/prreview">
         <div class="trow">
           <div class="grow min0"><div class="b sm2">Review new pull requests</div><div class="dim sm mt2">Advisory review comment on every newly opened PR (skips quellbot's own fix PRs and other bots).</div></div>
@@ -961,13 +986,14 @@ function viewTriggers(deps: DashboardDeps, login: string, url: URL): string {
   </div>`;
 }
 
-function viewUsage(snap: Snapshot): string {
+function viewUsage(snap: Snapshot, url: URL): string {
   const pct = snap.monthlyCapCents > 0 ? Math.min(100, Math.round((snap.spendCents / snap.monthlyCapCents) * 100)) : 0;
   const byRepo = new Map<string, number>();
   for (const r of snap.runs) byRepo.set(r.repo, (byRepo.get(r.repo) ?? 0) + r.costCents);
   const repos = [...byRepo.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
   const max = repos[0]?.[1] || 1;
   return `
+  ${flash(url)}
   <div class="col">
     <div class="card">
       <div class="row-end">
@@ -982,30 +1008,41 @@ function viewUsage(snap: Snapshot): string {
     </div>
     <div class="card">
       <div class="cardtitle">Budget caps</div>
-      <p class="dim sm mt4 mb18">Enforced by an atomic debit at the gateway — not by asking the agent nicely.</p>
-      <div class="row3">
-        <div class="field"><label>Per-run cap</label><input value="${money(snap.perRunCapCents)}" disabled class="mono"></div>
-        <div class="field"><label>Monthly cap</label><input value="${money(snap.monthlyCapCents)}" disabled class="mono"></div>
-        <div class="field"><label>Max model calls / run</label><input value="${snap.maxCalls}" disabled class="mono"></div>
-      </div>
-      <p class="faint sm mt12">Caps are set per deployment (env) and per repo. API-key runs are hard-capped; subscription runs are guarded by call count.</p>
+      <p class="dim sm mt4 mb18">The gateway enforces these with an atomic debit, it does not ask the agent nicely. Blank a field to fall back to the deployment default.</p>
+      <form method="POST" action="/app/api/budget">
+        <div class="row3">
+          <div class="field"><label>Monthly cap <span class="faint">(USD)</span></label><input name="monthlyCap" type="number" min="0" step="0.01" value="${(snap.monthlyCapCents / 100).toFixed(2)}" class="mono"></div>
+          <div class="field"><label>Per-run cap <span class="faint">(USD)</span></label><input name="perRunCap" type="number" min="0" step="0.01" value="${(snap.perRunCapCents / 100).toFixed(2)}" class="mono"></div>
+          <div class="field"><label>Max model calls / run</label><input value="${snap.maxCalls}" disabled class="mono"></div>
+        </div>
+        <div class="formactions mt16"><button class="btn btnp" type="submit">Save caps</button></div>
+      </form>
+      <p class="faint sm mt12">A per-repo per-run budget (Repositories, Configure) still wins for that repo. Max calls per run is set per deployment.</p>
     </div>
   </div>`;
 }
 
-function viewAlerts(url: URL): string {
-  const rule = (name: string, detail: string, on: boolean) =>
-    `<div class="alertrow"><div class="grow min0"><div class="b sm2">${name}</div><div class="dim sm mt2">${detail}</div></div><span class="switch${on ? ' on' : ''}"><span class="knob"></span></span></div>`;
+function viewAlerts(list: Alert[], url: URL): string {
+  const meta: Record<string, [string, string]> = {
+    credential_invalid: ['Token invalid', 'bad'],
+    budget_cap_reached: ['Budget cap', 'warn'],
+    rate_limited: ['Rate limited', 'warn'],
+    run_failed: ['Run failed', 'dim'],
+  };
+  const row = (a: Alert): string => {
+    const [label, tone] = meta[a.type] ?? ['Alert', 'dim'];
+    const when = a.createdAt.toISOString().slice(0, 16).replace('T', ' ');
+    const read = Boolean(a.readAt);
+    const sub = [a.repo ? escapeHtml(a.repo) : '', `${when} UTC`].filter(Boolean).join(' \u00b7 ');
+    return `<div class="arow${read ? ' read' : ''}"><span class="apill ${tone}">${label}</span><div class="grow min0"><div class="sm2">${escapeHtml(a.message)}</div><div class="faint sm mt2 mono">${sub}</div></div>${read ? '<span class="dim sm">dismissed</span>' : `<form method="POST" action="/app/api/alerts/dismiss" style="display:inline"><input type="hidden" name="id" value="${escapeAttr(a.id)}"><button class="btn btns" type="submit">Dismiss</button></form>`}</div>`;
+  };
   return `${flash(url)}
+  <style>.arow{display:flex;align-items:center;gap:13px;padding:14px 0;border-top:1px solid var(--line)}.arow:first-of-type{border-top:none}.arow.read{opacity:.55}.apill{flex:none;font:700 10px/1 var(--mono);letter-spacing:.04em;text-transform:uppercase;padding:5px 8px;border-radius:6px;background:var(--panel2);border:1px solid var(--line2);color:var(--dim)}.apill.bad{color:#e5484d;border-color:#e5484d}.apill.warn{color:var(--warn);border-color:var(--warn)}</style>
   <div class="col">
     <div class="card">
-      <div class="cardtitle-lg">When should quellbot interrupt you?</div>
-      <p class="dim sm mt4 mb6">Everything else stays in the activity feed. <span class="faint">(Delivery wiring coming soon.)</span></p>
-      ${rule('Budget threshold reached', 'When monthly spend passes 80% of the cap.', true)}
-      ${rule('Policy gate blocked a push', 'A diff tried to touch CI, secrets, or out-of-allowlist paths.', true)}
-      ${rule('Run failed or timed out', 'Provider errors, timeouts, and refusals.', true)}
-      ${rule('Every pull request opened', 'Noisy on busy repos — GitHub already notifies reviewers.', false)}
-      ${rule('Weekly digest', 'Runs, PRs, merge rate, and spend, every Monday.', true)}
+      <div class="cardtitle-lg">Alerts</div>
+      <p class="dim sm mt4 mb14">Health events for your account: dead tokens, budget caps, rate limits, and failed runs. Only your account can see these.</p>
+      ${list.length ? list.map(row).join('') : emptyState('No alerts', 'When a run stops or a cap is reached, it shows up here.')}
     </div>
   </div>`;
 }
@@ -1020,7 +1057,7 @@ function viewInvites(deps: DashboardDeps, url: URL): string {
   <div class="col">
     <div class="card">
       <div class="cardtitle-lg">Invite a teammate</div>
-      <p class="dim sm mt4 mb18">quellbot is invitation-only. They accept by signing in with GitHub${deps.mailer.configured ? '.' : ' <span class="warn">(email not configured — you\'ll get a link to share).</span>'}</p>
+      <p class="dim sm mt4 mb18">quellbot is invitation-only. They accept by signing in with GitHub${deps.mailer.configured ? '.' : ' <span class="warn">(email not configured - you\'ll get a link to share).</span>'}</p>
       <form method="POST" action="/app/api/invite" class="inviteform">
         <div class="field grow"><label>Email address</label><input name="email" type="email" placeholder="teammate@company.com" required></div>
         <button class="btn btnp" type="submit">Send invitation</button>
@@ -1046,7 +1083,7 @@ export function signinPage(deps: DashboardDeps, theme: 'dark' | 'light', state: 
     : `<h1>Sign in to quellbot</h1>
        <p class="lead">Sign in with your GitHub account to get started. New here? Signing in creates your account, no invitation needed.</p>
        ${misconfigured
-        ? `<div class="card bad-note">This deployment hasn't finished OAuth setup yet — an operator must set the GitHub App client secret.</div>`
+        ? `<div class="card bad-note">This deployment hasn't finished OAuth setup yet - an operator must set the GitHub App client secret.</div>`
         : `<a class="ghbtn" href="/auth/github">${ICON.gh} Continue with GitHub</a>`}
        <div class="hr-label"><span></span><span class="mono">What happens next</span><span></span></div>
        <div class="col gap12">
@@ -1073,8 +1110,8 @@ export function signinPage(deps: DashboardDeps, theme: 'dark' | 'light', state: 
           <div class="hair"></div>
           ${scStep('✓', 'Workspace cloned and staged', '0:08', 'ok')}
           ${scStep('•', 'Agent working in the sandbox', '1:12', 'accent')}
-          ${scStep('', 'Policy gate', '—', 'dim')}
-          ${scStep('', 'Pull request opened for review', '—', 'dim')}
+          ${scStep('', 'Policy gate', '-', 'dim')}
+          ${scStep('', 'Pull request opened for review', '-', 'dim')}
         </div>
       </div>
       <div class="sc-stats"><div><div class="scn">7</div><div class="dim sm mt5">security invariants</div></div><div><div class="scn">0</div><div class="dim sm mt5">credentials in the sandbox</div></div><div><div class="scn">MIT</div><div class="dim sm mt5">self-hosted, your keys</div></div></div>
@@ -1133,11 +1170,11 @@ function flash(url: URL): string {
   const msg = q.get('msg') ?? '';
   const m = escapeHtml(msg);
   if (q.get('claude') === 'ok') return banner('ok', `Claude connected. ${m}`);
-  if (q.get('claude') === 'bad') return banner('bad', `Claude token not saved — ${m}`);
+  if (q.get('claude') === 'bad') return banner('bad', `Claude token not saved - ${m}`);
   if (q.get('claude') === 'cleared') return banner('', 'Claude credential disconnected.');
   if (q.get('fly') === 'ok') return banner('ok', `Fly.io connected. ${m}`);
   if (q.get('fly') === 'partial') return banner('warn', m);
-  if (q.get('fly') === 'bad') return banner('bad', `Fly not saved — ${m}`);
+  if (q.get('fly') === 'bad') return banner('bad', `Fly not saved - ${m}`);
   if (q.get('fly') === 'cleared') return banner('', 'Fly.io disconnected.');
   if (q.get('repo') === 'ok') return banner('ok', 'Repository settings saved.');
   if (q.get('model') === 'ok') return banner('ok', 'Default model saved.');

@@ -18,7 +18,7 @@ export interface FileChange {
   isBinary: boolean;
   /** Byte size of the new blob (for the binary-size ceiling). */
   newSize: number;
-  /** Newly-introduced symlink or gitlink (submodule) — always denied. */
+  /** Newly-introduced symlink or gitlink (submodule) - always denied. */
   isSymlink: boolean;
   isSubmodule: boolean;
 }

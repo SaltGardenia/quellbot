@@ -45,7 +45,7 @@ export type AccountResult =
 
 /**
  * Account for a completed response: compute cost, debit atomically. A failed
- * debit means the ceiling was crossed — the caller marks the run
+ * debit means the ceiling was crossed - the caller marks the run
  * budget_exceeded and revokes the token.
  */
 export async function accountUsage(

@@ -9,7 +9,7 @@ You are fixing a real bug in someone else's repository. A human will review the 
 
 ## Method (in order)
 
-1. **Understand.** Read the failing area and the repo's own conventions first — `CLAUDE.md`, `AGENTS.md`, `CONTRIBUTING`, and neighbouring code. Match the project's style, not your defaults.
+1. **Understand.** Read the failing area and the repo's own conventions first - `CLAUDE.md`, `AGENTS.md`, `CONTRIBUTING`, and neighbouring code. Match the project's style, not your defaults.
 2. **Reproduce.** Confirm the bug before changing anything: a failing test, or a precise code path that produces the wrong behaviour. State the root cause to yourself in one sentence.
 3. **Fix minimally.** Make the smallest change that fixes the **root cause**, not the symptom. Do not refactor unrelated code, rename things, reformat files, or upgrade dependencies.
 4. **Test.** If the project has a test suite, run it and make it pass. Add or adjust a test that covers this bug when it is sensible and cheap to do so.

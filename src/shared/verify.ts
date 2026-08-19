@@ -59,7 +59,7 @@ export async function verifyClaudeCredential(
     });
     if (res.ok) return { ok: true, detail: 'Subscription token accepted by Anthropic.' };
     if (res.status === 401) return { ok: false, detail: 'Anthropic rejected this token (401). Re-run `claude setup-token`.' };
-    if (res.status === 403) return { ok: true, detail: 'Token accepted but request was forbidden (403) — usage or plan limits.' };
+    if (res.status === 403) return { ok: true, detail: 'Token accepted but request was forbidden (403) - usage or plan limits.' };
     const body = await res.text();
     return { ok: true, detail: `Token authenticated (Anthropic returned ${res.status}: ${body.slice(0, 120)}).` };
   } catch (err) {
@@ -90,7 +90,7 @@ export async function verifyFly(apiToken: string, app?: string): Promise<VerifyR
       });
       if (res.status === 401 || res.status === 403) return { ok: false, detail: `Fly rejected this token for app "${app}" (${res.status}).` };
       if (res.status === 404) {
-        return { ok: true, detail: `Token valid${email ? ` (${email})` : ''}, but app "${app}" doesn't exist yet — build the sandbox image into it.`, meta: { appExists: false } };
+        return { ok: true, detail: `Token valid${email ? ` (${email})` : ''}, but app "${app}" doesn't exist yet - build the sandbox image into it.`, meta: { appExists: false } };
       }
       if (res.ok) return { ok: true, detail: `Connected to Fly app "${app}"${email ? ` (${email})` : ''}.`, meta: { appExists: true } };
       return { ok: true, detail: `Token valid; app check returned ${res.status}.`, meta: { appExists: false } };

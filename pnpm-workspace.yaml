@@ -1,0 +1,6 @@
+# Build-script allowlist. pnpm 10+ reads onlyBuiltDependencies from here (the
+# package.json "pnpm" field is ignored by pnpm 11), so CI's `pnpm install
+# --frozen-lockfile` does not fail on esbuild's postinstall (pulled in by the
+# vitepress docs devDependencies).
+onlyBuiltDependencies:
+  - esbuild

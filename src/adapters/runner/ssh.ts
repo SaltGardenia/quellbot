@@ -5,7 +5,7 @@
  * stdin), which clones the repo with a short-lived installation token, runs
  * the real Claude Code CLI authed by your subscription token, and pushes to a
  * bot branch. The control plane then policy-gates the pushed branch and opens
- * the PR — identical to the Fly path, just a different place to run.
+ * the PR - identical to the Fly path, just a different place to run.
  *
  * The host needs `git` and the `claude` CLI installed. Free-text issue fields
  * are passed base64-encoded so nothing can be shell-injected.
@@ -60,25 +60,23 @@ export class SshRunner implements RunnerBackend {
 
   async execute(task: RunTask, opts?: { deadline: Date; gatewayToken: string }): Promise<RunResult> {
     const branch = `quellbot/issue-${task.issue.number}`;
-    const modelExport =
-      this.cfg.modelKind === 'anthropic_api_key'
-        ? `ANTHROPIC_API_KEY='${this.cfg.modelToken}'`
-        : `CLAUDE_CODE_OAUTH_TOKEN='${this.cfg.modelToken}'`;
-
-    // All safe fields are single-quoted; the tokens and base64 blobs contain no
-    // quotes. Free-text (title/body/guidance) travels only as base64.
+    // Robustly single-quote every value for the remote shell: a git branch name
+    // can legally contain a single quote, so naive quoting would let a crafted
+    // base branch (or repo/model value) break out and inject on the host.
+    const sq = (v: string): string => `'${v.replace(/'/g, "'\\''")}'`;
+    const modelVar = this.cfg.modelKind === 'anthropic_api_key' ? 'ANTHROPIC_API_KEY' : 'CLAUDE_CODE_OAUTH_TOKEN';
     const remoteEnv = [
-      `REPO='${task.repoFullName}'`,
-      `BASE_BRANCH='${task.baseBranch}'`,
-      `RESULT_BRANCH='${branch}'`,
-      `ISSUE_NUMBER='${task.issue.number}'`,
-      `MODEL='${task.model}'`,
-      `CLONE_TOKEN='${this.cfg.cloneToken}'`,
-      `TITLE_B64='${b64(task.issue.title)}'`,
-      `BODY_B64='${b64(task.issue.body ?? '')}'`,
-      `GUIDANCE_B64='${b64(task.guidance ?? '')}'`,
-      ...Object.entries(this.cfg.extraEnv ?? {}).map(([k, v]) => `${k}='${v.replace(/'/g, '')}'`),
-      modelExport,
+      `REPO=${sq(task.repoFullName)}`,
+      `BASE_BRANCH=${sq(task.baseBranch)}`,
+      `RESULT_BRANCH=${sq(branch)}`,
+      `ISSUE_NUMBER=${sq(String(task.issue.number))}`,
+      `MODEL=${sq(task.model)}`,
+      `CLONE_TOKEN=${sq(this.cfg.cloneToken)}`,
+      `TITLE_B64=${sq(b64(task.issue.title))}`,
+      `BODY_B64=${sq(b64(task.issue.body ?? ''))}`,
+      `GUIDANCE_B64=${sq(b64(task.guidance ?? ''))}`,
+      ...Object.entries(this.cfg.extraEnv ?? {}).map(([k, v]) => `${k}=${sq(v)}`),
+      `${modelVar}=${sq(this.cfg.modelToken)}`,
     ].join(' ');
 
     const timeoutMs =
@@ -94,6 +92,7 @@ export class SshRunner implements RunnerBackend {
     ];
 
     this.log(`  [ssh] running agent on ${this.cfg.user}@${this.cfg.host} for ${task.repoFullName}#${task.issue.number}`);
+    this.log('  [ssh] note: self-hosted runs are NOT metered by the gateway; per-run and monthly budget caps do not apply to them.');
     try {
       await sshExec(sshArgs, this.entrypoint, Math.max(60_000, timeoutMs));
     } catch (err) {

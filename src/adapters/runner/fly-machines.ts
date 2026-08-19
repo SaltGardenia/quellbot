@@ -6,7 +6,7 @@
  * (authed by the subscription OAuth token, passed as a Fly env), fixes the
  * issue, and pushes to a bot branch. The Machine is destroyed afterward. The
  * control plane then policy-gates the pushed branch (via the compare API) and
- * opens the PR — so the deterministic gate stays on the control plane even
+ * opens the PR - so the deterministic gate stays on the control plane even
  * though the agent ran remotely.
  *
  * Uses the Machines REST API directly (fetch); flyctl is only needed to build
@@ -66,7 +66,7 @@ export class FlyMachinesRunner implements RunnerBackend {
   }
 
   /** Create the sandbox app in the user's Fly org if it doesn't exist yet, so
-   * onboarding is just a token — no `fly apps create` needed. Best-effort. */
+   * onboarding is just a token - no `fly apps create` needed. Best-effort. */
   private async ensureApp(): Promise<void> {
     try {
       await this.api(`/apps/${this.cfg.app}`, 'GET');
@@ -178,6 +178,6 @@ export class FlyMachinesRunner implements RunnerBackend {
 
   async cancel(): Promise<void> {
     /* per-run machines are destroyed in execute()'s finally; a mid-run cancel
-       would list machines by metadata and destroy — omitted in v1 */
+       would list machines by metadata and destroy - omitted in v1 */
   }
 }

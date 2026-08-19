@@ -106,6 +106,22 @@ alter table accounts add column if not exists default_model text;
 alter table accounts add column if not exists pr_review_on boolean not null default true;
 alter table accounts add column if not exists pr_review_max_adds int not null default 7000;
 alter table accounts add column if not exists ci_triage_on boolean not null default true;
+alter table accounts add column if not exists monthly_cap_cents int;
+alter table accounts add column if not exists per_run_cap_cents int;
+alter table accounts add column if not exists max_model_calls_per_run int;
+
+create table if not exists alerts (
+  id bigserial primary key,
+  account text not null,
+  type text not null,
+  message text not null,
+  repo text,
+  run_id text,
+  created_at timestamptz not null default now(),
+  read_at timestamptz,
+  email_sent_at timestamptz
+);
+create index if not exists alerts_account_created_idx on alerts (account, created_at desc);
 
 -- Admin invites by email; the invite is bound to whatever GitHub login the
 -- recipient signs in with, so a link can be sent before their login is known.

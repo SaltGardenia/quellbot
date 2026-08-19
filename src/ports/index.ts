@@ -155,6 +155,31 @@ export interface GatewayTokenStore {
   revoke(runId: string): Promise<void>;
 }
 
+export type AlertType = 'credential_invalid' | 'budget_cap_reached' | 'rate_limited' | 'run_failed';
+
+export interface Alert {
+  id: string;
+  account: string; // owning account login (lowercased) - the isolation key
+  type: AlertType;
+  message: string;
+  repo?: string;
+  runId?: string;
+  createdAt: Date;
+  readAt?: Date;
+  emailSentAt?: Date;
+}
+
+/** Per-tenant health alerts (dead token, budget cap, rate limit, run failure).
+ * Every method is account-scoped; there is no cross-account read path. */
+export interface AlertStore {
+  raise(a: { account: string; type: AlertType; message: string; repo?: string; runId?: string }): Promise<Alert>;
+  list(account: string, limit?: number): Promise<Alert[]>; // newest first
+  unreadCount(account: string): Promise<number>;
+  dismiss(account: string, id: string): Promise<void>; // no-op unless the alert belongs to account
+  lastEmailedAt(account: string, type: AlertType): Promise<Date | null>;
+  markEmailed(id: string): Promise<void>;
+}
+
 export interface IssueContext {
   number: number;
   title: string;

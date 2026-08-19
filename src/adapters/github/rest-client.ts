@@ -244,7 +244,7 @@ export class RestGitHubClient implements GitHubClient {
       await this.api(`/repos/${this.slug}/git/refs/heads/${branch}`, 'DELETE');
       this.log(`  [github] deleted branch ${branch}`);
     } catch {
-      /* 404 or already gone — best effort */
+      /* 404 or already gone - best effort */
     }
   }
 

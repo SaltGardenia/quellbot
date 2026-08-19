@@ -4,7 +4,7 @@
  * policy gate live here on the control plane; the sandbox only ever returns
  * data to be validated.
  *
- * Every exit path — success, no-fix, policy block, crash — routes through
+ * Every exit path - success, no-fix, policy block, crash - routes through
  * `finish`, so a run always reaches a terminal status, always edits the
  * progress comment one last time, and always releases the gateway token
  * (FR-024, Constitution V).
@@ -150,17 +150,17 @@ export async function executeRun(input: ExecuteInput, deps: RunDeps): Promise<Ru
       case 'credential_invalid':
         return finish('provider_error', { errorCode: 'credential_invalid' }, {
           reason: 'credential_invalid',
-          detail: 'This deployment\'s Claude credential is no longer valid (expired or revoked). Reconnect it in the deployment configuration.',
+          detail: 'The connected Claude token is no longer valid (expired or revoked). Reconnect it in the console under Connections, then re-trigger.',
         });
       case 'rate_limited':
         return finish('provider_error', { errorCode: 'rate_limited' }, {
           reason: 'rate_limited',
-          detail: 'The run hit your Claude usage limit. Try again after the limit resets.',
+          detail: 'This run hit an Anthropic rate or usage limit. Try again in a little while.',
         });
       case 'budget_exceeded':
         return finish('budget_exceeded', { errorCode: 'budget_exceeded' }, {
           reason: 'budget_exceeded',
-          detail: 'The run reached its cost ceiling and was stopped before finishing.',
+          detail: 'This run reached its per-run cost cap and was stopped. Raise the per-run budget for this repo (Repositories, Configure) or the account default (Usage).',
         });
       case 'runaway_stopped':
         return finish('budget_exceeded', { errorCode: 'runaway_stopped' }, {

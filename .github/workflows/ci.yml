@@ -1,0 +1,34 @@
+name: CI
+
+# Validate every PR and push to main: typecheck + the test suite. Runs on
+# Node 24 (which supports --experimental-transform-types for the TS parameter
+# properties the code uses). This is a CI workflow (runs on PRs), so quellbot
+# treats its failures as CI, not CD.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: typecheck + tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - run: corepack enable
+      # --ignore-scripts: typecheck (tsc) and node --test need no build step;
+      # this sidesteps pnpm 11 blocking esbuild's postinstall (docs tooling only).
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm run -s typecheck
+      - run: node --test --experimental-transform-types

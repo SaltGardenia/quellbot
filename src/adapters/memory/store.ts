@@ -6,6 +6,9 @@
  * transitions, and an atomic budget debit.
  */
 import type {
+  Alert,
+  AlertStore,
+  AlertType,
   GatewayTokenStore,
   InsertRunResult,
   NewRun,
@@ -244,6 +247,48 @@ export class MemoryGatewayTokenStore implements GatewayTokenStore {
 }
 
 /** A trivial real-time clock; tests inject a fixed one instead. */
+export class MemoryAlertStore implements AlertStore {
+  private seq = 0;
+  private readonly rows: Alert[] = [];
+  constructor(private readonly clock: Clock) {}
+
+  async raise(a: { account: string; type: AlertType; message: string; repo?: string; runId?: string }): Promise<Alert> {
+    const alert: Alert = {
+      id: String(++this.seq),
+      account: a.account.toLowerCase(),
+      type: a.type,
+      message: a.message,
+      ...(a.repo ? { repo: a.repo } : {}),
+      ...(a.runId ? { runId: a.runId } : {}),
+      createdAt: this.clock.now(),
+    };
+    this.rows.push(alert);
+    return alert;
+  }
+  async list(account: string, limit = 100): Promise<Alert[]> {
+    const key = account.toLowerCase();
+    return this.rows.filter((r) => r.account === key).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).slice(0, limit);
+  }
+  async unreadCount(account: string): Promise<number> {
+    const key = account.toLowerCase();
+    return this.rows.filter((r) => r.account === key && !r.readAt).length;
+  }
+  async dismiss(account: string, id: string): Promise<void> {
+    const key = account.toLowerCase();
+    const r = this.rows.find((x) => x.id === id && x.account === key); // account in the predicate = isolation
+    if (r && !r.readAt) r.readAt = this.clock.now();
+  }
+  async lastEmailedAt(account: string, type: AlertType): Promise<Date | null> {
+    const key = account.toLowerCase();
+    const sent = this.rows.filter((r) => r.account === key && r.type === type && r.emailSentAt).sort((a, b) => b.emailSentAt!.getTime() - a.emailSentAt!.getTime());
+    return sent[0]?.emailSentAt ?? null;
+  }
+  async markEmailed(id: string): Promise<void> {
+    const r = this.rows.find((x) => x.id === id);
+    if (r) r.emailSentAt = this.clock.now();
+  }
+}
+
 export class SystemClock implements Clock {
   now(): Date {
     return new Date();

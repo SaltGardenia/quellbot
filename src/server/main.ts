@@ -10,7 +10,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { verifyWebhook, routeIssueEvent } from './webhook.ts';
-import { MemoryRunStore, MemoryGatewayTokenStore, SystemClock } from '../adapters/memory/store.ts';
+import { MemoryRunStore, MemoryGatewayTokenStore, MemoryAlertStore, SystemClock } from '../adapters/memory/store.ts';
 import { RestGitHubClient } from '../adapters/github/rest-client.ts';
 import { LocalClaudeRunner } from '../adapters/runner/local-claude.ts';
 import { FlyMachinesRunner } from '../adapters/runner/fly-machines.ts';
@@ -32,10 +32,10 @@ import { opsPageHtml, type OpsState } from './ops.ts';
 import { handleDashboard } from './dashboard.ts';
 import { TenantStore } from '../tenant/store.ts';
 import postgres from 'postgres';
-import { PgRunStore, PgGatewayTokenStore } from '../adapters/postgres/stores.ts';
+import { PgRunStore, PgGatewayTokenStore, PgAlertStore } from '../adapters/postgres/stores.ts';
 import { resolveRunCredential } from '../tenant/credentials.ts';
 import { timingSafeEqualStr } from '../shared/crypto.ts';
-import type { TriggerSource, CredentialProvider, RunStore, GatewayTokenStore, RunRecord } from '../ports/index.ts';
+import type { TriggerSource, CredentialProvider, RunStore, GatewayTokenStore, RunRecord, AlertStore, AlertType } from '../ports/index.ts';
 
 // --- load .env (no dependency) ---
 try {
@@ -73,22 +73,25 @@ const credential = envCredentialProvider(loadEnv(process.env, false));
 // repoId -> "owner/repo", populated as webhooks arrive, for the ops page.
 const repoNames = new Map<string, string>();
 
-// Persistence: Postgres (Supabase or any) when DATABASE_URL is set — durable
+// Persistence: Postgres (Supabase or any) when DATABASE_URL is set - durable
 // and safe across instances; otherwise in-memory for dev/tests.
 let store: RunStore;
 let gatewayTokens: GatewayTokenStore;
 let tenant: TenantStore;
+let alerts: AlertStore;
 if (DATABASE_URL) {
   const sql = postgres(DATABASE_URL);
   await applyMigrations(sql);
   store = new PgRunStore(sql);
   gatewayTokens = new PgGatewayTokenStore(sql);
+  alerts = new PgAlertStore(sql);
   tenant = new TenantStore(SECRET_KEY, sql);
   await tenant.load();
   console.log('  persistence: postgres');
 } else {
   store = new MemoryRunStore(clock);
   gatewayTokens = new MemoryGatewayTokenStore(clock);
+  alerts = new MemoryAlertStore(clock);
   tenant = new TenantStore(SECRET_KEY);
   console.log('  persistence: in-memory (set DATABASE_URL to persist)');
 }
@@ -184,19 +187,20 @@ function ownedBy(r: RunRecord, login: string): boolean {
 }
 const dashboardData: DashboardData = {
   // STRICT tenant isolation: an account only ever sees runs on installations it
-  // owns — admin status grants team management, never visibility into other
+  // owns - admin status grants team management, never visibility into other
   // tenants' runs, spend, or budgets. (System-wide view lives on /ops.)
   async snapshot(login, _isAdmin) {
     const all = await store.listRuns(200);
     const mine = all.filter((r) => ownedBy(r, login));
     const month = new Date().toISOString().slice(0, 7);
     const spendCents = mine.filter((r) => r.createdAt.toISOString().slice(0, 7) === month).reduce((a, r) => a + r.costCents, 0);
+    const b = tenant.getBudget(login, defaults);
     return {
       runs: mine.map(toRow),
       spendCents,
-      monthlyCapCents: defaults.monthlyCapCents,
-      perRunCapCents: defaults.perRunCapCents,
-      maxCalls: defaults.maxModelCallsPerRun,
+      monthlyCapCents: b.monthlyCapCents,
+      perRunCapCents: b.perRunCapCents,
+      maxCalls: b.maxCalls,
     };
   },
   async run(login, _isAdmin, id): Promise<RunDetail | null> {
@@ -218,6 +222,7 @@ const dashboardData: DashboardData = {
 const dashboardDeps = {
   tenant,
   mailer,
+  alerts,
   data: dashboardData,
   clientId: process.env['GITHUB_OAUTH_CLIENT_ID'] ?? process.env['GITHUB_APP_CLIENT_ID'] ?? '',
   clientSecret: process.env['GITHUB_OAUTH_CLIENT_SECRET'] ?? '',
@@ -283,6 +288,31 @@ interface IssuesPayload {
   };
 }
 
+const money = (cents: number): string => `$${(cents / 100).toFixed(2)}`;
+
+/** Raise a per-tenant alert and, for actionable types, send one throttled email. Best-effort, never throws. */
+async function notify(account: string, type: AlertType, message: string, extra?: { repo?: string; runId?: string }): Promise<void> {
+  try {
+    const alert = await alerts.raise({
+      account: account.toLowerCase(),
+      type,
+      message,
+      ...(extra?.repo ? { repo: extra.repo } : {}),
+      ...(extra?.runId ? { runId: extra.runId } : {}),
+    });
+    if (type !== 'credential_invalid' && type !== 'budget_cap_reached') return; // only actionable types email
+    if (!mailer.configured) return;
+    const email = tenant.getAccount(account)?.email;
+    if (!email) return;
+    const last = await alerts.lastEmailedAt(account.toLowerCase(), type);
+    if (last && clock.now().getTime() - last.getTime() < 24 * 3600 * 1000) return; // throttle: one per 24h
+    const r = await mailer.sendAlertEmail(email, type, message, `${PUBLIC_URL}/app`);
+    if (r.ok) await alerts.markEmailed(alert.id);
+  } catch (err) {
+    console.error('[notify] failed:', (err as Error).message);
+  }
+}
+
 /** Background: mint a token and run the fix pipeline. Never throws to caller. */
 async function processTrigger(event: string, source: TriggerSource, guidance: string | null, payload: IssuesPayload): Promise<void> {
   const owner = payload.repository?.owner?.login;
@@ -307,6 +337,7 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
   const repoFullName = `${owner}/${repo}`;
   const accountLogin = tenant.accountForInstallation(installationId) ?? owner;
   if (!tenant.isRepoEnabled(repoFullName)) { console.log(`[process] ${repoFullName} is disabled; skipping`); return; }
+  const budget = tenant.getBudget(accountLogin, defaults);
   const resolved = resolveRunCredential(tenant, credential, accountLogin, repoFullName);
   const runCredential: CredentialProvider = resolved ? resolved.provider : credential;
   const repoSettings = tenant.getRepoSettings(repoFullName);
@@ -379,8 +410,8 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
         actorLogin,
         source,
         guidance,
-        monthlyCapCents: defaults.monthlyCapCents,
-        perRunCapCents: defaults.perRunCapCents,
+        monthlyCapCents: budget.monthlyCapCents,
+        perRunCapCents: budget.perRunCapCents,
         maxConcurrency: defaults.maxConcurrency,
         defaultModelTier: repoSettings.modelTier ?? (process.env['DEFAULT_MODEL_TIER'] === 'opus' ? 'opus' : 'sonnet'),
         // Explicit model id: repo override -> account default -> platform default.
@@ -393,13 +424,24 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
       { store, github, credential: runCredential, clock },
     );
     console.log(`[process] trigger verdict: ${decision.verdict}`);
-    if (!decision.accepted) return;
+    if (!decision.accepted) {
+      if (decision.verdict === 'refused_budget') {
+        await github.createIssueComment(issueNumber, `### quellbot\n\nThis account has reached its **${money(budget.monthlyCapCents)} monthly cap**, so I did not start a run. Raise the cap in the console under **Usage**, then re-trigger.`).catch(() => {});
+        await notify(accountLogin, 'budget_cap_reached', `Monthly cap of ${money(budget.monthlyCapCents)} reached; a run on ${repoFullName}#${issueNumber} was refused.`, { repo: repoFullName });
+      }
+      return;
+    }
 
     const terminal = await executeRun(
       { runId: decision.accepted.runId, repoFullName: `${owner}/${repo}`, config: decision.accepted.config, guidance: decision.accepted.guidance },
       { store, github, runner: runnerForRun, gatewayTokens, credential: runCredential, clock },
     );
     console.log(`[process] terminal: ${terminal.status}${terminal.prNumber ? ` (PR #${terminal.prNumber})` : ''}`);
+    const abort = terminal.abortReason;
+    const runId = decision.accepted.runId;
+    if (abort === 'credential_invalid') await notify(accountLogin, 'credential_invalid', `A run on ${repoFullName}#${issueNumber} was stopped: the connected Claude token is no longer valid. Reconnect it in Connections.`, { repo: repoFullName, runId });
+    else if (abort === 'rate_limited') await notify(accountLogin, 'rate_limited', `A run on ${repoFullName}#${issueNumber} hit an Anthropic rate or usage limit.`, { repo: repoFullName, runId });
+    else if (abort === 'budget_exceeded' || abort === 'runaway_stopped') await notify(accountLogin, 'run_failed', `A run on ${repoFullName}#${issueNumber} was stopped at its per-run cap.`, { repo: repoFullName, runId });
   } catch (err) {
     console.error('[process] error:', (err as Error).message);
   }
