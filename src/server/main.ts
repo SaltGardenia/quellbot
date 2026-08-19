@@ -79,6 +79,7 @@ let gatewayTokens: GatewayTokenStore;
 let tenant: TenantStore;
 if (DATABASE_URL) {
   const sql = postgres(DATABASE_URL);
+  await applyMigrations(sql);
   store = new PgRunStore(sql);
   gatewayTokens = new PgGatewayTokenStore(sql);
   tenant = new TenantStore(SECRET_KEY, sql);
@@ -118,6 +119,24 @@ function mentionsBot(text: string | undefined): boolean {
 }
 
 /** Live check that the quellbot App is installed for a user's account. */
+async function applyMigrations(sql: ReturnType<typeof postgres>): Promise<void> {
+  try {
+    const text = readFileSync(new URL('../db/schema.sql', import.meta.url), 'utf8');
+    const stmts = text
+      .split(';')
+      .map((chunk) => chunk.split('\n').filter((l) => !l.trim().startsWith('--')).join('\n').trim())
+      .filter(Boolean);
+    let ok = 0;
+    for (const stmt of stmts) {
+      try { await sql.unsafe(stmt); ok++; }
+      catch (e) { console.warn(`  [migrate] skipped: ${(e as Error).message.slice(0, 120)}`); }
+    }
+    console.log(`  migrations: applied ${ok}/${stmts.length} statements`);
+  } catch (e) {
+    console.warn(`  [migrate] could not read schema: ${(e as Error).message.slice(0, 120)}`);
+  }
+}
+
 async function verifyInstall(login: string): Promise<InstallStatus> {
   if (!APP_ID || !PRIVATE_KEY) return { installed: false, detail: 'This deployment has no GitHub App configured.' };
   try {
@@ -132,7 +151,7 @@ async function verifyInstall(login: string): Promise<InstallStatus> {
     return {
       installed: true,
       repoCount: mine.repository_selection === 'all' ? names.length : names.length,
-      repos: names.slice(0, 20),
+      repos: names,
       detail: mine.repository_selection === 'all'
         ? `Installed on @${login} with access to all repositories.`
         : `Installed on @${login} · ${names.length} repo${names.length === 1 ? '' : 's'}: ${names.slice(0, 6).join(', ')}${names.length > 6 ? '…' : ''}`,
@@ -277,6 +296,7 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
   tenant.linkInstallation(installationId, owner);
   const repoFullName = `${owner}/${repo}`;
   const accountLogin = tenant.accountForInstallation(installationId) ?? owner;
+  if (!tenant.isRepoEnabled(repoFullName)) { console.log(`[process] ${repoFullName} is disabled; skipping`); return; }
   const resolved = resolveRunCredential(tenant, credential, accountLogin, repoFullName);
   const runCredential: CredentialProvider = resolved ? resolved.provider : credential;
   const repoSettings = tenant.getRepoSettings(repoFullName);
@@ -443,6 +463,7 @@ async function processPrReview(payload: IssuesPayload, reReview = false): Promis
   const accountLogin = tenant.accountForInstallation(installationId) ?? owner;
   const cfg = tenant.getPrReview(accountLogin);
   if (!cfg.on) return;
+  if (!tenant.isRepoEnabled(repoFullName)) return;
   // Never review our own fix PRs or other bots.
   if ((pr?.head?.ref ?? '').startsWith('quellbot/') || pr?.user?.type === 'Bot') return;
 
@@ -524,6 +545,7 @@ async function processPrCommentReply(payload: IssuesPayload): Promise<void> {
   const repoFullName = `${owner}/${repo}`;
   const accountLogin = tenant.accountForInstallation(installationId) ?? owner;
   if (!tenant.getPrReview(accountLogin).on) return;
+  if (!tenant.isRepoEnabled(repoFullName)) return;
   try {
     const jwt = mintAppJwt(APP_ID, PRIVATE_KEY, Math.floor(clock.now().getTime() / 1000));
     const { token } = await createInstallationToken(jwt, installationId);
@@ -555,6 +577,7 @@ async function processReviewCommentReply(payload: IssuesPayload): Promise<void> 
   const repoFullName = `${owner}/${repo}`;
   const accountLogin = tenant.accountForInstallation(installationId) ?? owner;
   if (!tenant.getPrReview(accountLogin).on) return;
+  if (!tenant.isRepoEnabled(repoFullName)) return;
   try {
     const jwt = mintAppJwt(APP_ID, PRIVATE_KEY, Math.floor(clock.now().getTime() / 1000));
     const { token } = await createInstallationToken(jwt, installationId);

@@ -169,3 +169,4 @@ alter table repo_settings add column if not exists trigger_command text;
 alter table repo_settings add column if not exists account_login text;
 -- explicit model id override for this repo (full model id, e.g. claude-opus-5)
 alter table repo_settings add column if not exists model text;
+alter table repo_settings add column if not exists enabled boolean not null default true;

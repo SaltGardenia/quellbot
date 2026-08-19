@@ -69,8 +69,20 @@ export function createInstallationToken(jwt: string, installationId: number): Pr
   return ghApi<InstallationToken>(`/app/installations/${installationId}/access_tokens`, jwt, 'POST');
 }
 
-export function listInstallationRepos(installationToken: string): Promise<{ repositories: InstalledRepo[] }> {
-  return ghApi<{ repositories: InstalledRepo[] }>('/installation/repositories', installationToken);
+export async function listInstallationRepos(installationToken: string): Promise<{ repositories: InstalledRepo[] }> {
+  // Paginate: the installation-repositories endpoint caps at 100 per page, so a
+  // single call silently truncates for accounts with 100+ accessible repos.
+  const repositories: InstalledRepo[] = [];
+  for (let page = 1; page <= 50; page++) {
+    const r = await ghApi<{ total_count?: number; repositories?: InstalledRepo[] }>(
+      `/installation/repositories?per_page=100&page=${page}`,
+      installationToken,
+    );
+    const batch = r.repositories ?? [];
+    repositories.push(...batch);
+    if (batch.length < 100 || repositories.length >= (r.total_count ?? repositories.length)) break;
+  }
+  return { repositories };
 }
 
 /** Read the App private key from the path in the deployment env. */

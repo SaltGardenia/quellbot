@@ -63,6 +63,8 @@ export interface RepoSettings {
   model?: string;
   /** The account that owns/configured this repo (for dashboard listing). */
   accountLogin?: string;
+  /** Master on/off for this repo. Undefined or true = enabled. */
+  enabled?: boolean;
 }
 
 export interface Account {
@@ -167,6 +169,7 @@ export class TenantStore {
       }
       if (r['account_login']) s.accountLogin = r['account_login'] as string;
       if (r['model']) s.model = r['model'] as string;
+      if (r['enabled'] != null) s.enabled = r['enabled'] as boolean;
       this.repoSettings.set(String(r['repo_full_name']).toLowerCase(), s);
     }
   }
@@ -304,6 +307,10 @@ export class TenantStore {
   getRepoSettings(repoFullName: string): RepoSettings {
     return this.repoSettings.get(repoFullName.toLowerCase()) ?? {};
   }
+  /** A repo is enabled unless it has an explicit `enabled=false` override. */
+  isRepoEnabled(repoFullName: string): boolean {
+    return this.repoSettings.get(repoFullName.toLowerCase())?.enabled !== false;
+  }
   /** All repos an account has configured (for the dashboard list). */
   listRepoSettingsForAccount(login: string): Array<{ repo: string; settings: RepoSettings }> {
     const key = login.toLowerCase();
@@ -316,12 +323,12 @@ export class TenantStore {
     const next = { ...cur, ...patch };
     this.repoSettings.set(repoFullName.toLowerCase(), next);
     this.p((sql) => sql`
-      insert into repo_settings (repo_full_name, model_tier, budget_cents, cred_kind, cred_ciphertext, cred_last_four, fly_api_token_ciphertext, fly_app, fly_image, fly_last_four, env, trigger_label, trigger_slug, trigger_command, account_login, model)
+      insert into repo_settings (repo_full_name, model_tier, budget_cents, cred_kind, cred_ciphertext, cred_last_four, fly_api_token_ciphertext, fly_app, fly_image, fly_last_four, env, trigger_label, trigger_slug, trigger_command, account_login, model, enabled)
       values (${repoFullName.toLowerCase()}, ${next.modelTier ?? null}, ${next.budgetCents ?? null},
         ${next.credential?.kind ?? null}, ${next.credential?.ciphertext ?? null}, ${next.credential?.lastFour ?? null},
         ${next.fly?.apiTokenCiphertext ?? null}, ${next.fly?.app ?? null}, ${next.fly?.image ?? null}, ${next.fly?.lastFour ?? null},
         ${next.env ? sql.json(next.env as never) : null},
-        ${next.trigger?.label ?? null}, ${next.trigger?.slug ?? null}, ${next.trigger?.command ?? null}, ${next.accountLogin ?? null}, ${next.model ?? null})
+        ${next.trigger?.label ?? null}, ${next.trigger?.slug ?? null}, ${next.trigger?.command ?? null}, ${next.accountLogin ?? null}, ${next.model ?? null}, ${next.enabled ?? true})
       on conflict (repo_full_name) do update set
         model_tier = excluded.model_tier, budget_cents = excluded.budget_cents,
         cred_kind = excluded.cred_kind, cred_ciphertext = excluded.cred_ciphertext, cred_last_four = excluded.cred_last_four,
@@ -329,7 +336,7 @@ export class TenantStore {
         env = excluded.env,
         trigger_label = excluded.trigger_label, trigger_slug = excluded.trigger_slug, trigger_command = excluded.trigger_command,
         account_login = coalesce(excluded.account_login, repo_settings.account_login),
-        model = excluded.model`);
+        model = excluded.model, enabled = excluded.enabled`);
   }
 
   // --- account-level trigger defaults (with on/off switches) ---

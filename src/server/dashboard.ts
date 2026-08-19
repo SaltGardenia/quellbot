@@ -335,6 +335,15 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       }
       return true;
     }
+
+    if (req.method === 'POST' && path === '/app/api/repo/enabled') {
+      const body = await readBody(req);
+      const repo = (body['repo'] ?? '').trim();
+      const enabled = body['enabled'] === 'true';
+      if (repo.includes('/')) deps.tenant.setRepoSettings(repo, { enabled, accountLogin: login });
+      redirect(res, '/app/repositories');
+      return true;
+    }
     if (req.method === 'POST' && path === '/app/api/model') {
       const body = await readBody(req);
       deps.tenant.setAccountModel(login, (body['model'] ?? '').trim() || null);
@@ -748,6 +757,7 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
     const prs = rr.filter((r) => r.prNumber).length;
     const spend = rr.reduce((a, r) => a + r.costCents, 0);
     const custom = Boolean(s.modelTier || s.budgetCents || s.trigger || s.credential || s.fly || s.env);
+    const enabled = s.enabled !== false;
     const tags: string[] = [];
     if (s.model) tags.push(s.model.replace('claude-', '')); else if (s.modelTier) tags.push(s.modelTier);
     if (s.budgetCents) tags.push(`${s.budgetCents}¢/run`);
@@ -763,27 +773,57 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
     const maxB = Math.max(1, ...buckets);
     const spark = `<div class="spark rspark mt16">${buckets.map((bb, i) => `<span style="height:${Math.max(8, Math.round((bb / maxB) * 100))}%${i >= dayN - 3 && bb > 0 ? ';background:var(--accent)' : ''}"></span>`).join('')}</div>`;
     const stat = rr.length ? `${rr.length} run${rr.length === 1 ? '' : 's'} · ${prs} PR${prs === 1 ? '' : 's'} · ${money(spend)}` : 'no runs yet';
-    return `<div class="card repocard">
-      <div class="repohead">${ICON.repoSm}<span class="mono b repo-name">${escapeHtml(name)}</span><span class="pill ${custom ? 'ok' : 'dim'}"><span class="dot"></span>${custom ? 'Custom' : 'Default'}</span></div>
+    return `<div class="card repocard${enabled ? '' : ' off'}" data-name="${escapeAttr(name.toLowerCase())}">
+      <div class="repohead">${ICON.repoSm}<span class="mono b repo-name">${escapeHtml(name)}</span>${enabled ? `<span class="pill ${custom ? 'ok' : 'dim'}"><span class="dot"></span>${custom ? 'Custom' : 'Default'}</span>` : '<span class="pill bad"><span class="dot"></span>Off</span>'}</div>
       <div class="tags mt14">${tags.map((t) => `<span class="tag">${escapeHtml(t)}</span>`).join('')}</div>
       ${spark}
-      <div class="repofoot"><span class="dim sm">${stat}</span><a class="dim sm" href="/app/repositories?repo=${encodeURIComponent(name)}#form">Configure →</a></div>
+      <div class="repofoot"><span class="dim sm">${stat}</span><span class="row-c gap12"><form method="POST" action="/app/api/repo/enabled" class="rtoggle"><input type="hidden" name="repo" value="${escapeAttr(name)}"><input type="hidden" name="enabled" value="${enabled ? 'false' : 'true'}"><button type="submit" class="dim sm" style="background:none;border:0;cursor:pointer;font:inherit">${enabled ? 'Disable' : 'Enable'}</button></form><a class="dim sm" href="/app/repositories?repo=${encodeURIComponent(name)}#form">Configure →</a></span></div>
     </div>`;
   }).join('');
 
   const cardsBlock = list.length
-    ? `<div class="repogrid">${cards}</div>`
+    ? `<div class="repogrid" id="repolist">${cards}</div>`
     : inst.installed === false
       ? `<div class="card"><div class="conn-head" style="padding:0"><div class="ico">${ICON.gh}</div><div class="grow min0"><div class="cardtitle">No repositories yet</div><p class="dim sm mt3">${escapeHtml(inst.detail || 'Install the quellbot App on your repositories to see them here.')}</p></div><a class="btn btnp" href="${escapeAttr(deps.installUrl)}" target="_blank" rel="noopener">Install on GitHub ↗</a></div></div>`
       : '';
 
   const val = (v?: string | number) => (v || v === 0 ? ` value="${escapeAttr(String(v))}"` : '');
 
+  const toolbar = list.length
+    ? `<div class="card"><div class="row-c gap10"><div class="cardtitle">Your repositories</div><span id="repoinfo" class="dim sm ml-a"></span></div><div class="row-c gap10 mt12"><input id="reposearch" placeholder="Filter repositories by name…" autocomplete="off" style="flex:1;min-width:0;padding:10px 12px;border:1px solid var(--line2);background:var(--panel2);border-radius:9px;color:var(--ink);font:inherit"><button id="repoprev" class="btn btns" type="button">Prev</button><button id="reponext" class="btn btns" type="button">Next</button></div></div>`
+    : '';
+  const reposScript = `<script>
+(function(){
+  var PAGE=24, page=1;
+  var grid=document.getElementById('repolist'); if(!grid) return;
+  var cards=[].slice.call(grid.querySelectorAll('.repocard'));
+  var search=document.getElementById('reposearch'), info=document.getElementById('repoinfo');
+  var prev=document.getElementById('repoprev'), next=document.getElementById('reponext');
+  function apply(){
+    var q=(search.value||'').toLowerCase().trim();
+    var matched=cards.filter(function(c){return !q || (c.getAttribute('data-name')||'').indexOf(q)>=0;});
+    var pages=Math.max(1, Math.ceil(matched.length/PAGE));
+    if(page>pages) page=pages; if(page<1) page=1;
+    cards.forEach(function(c){c.style.display='none';});
+    matched.slice((page-1)*PAGE, page*PAGE).forEach(function(c){c.style.display='';});
+    info.textContent = matched.length + (matched.length===1?' repository':' repositories') + (pages>1?(' \u00b7 page '+page+' of '+pages):'');
+    prev.disabled = page<=1; next.disabled = page>=pages;
+  }
+  search.addEventListener('input', function(){page=1; apply();});
+  prev.addEventListener('click', function(){page--; apply();});
+  next.addEventListener('click', function(){page++; apply();});
+  apply();
+})();
+</script>`;
+
   return `
   ${flash(url)}
+  <style>.repocard.off{opacity:.5}.repocard.off .repo-name{text-decoration:line-through}#repoprev:disabled,#reponext:disabled{opacity:.4;cursor:default}</style>
   <div class="col">
   ${defaultCard}
+  ${toolbar}
   ${cardsBlock}
+  ${reposScript}
   <div class="card" id="form">
     <div class="cardtitle-lg">${pre ? 'Configure ' + escapeHtml(pre) : 'Add or override a repository'}</div>
     <p class="dim sm mt4 mw62">Override the model, budget, or trigger words for one repo. Blank fields inherit your account defaults.</p>
