@@ -122,10 +122,9 @@ function mentionsBot(text: string | undefined): boolean {
 async function applyMigrations(sql: ReturnType<typeof postgres>): Promise<void> {
   try {
     const text = readFileSync(new URL('../db/schema.sql', import.meta.url), 'utf8');
-    const stmts = text
-      .split(';')
-      .map((chunk) => chunk.split('\n').filter((l) => !l.trim().startsWith('--')).join('\n').trim())
-      .filter(Boolean);
+    // Strip full-line comments first so a semicolon inside a comment can't split a statement.
+    const sqlOnly = text.split('\n').filter((l) => !l.trim().startsWith('--')).join('\n');
+    const stmts = sqlOnly.split(';').map((c) => c.trim()).filter(Boolean);
     let ok = 0;
     for (const stmt of stmts) {
       try { await sql.unsafe(stmt); ok++; }
