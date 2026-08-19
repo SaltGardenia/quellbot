@@ -511,8 +511,8 @@ async function processPrReview(payload: IssuesPayload, reReview = false): Promis
     let placed: Array<{ path: string; line: number; side: 'RIGHT'; body: string }> = [];
     let unplaced: Finding[] = [];
     for (const f of result.findings) {
-      if (f.line && commentable.get(f.file)?.has(f.line)) placed.push({ path: f.file, line: f.line, side: 'RIGHT', body: inlineBody(f) });
-      else unplaced.push(f);
+      if (f.severity !== 'praise' && f.line && commentable.get(f.file)?.has(f.line)) placed.push({ path: f.file, line: f.line, side: 'RIGHT', body: inlineBody(f) });
+      else unplaced.push(f); // praise (and unanchorable findings) stay in the summary only
     }
     if (placed.length) {
       const body = `### quellbot review\n\n${result.summary}\n\n<sub>Inline notes on the diff below. Full summary in quellbot's comment. Model \`${ctx.model}\`.</sub>`;
