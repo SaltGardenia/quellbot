@@ -31,6 +31,8 @@ export interface FlyRunnerConfig {
   /** Extra environment injected into the run (per-repo env from the dashboard). */
   extraEnv?: Record<string, string>;
   guest?: { cpus: number; memory_mb: number };
+  /** Fly org to create the sandbox app in if missing (default 'personal'). */
+  orgSlug?: string;
   log?: (msg: string) => void;
 }
 
@@ -63,6 +65,21 @@ export class FlyMachinesRunner implements RunnerBackend {
     return (text ? JSON.parse(text) : {}) as T;
   }
 
+  /** Create the sandbox app in the user's Fly org if it doesn't exist yet, so
+   * onboarding is just a token — no `fly apps create` needed. Best-effort. */
+  private async ensureApp(): Promise<void> {
+    try {
+      await this.api(`/apps/${this.cfg.app}`, 'GET');
+      return; // already exists
+    } catch { /* 404 -> create below */ }
+    try {
+      await this.api('/apps', 'POST', { app_name: this.cfg.app, org_slug: this.cfg.orgSlug ?? 'personal' });
+      this.log(`  [fly] created sandbox app ${this.cfg.app}`);
+    } catch (e) {
+      this.log(`  [fly] ensureApp: ${(e as Error).message.slice(0, 120)}`);
+    }
+  }
+
   async execute(task: RunTask, opts?: { deadline: Date; gatewayToken: string }): Promise<RunResult> {
     const [owner, repo] = task.repoFullName.split('/');
     const branch = `quellbot/issue-${task.issue.number}`;
@@ -85,6 +102,7 @@ export class FlyMachinesRunner implements RunnerBackend {
       ...modelEnv,
     };
 
+    await this.ensureApp();
     this.log(`  [fly] creating machine for ${task.repoFullName}#${task.issue.number}`);
     const created = await this.api<MachineCreated>(`/apps/${this.cfg.app}/machines`, 'POST', {
       config: {
