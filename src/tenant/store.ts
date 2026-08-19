@@ -79,6 +79,8 @@ export interface Account {
   prReviewOn?: boolean;
   /** Skip review + ask to split when additions exceed this (default 7000). */
   prReviewMaxAdds?: number;
+  /** Triage failed CI runs on the account's repos (default on). */
+  ciTriageOn?: boolean;
 }
 
 export interface EmailInvite {
@@ -130,7 +132,7 @@ export class TenantStore {
         createdAt: new Date(r['created_at'] as string),
         ...(r['accepted_at'] ? { acceptedAt: new Date(r['accepted_at'] as string) } : {}),
       });
-    for (const r of await sql`select login, invited_by, created_at, role, email, default_model, pr_review_on, pr_review_max_adds from accounts`)
+    for (const r of await sql`select login, invited_by, created_at, role, email, default_model, pr_review_on, pr_review_max_adds, ci_triage_on from accounts`)
       this.accounts.set(String(r['login']).toLowerCase(), {
         login: r['login'] as string,
         invitedBy: r['invited_by'] as string,
@@ -140,6 +142,7 @@ export class TenantStore {
         ...(r['default_model'] ? { defaultModel: r['default_model'] as string } : {}),
         ...(r['pr_review_on'] != null ? { prReviewOn: r['pr_review_on'] as boolean } : {}),
         ...(r['pr_review_max_adds'] != null ? { prReviewMaxAdds: r['pr_review_max_adds'] as number } : {}),
+        ...(r['ci_triage_on'] != null ? { ciTriageOn: r['ci_triage_on'] as boolean } : {}),
       });
     for (const r of await sql`select installation_id, account_login from installations_map`)
       this.installations.set(Number(r['installation_id']), String(r['account_login']).toLowerCase());
@@ -397,6 +400,14 @@ export class TenantStore {
     acct.prReviewOn = on;
     acct.prReviewMaxAdds = maxAdds;
     this.p((sql) => sql`update accounts set pr_review_on = ${on}, pr_review_max_adds = ${maxAdds} where login = ${key}`);
+  }
+  getCiTriage(login: string): { on: boolean } {
+    return { on: this.accounts.get(login.toLowerCase())?.ciTriageOn ?? true };
+  }
+  setCiTriage(login: string, on: boolean): void {
+    const key = login.toLowerCase();
+    this.ensureAccount(login).ciTriageOn = on;
+    this.p((sql) => sql`update accounts set ci_triage_on = ${on} where login = ${key}`);
   }
 
   /** Resolve the model id for a run: repo override -> account default -> platform default. */

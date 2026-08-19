@@ -25,6 +25,7 @@ import { deploymentDefaults } from '../config/resolve.ts';
 import { DEFAULT_CONFIG, modelForTier } from '../config/schema.ts';
 import { listModels } from '../shared/models.ts';
 import { reviewDiff, renderProgress, renderSummaryComment, inlineBody, answerComment, REVIEW_MARKER, type Finding } from '../shared/review.ts';
+import { analyzeCiFailure, renderCiComment } from '../shared/ci.ts';
 import { envCredentialProvider, loadEnv } from '../shared/env.ts';
 import { handleGatewayProxy } from '../gateway/proxy.ts';
 import { opsPageHtml, type OpsState } from './ops.ts';
@@ -262,6 +263,16 @@ interface IssuesPayload {
   repository?: { name?: string; owner?: { login?: string }; id?: number };
   installation?: { id?: number };
   number?: number;
+  workflow_run?: {
+    id?: number;
+    name?: string;
+    conclusion?: string | null;
+    head_branch?: string;
+    head_sha?: string;
+    html_url?: string;
+    event?: string;
+    pull_requests?: Array<{ number?: number }>;
+  };
   pull_request?: {
     number?: number;
     additions?: number;
@@ -595,6 +606,74 @@ async function processReviewCommentReply(payload: IssuesPayload): Promise<void> 
   }
 }
 
+/** Background: a workflow run failed. Read the failed jobs/logs, explain the likely cause, and comment. */
+async function processCiFailure(payload: IssuesPayload): Promise<void> {
+  const owner = payload.repository?.owner?.login;
+  const repo = payload.repository?.name;
+  const run = payload.workflow_run;
+  const installationId = payload.installation?.id;
+  if (!owner || !repo || !run?.id || !installationId || !APP_ID || !PRIVATE_KEY) return;
+  const repoFullName = `${owner}/${repo}`;
+  repoNames.set(String(payload.repository?.id ?? 0), repoFullName);
+  void store.rememberRepoName(BigInt(payload.repository?.id ?? 0), repoFullName);
+
+  const accountLogin = tenant.accountForInstallation(installationId) ?? owner;
+  if (!tenant.getCiTriage(accountLogin).on) return;
+  if (!tenant.isRepoEnabled(repoFullName)) return;
+
+  try {
+    const jwt = mintAppJwt(APP_ID, PRIVATE_KEY, Math.floor(clock.now().getTime() / 1000));
+    const { token } = await createInstallationToken(jwt, installationId);
+    const github = new RestGitHubClient({ owner, repo, token });
+
+    const jobs = await github.listWorkflowJobs(run.id);
+    const failedJobs = jobs.filter((j) => j.conclusion === 'failure');
+    if (!failedJobs.length) { console.log(`[ci] ${repoFullName} run ${run.id} failed but no failed job found; skipping`); return; }
+    const failedSummary = failedJobs
+      .map((j) => {
+        const steps = (j.steps ?? []).filter((s) => s.conclusion === 'failure').map((s) => s.name);
+        return `- ${j.name}${steps.length ? `: ${steps.join(', ')}` : ''}`;
+      })
+      .join('\n');
+    const logs = await github.getJobLogs(failedJobs[0]!.id);
+
+    // The change that triggered the run: PR diff if it belongs to a PR, else the commit diff.
+    const prNum = run.pull_requests?.[0]?.number;
+    let diff = '';
+    let changeTitle: string | undefined;
+    if (prNum) {
+      const prData = await github.getPullRequest(prNum).catch(() => null);
+      changeTitle = prData?.title;
+      diff = collectDiff(await github.listPullFiles(prNum).catch(() => []), 60_000);
+    } else if (run.head_sha) {
+      const c = await github.getCommit(run.head_sha).catch(() => null);
+      changeTitle = c?.message?.split('\n')[0];
+      diff = collectDiff(c?.files ?? [], 60_000);
+    }
+
+    const ctx = await reviewContext(github, accountLogin, repoFullName, run.head_branch);
+    if (!ctx) { console.log('[ci] no credential; skipping'); return; }
+    console.log(`[ci] ${repoFullName} run ${run.id} triaging (${failedJobs.length} failed job(s), model ${ctx.model})`);
+    const analysis = await analyzeCiFailure(ctx.cred, ctx.model, {
+      workflow: run.name ?? 'CI',
+      failed: failedSummary,
+      logTail: logs,
+      branch: run.head_branch ?? '',
+      sha: run.head_sha ?? '',
+      ...(changeTitle ? { changeTitle } : {}),
+      ...(diff ? { diff } : {}),
+      ...(ctx.conventions ? { conventions: ctx.conventions } : {}),
+    });
+    if (!analysis) { console.log('[ci] model returned no triage; skipping'); return; }
+    const body = renderCiComment(analysis, ctx.model, run.html_url ?? '');
+    if (prNum) await github.createIssueComment(prNum, body);
+    else if (run.head_sha) await github.createCommitComment(run.head_sha, body);
+    console.log(`[ci] ${repoFullName} run ${run.id} triaged -> ${prNum ? `PR #${prNum}` : `commit ${(run.head_sha ?? '').slice(0, 7)}`}`);
+  } catch (err) {
+    console.error('[ci] error:', (err as Error).message);
+  }
+}
+
 async function handleWebhook(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const raw = await readRawBody(req);
   const headers = {
@@ -649,6 +728,17 @@ async function handleWebhook(req: IncomingMessage, res: ServerResponse): Promise
   if ((headers.event ?? '') === 'issue_comment' && (payload.action ?? '') === 'created' && payload.issue?.pull_request && mentionsBot(payload.comment?.body)) {
     json(res, 202, { status: 'accepted_pr_comment' });
     void processPrCommentReply(payload);
+    return;
+  }
+
+  // CI failure triage: a GitHub Actions workflow finished failing.
+  if ((headers.event ?? '') === 'workflow_run') {
+    if ((payload.action ?? '') === 'completed' && payload.workflow_run?.conclusion === 'failure') {
+      json(res, 202, { status: 'accepted_ci' });
+      void processCiFailure(payload);
+    } else {
+      json(res, 202, { status: 'ignored', event: 'workflow_run', action: payload.action });
+    }
     return;
   }
 

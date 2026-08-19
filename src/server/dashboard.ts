@@ -358,6 +358,12 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       redirect(res, '/app/triggers?saved=1');
       return true;
     }
+    if (req.method === 'POST' && path === '/app/api/ci') {
+      const body = await readBody(req);
+      deps.tenant.setCiTriage(login, body['on'] === 'on');
+      redirect(res, '/app/triggers?saved=1');
+      return true;
+    }
     if (req.method === 'POST' && path === '/app/api/triggers') {
       const body = await readBody(req);
       deps.tenant.setAccountTriggers(login, {
@@ -905,6 +911,7 @@ function viewConnections(deps: DashboardDeps, login: string, url: URL): string {
 function viewTriggers(deps: DashboardDeps, login: string, url: URL): string {
   const t = deps.tenant.getAccountTriggers(login);
   const pr = deps.tenant.getPrReview(login);
+  const ci = deps.tenant.getCiTriage(login);
   const saved = url.searchParams.get('saved') ? banner('ok', 'Saved.') : '';
   const row = (name: string, desc: string, onName: string, onVal: boolean, valName: string, valVal: string) => `
     <div class="trow">
@@ -935,6 +942,17 @@ function viewTriggers(deps: DashboardDeps, login: string, url: URL): string {
         <div class="trow">
           <div class="grow min0"><div class="b sm2">Skip &amp; ask to split above</div><div class="dim sm mt2">If additions exceed this, post a "break it apart" comment instead of reviewing.</div>
             <input class="triginput mono" name="maxAdds" type="number" min="100" value="${pr.maxAdds}"></div>
+        </div>
+        <div class="formactions mt20"><button class="btn btnp" type="submit">Save</button></div>
+      </form>
+    </div>
+    <div class="card">
+      <div class="cardtitle-lg">CI failure triage</div>
+      <p class="dim sm mt4 mb6 mw62">When a GitHub Actions workflow fails, quellbot reads the failed jobs and log tail and posts a short explanation of the likely cause and a fix to try. On a PR it comments on the PR; on a plain push it comments on the commit. Advisory only.</p>
+      <form method="POST" action="/app/api/ci">
+        <div class="trow">
+          <div class="grow min0"><div class="b sm2">Explain failed CI runs</div><div class="dim sm mt2">Needs the <b>Workflow run</b> event enabled on the GitHub App. Skips runs with no failed job.</div></div>
+          <label class="toggle"><input type="checkbox" name="on"${ci.on ? ' checked' : ''}><span class="tracka"><span class="knoba"></span></span></label>
         </div>
         <div class="formactions mt20"><button class="btn btnp" type="submit">Save</button></div>
       </form>

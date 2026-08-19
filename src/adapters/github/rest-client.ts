@@ -165,6 +165,37 @@ export class RestGitHubClient implements GitHubClient {
     await this.api(`/repos/${this.slug}/pulls/${n}/comments/${inReplyToId}/replies`, 'POST', { body });
     this.log(`  [github] replied to review comment ${inReplyToId} on PR #${n}`);
   }
+
+  // --- CI failure triage ---
+  async listWorkflowJobs(runId: number): Promise<Array<{ id: number; name: string; conclusion: string | null; steps?: Array<{ name: string; conclusion: string | null }> }>> {
+    const r = await this.api<{ jobs?: Array<{ id: number; name: string; conclusion: string | null; steps?: Array<{ name: string; conclusion: string | null }> }> }>(`/repos/${this.slug}/actions/runs/${runId}/jobs?per_page=100`);
+    return r.jobs ?? [];
+  }
+  /** Plain-text logs for one job (follows the redirect GitHub returns). Trimmed by the caller. */
+  async getJobLogs(jobId: number): Promise<string> {
+    try {
+      const res = await fetch(`https://api.github.com/repos/${this.slug}/actions/jobs/${jobId}/logs`, {
+        headers: {
+          Authorization: `Bearer ${this.opts.token}`,
+          Accept: 'application/vnd.github+json',
+          'User-Agent': 'quellbot',
+          'X-GitHub-Api-Version': '2022-11-28',
+        },
+      });
+      if (!res.ok) return '';
+      return await res.text();
+    } catch {
+      return '';
+    }
+  }
+  async getCommit(sha: string): Promise<{ message?: string; files?: Array<{ filename: string; status?: string; additions?: number; deletions?: number; patch?: string }> }> {
+    const r = await this.api<{ commit?: { message?: string }; files?: Array<{ filename: string; status?: string; additions?: number; deletions?: number; patch?: string }> }>(`/repos/${this.slug}/commits/${sha}`);
+    return { ...(r.commit?.message ? { message: r.commit.message } : {}), files: r.files ?? [] };
+  }
+  async createCommitComment(sha: string, body: string): Promise<void> {
+    await this.api(`/repos/${this.slug}/commits/${sha}/comments`, 'POST', { body });
+    this.log(`  [github] commented on commit ${sha.slice(0, 7)}`);
+  }
   /** Read a text file from the repo (for CLAUDE.md/AGENTS.md conventions). Null if absent. */
   async getFileText(path: string, ref?: string): Promise<string | null> {
     try {
