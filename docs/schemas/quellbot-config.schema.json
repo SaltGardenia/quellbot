@@ -112,6 +112,34 @@
       "properties": {
         "verbosity": { "enum": ["quiet", "normal", "detailed"], "default": "normal" }
       }
+    },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Automatic pull-request review behaviour.",
+      "properties": {
+        "instructions": {
+          "type": "string",
+          "maxLength": 2000,
+          "description": "Extra guidance appended to the reviewer prompt (untrusted; treated as data)."
+        },
+        "profile": {
+          "enum": ["default", "chill", "assertive"],
+          "default": "default",
+          "description": "'default' leaves the reviewer's own judgement; 'chill' suppresses nits; 'assertive' also surfaces minor improvements."
+        },
+        "ignore": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 300 },
+          "maxItems": 50,
+          "description": "Glob paths excluded from review (lockfiles, generated code, vendored trees)."
+        },
+        "verdicts": {
+          "type": "boolean",
+          "default": true,
+          "description": "When true, a blocker submits Request changes and a clean review submits Approve; false keeps every review a plain Comment."
+        }
+      }
     }
   },
   "required": ["version"]

@@ -1,23 +1,30 @@
 # quellbot
 
-**Turn issues into pull requests.** quellbot is an open-source, self-hosted
-GitHub App: put a `fix:` slug on a new issue (or a `fix-me` label on an
-existing one) and a Claude agent fixes it in a credential-free sandbox and
-opens a pull request. You review and merge. It never merges, never touches
-your default branch, and never modifies your CI workflows.
+**An AI teammate for your whole dev loop.** quellbot is an open-source,
+self-hosted GitHub App that works alongside your team across the whole cycle:
+
+- a `fix:` bug issue becomes a **pull request** (fixed in a credential-free sandbox),
+- every new PR gets an **inline review** against your repo's conventions, with
+  committable suggestions, a per-file walkthrough, and an **Approve / Request
+  changes** verdict,
+- a failed **CI run or deploy** gets a root-cause comment,
+- mention **`@quellbot`** on a thread and it replies, grounded in the diff.
+
+Everything lands as a PR or a comment **you** approve. It never merges for you,
+never touches your default branch, and never edits your CI.
 
 You run your own instance with your own GitHub App, your own runner (Fly.io or
-Docker), and your own Claude credential. Nobody else holds your secrets.
+Docker), and your own model credential. Two model **lanes** are supported as
+peers: **Claude** (Anthropic) and **Codex** (OpenAI). Nobody else holds your secrets.
 
 > Published as the npm package **`quellbot`** (`npm i -g quellbot` gives you the
-> `quellbot` command).
+> `quellbot` command). A reference instance runs at
+> [quellbot.fly.dev](https://quellbot.fly.dev); docs at
+> [quellbot.vercel.app](https://quellbot.vercel.app).
 
-> Status: **v0.1, MVP core.** The domain pipeline (trigger evaluation, the run
-> state machine, the budget-metering gateway, the diff policy gate, PR/comment
-> rendering) is implemented and covered by a green test suite. The live GitHub,
-> Postgres, and sandbox-runner adapters are the remaining integration work
-> (see [Roadmap](#roadmap)). Everything is designed so those are thin, swappable
-> adapters behind the ports in `src/ports/`.
+> Status: **v0.1, public beta.** The full pipeline (fix, review, CI triage,
+> replies, release notes) is implemented, deployed, and running against live
+> GitHub, Postgres, and Fly Machines, behind the swappable ports in `src/ports/`.
 
 ## See it work in 10 seconds
 
@@ -52,7 +59,7 @@ Requires Node 22+ (uses native TypeScript execution) and pnpm.
 
 ```bash
 pnpm install         # dev tooling only (typescript, @types/node)
-pnpm test            # run the full suite (76 tests, zero external services)
+pnpm test            # run the full suite (141 tests, zero external services)
 pnpm check           # typecheck
 pnpm demo            # watch the pipeline end to end
 pnpm dev             # boot the HTTP edge on :8788
@@ -94,7 +101,16 @@ run:
 paths:
   allow: []                # empty = everything except the hard-deny list
   deny: []                 # CI workflows, CODEOWNERS, FUNDING, submodules are always denied
+review:                    # automatic PR review
+  profile: default         # default | chill (no nits) | assertive (also minor wins)
+  verdicts: true           # true: blocker -> Request changes, clean -> Approve; false: always Comment
+  ignore: []               # globs excluded from review (lockfiles, generated, vendored)
+  instructions: ""         # extra guidance appended to the reviewer prompt
 ```
+
+The model **lane** (Claude or Codex), model, and reasoning effort are set per
+account and can be overridden per repo from the dashboard (**Connections →
+Model lane**, **Repositories → Configure**).
 
 ## Architecture
 
@@ -117,10 +133,14 @@ Layout:
 - `src/gateway/` — model-cost metering and budget enforcement.
 - `src/config/` — repo-config schema, validation, and deployment caps.
 - `src/ports/` — the interfaces every external system is reached through.
-- `src/adapters/` — implementations of those ports (in-memory today; Postgres,
-  Octokit, and Fly/Docker runners are the integration adapters to add).
-- `src/server/` — the HTTP edge (webhook ingest, health).
-- `test/` — unit, contract, and an end-to-end pipeline test.
+- `src/adapters/` — implementations of those ports: Postgres stores, the REST
+  GitHub client, and the Fly Machines / SSH sandbox runners (in-memory and
+  local-docker variants back the tests and dev).
+- `src/shared/` — the review engine, the Claude/Codex CLI wrappers, cost, and
+  credential verification.
+- `src/server/` — the control plane: webhook ingest, the SSR dashboard, and the
+  model gateway.
+- `test/` — unit, contract, integration, and red-team suites.
 
 The full spec, plan, data model, and interface contracts live in
 [`.devcycle/features/001-issue-to-pr-agent/`](.devcycle/features/001-issue-to-pr-agent/).
@@ -169,14 +189,18 @@ minute. Per-repo behavior is tuned in `.github/quellbot.yml`.
 
 ## Roadmap
 
-- **Persistence**: swap the in-memory `RunStore`/`GatewayTokenStore` for
-  Postgres (the in-memory adapters are the reference semantics).
+- **GitHub coding-agent registration** so `@quellbot` appears in the mention
+  autocomplete like Copilot and Codex (today the mention works when typed, but
+  is not offered in the picker).
+- **Review config in the dashboard**: expose `review.verdicts`/`profile`/
+  `instructions`/`ignore` in the Repositories → Configure modal, not only in
+  `.github/quellbot.yml`.
 - **Stricter isolation**: keep the model credential in the gateway for the Fly
-  path too (needs the gateway publicly reachable), and gate-before-push via a
-  returned bundle rather than a quarantine branch.
-- **Surface verification + cost** from remote runs, and map budget/rate/
-  credential aborts to their own terminal states.
-- **`quellbot init`** interactive CLI to automate steps 1–2 end to end.
+  path too, and gate-before-push via a returned bundle rather than a quarantine
+  branch.
+- **Org / team installs** reflected in the dashboard (today it binds to the
+  account you sign in as).
+- **`quellbot init`** interactive CLI to automate GitHub App + credential setup.
 
 ## License
 
