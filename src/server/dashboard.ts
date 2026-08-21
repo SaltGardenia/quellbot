@@ -1037,7 +1037,7 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
   return `
   ${flash(url)}
   <style>
-.repolist{max-height:52vh;overflow-y:auto;overflow-x:hidden}
+#repolist.repolist{max-height:52vh;overflow-y:auto;overflow-x:hidden}
 .repolistrow{display:flex;align-items:center;gap:12px;padding:13px 16px;border-bottom:1px solid var(--line);transition:background .14s ease}
 .repolistrow:last-child{border-bottom:0}
 .repolistrow:hover{background:var(--panel2)}

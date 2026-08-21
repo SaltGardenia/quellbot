@@ -29,16 +29,17 @@ function fakeReq(method: string, path: string, opts: { login: string; body?: str
   return req;
 }
 
-/** A ServerResponse stub that records the status code and whether it ended. */
-function fakeRes(): ServerResponse & { statusCode: number; ended: boolean } {
+/** A ServerResponse stub that records the status code, body, and whether it ended. */
+function fakeRes(): ServerResponse & { statusCode: number; ended: boolean; body: string } {
   const res = {
     statusCode: 0,
     ended: false,
+    body: '',
     headersSent: false,
     writeHead(status: number) { this.statusCode = status; this.headersSent = true; return this; },
-    end() { this.ended = true; return this; },
+    end(chunk?: string) { if (chunk) this.body += chunk; this.ended = true; return this; },
   };
-  return res as unknown as ServerResponse & { statusCode: number; ended: boolean };
+  return res as unknown as ServerResponse & { statusCode: number; ended: boolean; body: string };
 }
 
 function makeDeps(tenant: TenantStore, ownedRepos: string[]): DashboardDeps {
@@ -85,4 +86,39 @@ test('POST /app/api/repo/enabled: an owner can toggle their own repo', async () 
   assert.equal(handled, true);
   assert.equal(res.statusCode, 204);
   assert.equal(tenant.isRepoEnabled('alice/ownedrepo'), false);
+});
+
+test('GET /app/repositories: the repo list stays scrollable past the .card.p0 override', async () => {
+  // #repolist carries classes "card p0 repolist". `.card.p0` sets `overflow:hidden`
+  // with specificity (0,2,0), which beats a bare `.repolist{overflow-y:auto}` rule
+  // (0,1,0) regardless of source order, silently clipping the list to max-height
+  // with no way to scroll to the rest. The scroll rule must outrank it (e.g. via
+  // the #repolist id) or repos past the fold become unreachable.
+  const tenant = new TenantStore(SECRET);
+  const deps = makeDeps(tenant, ['alice/ownedrepo']);
+  deps.data = {
+    snapshot: async () => ({
+      runs: [], spendCents: 0, monthlyCapCents: 0, perRunCapCents: 0, maxCalls: 0,
+      subsidized: false, subsidizedCents: 0, infraUsd: 0,
+    }),
+    run: async () => null,
+  } as unknown as DashboardDeps['data'];
+  deps.alerts = {
+    unreadCount: async () => 0,
+    list: async () => [],
+  } as unknown as DashboardDeps['alerts'];
+  const req = fakeReq('GET', '/app/repositories', { login: 'alice' });
+  const res = fakeRes();
+
+  const handled = await handleDashboard(req, res, deps);
+  assert.equal(handled, true);
+  assert.equal(res.statusCode, 200);
+  const cardP0 = /\.card\.p0\{[^}]*overflow:hidden[^}]*\}/.exec(res.body);
+  const repolist = /(#repolist(?:\.repolist)?|\.repolist)\{[^}]*overflow-y:auto[^}]*\}/.exec(res.body);
+  assert.ok(cardP0, 'expected the .card.p0 overflow:hidden rule to still exist');
+  assert.ok(repolist, 'expected an overflow-y:auto rule for the repo list');
+  const repolistSelector = repolist[1] ?? '';
+  const hasId = repolistSelector.includes('#repolist');
+  const classCount = (repolistSelector.match(/\./g) || []).length;
+  assert.ok(hasId || classCount >= 2, `repo list scroll rule "${repolistSelector}" must be at least as specific as ".card.p0" or it gets overridden`);
 });
