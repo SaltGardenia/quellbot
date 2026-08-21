@@ -24,5 +24,8 @@ primary_region = "iad"
     soft_limit = 200
 
 [[vm]]
-  size = "shared-cpu-1x"
-  memory = "512mb"
+  # The control plane spawns the Claude Code CLI (a heavy Node runtime) for
+  # every review, CI triage, and reply. 512MB starved it into GC thrashing
+  # (reviews took minutes); this gives the CLI room and CPU to run promptly.
+  size = "shared-cpu-2x"
+  memory = "2048mb"

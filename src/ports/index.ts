@@ -169,6 +169,30 @@ export interface Alert {
   emailSentAt?: Date;
 }
 
+export type ActivityKind = 'review' | 'ci_triage' | 'reply' | 'hotfix';
+
+/** A non-fix action quellbot took (PR review, CI triage, mention reply). Fixes
+ * are RunRecords; these are the lighter-weight actions that also cost money and
+ * count as activity in the dashboard. */
+export interface Activity {
+  id: string;
+  account: string; // owning account login (lowercased) - the isolation key
+  repo: string;
+  kind: ActivityKind;
+  ref: string;         // PR number, commit sha, or comment ref (for display)
+  prNumber?: number;   // present when it relates to a PR (for linking)
+  costCents: number;
+  model: string;
+  note: string;        // short human summary for the activity feed
+  url?: string;        // GitHub link (PR/commit) for the row
+  createdAt: Date;
+}
+
+export interface ActivityStore {
+  record(a: Omit<Activity, 'id' | 'createdAt'>): Promise<void>;
+  list(account: string, limit?: number): Promise<Activity[]>; // newest first, account-scoped
+}
+
 /** Per-tenant health alerts (dead token, budget cap, rate limit, run failure).
  * Every method is account-scoped; there is no cross-account read path. */
 export interface AlertStore {

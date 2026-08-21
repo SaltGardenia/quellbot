@@ -38,7 +38,11 @@ export interface SshRunnerConfig {
   port?: number;
   cloneToken: string;
   modelToken: string;
-  modelKind: 'claude_oauth_token' | 'anthropic_api_key';
+  modelKind: string; // claude_oauth_token | anthropic_api_key | openai_api_key | chatgpt_token
+  /** Which model lane the sandbox agent runs on (default claude). */
+  lane?: 'claude' | 'codex';
+  /** Codex reasoning effort (low|medium|high); ignored on the claude lane. */
+  effort?: string;
   github: RestGitHubClient;
   /** Extra environment injected into the run (per-repo env from the dashboard). */
   extraEnv?: Record<string, string>;
@@ -64,8 +68,16 @@ export class SshRunner implements RunnerBackend {
     // can legally contain a single quote, so naive quoting would let a crafted
     // base branch (or repo/model value) break out and inject on the host.
     const sq = (v: string): string => `'${v.replace(/'/g, "'\\''")}'`;
-    const modelVar = this.cfg.modelKind === 'anthropic_api_key' ? 'ANTHROPIC_API_KEY' : 'CLAUDE_CODE_OAUTH_TOKEN';
+    // Lane-specific model auth assignments (last duplicate wins in the remote shell).
+    const modelAssigns =
+      this.cfg.lane === 'codex'
+        ? [`LANE='codex'`, `CODEX_AUTH_KIND=${sq(this.cfg.modelKind)}`, `CODEX_AUTH_SECRET=${sq(this.cfg.modelToken)}`, ...(this.cfg.effort ? [`EFFORT=${sq(this.cfg.effort)}`] : [])]
+        : [`${this.cfg.modelKind === 'anthropic_api_key' ? 'ANTHROPIC_API_KEY' : 'CLAUDE_CODE_OAUTH_TOKEN'}=${sq(this.cfg.modelToken)}`];
     const remoteEnv = [
+      // Tenant-supplied env goes FIRST so the fixed assignments below win: in the
+      // remote shell the last duplicate assignment wins, so a repo's configured
+      // env can never overwrite CLONE_TOKEN, REPO, BASE_BRANCH, or the model token.
+      ...Object.entries(this.cfg.extraEnv ?? {}).map(([k, v]) => `${k}=${sq(v)}`),
       `REPO=${sq(task.repoFullName)}`,
       `BASE_BRANCH=${sq(task.baseBranch)}`,
       `RESULT_BRANCH=${sq(branch)}`,
@@ -75,8 +87,7 @@ export class SshRunner implements RunnerBackend {
       `TITLE_B64=${sq(b64(task.issue.title))}`,
       `BODY_B64=${sq(b64(task.issue.body ?? ''))}`,
       `GUIDANCE_B64=${sq(b64(task.guidance ?? ''))}`,
-      ...Object.entries(this.cfg.extraEnv ?? {}).map(([k, v]) => `${k}=${sq(v)}`),
-      `${modelVar}=${sq(this.cfg.modelToken)}`,
+      ...modelAssigns,
     ].join(' ');
 
     const timeoutMs =

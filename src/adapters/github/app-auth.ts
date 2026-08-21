@@ -55,6 +55,7 @@ export interface InstallationToken {
 export interface InstalledRepo {
   full_name: string;
   private: boolean;
+  pushed_at?: string | null;  // last push time; used to order repos like GitHub does
 }
 
 export function getApp(jwt: string): Promise<AppInfo> {

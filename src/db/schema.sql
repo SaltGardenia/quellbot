@@ -109,6 +109,20 @@ alter table accounts add column if not exists ci_triage_on boolean not null defa
 alter table accounts add column if not exists monthly_cap_cents int;
 alter table accounts add column if not exists per_run_cap_cents int;
 alter table accounts add column if not exists max_model_calls_per_run int;
+alter table accounts add column if not exists default_lane text;
+alter table accounts add column if not exists codex_model text;
+alter table accounts add column if not exists codex_effort text;
+alter table repo_settings add column if not exists lane text;
+alter table repo_settings add column if not exists effort text;
+
+-- Codex-lane credential (kept separate from the claude-lane account_credentials table).
+create table if not exists account_codex_credentials (
+  account_login text primary key,
+  kind text not null,
+  ciphertext text not null,
+  last_four text,
+  updated_at timestamptz not null default now()
+);
 
 create table if not exists alerts (
   id bigserial primary key,
@@ -122,6 +136,21 @@ create table if not exists alerts (
   email_sent_at timestamptz
 );
 create index if not exists alerts_account_created_idx on alerts (account, created_at desc);
+
+create table if not exists activity (
+  id bigserial primary key,
+  account text not null,
+  repo text not null,
+  kind text not null,
+  ref text not null,
+  pr_number int,
+  cost_cents int not null default 0,
+  model text not null,
+  note text not null,
+  url text,
+  created_at timestamptz not null default now()
+);
+create index if not exists activity_account_created_idx on activity (account, created_at desc);
 
 -- Admin invites by email; the invite is bound to whatever GitHub login the
 -- recipient signs in with, so a link can be sent before their login is known.

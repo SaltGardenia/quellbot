@@ -39,6 +39,14 @@ export interface RepoConfig {
   comments: {
     verbosity: 'quiet' | 'normal' | 'detailed';
   };
+  review: {
+    /** Extra guidance appended to the reviewer prompt (untrusted; treated as data). */
+    instructions: string;
+    /** 'default' leaves the reviewer's own judgement; 'chill' suppresses nits; 'assertive' surfaces minor wins. */
+    profile: 'default' | 'chill' | 'assertive';
+    /** Glob paths excluded from PR review (lockfiles, generated code, vendored trees). */
+    ignore: string[];
+  };
 }
 
 export const DEFAULT_CONFIG: RepoConfig = {
@@ -61,6 +69,7 @@ export const DEFAULT_CONFIG: RepoConfig = {
   verify: { testCommands: [], setupCommands: [] },
   paths: { allow: [], deny: [], maxChangedFiles: 40, maxChangedLines: 3000 },
   comments: { verbosity: 'normal' },
+  review: { instructions: '', profile: 'default', ignore: [] },
 };
 
 export type ValidationResult =
@@ -214,6 +223,27 @@ export function validateConfig(input: unknown): ValidationResult {
       }
       cfg.comments.verbosity = c['verbosity'] as RepoConfig['comments']['verbosity'];
     }
+  }
+
+  // review
+  if (input['review'] !== undefined) {
+    const rv = input['review'];
+    if (!isObject(rv)) return fail('review', 'must be a mapping');
+    if (rv['instructions'] !== undefined) {
+      if (typeof rv['instructions'] !== 'string' || rv['instructions'].length > 2000) {
+        return fail('review.instructions', 'must be a string up to 2000 chars');
+      }
+      cfg.review.instructions = rv['instructions'];
+    }
+    if (rv['profile'] !== undefined) {
+      if (!['default', 'chill', 'assertive'].includes(rv['profile'] as string)) {
+        return fail('review.profile', "must be 'default', 'chill', or 'assertive'");
+      }
+      cfg.review.profile = rv['profile'] as RepoConfig['review']['profile'];
+    }
+    const ignore = stringArray(rv, 'ignore', 'review', 50);
+    if (ignore instanceof ConfigError) return { ok: false, error: ignore };
+    cfg.review.ignore = ignore;
   }
 
   return { ok: true, config: cfg };

@@ -10,7 +10,7 @@ import {
   verifyCookie,
 } from '../src/shared/crypto.ts';
 import { redactString, redactDeep } from '../src/shared/redact.ts';
-import { computeCostCents, priceFor, isPriced, resolveModel } from '../src/shared/cost.ts';
+import { computeCostCents, priceFor, isPriced, resolveModel, flyRunCostUsd } from '../src/shared/cost.ts';
 
 test('crypto: sha256Hex is stable and 64 chars', () => {
   assert.equal(sha256Hex('abc'), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
@@ -77,6 +77,14 @@ test('cost: computeCostCents rounds up and never returns 0 for usage', () => {
 
 test('cost: unknown model throws (never silently free)', () => {
   assert.throws(() => priceFor('mystery-model'));
+});
+
+test('cost: flyRunCostUsd scales with duration and disables at rate 0', () => {
+  assert.equal(flyRunCostUsd(0), 0);
+  assert.equal(flyRunCostUsd(-5), 0); // guards against clock skew
+  assert.equal(flyRunCostUsd(100, 0.001), 0.1);
+  assert.equal(flyRunCostUsd(100, 0), 0); // self-hosted runners set the rate to 0
+  assert.ok(flyRunCostUsd(60) > 0); // default rate is non-zero
 });
 
 import { encryptSecret, decryptSecret } from '../src/shared/crypto.ts';

@@ -59,8 +59,12 @@ export interface RepoSettings {
   env?: Record<string, string>;
   /** Per-repo trigger overrides (blank fields inherit the defaults). */
   trigger?: TriggerOverride;
-  /** Explicit model id for this repo (full id, e.g. claude-opus-5). */
+  /** Explicit model id for this repo (full id, e.g. claude-opus-5, or a codex id). */
   model?: string;
+  /** Which model lane this repo uses (overrides the account default lane). */
+  lane?: 'claude' | 'codex';
+  /** Reasoning effort for the codex lane (low|medium|high); ignored for claude. */
+  effort?: string;
   /** The account that owns/configured this repo (for dashboard listing). */
   accountLogin?: string;
   /** Master on/off for this repo. Undefined or true = enabled. */
@@ -73,8 +77,14 @@ export interface Account {
   createdAt: Date;
   role?: 'admin' | 'user';
   email?: string;
-  /** Account-wide default model id (applies to all the account's repos). */
+  /** Account-wide default model id for the claude lane (applies to all repos). */
   defaultModel?: string;
+  /** Which model lane the account uses by default (claude|codex). */
+  defaultLane?: 'claude' | 'codex';
+  /** Default model id for the codex lane (empty = codex's own default). */
+  codexModel?: string;
+  /** Default reasoning effort for the codex lane (low|medium|high). */
+  codexEffort?: string;
   /** Review new PRs on the account's repos (default on). */
   prReviewOn?: boolean;
   /** Skip review + ask to split when additions exceed this (default 7000). */
@@ -101,6 +111,8 @@ export class TenantStore {
   private readonly emailInvites = new Map<string, EmailInvite>(); // key: lowercased email
   private readonly accounts = new Map<string, Account>();
   private readonly accountCred = new Map<string, StoredCredential>();
+  // Codex-lane credential, stored separately so the existing claude-lane table is untouched.
+  private readonly accountCodexCred = new Map<string, { kind: string; ciphertext: string; lastFour: string }>();
   private readonly accountFly = new Map<string, FlyConfig>();
   private readonly accountTriggers = new Map<string, AccountTriggers>();
   private readonly repoSettings = new Map<string, RepoSettings>(); // key: owner/repo
@@ -136,7 +148,7 @@ export class TenantStore {
         createdAt: new Date(r['created_at'] as string),
         ...(r['accepted_at'] ? { acceptedAt: new Date(r['accepted_at'] as string) } : {}),
       });
-    for (const r of await sql`select login, invited_by, created_at, role, email, default_model, pr_review_on, pr_review_max_adds, ci_triage_on, monthly_cap_cents, per_run_cap_cents, max_model_calls_per_run from accounts`)
+    for (const r of await sql`select login, invited_by, created_at, role, email, default_model, default_lane, codex_model, codex_effort, pr_review_on, pr_review_max_adds, ci_triage_on, monthly_cap_cents, per_run_cap_cents, max_model_calls_per_run from accounts`)
       this.accounts.set(String(r['login']).toLowerCase(), {
         login: r['login'] as string,
         invitedBy: r['invited_by'] as string,
@@ -144,6 +156,9 @@ export class TenantStore {
         ...(r['role'] ? { role: r['role'] as 'admin' | 'user' } : {}),
         ...(r['email'] ? { email: r['email'] as string } : {}),
         ...(r['default_model'] ? { defaultModel: r['default_model'] as string } : {}),
+        ...(r['default_lane'] === 'codex' ? { defaultLane: 'codex' as const } : {}),
+        ...(r['codex_model'] ? { codexModel: r['codex_model'] as string } : {}),
+        ...(r['codex_effort'] ? { codexEffort: r['codex_effort'] as string } : {}),
         ...(r['pr_review_on'] != null ? { prReviewOn: r['pr_review_on'] as boolean } : {}),
         ...(r['pr_review_max_adds'] != null ? { prReviewMaxAdds: r['pr_review_max_adds'] as number } : {}),
         ...(r['ci_triage_on'] != null ? { ciTriageOn: r['ci_triage_on'] as boolean } : {}),
@@ -155,6 +170,8 @@ export class TenantStore {
       this.installations.set(Number(r['installation_id']), String(r['account_login']).toLowerCase());
     for (const r of await sql`select * from account_credentials`)
       this.accountCred.set(String(r['account_login']).toLowerCase(), { kind: r['kind'] as CredentialKind, ciphertext: r['ciphertext'] as string, lastFour: r['last_four'] as string, updatedAt: new Date(r['updated_at'] as string) });
+    for (const r of await sql`select * from account_codex_credentials`)
+      this.accountCodexCred.set(String(r['account_login']).toLowerCase(), { kind: r['kind'] as string, ciphertext: r['ciphertext'] as string, lastFour: r['last_four'] as string });
     for (const r of await sql`select * from account_fly`)
       this.accountFly.set(String(r['account_login']).toLowerCase(), { apiTokenCiphertext: r['api_token_ciphertext'] as string, app: r['app'] as string, image: r['image'] as string, lastFour: r['last_four'] as string });
     for (const r of await sql`select * from account_triggers`)
@@ -179,6 +196,8 @@ export class TenantStore {
       }
       if (r['account_login']) s.accountLogin = r['account_login'] as string;
       if (r['model']) s.model = r['model'] as string;
+      if (r['lane'] === 'codex' || r['lane'] === 'claude') s.lane = r['lane'] as 'claude' | 'codex';
+      if (r['effort']) s.effort = r['effort'] as string;
       if (r['enabled'] != null) s.enabled = r['enabled'] as boolean;
       this.repoSettings.set(String(r['repo_full_name']).toLowerCase(), s);
     }
@@ -285,6 +304,63 @@ export class TenantStore {
     return c ? { kind: c.kind, lastFour: c.lastFour } : null;
   }
 
+  // --- codex-lane credential (peer of the claude-lane account credential) ---
+  setCodexCredential(login: string, kind: string, plaintext: string): void {
+    const c = { kind, ciphertext: encryptSecret(plaintext, this.encKey), lastFour: '…' + plaintext.slice(-4) };
+    this.accountCodexCred.set(login.toLowerCase(), c);
+    this.p((sql) => sql`insert into account_codex_credentials (account_login, kind, ciphertext, last_four) values (${login.toLowerCase()}, ${c.kind}, ${c.ciphertext}, ${c.lastFour}) on conflict (account_login) do update set kind = excluded.kind, ciphertext = excluded.ciphertext, last_four = excluded.last_four, updated_at = now()`);
+  }
+  clearCodexCredential(login: string): void {
+    this.accountCodexCred.delete(login.toLowerCase());
+    this.p((sql) => sql`delete from account_codex_credentials where account_login = ${login.toLowerCase()}`);
+  }
+  accountCodexCredentialInfo(login: string): { kind: string; lastFour: string } | null {
+    const c = this.accountCodexCred.get(login.toLowerCase());
+    return c ? { kind: c.kind, lastFour: c.lastFour } : null;
+  }
+  /** Decrypt the account's codex credential for a run (account-level only for now). */
+  resolveCodexCredential(login: string | undefined): { secret: string; kind: string } | null {
+    if (!login) return null;
+    const c = this.accountCodexCred.get(login.toLowerCase());
+    if (!c) return null;
+    const s = decryptSecret(c.ciphertext, this.encKey);
+    return s ? { secret: s, kind: c.kind } : null;
+  }
+
+  // --- lane selection ---
+  /** The lane a run uses: repo override -> account default -> claude. */
+  getLane(login: string | undefined, repoFullName: string): 'claude' | 'codex' {
+    const repo = this.repoSettings.get(repoFullName.toLowerCase())?.lane;
+    if (repo === 'codex' || repo === 'claude') return repo;
+    return (login ? this.accounts.get(login.toLowerCase())?.defaultLane : undefined) === 'codex' ? 'codex' : 'claude';
+  }
+  setDefaultLane(login: string, lane: 'claude' | 'codex'): void {
+    const key = login.toLowerCase();
+    const a = this.accounts.get(key); if (a) a.defaultLane = lane;
+    this.p((sql) => sql`update accounts set default_lane = ${lane} where login = ${key}`);
+  }
+  setCodexDefaults(login: string, model: string | null, effort: string | null): void {
+    const key = login.toLowerCase();
+    const a = this.accounts.get(key);
+    if (a) {
+      if (model) a.codexModel = model; else delete a.codexModel;
+      if (effort) a.codexEffort = effort; else delete a.codexEffort;
+    }
+    this.p((sql) => sql`update accounts set codex_model = ${model || null}, codex_effort = ${effort || null} where login = ${key}`);
+  }
+  /** Model id for a lane: repo override -> account per-lane default -> platform default ('' = codex default). */
+  resolveLaneModel(login: string | undefined, repoFullName: string, lane: 'claude' | 'codex', platformDefault: string): string {
+    const repo = this.repoSettings.get(repoFullName.toLowerCase())?.model;
+    if (repo) return repo;
+    const a = login ? this.accounts.get(login.toLowerCase()) : undefined;
+    return lane === 'codex' ? (a?.codexModel ?? '') : (a?.defaultModel ?? platformDefault);
+  }
+  /** Codex reasoning effort: repo override -> account default -> medium. */
+  resolveCodexEffort(login: string | undefined, repoFullName: string): string {
+    const repo = this.repoSettings.get(repoFullName.toLowerCase())?.effort;
+    return repo ?? (login ? this.accounts.get(login.toLowerCase())?.codexEffort : undefined) ?? 'medium';
+  }
+
   // --- account Fly.io connection ---
   setAccountFly(login: string, apiToken: string, app: string, image: string): void {
     const f: FlyConfig = { apiTokenCiphertext: encryptSecret(apiToken, this.encKey), app, image, lastFour: '…' + apiToken.slice(-4) };
@@ -333,12 +409,12 @@ export class TenantStore {
     const next = { ...cur, ...patch };
     this.repoSettings.set(repoFullName.toLowerCase(), next);
     this.p((sql) => sql`
-      insert into repo_settings (repo_full_name, model_tier, budget_cents, cred_kind, cred_ciphertext, cred_last_four, fly_api_token_ciphertext, fly_app, fly_image, fly_last_four, env, trigger_label, trigger_slug, trigger_command, account_login, model, enabled)
+      insert into repo_settings (repo_full_name, model_tier, budget_cents, cred_kind, cred_ciphertext, cred_last_four, fly_api_token_ciphertext, fly_app, fly_image, fly_last_four, env, trigger_label, trigger_slug, trigger_command, account_login, model, lane, effort, enabled)
       values (${repoFullName.toLowerCase()}, ${next.modelTier ?? null}, ${next.budgetCents ?? null},
         ${next.credential?.kind ?? null}, ${next.credential?.ciphertext ?? null}, ${next.credential?.lastFour ?? null},
         ${next.fly?.apiTokenCiphertext ?? null}, ${next.fly?.app ?? null}, ${next.fly?.image ?? null}, ${next.fly?.lastFour ?? null},
         ${next.env ? sql.json(next.env as never) : null},
-        ${next.trigger?.label ?? null}, ${next.trigger?.slug ?? null}, ${next.trigger?.command ?? null}, ${next.accountLogin ?? null}, ${next.model ?? null}, ${next.enabled ?? true})
+        ${next.trigger?.label ?? null}, ${next.trigger?.slug ?? null}, ${next.trigger?.command ?? null}, ${next.accountLogin ?? null}, ${next.model ?? null}, ${next.lane ?? null}, ${next.effort ?? null}, ${next.enabled ?? true})
       on conflict (repo_full_name) do update set
         model_tier = excluded.model_tier, budget_cents = excluded.budget_cents,
         cred_kind = excluded.cred_kind, cred_ciphertext = excluded.cred_ciphertext, cred_last_four = excluded.cred_last_four,
@@ -346,7 +422,7 @@ export class TenantStore {
         env = excluded.env,
         trigger_label = excluded.trigger_label, trigger_slug = excluded.trigger_slug, trigger_command = excluded.trigger_command,
         account_login = coalesce(excluded.account_login, repo_settings.account_login),
-        model = excluded.model, enabled = excluded.enabled`);
+        model = excluded.model, lane = excluded.lane, effort = excluded.effort, enabled = excluded.enabled`);
   }
 
   // --- account-level trigger defaults (with on/off switches) ---

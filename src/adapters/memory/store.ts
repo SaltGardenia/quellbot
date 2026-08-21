@@ -9,6 +9,8 @@ import type {
   Alert,
   AlertStore,
   AlertType,
+  Activity,
+  ActivityStore,
   GatewayTokenStore,
   InsertRunResult,
   NewRun,
@@ -286,6 +288,19 @@ export class MemoryAlertStore implements AlertStore {
   async markEmailed(id: string): Promise<void> {
     const r = this.rows.find((x) => x.id === id);
     if (r) r.emailSentAt = this.clock.now();
+  }
+}
+
+export class MemoryActivityStore implements ActivityStore {
+  private seq = 0;
+  private readonly rows: Activity[] = [];
+  constructor(private readonly clock: Clock) {}
+  async record(a: Omit<Activity, 'id' | 'createdAt'>): Promise<void> {
+    this.rows.push({ ...a, account: a.account.toLowerCase(), id: 'a' + ++this.seq, createdAt: this.clock.now() });
+  }
+  async list(account: string, limit = 100): Promise<Activity[]> {
+    const key = account.toLowerCase();
+    return this.rows.filter((r) => r.account === key).sort((x, y) => y.createdAt.getTime() - x.createdAt.getTime()).slice(0, limit);
   }
 }
 

@@ -8,8 +8,9 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends git ca-certificates ripgrep curl jq \
   && rm -rf /var/lib/apt/lists/*
 
-# The agent is the real Claude Code CLI (pinned in the image, not fetched per run).
-RUN npm install -g @anthropic-ai/claude-code@latest
+# Both model lanes ship in the image: the real Claude Code CLI and the OpenAI
+# Codex CLI. The entrypoint picks one via the LANE env var (default claude).
+RUN npm install -g @anthropic-ai/claude-code@latest @openai/codex@0.149.0
 
 # nftables-based egress lockdown would be added here for the hosted,
 # multi-tenant posture (deny-by-default, allow gateway + registries). For a

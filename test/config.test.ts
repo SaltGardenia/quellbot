@@ -15,6 +15,20 @@ test('config: wrong version rejected with path', () => {
   assert.equal(r.error.path, 'version');
 });
 
+test('config: review section parses instructions, profile, ignore', () => {
+  const r = validateConfig({ version: 1, review: { instructions: 'be terse', profile: 'chill', ignore: ['*.lock', 'gen/**'] } });
+  assert.ok(r.ok);
+  assert.equal(r.config.review.instructions, 'be terse');
+  assert.equal(r.config.review.profile, 'chill');
+  assert.deepEqual(r.config.review.ignore, ['*.lock', 'gen/**']);
+});
+
+test('config: invalid review.profile rejected with path', () => {
+  const r = validateConfig({ version: 1, review: { profile: 'spicy' } });
+  assert.ok(!r.ok);
+  assert.equal(r.error.path, 'review.profile');
+});
+
 test('config: non-object root rejected', () => {
   assert.ok(!validateConfig(null).ok);
   assert.ok(!validateConfig([1, 2]).ok);

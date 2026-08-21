@@ -58,6 +58,20 @@ export function isPriced(model: string): boolean {
   return resolveModel(model) in PRICES;
 }
 
+/**
+ * Rough Fly Machines cost of one ephemeral sandbox run: a shared-cpu-1x with
+ * ~2GB RAM, billed per second only while running. This is an estimate for
+ * visibility ("what did the infra cost"), not a bill. Deployments not on Fly
+ * (self-hosted SSH/local runners) can zero the rate via FLY_MACHINE_USD_PER_SEC.
+ */
+export const FLY_USD_PER_SEC_DEFAULT = 0.0000027;
+
+/** Estimated Fly infra cost in USD for a run of `durationSec` seconds. */
+export function flyRunCostUsd(durationSec: number, ratePerSec = FLY_USD_PER_SEC_DEFAULT): number {
+  if (!(durationSec > 0) || !(ratePerSec > 0)) return 0;
+  return durationSec * ratePerSec;
+}
+
 /** Compute the integer-cent cost of one usage record, rounded up (never free). */
 export function computeCostCents(usage: TokenUsage, model: string): number {
   const p = priceFor(model);

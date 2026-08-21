@@ -4,7 +4,13 @@
 FROM node:24-slim
 
 WORKDIR /app
-RUN npm i -g pnpm@9
+# Pin the CLI: runClaude parses its --output-format json by field name, so an
+# unpinned upstream release could silently change the schema and break reviews.
+# Both model lanes: the Claude Code CLI (claude lane) and the OpenAI Codex CLI
+# (codex lane). Reviews / CI triage / replies run on whichever lane an account picks.
+RUN npm i -g pnpm@9 @anthropic-ai/claude-code@2.1.235 @openai/codex@0.149.0
+# Pre-complete the CLI first-run onboarding so `claude -p` runs fast + non-interactively.
+RUN printf '%s' '{"hasCompletedOnboarding":true,"bypassPermissionsModeAccepted":true,"theme":"dark"}' > /root/.claude.json
 
 # Install only runtime deps (postgres, yaml). Dev/docs deps are skipped.
 COPY package.json pnpm-lock.yaml ./

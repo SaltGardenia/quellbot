@@ -13,3 +13,4 @@ api-samples/*.local.*
 docs/.vitepress/dist/
 docs/.vitepress/cache/
 .vercel
+.shots/

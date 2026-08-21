@@ -23,9 +23,13 @@ export interface FlyRunnerConfig {
   image: string; // pinned sandbox image ref (registry.fly.io/... @sha256:...)
   /** Per-run installation token for clone + push inside the machine. */
   cloneToken: string;
-  /** The subscription OAuth token (or API key) the machine authenticates with. */
+  /** The model credential the machine authenticates with (claude or codex lane). */
   modelToken: string;
-  modelKind: 'claude_oauth_token' | 'anthropic_api_key';
+  modelKind: string; // claude_oauth_token | anthropic_api_key | openai_api_key | chatgpt_token
+  /** Which model lane the sandbox agent runs on (default claude). */
+  lane?: 'claude' | 'codex';
+  /** Codex reasoning effort (low|medium|high); ignored on the claude lane. */
+  effort?: string;
   /** GitHub client (control plane) used to inspect the pushed branch. */
   github: RestGitHubClient;
   /** Extra environment injected into the run (per-repo env from the dashboard). */
@@ -83,12 +87,20 @@ export class FlyMachinesRunner implements RunnerBackend {
   async execute(task: RunTask, opts?: { deadline: Date; gatewayToken: string }): Promise<RunResult> {
     const [owner, repo] = task.repoFullName.split('/');
     const branch = `quellbot/issue-${task.issue.number}`;
-    const modelEnv =
-      this.cfg.modelKind === 'anthropic_api_key'
-        ? { ANTHROPIC_API_KEY: this.cfg.modelToken }
-        : { CLAUDE_CODE_OAUTH_TOKEN: this.cfg.modelToken };
+    // Lane-specific model auth. Codex authenticates a private CODEX_HOME inside
+    // the machine from these; claude reads its env var directly.
+    const modelEnv: Record<string, string> =
+      this.cfg.lane === 'codex'
+        ? { LANE: 'codex', CODEX_AUTH_KIND: this.cfg.modelKind, CODEX_AUTH_SECRET: this.cfg.modelToken, ...(this.cfg.effort ? { EFFORT: this.cfg.effort } : {}) }
+        : this.cfg.modelKind === 'anthropic_api_key'
+          ? { ANTHROPIC_API_KEY: this.cfg.modelToken }
+          : { CLAUDE_CODE_OAUTH_TOKEN: this.cfg.modelToken };
 
     const env: Record<string, string> = {
+      // Tenant-supplied env goes FIRST so the fixed run vars below (and the
+      // trailing modelEnv) always win: a repo's configured env can never
+      // overwrite CLONE_TOKEN, REPO, BASE_BRANCH, or the model token.
+      ...(this.cfg.extraEnv ?? {}),
       REPO: task.repoFullName,
       BASE_BRANCH: task.baseBranch,
       RESULT_BRANCH: branch,
@@ -98,7 +110,6 @@ export class FlyMachinesRunner implements RunnerBackend {
       GUIDANCE: task.guidance ?? '',
       MODEL: task.model,
       CLONE_TOKEN: this.cfg.cloneToken,
-      ...(this.cfg.extraEnv ?? {}),
       ...modelEnv,
     };
 

@@ -129,7 +129,16 @@ export class RestGitHubClient implements GitHubClient {
     return this.api(`/repos/${this.slug}/pulls/${n}`);
   }
   async listPullFiles(n: number): Promise<Array<{ filename: string; additions: number; deletions: number; status: string; patch?: string }>> {
-    return this.api(`/repos/${this.slug}/pulls/${n}/files?per_page=100`);
+    // Paginate: GitHub returns 100 files per page, up to 3000 for this endpoint.
+    // Without this a PR of >100 files would be reviewed only in part.
+    type F = { filename: string; additions: number; deletions: number; status: string; patch?: string };
+    const all: F[] = [];
+    for (let page = 1; page <= 30; page++) {
+      const batch = await this.api<F[]>(`/repos/${this.slug}/pulls/${n}/files?per_page=100&page=${page}`);
+      all.push(...batch);
+      if (batch.length < 100) break;
+    }
+    return all;
   }
   /** Check runs on a commit (CI status). Used to fold failing checks into a review. */
   async listCheckRuns(ref: string): Promise<Array<{ name: string; status: string; conclusion: string | null }>> {
@@ -160,10 +169,20 @@ export class RestGitHubClient implements GitHubClient {
   async createReviewWithComments(
     n: number,
     body: string,
-    comments: Array<{ path: string; line: number; side: 'RIGHT' | 'LEFT'; body: string }>,
+    comments: Array<{ path: string; line: number; side: 'RIGHT' | 'LEFT'; body: string; start_line?: number; start_side?: 'RIGHT' | 'LEFT' }>,
   ): Promise<void> {
-    await this.api(`/repos/${this.slug}/pulls/${n}/reviews`, 'POST', { event: 'COMMENT', body, comments });
-    this.log(`  [github] review + ${comments.length} inline comment(s) on PR #${n}`);
+    // GitHub rejects the whole review if any comment's line does not sit on the
+    // diff, so a multi-line anchor is best-effort: keep start_line only when it
+    // is strictly above `line` (a valid range), otherwise fall back to single-line.
+    const clean = comments.map((c) => {
+      if (c.start_line != null && c.start_line < c.line) {
+        return { ...c, start_line: c.start_line, start_side: c.start_side ?? c.side };
+      }
+      const { start_line: _s, start_side: _ss, ...single } = c;
+      return single;
+    });
+    await this.api(`/repos/${this.slug}/pulls/${n}/reviews`, 'POST', { event: 'COMMENT', body, comments: clean });
+    this.log(`  [github] review + ${clean.length} inline comment(s) on PR #${n}`);
   }
   /** Reply to an existing review (inline) comment, threading under it. */
   async replyToReviewComment(n: number, inReplyToId: number, body: string): Promise<void> {
@@ -206,9 +225,57 @@ export class RestGitHubClient implements GitHubClient {
   async listPullsForSha(sha: string): Promise<Array<{ number: number; state: string }>> {
     return this.api(`/repos/${this.slug}/commits/${sha}/pulls?per_page=100`);
   }
+
+  /** The most recent releases (newest first). Used to find the previous tag when drafting notes. */
+  async listReleases(limit = 10): Promise<Array<{ tag_name: string; draft: boolean; prerelease: boolean }>> {
+    return this.api(`/repos/${this.slug}/releases?per_page=${limit}`);
+  }
+
+  /** Commit subjects between two refs (base..head), oldest first. For release-note drafting. */
+  async listCommitsBetween(base: string, head: string): Promise<Array<{ sha: string; message: string; author: string }>> {
+    const r = await this.api<{ commits?: Array<{ sha: string; commit: { message: string }; author?: { login?: string } | null }> }>(
+      `/repos/${this.slug}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}?per_page=250`,
+    );
+    return (r.commits ?? []).map((c) => ({ sha: c.sha, message: c.commit.message.split('\n')[0] ?? '', author: c.author?.login ?? '' }));
+  }
   /** All inline review comments on a PR (with thread links), so a reply can read the whole thread. */
   async listReviewComments(n: number): Promise<Array<{ id: number; in_reply_to_id?: number; user: { login: string }; body: string; path?: string; diff_hunk?: string }>> {
     return this.api(`/repos/${this.slug}/pulls/${n}/comments?per_page=100`);
+  }
+
+  /** GraphQL call (review threads live only in v4). */
+  private async graphql<T>(query: string, variables: Record<string, unknown>): Promise<T> {
+    const res = await fetch('https://api.github.com/graphql', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${this.opts.token}`,
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'quellbot',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ query, variables }),
+    });
+    const text = await res.text();
+    if (!res.ok) throw new Error(`GitHub GraphQL -> ${res.status}: ${text.slice(0, 300)}`);
+    const json = JSON.parse(text) as { data?: T; errors?: Array<{ message: string }> };
+    if (json.errors?.length) throw new Error(`GitHub GraphQL: ${json.errors.map((e) => e.message).join('; ')}`);
+    return json.data as T;
+  }
+
+  /** Unresolved review threads on a PR, with each thread's first comment (author + text + anchor). */
+  async listReviewThreads(n: number): Promise<Array<{ id: string; isResolved: boolean; isOutdated: boolean; author: string; body: string; path: string | null; line: number | null }>> {
+    const q = `query($owner:String!,$repo:String!,$pr:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$pr){reviewThreads(first:100){nodes{id isResolved isOutdated comments(first:1){nodes{author{login} body path line}}}}}}}`;
+    type Node = { id: string; isResolved: boolean; isOutdated: boolean; comments: { nodes: Array<{ author: { login: string } | null; body: string; path: string | null; line: number | null }> } };
+    const d = await this.graphql<{ repository: { pullRequest: { reviewThreads: { nodes: Node[] } } } }>(q, { owner: this.opts.owner, repo: this.opts.repo, pr: n });
+    return (d.repository?.pullRequest?.reviewThreads?.nodes ?? []).map((t) => {
+      const c = t.comments.nodes[0];
+      return { id: t.id, isResolved: t.isResolved, isOutdated: t.isOutdated, author: c?.author?.login ?? '', body: c?.body ?? '', path: c?.path ?? null, line: c?.line ?? null };
+    });
+  }
+
+  /** Mark a review thread resolved. */
+  async resolveReviewThread(threadId: string): Promise<void> {
+    await this.graphql(`mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{id}}}`, { id: threadId });
   }
   /** Read a text file from the repo (for CLAUDE.md/AGENTS.md conventions). Null if absent. */
   async getFileText(path: string, ref?: string): Promise<string | null> {

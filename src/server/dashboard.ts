@@ -11,6 +11,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { signCookie, verifyCookie, generateToken, timingSafeEqualStr } from '../shared/crypto.ts';
 import { verifyClaudeCredential, verifyFly } from '../shared/verify.ts';
+import { laneStaticModels, laneEfforts } from '../shared/lane.ts';
 import type { TenantStore, RepoSettings } from '../tenant/store.ts';
 import type { Alert, AlertStore } from '../ports/index.ts';
 import type { Mailer } from '../shared/email.ts';
@@ -37,6 +38,8 @@ export interface RunRow {
   finishedAt: string | null;
   prNumber: number | null;
   subPhase?: string | null;
+  kind?: string;   // review | ci_triage | reply | hotfix; absent = a fix run
+  url?: string;    // external link (GitHub PR/commit) for non-fix activity
 }
 
 export interface RunDetail extends RunRow {
@@ -46,14 +49,19 @@ export interface RunDetail extends RunRow {
   budgetCents: number;
   baseBranch: string;
   branchName: string | null;
+  infraUsd?: number;      // estimated Fly infra cost for this run
+  subsidized?: boolean;   // model cost was covered by a flat subscription
 }
 
 export interface Snapshot {
   runs: RunRow[];
-  spendCents: number;
+  spendCents: number;        // billed model spend this month (the capped figure)
   monthlyCapCents: number;
   perRunCapCents: number;
   maxCalls: number;
+  subsidized: boolean;       // account pays a flat Claude subscription (OAuth), not metered API
+  subsidizedCents: number;   // model cost this month when subsidized: shown for visibility, never capped
+  infraUsd: number;          // estimated Fly infra cost this month (est, not billed by quellbot)
 }
 
 export interface DashboardData {
@@ -107,6 +115,26 @@ async function readBody(req: IncomingMessage): Promise<Record<string, string>> {
   for await (const c of req) chunks.push(c as Buffer);
   const params = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
   return Object.fromEntries(params);
+}
+
+/** A client fetch sends this header so the endpoint answers 204 instead of a redirect (no page reload). */
+function isXhr(req: IncomingMessage): boolean {
+  return (req.headers['x-requested-with'] ?? '') === 'fetch';
+}
+
+/**
+ * The repos (lowercased "owner/repo") the signed-in account actually has the
+ * quellbot App installed on. Repo-settings writes are gated on this so one user
+ * can never configure, disable, or plant a credential/env on another tenant's
+ * repo. Fails CLOSED (owns nothing) if the live install check errors.
+ */
+async function ownedRepos(deps: DashboardDeps, login: string): Promise<Set<string>> {
+  try {
+    const inst = await deps.verifyInstall(login);
+    return new Set((inst.repos ?? []).map((r) => r.toLowerCase()));
+  } catch {
+    return new Set();
+  }
 }
 
 function redirect(res: ServerResponse, location: string, setCookie?: string | string[]): void {
@@ -277,6 +305,23 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       redirect(res, `/app/connections?claude=${v.ok ? 'ok' : 'bad'}&msg=${encodeURIComponent(v.detail)}`);
       return true;
     }
+    if (req.method === 'POST' && path === '/app/api/codex') {
+      const body = await readBody(req);
+      const kind = body['kind'] === 'chatgpt_token' ? 'chatgpt_token' : 'openai_api_key';
+      const secret = (body['secret'] ?? '').trim();
+      if (!secret) { deps.tenant.clearCodexCredential(login); redirect(res, '/app/connections?codex=cleared'); return true; }
+      deps.tenant.setCodexCredential(login, kind, secret);
+      redirect(res, '/app/connections?codex=ok');
+      return true;
+    }
+    if (req.method === 'POST' && path === '/app/api/lane') {
+      const body = await readBody(req);
+      const lane = body['defaultLane'] === 'codex' ? 'codex' : 'claude';
+      deps.tenant.setDefaultLane(login, lane);
+      deps.tenant.setCodexDefaults(login, (body['codexModel'] ?? '').trim() || null, (body['codexEffort'] ?? '').trim() || null);
+      redirect(res, '/app/connections?lane=ok');
+      return true;
+    }
     if (req.method === 'POST' && path === '/app/api/fly') {
       const body = await readBody(req);
       const apiToken = (body['apiToken'] ?? '').trim();
@@ -303,9 +348,19 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       const body = await readBody(req);
       const repo = (body['repo'] ?? '').trim();
       if (repo.includes('/')) {
+        // Only ever write settings for a repo this account owns (App installed on it).
+        if (!(await ownedRepos(deps, login)).has(repo.toLowerCase())) {
+          if (isXhr(req)) { res.writeHead(403); res.end(); }
+          else redirect(res, '/app/repositories?repo=bad&msg=' + encodeURIComponent('You can only configure repositories the quellbot App is installed on for your account.'));
+          return true;
+        }
         const patch: Record<string, unknown> = { accountLogin: login };
         const model = (body['model'] ?? '').trim();
         patch['model'] = model || undefined; // '' = inherit account/platform default
+        const lane = body['lane'];
+        patch['lane'] = lane === 'codex' || lane === 'claude' ? lane : undefined; // '' = inherit account default lane
+        const effort = (body['effort'] ?? '').trim();
+        patch['effort'] = effort || undefined;
         const budget = body['budgetCents'];
         if (budget) patch['budgetCents'] = Number.parseInt(budget, 10) || 0;
         const trigger: Record<string, string> = {};
@@ -331,10 +386,10 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
           const k = (body['repoKind'] === 'anthropic_api_key' ? 'anthropic_api_key' : 'claude_oauth_token') as CredentialKind;
           deps.tenant.setRepoCredential(repo, k, repoSecret);
         }
-        redirect(res, '/app/repositories?repo=ok');
-      } else {
-        redirect(res, '/app/repositories?repo=bad&msg=' + encodeURIComponent('Repository must be in owner/repo form.'));
-      }
+        if (isXhr(req)) { res.writeHead(204); res.end(); }
+        else redirect(res, '/app/repositories?repo=ok');
+      } else if (isXhr(req)) { res.writeHead(400); res.end(); }
+      else redirect(res, '/app/repositories?repo=bad&msg=' + encodeURIComponent('Repository must be in owner/repo form.'));
       return true;
     }
 
@@ -342,8 +397,29 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       const body = await readBody(req);
       const repo = (body['repo'] ?? '').trim();
       const enabled = body['enabled'] === 'true';
-      if (repo.includes('/')) deps.tenant.setRepoSettings(repo, { enabled, accountLogin: login });
-      redirect(res, '/app/repositories');
+      if (repo.includes('/')) {
+        // Only ever toggle a repo this account owns (App installed on it).
+        if (!(await ownedRepos(deps, login)).has(repo.toLowerCase())) {
+          if (isXhr(req)) { res.writeHead(403); res.end(); }
+          else redirect(res, '/app/repositories');
+          return true;
+        }
+        deps.tenant.setRepoSettings(repo, { enabled, accountLogin: login });
+      }
+      if (isXhr(req)) { res.writeHead(204); res.end(); }
+      else redirect(res, '/app/repositories');
+      return true;
+    }
+
+    if (req.method === 'POST' && path === '/app/api/repo/bulk-enabled') {
+      const body = await readBody(req);
+      const enabled = body['enabled'] === 'true';
+      const repos = (body['repos'] ?? '').split(',').map((s) => s.trim()).filter((r) => r.includes('/'));
+      // Only ever toggle repos this account owns (App installed on them).
+      const owned = await ownedRepos(deps, login);
+      for (const r of repos) if (owned.has(r.toLowerCase())) deps.tenant.setRepoSettings(r, { enabled, accountLogin: login });
+      if (isXhr(req)) { res.writeHead(204); res.end(); }
+      else redirect(res, '/app/repositories');
       return true;
     }
     if (req.method === 'POST' && path === '/app/api/model') {
@@ -477,7 +553,10 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
   else if (view === 'usage') body = viewUsage(snap, ctx.url);
   else if (view === 'alerts') body = viewAlerts(await deps.alerts.list(login).catch(() => []), ctx.url);
   else if (view === 'invites') body = viewInvites(deps, ctx.url);
-  else body = viewOverview(deps, login, snap);
+  else {
+    const inst = await deps.verifyInstall(login).catch((): InstallStatus => ({ installed: false, repos: [], detail: '' }));
+    body = viewOverview(deps, login, snap, inst);
+  }
 
   const titles: Record<View, [string, string]> = {
     overview: ['Overview', humanCount(snap.runs.length, 'run')],
@@ -521,29 +600,30 @@ function shell(o: { view: View; title: string; sub: string; ctx: Ctx; activeCoun
     </nav>
     <div class="side-foot">
       <div class="spendcard">
-        <div class="spendtop"><span class="dim">This month</span><span class="mono">${money(snap.spendCents)}</span></div>
-        <div class="track"><span style="width:${spendPct}%" class="fill-accent"></span></div>
-        <div class="faint sm">${spendPct}% of ${money(snap.monthlyCapCents)} monthly cap</div>
+        <div class="spendtop"><span class="dim">This month</span><span class="mono">${money(snap.subsidized ? snap.subsidizedCents : snap.spendCents)}</span></div>
+        ${snap.subsidized
+          ? `<div class="faint sm mt4">subscription · not billed</div>`
+          : `<div class="track"><span style="width:${spendPct}%" class="fill-accent"></span></div><div class="faint sm">${spendPct}% of ${money(snap.monthlyCapCents)} monthly cap</div>`}
       </div>
       <div class="acct">
         <div class="avatar">${escapeHtml(initials(login))}</div>
         <div class="acct-id"><div class="acct-login">@${escapeHtml(login)}</div><div class="faint sm">${isAdmin ? 'Admin' : 'Member'}</div></div>
         <a href="/auth/logout" class="faint sm signout">Sign out</a>
       </div>
+      <div class="legalrow"><a href="https://quellbot.vercel.app/privacy.html" target="_blank" rel="noopener">Privacy</a><span>·</span><a href="https://quellbot.vercel.app/terms.html" target="_blank" rel="noopener">Terms</a></div>
     </div>
   </aside>
   <div class="main">
     <header class="topbar">
       <h1>${escapeHtml(o.title)}</h1>${o.sub ? `<span class="faint hsub">${escapeHtml(o.sub)}</span>` : ''}
       <div class="grow"></div>
-      <div class="search"><svg viewBox="0 0 24 24" fill="none" width="15" height="15"><circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="1.7"/><path d="M16 16l4 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg><span>Search runs, repos…</span><span class="kbd">⌘K</span></div>
       <button class="iconbtn" onclick="qbTheme()" title="Toggle theme"><span class="ic-sun">${ICON.sun}</span><span class="ic-moon">${ICON.moon}</span></button>
       <button class="iconbtn" id="bell" onclick="qbBell()" title="Recent activity"><span class="belldot"></span>${ICON.bell}</button>
       <a class="topdoc" href="https://quellbot.vercel.app" target="_blank" rel="noopener">Docs ↗</a>
     </header>
     <div class="notifpop" id="notifpop" hidden>
       <div class="notifhead"><span>Recent activity</span><a href="/app/runs" class="faint sm">All runs</a></div>
-      ${recent.length ? recent.map((r) => `<a href="/app/run/${encodeURIComponent(r.id)}" class="notifrow"><span class="dot" style="background:${toneVar(statusTone(r.status))}"></span><div><div class="notiftitle">${escapeHtml(r.title || 'Run ' + r.id.slice(0, 8))}</div><div class="faint sm mono">${escapeHtml(r.repo)}#${r.issue} · ${rel(r.createdAt)}</div></div></a>`).join('') : `<div class="notifrow faint sm">No activity yet.</div>`}
+      ${recent.length ? recent.map((r) => `<a href="${r.url ? escapeAttr(r.url) : `/app/run/${encodeURIComponent(r.id)}`}"${r.url ? ' target="_blank" rel="noopener"' : ''} class="notifrow"><span class="dot" style="background:${toneVar(statusTone(r.status))}"></span><div><div class="notiftitle">${escapeHtml(r.title || 'Run ' + r.id.slice(0, 8))}</div><div class="faint sm mono">${escapeHtml(r.repo)}#${r.issue} · ${rel(r.createdAt)}</div></div></a>`).join('') : `<div class="notifrow faint sm">No activity yet.</div>`}
     </div>
     <main>${o.body}</main>
   </div>
@@ -571,17 +651,26 @@ window.addEventListener('DOMContentLoaded',function(){ if(document.getElementByI
 
 // ------------------------------- views -------------------------------
 
-function viewOverview(deps: DashboardDeps, login: string, snap: Snapshot): string {
+function viewOverview(deps: DashboardDeps, login: string, snap: Snapshot, inst: InstallStatus): string {
   const now = Date.now();
   const in30 = snap.runs.filter((r) => now - Date.parse(r.createdAt) < 30 * 864e5);
-  const prs = in30.filter((r) => r.prNumber);
-  const noFix = in30.filter((r) => r.status === 'no_fix').length;
-  const blocked = in30.filter((r) => r.status === 'policy_blocked' || r.status === 'budget_exceeded').length;
-  const successPct = in30.length ? Math.round((prs.length / in30.length) * 100) : 0;
+  const fixes = in30.filter((r) => !r.kind);
+  const acts = in30.filter((r) => r.kind);
+  const prs = fixes.filter((r) => r.prNumber);
+  const noFix = fixes.filter((r) => r.status === 'no_fix').length;
+  const blocked = fixes.filter((r) => r.status === 'policy_blocked' || r.status === 'budget_exceeded').length;
+  const reviewsN = acts.filter((r) => r.kind === 'review').length;
+  const ciN = acts.filter((r) => r.kind === 'ci_triage').length;
   const spendPct = snap.monthlyCapCents > 0 ? Math.min(100, Math.round((snap.spendCents / snap.monthlyCapCents) * 100)) : 0;
   const cred = deps.tenant.accountCredentialInfo(login);
   const fly = deps.tenant.accountFlyInfo(login);
-  const setupLeft = (cred ? 0 : 1) + (fly ? 0 : 1) + 1; // claude, fly runner, first repo
+  const missing: string[] = [];
+  // Installing the App is a separate GitHub flow from OAuth sign-in; without it
+  // no repos are connected and nothing ever runs, so surface it first.
+  if (!inst.installed) missing.push('install the GitHub App');
+  if (!cred) missing.push('connect a Claude credential');
+  if (!fly) missing.push('connect a Fly.io runner');
+  const missingText = missing.length === 2 ? missing.join(' and ') : missing.join(', ');
   const recent = snap.runs.slice(0, 6);
 
   // Real 14-day sparkline from run timestamps.
@@ -595,10 +684,10 @@ function viewOverview(deps: DashboardDeps, login: string, snap: Snapshot): strin
   const spark = `<div class="spark">${buckets.map((b, i) => `<span style="height:${Math.max(8, Math.round((b / maxB) * 100))}%${i >= days - 3 ? ';background:var(--accent)' : ''}"></span>`).join('')}</div>`;
   const last7 = in30.filter((r) => now - Date.parse(r.createdAt) < 7 * 864e5).length;
 
-  const setup = (!cred || !fly)
+  const setup = missing.length
     ? `<div class="setupbar">
         <div class="setup-ico">${ICON.spark}</div>
-        <div class="grow"><div class="setup-t">Finish setting up quellbot</div><div class="dim sm">${setupLeft} step${setupLeft === 1 ? '' : 's'} left - connect a Claude credential, a Fly.io runner, and configure your first repository.</div></div>
+        <div class="grow"><div class="setup-t">Finish setting up quellbot</div><div class="dim sm">${missing.length} step${missing.length === 1 ? '' : 's'} left: ${missingText}.</div></div>
         <a class="btn btnp" href="/app/connections">Open setup</a>
       </div>` : '';
 
@@ -607,20 +696,27 @@ function viewOverview(deps: DashboardDeps, login: string, snap: Snapshot): strin
 
   return `${setup}
   <div class="stats">
-    ${statCard('Runs · 30d', String(in30.length), last7 ? `<span class="delta ok">+${last7} · 7d</span>` : `<span class="delta dim">no activity</span>`, spark)}
-    ${statCard('PRs opened', String(prs.length), `<span class="dim sm">of ${in30.length} runs</span>`, `<div class="dim sm statnote">${noFix} no-fix · ${blocked} blocked</div>`)}
-    ${statCard('Success rate', successPct + '%', `<span class="ok sm">${prs.length} merged-ready</span>`, `<div class="track mt15"><span class="fill-ok" style="width:${successPct}%"></span></div>`)}
-    ${statCard('Spend · 30d', money(snap.spendCents), `<span class="dim sm">of ${money(snap.monthlyCapCents)}</span>`, `<div class="track mt15"><span class="fill-accent" style="width:${spendPct}%"></span></div>`)}
+    ${statCard('Activity · 30d', String(in30.length), last7 ? `<span class="delta ok">+${last7} · 7d</span>` : `<span class="delta dim">no activity</span>`, spark)}
+    ${statCard('PRs opened', String(prs.length), `<span class="dim sm">of ${fixes.length} fix${fixes.length === 1 ? '' : 'es'}</span>`, `<div class="dim sm statnote">${noFix} no-fix · ${blocked} blocked</div>`)}
+    ${statCard('Reviews · 30d', String(reviewsN + ciN), `<span class="dim sm">${reviewsN} PR · ${ciN} CI</span>`, `<div class="dim sm statnote">advisory, a human decides</div>`)}
+    ${statCard('Spend · 30d',
+      snap.subsidized ? money(snap.subsidizedCents) : money(snap.spendCents),
+      snap.subsidized ? `<span class="dim sm">subscription</span>` : `<span class="dim sm">of ${money(snap.monthlyCapCents)}</span>`,
+      snap.subsidized
+        ? `<div class="dim sm statnote">${usd(snap.infraUsd)} Fly infra · not billed</div>`
+        : `<div class="track mt15"><span class="fill-accent" style="width:${spendPct}%"></span></div>`)}
   </div>
-  <div class="grid2">
+  <div class="grid2 ov2">
     <div class="card p0">
       <div class="cardrow"><div><div class="cardtitle">Live activity</div><div class="dim sm">Runs across your installed repositories</div></div><a href="/app/runs" class="dim sm">All runs →</a></div>
-      ${recent.length ? recent.map(activityRow).join('') : emptyState('No runs yet', 'Open a <code>fix:</code> issue on an installed repo and it will appear here.')}
+      ${recent.length ? recent.map(activityRow).join('') : emptyState('No activity yet', 'Fixes, PR reviews, and CI triage will show up here as quellbot works.')}
     </div>
     <div class="col">
       <div class="card">
         <div class="cardtitle mb14">System status</div>
-        ${sysRow('GitHub App', 'Verified live', 'var(--ok)')}
+        ${inst.installed
+          ? sysRow('GitHub App', 'Verified live', 'var(--ok)')
+          : sysRow('GitHub App', 'Not installed', 'var(--warn)')}
         ${sysRow('Claude', cred ? `${cred.kind} · ${cred.lastFour}` : 'Not connected', cred ? 'var(--ok)' : 'var(--faint)')}
         ${sysRow('Fly.io runner', fly ? `app ${fly.app}` : 'Not connected - required', fly ? 'var(--ok)' : 'var(--warn)')}
         <a href="/app/connections" class="dim sm mt14 ib">Manage connections →</a>
@@ -638,9 +734,12 @@ function viewOverview(deps: DashboardDeps, login: string, snap: Snapshot): strin
 }
 
 function activityRow(r: RunRow): string {
-  return `<a href="/app/run/${encodeURIComponent(r.id)}" class="actrow">
+  const href = r.url ? escapeAttr(r.url) : `/app/run/${encodeURIComponent(r.id)}`;
+  const ext = r.url ? ' target="_blank" rel="noopener"' : '';
+  const meta = r.issue ? `${escapeHtml(r.repo)}#${r.issue}` : escapeHtml(r.repo);
+  return `<a href="${href}"${ext} class="actrow">
     ${pill(r.status)}
-    <div class="grow min0"><div class="actrow-t">${escapeHtml(r.title || 'Run ' + r.id.slice(0, 8))}</div><div class="faint sm mono mt3">${escapeHtml(r.repo)}#${r.issue} · ${escapeHtml(r.model)}</div></div>
+    <div class="grow min0"><div class="actrow-t">${escapeHtml(r.title || 'Run ' + r.id.slice(0, 8))}</div><div class="faint sm mono mt3">${meta} · ${escapeHtml(r.model)}</div></div>
     <div class="tar"><div class="mono b">${money(r.costCents)}</div><div class="faint sm mt4">${rel(r.createdAt)}</div></div>
   </a>`;
 }
@@ -678,9 +777,12 @@ function viewRuns(snap: Snapshot, url: URL): string {
 function runRow(r: RunRow): string {
   const result = r.prNumber ? `PR #${r.prNumber}` : statusMeta(r.status).label;
   const resClass = r.prNumber ? 'ok' : statusTone(r.status) === 'bad' ? 'bad' : 'dim';
-  return `<a href="/app/run/${encodeURIComponent(r.id)}" class="runrow">
+  // Activity rows (review/CI/reply) carry an external URL and have no run page.
+  const href = r.url ? escapeAttr(r.url) : `/app/run/${encodeURIComponent(r.id)}`;
+  const ext = r.url ? ' target="_blank" rel="noopener"' : '';
+  return `<a href="${href}"${ext} class="runrow">
     ${pill(r.status)}
-    <span class="min0"><span class="runrow-t">${escapeHtml(r.title || 'Run ' + r.id.slice(0, 8))}</span><span class="faint sm mono block mt3">${escapeHtml(r.repo)}#${r.issue} · ${rel(r.createdAt)}</span></span>
+    <span class="min0"><span class="runrow-t">${escapeHtml(r.title || 'Run ' + r.id.slice(0, 8))}</span><span class="faint sm mono block mt3">${escapeHtml(r.repo)}${r.issue ? '#' + r.issue : ''} · ${rel(r.createdAt)}</span></span>
     <span class="mono sm dim">${escapeHtml(r.model.replace('claude-', ''))}</span>
     <span class="mono sm b">${money(r.costCents)}</span>
     <span class="mono sm dim">${dur(r.createdAt, r.finishedAt)}</span>
@@ -738,7 +840,7 @@ function viewRunDetail(r: RunDetail): string {
           const d = e.detail as { from?: string; to?: string };
           const text = e.kind === 'state_change' && d.to ? `${d.from ?? ''} → ${d.to}` : e.kind;
           return `<div class="logline"><span class="faint">${rel(e.ts)}</span>  <span>${escapeHtml(text)}</span></div>`;
-        }).join('') : '<div class="logline faint">No events recorded yet. Detailed agent logs run inside the sandbox and are not surfaced in v1.</div>'}</div>
+        }).join('') : '<div class="logline faint">No events recorded yet. Detailed agent logs stay inside the sandbox and are not shown here.</div>'}</div>
       </div>
     </div>
     <div class="detailcol">
@@ -746,7 +848,9 @@ function viewRunDetail(r: RunDetail): string {
         <div class="cardtitle">Cost</div>
         <div class="bignum mt12">${money(r.costCents)}<span class="dim sm nrm"> of ${money(r.budgetCents)} run cap</span></div>
         <div class="track mt10"><span style="width:${pct}%" class="fill-accent"></span></div>
-        <div class="kv mt13"><span class="dim">Model</span><span class="mono">${escapeHtml(r.model.replace('claude-', ''))}</span></div>
+        <div class="kv mt13"><span class="dim">Model cost</span><span class="mono">${money(r.costCents)}${r.subsidized ? ' <span class="faint">subscription</span>' : ''}</span></div>
+        ${r.infraUsd ? `<div class="kv mt7"><span class="dim">Fly infra</span><span class="mono">${usd(r.infraUsd)} <span class="faint">est</span></span></div>` : ''}
+        <div class="kv mt7"><span class="dim">Model</span><span class="mono">${escapeHtml(r.model.replace('claude-', ''))}</span></div>
         <div class="kv mt7"><span class="dim">Branch</span><span class="mono">${escapeHtml(r.branchName || '-')}</span></div>
       </div>
       <div class="card fill">
@@ -770,8 +874,6 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
   (inst.repos ?? []).forEach((n) => names.add(n));
   overrides.forEach((o) => names.add(o.repo));
   const list = [...names];
-  const pre = url.searchParams.get('repo') ?? '';
-  const preS = (pre ? deps.tenant.getRepoSettings(pre) : {}) as RepoSettings;
   const curModel = deps.tenant.getAccountModel(login) ?? '';
   const modelOpts = (selected: string, inheritLabel: string) =>
     `<option value=""${selected ? '' : ' selected'}>${inheritLabel}</option>` +
@@ -782,13 +884,20 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
     <form method="POST" action="/app/api/model" class="modelform mt14"><select name="model" class="grow">${modelOpts(curModel, 'Platform default')}</select><button class="btn btnp" type="submit">Save</button></form>
   </div>`;
 
-  const cards = list.map((name) => {
+  const settingsMap: Record<string, { model: string; budgetCents: string; label: string; slug: string; command: string; env: string; lane: string; effort: string; enabled: boolean }> = {};
+  const rows = list.map((name) => {
     const s = deps.tenant.getRepoSettings(name);
     const rr = snap.runs.filter((r) => r.repo.toLowerCase() === name.toLowerCase());
     const prs = rr.filter((r) => r.prNumber).length;
     const spend = rr.reduce((a, r) => a + r.costCents, 0);
-    const custom = Boolean(s.modelTier || s.budgetCents || s.trigger || s.credential || s.fly || s.env);
+    const custom = Boolean(s.modelTier || s.budgetCents || s.trigger || s.credential || s.fly || s.env || s.model);
     const enabled = s.enabled !== false;
+    settingsMap[name] = {
+      model: s.model ?? '', budgetCents: s.budgetCents != null ? String(s.budgetCents) : '',
+      label: s.trigger?.label ?? '', slug: s.trigger?.slug ?? '', command: s.trigger?.command ?? '',
+      env: s.env ? Object.entries(s.env).map(([k, v]) => `${k}=${v}`).join('\n') : '',
+      lane: s.lane ?? '', effort: s.effort ?? '', enabled,
+    };
     const tags: string[] = [];
     if (s.model) tags.push(s.model.replace('claude-', '')); else if (s.modelTier) tags.push(s.modelTier);
     if (s.budgetCents) tags.push(`${s.budgetCents}¢/run`);
@@ -798,90 +907,194 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
     if (s.credential) tags.push('repo-token');
     if (s.fly) tags.push('own-fly');
     if (!tags.length) tags.push('inherits defaults');
-    const dayN = 12;
-    const buckets = new Array(dayN).fill(0) as number[];
-    for (const r of rr) { const d = Math.floor((Date.now() - Date.parse(r.createdAt)) / 864e5); if (d >= 0 && d < dayN) buckets[dayN - 1 - d]! += 1; }
-    const maxB = Math.max(1, ...buckets);
-    const spark = `<div class="spark rspark mt16">${buckets.map((bb, i) => `<span style="height:${Math.max(8, Math.round((bb / maxB) * 100))}%${i >= dayN - 3 && bb > 0 ? ';background:var(--accent)' : ''}"></span>`).join('')}</div>`;
+    const pillCls = enabled ? (custom ? 'ok' : 'dim') : 'bad';
+    const pillTxt = enabled ? (custom ? 'Custom' : 'Default') : 'Off';
     const stat = rr.length ? `${rr.length} run${rr.length === 1 ? '' : 's'} · ${prs} PR${prs === 1 ? '' : 's'} · ${money(spend)}` : 'no runs yet';
-    return `<div class="card repocard${enabled ? '' : ' off'}" data-name="${escapeAttr(name.toLowerCase())}">
-      <div class="repohead">${ICON.repoSm}<span class="mono b repo-name">${escapeHtml(name)}</span>${enabled ? `<span class="pill ${custom ? 'ok' : 'dim'}"><span class="dot"></span>${custom ? 'Custom' : 'Default'}</span>` : '<span class="pill bad"><span class="dot"></span>Off</span>'}</div>
-      <div class="tags mt14">${tags.map((t) => `<span class="tag">${escapeHtml(t)}</span>`).join('')}</div>
-      ${spark}
-      <div class="repofoot"><span class="dim sm">${stat}</span><span class="row-c gap12"><form method="POST" action="/app/api/repo/enabled" class="rtoggle"><input type="hidden" name="repo" value="${escapeAttr(name)}"><input type="hidden" name="enabled" value="${enabled ? 'false' : 'true'}"><button type="submit" class="dim sm" style="background:none;border:0;cursor:pointer;font:inherit">${enabled ? 'Disable' : 'Enable'}</button></form><a class="dim sm" href="/app/repositories?repo=${encodeURIComponent(name)}#form">Configure →</a></span></div>
+    return `<div class="repolistrow${enabled ? '' : ' off'}" data-name="${escapeAttr(name.toLowerCase())}" data-repo="${escapeAttr(name)}" data-custom="${custom ? '1' : '0'}">
+      <input type="checkbox" class="repocheck" aria-label="Select ${escapeAttr(name)}">
+      <span class="repoico">${ICON.repoSm}</span>
+      <div class="grow min0">
+        <div class="row-c gap8"><span class="mono b repo-name">${escapeHtml(name)}</span></div>
+        <div class="rltags dim sm mt3">${tags.map((t) => escapeHtml(t)).join(' · ')}</div>
+      </div>
+      <span class="pill ${pillCls} rlpill"><span class="dot"></span>${pillTxt}</span>
+      <span class="dim sm rlstat">${stat}</span>
+      <span class="rlactions row-c gap12">
+        <button type="button" class="linkbtn dim sm rtoggle" data-enabled="${enabled ? 'true' : 'false'}">${enabled ? 'Disable' : 'Enable'}</button>
+        <button type="button" class="linkbtn dim sm rconfigure">Configure</button>
+      </span>
     </div>`;
   }).join('');
 
   const cardsBlock = list.length
-    ? `<div class="repogrid" id="repolist">${cards}</div>`
+    ? `<div class="card p0 repolist" id="repolist">${rows}</div>`
     : inst.installed === false
-      ? `<div class="card"><div class="conn-head" style="padding:0"><div class="ico">${ICON.gh}</div><div class="grow min0"><div class="cardtitle">No repositories yet</div><p class="dim sm mt3">${escapeHtml(inst.detail || 'Install the quellbot App on your repositories to see them here.')}</p></div><a class="btn btnp" href="${escapeAttr(deps.installUrl)}" target="_blank" rel="noopener">Install on GitHub ↗</a></div></div>`
+      ? `<div class="card"><div class="conn-head" style="padding:0"><div class="ico">${ICON.gh}</div><div class="grow min0"><div class="cardtitle">No repositories yet</div><p class="dim sm mt3">${escapeHtml(inst.detail || 'Install the quellbot App on your repositories to see them here.')}</p><p class="faint sm mt3">quellbot currently binds to the account you sign in as; team/org installs are not yet reflected here.</p></div><a class="btn btnp" href="${escapeAttr(deps.installUrl)}" target="_blank" rel="noopener">Install on GitHub ↗</a></div></div>`
       : '';
 
-  const val = (v?: string | number) => (v || v === 0 ? ` value="${escapeAttr(String(v))}"` : '');
-
   const toolbar = list.length
-    ? `<div class="card"><div class="row-c gap10"><div class="cardtitle">Your repositories</div><span id="repoinfo" class="dim sm ml-a"></span></div><div class="row-c gap10 mt12"><input id="reposearch" placeholder="Filter repositories by name…" autocomplete="off" style="flex:1;min-width:0;padding:10px 12px;border:1px solid var(--line2);background:var(--panel2);border-radius:9px;color:var(--ink);font:inherit"><button id="repoprev" class="btn btns" type="button">Prev</button><button id="reponext" class="btn btns" type="button">Next</button></div></div>`
-    : '';
-  const reposScript = `<script>
+    ? `<div class="card"><div class="row-c gap10"><div class="cardtitle">Your repositories</div><span class="dim sm ml6">recently active first</span><span id="repoinfo" class="dim sm ml-a"></span></div>
+      <div class="row-c gap10 mt12"><input id="reposearch" placeholder="Filter by name…" autocomplete="off" style="flex:1;min-width:0;padding:10px 12px;border:1px solid var(--line2);background:var(--panel2);border-radius:9px;color:var(--ink);font:inherit"><button id="selectall" class="btn btns" type="button">Select all</button><button id="addrepo" class="btn btnp" type="button">Add repository</button></div></div>`
+    : `<div class="row-c mb14"><div class="cardtitle">Repositories</div><span class="ml-a"></span><button id="addrepo" class="btn btnp" type="button">Add repository</button></div>`;
+
+  const bulkbar = `<div class="bulkbar" id="bulkbar" hidden><span id="bulkcount">0 selected</span><div class="ml-a row-c gap10"><button class="btn btns" id="bulkenable" type="button">Enable</button><button class="btn btns" id="bulkdisable" type="button">Disable</button><button class="linkbtn dim sm" id="bulkclear" type="button">Clear</button></div></div>`;
+
+  const modal = `<div class="modal-backdrop" id="repomodal" hidden>
+    <div class="modal">
+      <div class="modal-head"><span id="modaltitle" class="cardtitle-lg">Configure repository</span><button type="button" class="modal-x" id="modalclose" aria-label="Close">&times;</button></div>
+      <p class="dim sm mt4">Override the model, budget, or trigger words for one repo. Blank fields inherit your account defaults.</p>
+      <form id="repoform">
+        <div class="field mt16"><label>Repository <span class="faint">(owner/repo)</span></label><input name="repo" id="f_repo" placeholder="acme/api" required></div>
+        <div class="row3 mt14">
+          <div class="field"><label>Lane</label><select name="lane" id="f_lane"><option value="">Inherit account default</option><option value="claude">Claude</option><option value="codex">Codex</option></select></div>
+          <div class="field"><label>Model <span class="faint">(override)</span></label><select name="model" id="f_model">${modelOpts('', 'Inherit account default')}</select></div>
+          <div class="field"><label>Codex effort</label><select name="effort" id="f_effort"><option value="">Inherit</option><option value="low">low</option><option value="medium">medium</option><option value="high">high</option></select></div>
+        </div>
+        <div class="field mt14"><label>Per-run budget <span class="faint">(cents)</span></label><input name="budgetCents" id="f_budget" type="number" placeholder="inherit" class="mono"></div>
+        <div class="field mt14"><label>Extra run env <span class="faint">(KEY=value per line)</span></label><input name="env" id="f_env" placeholder="NODE_ENV=test" class="mono"></div>
+        <div class="sectlabel mt18">Triggers</div>
+        <div class="row3">
+          <div class="field"><label>Label</label><input name="triggerLabel" id="f_label" placeholder="fix-me" class="mono"></div>
+          <div class="field"><label>Opening slug</label><input name="triggerSlug" id="f_slug" placeholder="fix:" class="mono"></div>
+          <div class="field"><label>Comment command</label><input name="triggerCommand" id="f_command" placeholder="/fix" class="mono"></div>
+        </div>
+        <div class="formactions mt20"><button class="btn btnp" type="submit" id="modalsave">Save</button><button type="button" class="btn btns" id="modalcancel">Cancel</button></div>
+      </form>
+    </div>
+  </div>`;
+  const reposScript = `<script>window.__repoSettings=${JSON.stringify(settingsMap).split('<').join('\\u003c')};
 (function(){
-  var PAGE=24, page=1;
-  var grid=document.getElementById('repolist'); if(!grid) return;
-  var cards=[].slice.call(grid.querySelectorAll('.repocard'));
+  var S=window.__repoSettings||{}, listEl=document.getElementById('repolist');
   var search=document.getElementById('reposearch'), info=document.getElementById('repoinfo');
-  var prev=document.getElementById('repoprev'), next=document.getElementById('reponext');
-  function apply(){
-    var q=(search.value||'').toLowerCase().trim();
-    var matched=cards.filter(function(c){return !q || (c.getAttribute('data-name')||'').indexOf(q)>=0;});
-    var pages=Math.max(1, Math.ceil(matched.length/PAGE));
-    if(page>pages) page=pages; if(page<1) page=1;
-    cards.forEach(function(c){c.style.display='none';});
-    matched.slice((page-1)*PAGE, page*PAGE).forEach(function(c){c.style.display='';});
-    info.textContent = matched.length + (matched.length===1?' repository':' repositories') + (pages>1?(' \u00b7 page '+page+' of '+pages):'');
-    prev.disabled = page<=1; next.disabled = page>=pages;
+  var modal=document.getElementById('repomodal'), bulkbar=document.getElementById('bulkbar'), bulkcount=document.getElementById('bulkcount');
+  var rows=listEl?[].slice.call(listEl.querySelectorAll('.repolistrow')):[];
+  var pager=document.getElementById('repopager'),pgprev=document.getElementById('pgprev'),pgnext=document.getElementById('pgnext'),pgrange=document.getElementById('pgrange');
+  var PS=20,page=0,filtered=rows.slice();
+  function post(u,d){var b=Object.keys(d).map(function(k){return encodeURIComponent(k)+'='+encodeURIComponent(d[k]);}).join('&');return fetch(u,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded','X-Requested-With':'fetch'},body:b});}
+  function visible(){return rows.filter(function(r){return r.style.display!=='none';});}
+  function render(){
+    var pages=Math.max(1,Math.ceil(filtered.length/PS));if(page>=pages)page=pages-1;if(page<0)page=0;
+    var start=page*PS,end=Math.min(start+PS,filtered.length),set={};
+    filtered.slice(start,end).forEach(function(r){set[r.getAttribute('data-repo')]=1;});
+    rows.forEach(function(r){r.style.display=set[r.getAttribute('data-repo')]?'':'none';});
+    if(info)info.textContent=filtered.length+(filtered.length===1?' repository':' repositories');
+    if(pager){var many=filtered.length>PS;pager.hidden=!many;if(many){pgrange.textContent=(filtered.length?start+1:0)+'\\u2013'+end+' of '+filtered.length;pgprev.disabled=page<=0;pgnext.disabled=page>=pages-1;}}
   }
-  search.addEventListener('input', function(){page=1; apply();});
-  prev.addEventListener('click', function(){page--; apply();});
-  next.addEventListener('click', function(){page++; apply();});
-  apply();
+  function applyFilter(){var q=(search&&search.value||'').toLowerCase().trim();filtered=rows.filter(function(r){return !q||(r.getAttribute('data-name')||'').indexOf(q)>=0;});page=0;render();}
+  if(pgprev)pgprev.addEventListener('click',function(){page--;render();});
+  if(pgnext)pgnext.addEventListener('click',function(){page++;render();});
+  function selected(){return rows.filter(function(r){var c=r.querySelector('.repocheck');return c&&c.checked;});}
+  function updateBulk(){if(!bulkbar)return;var s=selected();if(s.length){bulkbar.hidden=false;bulkcount.textContent=s.length+' selected';}else bulkbar.hidden=true;}
+  function setRowEnabled(row,en){row.classList.toggle('off',!en);var b=row.querySelector('.rtoggle');b.textContent=en?'Disable':'Enable';b.setAttribute('data-enabled',en?'true':'false');var p=row.querySelector('.rlpill');if(p){var c=row.getAttribute('data-custom')==='1';p.className='pill rlpill '+(en?(c?'ok':'dim'):'bad');p.innerHTML='<span class="dot"></span>'+(en?(c?'Custom':'Default'):'Off');}}
+  if(search)search.addEventListener('input',applyFilter);
+  if(listEl){
+    listEl.addEventListener('change',function(e){if(e.target.classList.contains('repocheck'))updateBulk();});
+    listEl.addEventListener('click',function(e){
+      var t=e.target,row=t.closest&&t.closest('.repolistrow');if(!row)return;
+      if(t.classList.contains('rtoggle')){var cur=t.getAttribute('data-enabled')==='true',nx=!cur;setRowEnabled(row,nx);post('/app/api/repo/enabled',{repo:row.getAttribute('data-repo'),enabled:nx?'true':'false'}).catch(function(){setRowEnabled(row,cur);});}
+      else if(t.classList.contains('rconfigure')){openModal(row.getAttribute('data-repo'));}
+    });
+  }
+  var selectall=document.getElementById('selectall');
+  if(selectall)selectall.addEventListener('click',function(){var v=visible(),all=v.length&&v.every(function(r){var c=r.querySelector('.repocheck');return c&&c.checked;});v.forEach(function(r){var c=r.querySelector('.repocheck');if(c)c.checked=!all;});updateBulk();});
+  function bulkSet(en){var s=selected();if(!s.length)return;var repos=s.map(function(r){return r.getAttribute('data-repo');});s.forEach(function(r){setRowEnabled(r,en);var c=r.querySelector('.repocheck');if(c)c.checked=false;});updateBulk();post('/app/api/repo/bulk-enabled',{repos:repos.join(','),enabled:en?'true':'false'});}
+  var be=document.getElementById('bulkenable'),bd=document.getElementById('bulkdisable'),bcl=document.getElementById('bulkclear');
+  if(be)be.addEventListener('click',function(){bulkSet(true);});
+  if(bd)bd.addEventListener('click',function(){bulkSet(false);});
+  if(bcl)bcl.addEventListener('click',function(){rows.forEach(function(r){var c=r.querySelector('.repocheck');if(c)c.checked=false;});updateBulk();});
+  function setv(id,v){var el=document.getElementById(id);if(el)el.value=v||'';}
+  function openModal(repo){var s=S[repo]||{};setv('f_repo',repo);var fr=document.getElementById('f_repo');fr.readOnly=!!repo;setv('f_model',s.model);setv('f_budget',s.budgetCents);setv('f_env',s.env);setv('f_label',s.label);setv('f_slug',s.slug);setv('f_command',s.command);setv('f_lane',s.lane);setv('f_effort',s.effort);document.getElementById('modaltitle').textContent=repo?'Configure '+repo:'Add a repository';modal.hidden=false;}
+  function closeModal(){modal.hidden=true;}
+  var mc=document.getElementById('modalclose'),mx=document.getElementById('modalcancel'),ar=document.getElementById('addrepo');
+  if(mc)mc.addEventListener('click',closeModal);if(mx)mx.addEventListener('click',closeModal);
+  if(modal)modal.addEventListener('click',function(e){if(e.target===modal)closeModal();});
+  document.addEventListener('keydown',function(e){if(e.key==='Escape'&&modal&&!modal.hidden)closeModal();});
+  if(ar)ar.addEventListener('click',function(){openModal('');});
+  var form=document.getElementById('repoform');
+  if(form)form.addEventListener('submit',function(e){e.preventDefault();var d={};['repo','model','lane','effort','budgetCents','env','triggerLabel','triggerSlug','triggerCommand'].forEach(function(k){var el=form.querySelector('[name='+k+']');if(el)d[k]=el.value;});if((d.repo||'').indexOf('/')<0){document.getElementById('f_repo').focus();return;}var sv=document.getElementById('modalsave');sv.disabled=true;sv.textContent='Saving\\u2026';post('/app/api/repo',d).then(function(r){if(r.ok)location.reload();else{sv.disabled=false;sv.textContent='Save';}}).catch(function(){sv.disabled=false;sv.textContent='Save';});});
+  applyFilter();
 })();
 </script>`;
 
   return `
   ${flash(url)}
-  <style>.repocard.off{opacity:.5}.repocard.off .repo-name{text-decoration:line-through}#repoprev:disabled,#reponext:disabled{opacity:.4;cursor:default}</style>
+  <style>
+.repolist{max-height:52vh;overflow-y:auto;overflow-x:hidden}
+.repolistrow{display:flex;align-items:center;gap:12px;padding:13px 16px;border-bottom:1px solid var(--line);transition:background .14s ease}
+.repolistrow:last-child{border-bottom:0}
+.repolistrow:hover{background:var(--panel2)}
+.repolistrow .repoico{color:var(--faint);flex:none;display:flex}
+.repolistrow .repo-name{font-size:13.5px;letter-spacing:-.01em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.repolistrow .rltags{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.repolistrow .rlpill{flex:none}
+.repolistrow .rlstat{flex:none;font-variant-numeric:tabular-nums}
+.repolistrow .rlactions{flex:none}
+.repopager{display:flex;align-items:center;justify-content:flex-end;gap:14px;margin-top:12px;font-size:13px}
+.repopager[hidden]{display:none}
+.repopager .pgbtn{background:var(--panel2);border:1px solid var(--line2);border-radius:8px;color:var(--ink);cursor:pointer;font:inherit;padding:6px 12px}
+.repopager .pgbtn:disabled{opacity:.4;cursor:default}
+.repopager .pgrange{color:var(--dim);font-variant-numeric:tabular-nums}
+.repolistrow.off{opacity:.55}
+.repolistrow.off .repo-name{text-decoration:line-through}
+.repocheck{flex:none;width:15px;height:15px;accent-color:var(--accent);cursor:pointer}
+.linkbtn{background:none;border:0;cursor:pointer;font:inherit;padding:0}
+.linkbtn:hover{color:var(--ink)}
+.bulkbar{position:sticky;bottom:12px;z-index:5;display:flex;align-items:center;gap:12px;padding:12px 16px;margin-top:12px;background:var(--panel);border:1px solid var(--accent-line);border-radius:12px;box-shadow:var(--shadow)}
+.bulkbar[hidden]{display:none}
+.bulkbar>span{font-weight:600;font-size:13.5px}
+.modal-backdrop{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:flex-start;justify-content:center;z-index:60;padding:8vh 20px 20px}
+.modal-backdrop[hidden]{display:none}
+.modal{background:var(--panel);border:1px solid var(--line2);border-radius:16px;padding:24px 26px;width:100%;max-width:620px;max-height:84vh;overflow-y:auto;box-shadow:0 30px 80px -30px rgba(0,0,0,.8)}
+.modal-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.modal-x{background:none;border:0;color:var(--dim);font-size:26px;line-height:1;cursor:pointer;padding:0 4px}
+.modal-x:hover{color:var(--ink)}
+.ml6{margin-left:6px}
+.roval{padding:11px 13px;border:1px dashed var(--line2);border-radius:9px;background:transparent;color:var(--faint)}
+@media(max-width:720px){.repolistrow .rltags,.repolistrow .rlstat{display:none}}
+</style>
   <div class="col">
   ${defaultCard}
   ${toolbar}
   ${cardsBlock}
+  ${list.length ? '<div class="repopager" id="repopager" hidden><button type="button" class="pgbtn" id="pgprev">← Prev</button><span class="pgrange" id="pgrange"></span><button type="button" class="pgbtn" id="pgnext">Next →</button></div>' : ''}
+  ${bulkbar}
+  ${modal}
   ${reposScript}
-  <div class="card" id="form">
-    <div class="cardtitle-lg">${pre ? 'Configure ' + escapeHtml(pre) : 'Add or override a repository'}</div>
-    <p class="dim sm mt4 mw62">Override the model, budget, or trigger words for one repo. Blank fields inherit your account defaults.</p>
-    <form method="POST" action="/app/api/repo">
-      <div class="row2 mt20">
-        <div class="field"><label>Repository <span class="faint">(owner/repo)</span></label><input name="repo" placeholder="acme/api"${val(pre)} required></div>
-        <div class="field"><label>Model <span class="faint">(override)</span></label><select name="model">${modelOpts(preS.model ?? '', 'Inherit account default')}</select></div>
-      </div>
-      <div class="row2 mt14">
-        <div class="field"><label>Per-run budget <span class="faint">(cents)</span></label><input name="budgetCents" type="number" placeholder="inherit · 100"${val(preS.budgetCents)} class="mono"></div>
-        <div class="field"><label>Extra run env <span class="faint">(KEY=value per line)</span></label><input name="env" placeholder="NODE_ENV=test" class="mono"></div>
-      </div>
-      <div class="sectlabel mt22">Triggers</div>
-      <div class="row3">
-        <div class="field"><label>Label</label><input name="triggerLabel" placeholder="fix-me"${val(preS.trigger?.label)} class="mono"></div>
-        <div class="field"><label>Opening slug</label><input name="triggerSlug" placeholder="fix:"${val(preS.trigger?.slug)} class="mono"></div>
-        <div class="field"><label>Comment command</label><input name="triggerCommand" placeholder="/fix"${val(preS.trigger?.command)} class="mono"></div>
-      </div>
-      <div class="formactions mt22"><button class="btn btnp" type="submit">Save repository</button>${pre ? '<a class="btn btns" href="/app/repositories">Cancel</a>' : ''}</div>
-    </form>
-  </div>
   </div>`;
 }
 
 function viewConnections(deps: DashboardDeps, login: string, url: URL): string {
   const cred = deps.tenant.accountCredentialInfo(login);
   const fly = deps.tenant.accountFlyInfo(login);
+  const codex = deps.tenant.accountCodexCredentialInfo(login);
+  const acct = deps.tenant.getAccount(login);
+  const defaultLane = acct?.defaultLane === 'codex' ? 'codex' : 'claude';
+  const codexModel = acct?.codexModel ?? '';
+  const codexEffort = acct?.codexEffort ?? 'medium';
+  const codexModelOpts = laneStaticModels('codex').map((m) => `<option value="${escapeAttr(m.id)}"${codexModel === m.id ? ' selected' : ''}>${escapeHtml(m.name)}</option>`).join('');
+  const codexEffortOpts = laneEfforts('codex').map((e) => `<option value="${e}"${codexEffort === e ? ' selected' : ''}>${e}</option>`).join('');
+  const laneOpt = (v: string, label: string) => `<option value="${v}"${defaultLane === v ? ' selected' : ''}>${label}</option>`;
+  // Infra card (where fixes run). Rendered after the two model-lane cards so the
+  // brains (Claude, Codex) sit together and the machine that runs them follows.
+  const flyCard = `
+    <div class="card p0">
+      <div class="conn-head"><div class="ico">${ICON.fly}</div><div class="grow min0"><div class="cardtitle">Fly.io <span class="warn nrm sm">· required</span></div><p class="dim sm mt3">Fixes run in your own ephemeral Fly Machines. Just paste your Fly API token - the sandbox app and image default automatically (override under Advanced).</p></div>
+        <span class="pill ${fly ? 'ok' : 'warn'}" id="fly-pill"><span class="dot"></span>${fly ? 'Connected' : 'Required'}</span></div>
+      <div class="cardpad bt">
+        <form method="POST" action="/app/api/fly">
+          <label>Fly API token</label><input name="apiToken" id="fly-token" type="password" placeholder="fm2_…" autocomplete="off" class="mono">
+          <details class="mt14"><summary>Advanced - sandbox app &amp; image (optional)</summary>
+            <div class="row2 mt12">
+              <div class="field"><label>Sandbox app</label><input name="app" id="fly-app" placeholder="${escapeAttr(deps.flyDefaults.app || 'quellbot-sandbox')}" value="${fly ? escapeAttr(fly.app) : ''}" class="mono"></div>
+              <div class="field"><label>Image ref</label><input name="image" placeholder="uses deployment default" class="mono"></div>
+            </div>
+            <p class="faint sm mt6">Leave blank to use the deployment defaults.</p>
+          </details>
+          <div class="formactions mt18"><button class="btn btnp" type="submit">Verify &amp; save</button><button class="btn btns" type="button" onclick="qbTest('fly')">Test connection</button>${fly ? '<button class="btn btnd ml-a" type="submit" name="apiToken" value="">Disconnect</button>' : ''}</div>
+        </form>
+        <p class="testline mt10" id="fly-line">${fly ? `Connected - app ${escapeHtml(fly.app)}, token ${escapeHtml(fly.lastFour)}` : ''}</p>
+      </div>
+    </div>`;
   return `
   ${flash(url)}
   <div class="col">
@@ -913,23 +1126,35 @@ function viewConnections(deps: DashboardDeps, login: string, url: URL): string {
     </div>
 
     <div class="card p0">
-      <div class="conn-head"><div class="ico">${ICON.fly}</div><div class="grow min0"><div class="cardtitle">Fly.io <span class="warn nrm sm">· required</span></div><p class="dim sm mt3">Fixes run in your own ephemeral Fly Machines. Just paste your Fly API token - the sandbox app and image default automatically (override under Advanced).</p></div>
-        <span class="pill ${fly ? 'ok' : 'warn'}" id="fly-pill"><span class="dot"></span>${fly ? 'Connected' : 'Required'}</span></div>
+      <div class="conn-head"><div class="ico">${ICON.spark ?? ''}</div><div class="grow min0"><div class="cardtitle">Codex <span class="dim nrm sm">· OpenAI</span></div><p class="dim sm mt3">A second model lane. Connect an OpenAI account to run reviews, CI triage, and replies on Codex instead of Claude.</p></div>
+        <span class="pill ${codex ? 'ok' : ''}"><span class="dot"></span>${codex ? 'Connected' : 'Not connected'}</span></div>
       <div class="cardpad bt">
-        <form method="POST" action="/app/api/fly">
-          <label>Fly API token</label><input name="apiToken" id="fly-token" type="password" placeholder="fm2_…" autocomplete="off" class="mono">
-          <details class="mt14"><summary>Advanced - sandbox app &amp; image (optional)</summary>
-            <div class="row2 mt12">
-              <div class="field"><label>Sandbox app</label><input name="app" id="fly-app" placeholder="${escapeAttr(deps.flyDefaults.app || 'quellbot-sandbox')}" value="${fly ? escapeAttr(fly.app) : ''}" class="mono"></div>
-              <div class="field"><label>Image ref</label><input name="image" placeholder="uses deployment default" class="mono"></div>
-            </div>
-            <p class="faint sm mt6">Leave blank to use the deployment defaults.</p>
-          </details>
-          <div class="formactions mt18"><button class="btn btnp" type="submit">Verify &amp; save</button><button class="btn btns" type="button" onclick="qbTest('fly')">Test connection</button>${fly ? '<button class="btn btnd ml-a" type="submit" name="apiToken" value="">Disconnect</button>' : ''}</div>
+        ${codex ? `<div class="credchip"><span class="mono sm ok">${escapeHtml(codex.kind)}</span><span class="mono sm dim">••••${escapeHtml(codex.lastFour.replace(/^…/, ''))}</span></div>` : ''}
+        <form method="POST" action="/app/api/codex">
+          <div class="row-cred mt${codex ? '18' : '0'}">
+            <div class="field"><label>Credential type</label><select name="kind"><option value="openai_api_key">OpenAI API key (recommended)</option><option value="chatgpt_token">ChatGPT access token</option></select></div>
+            <div class="field"><label>${codex ? 'Replace key or token' : 'Key or token'}</label><input name="secret" type="password" placeholder="sk-..." autocomplete="off" class="mono"></div>
+          </div>
+          <div class="formactions mt18"><button class="btn btnp" type="submit">Save</button>${codex ? '<button class="btn btnd ml-a" type="submit" name="secret" value="">Disconnect</button>' : ''}</div>
         </form>
-        <p class="testline mt10" id="fly-line">${fly ? `Connected - app ${escapeHtml(fly.app)}, token ${escapeHtml(fly.lastFour)}` : ''}</p>
+        <details class="mt16"><summary>How to connect Codex</summary><ol class="howto"><li>Install the Codex CLI: <code>npm i -g @openai/codex</code></li><li>Paste an OpenAI API key, or run <code>codex login</code> and paste the access token. Stored encrypted; spend is on your own OpenAI account.</li></ol></details>
       </div>
     </div>
+
+    <div class="card">
+      <div class="cardtitle-lg">Model lane</div>
+      <p class="dim sm mt4 mw62">Which engine quellbot runs by default. Any repository can override this under <b>Repositories → Configure</b>. Codex also takes a reasoning effort.</p>
+      <form method="POST" action="/app/api/lane">
+        <div class="row3 mt16">
+          <div class="field"><label>Default lane</label><select name="defaultLane">${laneOpt('claude', 'Claude (Anthropic)')}${laneOpt('codex', 'Codex (OpenAI)')}</select></div>
+          <div class="field"><label>Codex model</label><select name="codexModel">${codexModelOpts}</select></div>
+          <div class="field"><label>Codex effort</label><select name="codexEffort">${codexEffortOpts}</select></div>
+        </div>
+        <div class="formactions mt16"><button class="btn btnp" type="submit">Save lane defaults</button></div>
+      </form>
+      ${defaultLane === 'codex' && !codex ? '<p class="testline mt10 warn">Codex is your default lane but no Codex account is connected. Connect one above, or switch the default back to Claude.</p>' : ''}
+    </div>
+    ${flyCard}
   </div>`;
 }
 
@@ -976,13 +1201,13 @@ function viewTriggers(deps: DashboardDeps, login: string, url: URL): string {
       <p class="dim sm mt4 mb6 mw62">When a GitHub Actions workflow fails, quellbot reads the failed jobs and log tail and posts a short explanation of the likely cause and a fix to try. On a PR it comments on the PR; on a plain push it comments on the commit. Advisory only.</p>
       <form method="POST" action="/app/api/ci">
         <div class="trow">
-          <div class="grow min0"><div class="b sm2">Explain failed CI runs</div><div class="dim sm mt2">Needs the <b>Workflow run</b> event enabled on the GitHub App. Skips runs with no failed job.</div></div>
+          <div class="grow min0"><div class="b sm2">Explain failed CI runs</div><div class="dim sm mt2">Only runs when a workflow actually fails. Successful runs are ignored.</div></div>
           <label class="toggle"><input type="checkbox" name="on"${ci.on ? ' checked' : ''}><span class="tracka"><span class="knoba"></span></span></label>
         </div>
         <div class="formactions mt20"><button class="btn btnp" type="submit">Save</button></div>
       </form>
     </div>
-    <div class="card soft"><div class="dim sm">Trigger resolution: <b>per-repo override → your account default → global</b>. A disabled mechanism is skipped everywhere unless a specific repo re-enables it in Repositories → Configure.</div></div>
+    <div class="card soft"><div class="dim sm">These are your account defaults. Any repository can override them under <b>Repositories → Configure</b>.</div></div>
   </div>`;
 }
 
@@ -997,10 +1222,19 @@ function viewUsage(snap: Snapshot, url: URL): string {
   <div class="col">
     <div class="card">
       <div class="row-end">
-        <div><div class="kick">Spend this month</div><div class="bignum mt10">${money(snap.spendCents)}<span class="dim nrm sm"> of ${money(snap.monthlyCapCents)} cap</span></div></div>
+        <div>
+          <div class="kick">${snap.subsidized ? 'Usage this month' : 'Billed this month'}</div>
+          <div class="bignum mt10">${snap.subsidized ? money(snap.subsidizedCents) : money(snap.spendCents)}<span class="dim nrm sm"> ${snap.subsidized ? 'subscription, not billed' : `of ${money(snap.monthlyCapCents)} cap`}</span></div>
+        </div>
       </div>
-      <div class="track lg mt18"><span style="width:${pct}%" class="fill-accent"></span></div>
-      <div class="row-sb faint sm mt9"><span>${monthLabel()}</span><span>${pct}% used</span></div>
+      ${snap.subsidized
+        ? `<div class="row-sb faint sm mt14"><span>${monthLabel()}</span><span>flat Claude subscription, no dollar cap</span></div>`
+        : `<div class="track lg mt18"><span style="width:${pct}%" class="fill-accent"></span></div><div class="row-sb faint sm mt9"><span>${monthLabel()}</span><span>${pct}% used</span></div>`}
+      <div class="hair mt16 mb14"></div>
+      <div class="col" style="gap:9px">
+        <div class="row-sb sm"><span class="dim">Model ${snap.subsidized ? '(subscription)' : '(billed)'}</span><span class="mono b">${money(snap.subsidized ? snap.subsidizedCents : snap.spendCents)} <span class="faint nrm">${snap.subsidized ? 'not billed' : 'counts to cap'}</span></span></div>
+        <div class="row-sb sm"><span class="dim">Fly infra</span><span class="mono b">${usd(snap.infraUsd)} <span class="faint nrm">est</span></span></div>
+      </div>
     </div>
     <div class="card">
       <div class="cardtitle mb16">By repository</div>
@@ -1008,12 +1242,12 @@ function viewUsage(snap: Snapshot, url: URL): string {
     </div>
     <div class="card">
       <div class="cardtitle">Budget caps</div>
-      <p class="dim sm mt4 mb18">The gateway enforces these with an atomic debit, it does not ask the agent nicely. Blank a field to fall back to the deployment default.</p>
+      <p class="dim sm mt4 mb18">The gateway enforces these with an atomic debit, it does not ask the agent nicely. Blank a field to fall back to the deployment default.${snap.subsidized ? ' Your Claude subscription is a flat cost, so the monthly cap does not apply to it; the per-run cap still bounds each run.' : ''}</p>
       <form method="POST" action="/app/api/budget">
         <div class="row3">
           <div class="field"><label>Monthly cap <span class="faint">(USD)</span></label><input name="monthlyCap" type="number" min="0" step="0.01" value="${(snap.monthlyCapCents / 100).toFixed(2)}" class="mono"></div>
           <div class="field"><label>Per-run cap <span class="faint">(USD)</span></label><input name="perRunCap" type="number" min="0" step="0.01" value="${(snap.perRunCapCents / 100).toFixed(2)}" class="mono"></div>
-          <div class="field"><label>Max model calls / run</label><input value="${snap.maxCalls}" disabled class="mono"></div>
+          <div class="field"><label>Max model calls / run <span class="faint">(deployment)</span></label><div class="roval mono">${snap.maxCalls}</div></div>
         </div>
         <div class="formactions mt16"><button class="btn btnp" type="submit">Save caps</button></div>
       </form>
@@ -1142,6 +1376,10 @@ function statusMeta(status: string): { label: string; tone: 'ok' | 'warn' | 'bad
     policy_check: { label: 'Policy check', tone: 'warn', live: true },
     publishing: { label: 'Publishing', tone: 'warn', live: true },
     pr_opened: { label: 'PR opened', tone: 'ok' },
+    review: { label: 'Reviewed', tone: 'ok' },
+    ci_triage: { label: 'CI triage', tone: 'warn' },
+    reply: { label: 'Replied', tone: 'dim' },
+    hotfix: { label: 'Hotfix PR', tone: 'ok' },
     no_fix: { label: 'No fix', tone: 'dim' },
     policy_blocked: { label: 'Policy blocked', tone: 'bad' },
     budget_exceeded: { label: 'Budget exceeded', tone: 'bad' },
@@ -1190,6 +1428,12 @@ function banner(tone: string, msg: string): string {
 
 function money(cents: number): string {
   return '$' + (Math.max(0, cents) / 100).toFixed(2);
+}
+/** Format a small USD amount, keeping sub-cent figures visible (Fly infra estimates). */
+function usd(n: number): string {
+  const v = Math.max(0, n);
+  if (v > 0 && v < 0.01) return '$' + v.toFixed(4);
+  return '$' + v.toFixed(2);
 }
 function rel(iso: string): string {
   const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
@@ -1290,8 +1534,8 @@ code{font-family:var(--mono);font-size:12px;background:var(--panel2);border:1px 
 /* motion: a gentle content rise on load, physical hover lifts, spring toggles */
 main{animation:qbrise .28s cubic-bezier(.2,.8,.2,1) both}
 .card{transition:border-color .16s ease}
-.tile,.repocard{transition:border-color .16s ease,transform .16s cubic-bezier(.2,.8,.2,1),box-shadow .18s ease}
-.tile:hover,.repocard:hover{transform:translateY(-2px)}
+.tile{transition:border-color .16s ease,transform .16s cubic-bezier(.2,.8,.2,1),box-shadow .18s ease}
+.tile:hover{transform:translateY(-2px)}
 .notifpop{transform-origin:top right}
 @media (prefers-reduced-motion: reduce){*,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important;scroll-behavior:auto!important}}
 
@@ -1322,6 +1566,8 @@ main{animation:qbrise .28s cubic-bezier(.2,.8,.2,1) both}
 .avatar.sm{width:32px;height:32px;border-radius:9px;background:var(--panel2);border-color:var(--line);color:var(--dim)}
 .acct-id{min-width:0;flex:1}.acct-login{font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .signout:hover{color:var(--ink)}
+.legalrow{display:flex;gap:8px;align-items:center;font-size:11.5px;color:var(--faint);padding-left:2px}
+.legalrow a{color:var(--faint)}.legalrow a:hover{color:var(--dim)}
 
 .main{flex:1;min-width:0;display:flex;flex-direction:column}
 .topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:14px;padding:14px 34px;border-bottom:1px solid var(--line);background:var(--bg);backdrop-filter:saturate(140%) blur(10px)}
@@ -1367,6 +1613,9 @@ main{padding:34px 40px 96px;width:100%}
 .cardrow{display:flex;align-items:center;justify-content:space-between;padding:16px 20px;border-bottom:1px solid var(--line)}
 .col{display:flex;flex-direction:column;gap:16px}
 .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;align-items:start}
+.ov2{align-items:stretch}
+.ov2>.card{display:flex;flex-direction:column}
+.ov2 .empty{flex:1;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:36px 20px}
 .row-c{display:flex;align-items:center}.row-sb{display:flex;align-items:center;justify-content:space-between}.row-end{display:flex;align-items:flex-end;gap:16px}
 .gap10{gap:10px}.gap11{gap:11px}.gap12{gap:12px}
 .kick{font:600 11px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--faint)}
@@ -1442,21 +1691,13 @@ main{padding:34px 40px 96px;width:100%}
 .checkg.ok{background:var(--ok-soft);color:var(--ok)}.checkg.bad{background:var(--bad-soft);color:var(--bad)}.checkg.dim{background:var(--panel2);color:var(--faint)}.checkg.accent{background:var(--accent-soft);color:var(--accent)}
 
 /* repos */
-.repogrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
-.repocard .repoico{color:var(--faint);margin-top:1px}
-.repohead{display:flex;align-items:flex-start;gap:10px}
-.repohead .pill{flex:none;margin-top:1px}
-.repo-name{flex:1;min-width:0;font-size:14px;letter-spacing:-.01em;line-height:1.35;overflow-wrap:anywhere;word-break:break-word}
-.rspark{height:34px}
+.repo-name{flex:1;min-width:0;font-size:14px;letter-spacing:-.01em;line-height:1.35}
 .modelform{display:flex;gap:10px;align-items:center}.modelform select{flex:1}
-.repofoot{display:flex;align-items:center;justify-content:space-between;padding-top:13px;margin-top:14px;border-top:1px solid var(--line);font-size:12.5px}
-.repofoot a:hover{color:var(--ink)}
-.tags{display:flex;gap:7px;flex-wrap:wrap}
-.tag{font:500 11.5px/1 var(--mono);color:var(--dim);background:var(--panel2);border:1px solid var(--line);padding:5px 9px;border-radius:999px}
 
 /* forms */
 label{display:block;font-size:12.5px;color:var(--dim);margin-bottom:6px;font-weight:500}
 input,select,textarea{width:100%;background:var(--bg2);border:1px solid var(--line2);border-radius:10px;color:var(--ink);padding:10px 12px;font:400 14px/1.5 var(--sans);transition:border-color .15s,box-shadow .15s}
+select{appearance:none;-webkit-appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 12px center;padding-right:38px}
 input.mono,textarea.mono,input[type=password]{font:400 13px/1.5 var(--mono)}
 input::placeholder,textarea::placeholder{color:var(--faint)}
 input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent-line);box-shadow:0 0 0 3px var(--accent-soft)}

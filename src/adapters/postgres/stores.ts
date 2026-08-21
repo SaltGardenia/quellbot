@@ -11,6 +11,9 @@ import type postgres from 'postgres';
 import type {
   Alert,
   AlertStore,
+  Activity,
+  ActivityStore,
+  ActivityKind,
   AlertType,
   GatewayTokenStore,
   InsertRunResult,
@@ -269,6 +272,34 @@ export class PgAlertStore implements AlertStore {
   async markEmailed(id: string): Promise<void> {
     await this.sql`update alerts set email_sent_at = now() where id = ${id}`;
   }
+}
+
+export class PgActivityStore implements ActivityStore {
+  constructor(private readonly sql: Sql) {}
+  async record(a: Omit<Activity, 'id' | 'createdAt'>): Promise<void> {
+    await this.sql`insert into activity (account, repo, kind, ref, pr_number, cost_cents, model, note, url)
+      values (${a.account.toLowerCase()}, ${a.repo}, ${a.kind}, ${a.ref}, ${a.prNumber ?? null}, ${a.costCents}, ${a.model}, ${a.note}, ${a.url ?? null})`;
+  }
+  async list(account: string, limit = 100): Promise<Activity[]> {
+    const rows = await this.sql`select * from activity where account = ${account.toLowerCase()} order by created_at desc limit ${limit}`;
+    return rows.map(rowToActivity);
+  }
+}
+
+function rowToActivity(r: Record<string, unknown>): Activity {
+  return {
+    id: String(r['id']),
+    account: r['account'] as string,
+    repo: r['repo'] as string,
+    kind: r['kind'] as ActivityKind,
+    ref: r['ref'] as string,
+    ...(r['pr_number'] != null ? { prNumber: r['pr_number'] as number } : {}),
+    costCents: (r['cost_cents'] as number) ?? 0,
+    model: r['model'] as string,
+    note: r['note'] as string,
+    ...(r['url'] ? { url: r['url'] as string } : {}),
+    createdAt: new Date(r['created_at'] as string),
+  };
 }
 
 function rowToAlert(r: Record<string, unknown>): Alert {

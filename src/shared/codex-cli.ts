@@ -1,0 +1,130 @@
+/**
+ * Run the OpenAI Codex CLI headless (`codex exec`) for the control plane's
+ * generation tasks (PR review, CI triage, mention replies). This is the codex
+ * "lane", the peer of claude-cli's runClaude, and shares its exact call shape so
+ * the review/CI/reply paths do not care which lane they run on.
+ *
+ * The credential never touches a shared path: each call gets a throwaway
+ * CODEX_HOME, authenticates into it (`codex login --with-api-key` /
+ * `--with-access-token`), runs, and the dir is deleted afterwards. The prompt is
+ * passed over stdin; a read-only sandbox and --ignore-user-config keep the run
+ * from touching the host or inheriting the operator's local codex config.
+ */
+import { spawn } from 'node:child_process';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { acquireSlot, releaseSlot } from './cli-limit.ts';
+import { pickSafeEnv } from './cli-env.ts';
+import type { EngineCred, EngineResult as CliResult } from './engine-types.ts';
+
+export type CodexCred = EngineCred;
+
+const EFFORTS = ['low', 'medium', 'high'] as const;
+
+/**
+ * Per-call environment: a strict allowlist of safe system vars (never the
+ * control plane's secrets, see cli-env.ts), plus the tenant's auth confined to
+ * a private CODEX_HOME. Any platform OpenAI vars are dropped by construction.
+ */
+export function buildCodexEnv(codexHome: string, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env = pickSafeEnv(base);
+  env['CODEX_HOME'] = codexHome; // auth + state live here only
+  env['CI'] = '1';
+  return env;
+}
+
+/** Strip em dashes (codex likes them; the project style forbids them) without breaking JSON strings. */
+function stripEmDash(s: string): string {
+  return s.replace(/—/g, ', ').replace(/–/g, '-');
+}
+
+/** Authenticate a throwaway CODEX_HOME with the tenant credential (key/token on stdin). */
+function codexLogin(codexHome: string, cred: CodexCred): Promise<boolean> {
+  const flag = cred.kind === 'chatgpt_token' ? '--with-access-token' : '--with-api-key';
+  return new Promise((resolve) => {
+    let child;
+    try {
+      child = spawn('codex', ['login', flag], { env: buildCodexEnv(codexHome), stdio: ['pipe', 'ignore', 'ignore'] });
+    } catch { resolve(false); return; }
+    child.on('error', () => resolve(false));
+    child.on('close', (code) => resolve(code === 0));
+    child.stdin.on('error', () => { /* ignore EPIPE */ });
+    child.stdin.write(cred.secret);
+    child.stdin.end();
+  });
+}
+
+/**
+ * Invoke `codex exec` with a system + user prompt and return the model's final
+ * message. Same signature as runClaude (effort comes via opts) so it is a drop-in
+ * lane runner. Returns null on any failure (logged).
+ */
+export async function runCodex(
+  cred: CodexCred,
+  model: string,
+  systemPrompt: string,
+  userPrompt: string,
+  opts?: { timeoutMs?: number; effort?: string },
+): Promise<CliResult | null> {
+  await acquireSlot();
+  let dir: string | null = null;
+  try {
+    dir = await mkdtemp(join(tmpdir(), 'qb-codex-'));
+    if (!(await codexLogin(dir, cred))) {
+      console.error('[codex-cli] login failed (bad credential?)');
+      return null;
+    }
+    const out = join(dir, 'last.txt');
+    const effort = opts?.effort && (EFFORTS as readonly string[]).includes(opts.effort) ? opts.effort : 'medium';
+    const args = [
+      'exec',
+      '--ignore-user-config',
+      '-s', 'read-only',
+      '--skip-git-repo-check',
+      '-c', `model_reasoning_effort=${effort}`,
+      '-o', out,
+    ];
+    if (model && model.trim()) args.push('-m', model.trim()); // else codex's own default
+    args.push('-'); // prompt on stdin
+    const env = buildCodexEnv(dir);
+    const prompt = `${systemPrompt}\n\n${userPrompt}`;
+
+    const text = await new Promise<string | null>((resolve) => {
+      let child;
+      try {
+        child = spawn('codex', args, { env, stdio: ['pipe', 'ignore', 'pipe'] });
+      } catch (e) {
+        console.error('[codex-cli] spawn failed:', (e as Error).message);
+        resolve(null);
+        return;
+      }
+      let err = '';
+      let done = false;
+      const finish = (r: string | null): void => { if (done) return; done = true; clearTimeout(timer); resolve(r); };
+      const timer = setTimeout(() => {
+        try { child.kill('SIGKILL'); } catch { /* already gone */ }
+        console.error('[codex-cli] timed out');
+        finish(null);
+      }, opts?.timeoutMs ?? 280_000);
+      child.stderr.on('data', (d) => (err += d));
+      child.on('error', (e) => { console.error('[codex-cli] process error:', e.message); finish(null); });
+      child.on('close', () => {
+        readFile(out, 'utf8')
+          .then((t) => finish(t.trim() || null))
+          .catch(() => { console.error(`[codex-cli] no output: ${err.slice(0, 160)}`); finish(null); });
+      });
+      child.stdin.on('error', () => { /* ignore EPIPE */ });
+      child.stdin.write(prompt);
+      child.stdin.end();
+    });
+
+    return text ? { text: stripEmDash(text) } : null;
+  } catch (e) {
+    console.error('[codex-cli] failed:', (e as Error).message);
+    return null;
+  } finally {
+    releaseSlot();
+    if (dir) void rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
