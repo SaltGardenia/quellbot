@@ -10,7 +10,7 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { signCookie, verifyCookie, generateToken, timingSafeEqualStr } from '../shared/crypto.ts';
-import { verifyClaudeCredential, verifyFly } from '../shared/verify.ts';
+import { verifyClaudeCredential, verifyCodexCredential, verifyFly } from '../shared/verify.ts';
 import { laneStaticModels, laneEfforts } from '../shared/lane.ts';
 import type { TenantStore, RepoSettings } from '../tenant/store.ts';
 import type { Alert, AlertStore } from '../ports/index.ts';
@@ -289,6 +289,20 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       if (!f) return json(res, 200, { ok: false, detail: 'Enter a token above, or connect one, then test.' }), true;
       return json(res, 200, await verifyFly(f.apiToken, f.app)), true;
     }
+    if (path === '/app/api/test/codex') {
+      let kind: 'openai_api_key' | 'chatgpt_token' = 'openai_api_key';
+      let secret = '';
+      if (req.method === 'POST') {
+        const b = await readBody(req);
+        secret = (b['secret'] ?? '').trim();
+        kind = b['kind'] === 'chatgpt_token' ? 'chatgpt_token' : 'openai_api_key';
+      }
+      if (secret) return json(res, 200, await verifyCodexCredential(kind, secret)), true;
+      const c = deps.tenant.resolveCodexCredential(login);
+      if (!c) return json(res, 200, { ok: false, detail: 'Enter a key or token above, or connect one, then test.' }), true;
+      const ckind = c.kind === 'chatgpt_token' ? 'chatgpt_token' : 'openai_api_key';
+      return json(res, 200, await verifyCodexCredential(ckind, c.secret)), true;
+    }
 
     // connect actions
     if (req.method === 'POST' && path === '/app/api/credential') {
@@ -310,8 +324,9 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       const kind = body['kind'] === 'chatgpt_token' ? 'chatgpt_token' : 'openai_api_key';
       const secret = (body['secret'] ?? '').trim();
       if (!secret) { deps.tenant.clearCodexCredential(login); redirect(res, '/app/connections?codex=cleared'); return true; }
-      deps.tenant.setCodexCredential(login, kind, secret);
-      redirect(res, '/app/connections?codex=ok');
+      const v = await verifyCodexCredential(kind, secret);
+      if (v.ok) deps.tenant.setCodexCredential(login, kind, secret);
+      redirect(res, `/app/connections?codex=${v.ok ? 'ok' : 'bad'}&msg=${encodeURIComponent(v.detail)}`);
       return true;
     }
     if (req.method === 'POST' && path === '/app/api/lane') {
@@ -638,6 +653,7 @@ async function qbTest(kind){
     var opts={};
     if(kind==='claude'){var s=document.getElementById('claude-secret'),k=document.getElementById('claude-kind');if(s){var b=new URLSearchParams();b.set('secret',(s.value||'').trim());b.set('kind',k?k.value:'claude_oauth_token');opts={method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:b.toString()};}}
     else if(kind==='fly'){var t=document.getElementById('fly-token'),a=document.getElementById('fly-app');if(t){var b2=new URLSearchParams();b2.set('apiToken',(t.value||'').trim());b2.set('app',a?(a.value||'').trim():'');opts={method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:b2.toString()};}}
+    else if(kind==='codex'){var cs=document.getElementById('codex-secret'),ck=document.getElementById('codex-kind');if(cs){var b3=new URLSearchParams();b3.set('secret',(cs.value||'').trim());b3.set('kind',ck?ck.value:'openai_api_key');opts={method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:b3.toString()};}}
     var r=await fetch('/app/api/test/'+kind,opts),d=await r.json();
     if(pill){if(d.ok){pill.className='pill ok';pill.innerHTML='<span class="dot"></span>'+(kind==='github'?('Installed'+(d.repoCount?' · '+d.repoCount+' repos':'')):'Connected');}
       else{pill.className='pill '+(kind==='fly'?'warn':'bad');pill.innerHTML='<span class="dot"></span>'+(kind==='github'?'Not installed':(kind==='fly'?'Required':'Not connected'));}}
@@ -663,6 +679,7 @@ function viewOverview(deps: DashboardDeps, login: string, snap: Snapshot, inst: 
   const ciN = acts.filter((r) => r.kind === 'ci_triage').length;
   const spendPct = snap.monthlyCapCents > 0 ? Math.min(100, Math.round((snap.spendCents / snap.monthlyCapCents) * 100)) : 0;
   const cred = deps.tenant.accountCredentialInfo(login);
+  const codex = deps.tenant.accountCodexCredentialInfo(login);
   const fly = deps.tenant.accountFlyInfo(login);
   const missing: string[] = [];
   // Installing the App is a separate GitHub flow from OAuth sign-in; without it
@@ -718,6 +735,7 @@ function viewOverview(deps: DashboardDeps, login: string, snap: Snapshot, inst: 
           ? sysRow('GitHub App', 'Verified live', 'var(--ok)')
           : sysRow('GitHub App', 'Not installed', 'var(--warn)')}
         ${sysRow('Claude', cred ? `${cred.kind} · ${cred.lastFour}` : 'Not connected', cred ? 'var(--ok)' : 'var(--faint)')}
+        ${codex ? sysRow('Codex', `${codex.kind} · ${codex.lastFour}`, 'var(--ok)') : ''}
         ${sysRow('Fly.io runner', fly ? `app ${fly.app}` : 'Not connected - required', fly ? 'var(--ok)' : 'var(--warn)')}
         <a href="/app/connections" class="dim sm mt14 ib">Manage connections →</a>
       </div>
@@ -1127,16 +1145,17 @@ function viewConnections(deps: DashboardDeps, login: string, url: URL): string {
 
     <div class="card p0">
       <div class="conn-head"><div class="ico">${ICON.spark ?? ''}</div><div class="grow min0"><div class="cardtitle">Codex <span class="dim nrm sm">· OpenAI</span></div><p class="dim sm mt3">A second model lane. Connect an OpenAI account to run reviews, CI triage, and replies on Codex instead of Claude.</p></div>
-        <span class="pill ${codex ? 'ok' : ''}"><span class="dot"></span>${codex ? 'Connected' : 'Not connected'}</span></div>
+        <span class="pill ${codex ? 'ok' : ''}" id="codex-pill"><span class="dot"></span>${codex ? 'Connected' : 'Not connected'}</span></div>
       <div class="cardpad bt">
         ${codex ? `<div class="credchip"><span class="mono sm ok">${escapeHtml(codex.kind)}</span><span class="mono sm dim">••••${escapeHtml(codex.lastFour.replace(/^…/, ''))}</span></div>` : ''}
         <form method="POST" action="/app/api/codex">
           <div class="row-cred mt${codex ? '18' : '0'}">
-            <div class="field"><label>Credential type</label><select name="kind"><option value="openai_api_key">OpenAI API key (recommended)</option><option value="chatgpt_token">ChatGPT access token</option></select></div>
-            <div class="field"><label>${codex ? 'Replace key or token' : 'Key or token'}</label><input name="secret" type="password" placeholder="sk-..." autocomplete="off" class="mono"></div>
+            <div class="field"><label>Credential type</label><select name="kind" id="codex-kind"><option value="openai_api_key">OpenAI API key (recommended)</option><option value="chatgpt_token">ChatGPT access token</option></select></div>
+            <div class="field"><label>${codex ? 'Replace key or token' : 'Key or token'}</label><input name="secret" id="codex-secret" type="password" placeholder="sk-..." autocomplete="off" class="mono"></div>
           </div>
-          <div class="formactions mt18"><button class="btn btnp" type="submit">Save</button>${codex ? '<button class="btn btnd ml-a" type="submit" name="secret" value="">Disconnect</button>' : ''}</div>
+          <div class="formactions mt18"><button class="btn btnp" type="submit">Verify &amp; save</button><button class="btn btns" type="button" onclick="qbTest('codex')">Test connection</button>${codex ? '<button class="btn btnd ml-a" type="submit" name="secret" value="">Disconnect</button>' : ''}</div>
         </form>
+        <p class="testline mt10" id="codex-line">${codex ? `Connected - ${escapeHtml(codex.kind)}` : ''}</p>
         <details class="mt16"><summary>How to connect Codex</summary><ol class="howto"><li>Install the Codex CLI: <code>npm i -g @openai/codex</code></li><li>Paste an OpenAI API key, or run <code>codex login</code> and paste the access token. Stored encrypted; spend is on your own OpenAI account.</li></ol></details>
       </div>
     </div>
@@ -1414,6 +1433,10 @@ function flash(url: URL): string {
   if (q.get('fly') === 'partial') return banner('warn', m);
   if (q.get('fly') === 'bad') return banner('bad', `Fly not saved - ${m}`);
   if (q.get('fly') === 'cleared') return banner('', 'Fly.io disconnected.');
+  if (q.get('codex') === 'ok') return banner('ok', `Codex connected. ${m}`);
+  if (q.get('codex') === 'bad') return banner('bad', `Codex key not saved - ${m}`);
+  if (q.get('codex') === 'cleared') return banner('', 'Codex credential disconnected.');
+  if (q.get('lane') === 'ok') return banner('ok', 'Model lane defaults saved.');
   if (q.get('repo') === 'ok') return banner('ok', 'Repository settings saved.');
   if (q.get('model') === 'ok') return banner('ok', 'Default model saved.');
   if (q.get('repo') === 'bad') return banner('bad', m);
@@ -1569,7 +1592,7 @@ main{animation:qbrise .28s cubic-bezier(.2,.8,.2,1) both}
 .legalrow{display:flex;gap:8px;align-items:center;font-size:11.5px;color:var(--faint);padding-left:2px}
 .legalrow a{color:var(--faint)}.legalrow a:hover{color:var(--dim)}
 
-.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.main{flex:1;min-width:0;display:flex;flex-direction:column;position:relative}
 .topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:14px;padding:14px 34px;border-bottom:1px solid var(--line);background:var(--bg);backdrop-filter:saturate(140%) blur(10px)}
 .topbar h1{margin:0;font-size:19px;font-weight:700;letter-spacing:-.024em}
 .hsub{font-size:13px}
@@ -1586,7 +1609,7 @@ main{animation:qbrise .28s cubic-bezier(.2,.8,.2,1) both}
 .belldot{position:absolute;top:7px;right:8px;width:7px;height:7px;border-radius:50%;background:var(--accent);border:2px solid var(--panel)}
 .topdoc{font-size:13px;color:var(--dim);white-space:nowrap}.topdoc:hover{color:var(--ink)}
 main{padding:34px 40px 96px;width:100%}
-.notifpop{position:sticky;top:65px;z-index:30;align-self:flex-end;width:360px;margin:8px 34px 0;border:1px solid var(--line2);border-radius:14px;background:var(--panel);box-shadow:var(--shadow);overflow:hidden;animation:qbrise .18s ease both}
+.notifpop{position:absolute;top:64px;right:34px;z-index:30;width:360px;border:1px solid var(--line2);border-radius:14px;background:var(--panel);box-shadow:var(--shadow);overflow:hidden;animation:qbrise .18s ease both}
 .notifhead{display:flex;align-items:center;justify-content:space-between;padding:12px 15px;border-bottom:1px solid var(--line);font-size:13.5px;font-weight:700}
 .notifrow{display:flex;gap:11px;align-items:center;padding:12px 15px;border-bottom:1px solid var(--line)}
 .notifrow:hover{background:var(--panel2)}
@@ -1793,7 +1816,7 @@ details>summary::-webkit-details-marker{display:none}
   .side{position:static;height:auto;width:auto;flex-direction:row;align-items:center;gap:8px;overflow-x:auto;border-right:none;border-bottom:1px solid var(--line);padding:12px 14px}
   .side-logo{padding:0 6px 0 2px}.verchip,.side-foot{display:none}
   .nav{flex-direction:row;gap:4px}.navlink span,.navsect{display:none}.navdiv{display:none}.navlink{padding:9px}
-  main{padding:22px 18px 70px}.topbar{padding:14px 18px}.search{display:none}.notifpop{margin:8px 18px 0}
+  main{padding:22px 18px 70px}.topbar{padding:14px 18px}.search{display:none}.notifpop{right:18px;left:18px;width:auto}
 }
 `;
 }

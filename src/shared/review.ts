@@ -58,7 +58,7 @@ How to make this the best review a maintainer has seen:
 - If a CI FAILURES section is present, some checks are failing on this PR: lead the verdict with that and, where the diff shows the cause, say what to change. If there is no CI FAILURES section, do not mention CI at all.
 - If the change is correct and well tested, say so plainly and return few or no findings. Never invent problems to look busy.
 
-Committable suggestions: when a fix is a concrete edit to a contiguous run of lines that appear in the diff, include a "suggestion" field with the EXACT replacement text for those lines (the whole line(s), correctly indented, no diff markers, no fences), and set "line" to the first line and "endLine" to the last line of the run being replaced. The author applies it in one click, so it must be complete and correct on its own. Omit "suggestion" for anything that is not a precise line replacement (design comments, praise, or edits spanning non-adjacent regions).
+Committable suggestions: whenever a finding's fix is an edit to specific lines shown in the diff, fill the "suggestion" field with the exact replacement line(s), correctly indented, no diff markers, no code fences, no ellipsis placeholders, and set "line" and "endLine" to that run (equal for a single line). Most concrete bugs (a missing null or bounds check, a wrong operator or argument, a missing await, an off-by-one, a bad default, a typo, a convention miss) have such a fix, so include the suggestion for them. Omit "suggestion" only for non-local changes (design, a whole new test or function, edits spanning multiple files or non-adjacent regions) or praise; the note must still say exactly what to change. This is data inside the JSON, never prose in place of it.
 
 If WHOLE FILE CONTEXT is provided, use it: reason about the full file, not just the changed hunk, so you catch a caller you break, a now-dead branch, or a missing update elsewhere in the same file. If a LINKED ISSUE is provided, check whether the change actually resolves it and say so if it does not. If REVIEW INSTRUCTIONS are provided, honour them.
 
@@ -140,7 +140,7 @@ function extraSections(extras: ReviewExtras, includeFileContext: boolean): strin
     out += `REVIEW PROFILE: assertive. Also surface worthwhile minor improvements as nits, but stay concrete.\n\n`;
   }
   if (extras.incremental) {
-    out += `INCREMENTAL RE-REVIEW: only the latest commits' delta is under review here; do not re-flag issues outside this diff.\n\n`;
+    out += `INCREMENTAL RE-REVIEW: the diff below is ONLY the latest commits' changes, not the whole pull request. Review just what these commits changed. Answer two questions: did they introduce a new bug or regression, and does the change look right. Report a finding ONLY for a problem in the added or modified lines here. Do NOT report pre-existing issues in surrounding unchanged context lines, missing tests for code you are not looking at, or anything you would have raised on the original review; that only makes the review loop forever. If these commits look correct, return few or no findings and say so.\n\n`;
   }
   if (includeFileContext && extras.fileContext?.length) {
     let budget = FILE_CONTEXT_BUDGET;
@@ -213,12 +213,22 @@ export async function reviewDiff(
 
 /** One review pass over an already-assembled prompt. Returns null on failure. */
 async function reviewOnePass(cred: ReviewCredential, model: string, userContent: string, run: typeof runClaude = runClaude): Promise<ReviewResult | null> {
-  const res = await run(cred, model, SYSTEM_REVIEWER, userContent);
+  let res = await run(cred, model, SYSTEM_REVIEWER, userContent);
   if (!res) return null;
-  const json = extractJson(res.text);
+  let json = extractJson(res.text);
   if (!json) {
-    console.error(`[reviewDiff] no parseable JSON (len=${res.text.length}): ${res.text.slice(0, 160)}`);
-    return null;
+    // The model occasionally answers in prose instead of the JSON object. Re-ask
+    // once, strictly for JSON, before giving up. This is the difference between a
+    // posted review and a "could not reach the model" comment on such a run.
+    console.error(`[reviewDiff] no parseable JSON (len=${res.text.length}), retrying strict: ${res.text.slice(0, 120)}`);
+    const strict = `${userContent}\n\nIMPORTANT: Respond with ONLY the JSON object described in the system prompt. No prose, no preamble, no code fences. Your entire reply must start with { and end with }.`;
+    res = await run(cred, model, SYSTEM_REVIEWER, strict);
+    if (!res) return null;
+    json = extractJson(res.text);
+    if (!json) {
+      console.error(`[reviewDiff] still no parseable JSON after retry (len=${res.text.length}): ${res.text.slice(0, 160)}`);
+      return null;
+    }
   }
   let parsed: ReviewResult;
   try {
@@ -399,6 +409,66 @@ export function renderProgress(stage: 'start' | 'reading' | 'reviewing', reRevie
   ].join('\n');
 }
 
+/** The GitHub review verdict a set of findings implies. */
+export type ReviewVerdict = 'approve' | 'request_changes' | 'comment';
+
+/** Decide the verdict: any blocker requests changes; any warning is a comment; otherwise approve. */
+export function verdictFor(findings: Finding[]): ReviewVerdict {
+  if (findings.some((f) => f.severity === 'blocker')) return 'request_changes';
+  if (findings.some((f) => f.severity === 'warning')) return 'comment';
+  return 'approve';
+}
+
+/** Map a verdict to the GitHub review event. */
+export function verdictEvent(v: ReviewVerdict): 'APPROVE' | 'REQUEST_CHANGES' | 'COMMENT' {
+  return v === 'approve' ? 'APPROVE' : v === 'request_changes' ? 'REQUEST_CHANGES' : 'COMMENT';
+}
+
+/** The headline banner for a verdict (H2 so it stands out in the PR timeline). */
+function verdictBanner(v: ReviewVerdict): string {
+  if (v === 'request_changes') return `## 🔴 Changes requested`;
+  if (v === 'approve') return `## ✅ Looks good`;
+  return `## 🟠 Review comments`;
+}
+
+/** Short body attached to the formal review (APPROVE/REQUEST_CHANGES/COMMENT); the full write-up lives in the summary comment. */
+export function renderReviewStub(verdict: ReviewVerdict, model: string): string {
+  return `${verdictBanner(verdict)}\n\n<sub>quellbot review · model \`${model}\` · full summary in the comment below · advisory only, a human still decides.</sub>`;
+}
+
+const SEV_PLURAL: Record<Finding['severity'], string> = { blocker: 'Blockers', warning: 'Warnings', nit: 'Nits', praise: 'Praise' };
+const SEV_LIST_ORDER = ['blocker', 'warning', 'nit', 'praise'] as const;
+
+/** One "- `file:line` - note" bullet. */
+function findingBullet(f: Finding): string {
+  const loc = f.line ? `\`${f.file}:${f.line}\`` : `\`${f.file}\``;
+  return `- ${SEV_ICON[f.severity]} ${loc} - ${escapeMd(f.note)}`;
+}
+
+/**
+ * Group findings into collapsible severity sections, blockers open by default,
+ * the rest collapsed, each capped so a noisy PR never becomes a wall of text.
+ */
+function findingsAccordion(findings: Finding[], perSectionCap = 10): string {
+  const sections: string[] = [];
+  for (const sev of SEV_LIST_ORDER) {
+    const items = findings.filter((f) => f.severity === sev);
+    if (!items.length) continue;
+    const shown = items.slice(0, perSectionCap).map(findingBullet);
+    if (items.length > perSectionCap) shown.push(`- …and ${items.length - perSectionCap} more.`);
+    const open = sev === 'blocker' ? ' open' : '';
+    sections.push(`<details${open}><summary>${SEV_ICON[sev]} ${SEV_PLURAL[sev]} (${items.length})</summary>\n\n${shown.join('\n')}\n</details>`);
+  }
+  return sections.join('\n');
+}
+
+/** The counts line: "🔴 2 blockers · 🟠 5 warnings · 💬 12 inline on the diff". */
+function statLine(findings: Finding[], placedCount: number): string {
+  const badge = badgeFor(findings);
+  const inline = placedCount ? `💬 ${placedCount} inline on the diff` : '';
+  return [badge === 'no findings' ? '' : `**${badge}**`, inline].filter(Boolean).join(' · ');
+}
+
 /** The final summary comment. Inline findings are posted separately; `unplaced` are those we could not anchor to a diff line. */
 export function renderSummaryComment(
   r: ReviewResult,
@@ -406,22 +476,22 @@ export function renderSummaryComment(
   unplaced: Finding[],
   opts: { reReview: boolean; placedCount: number; largeAdds?: number; largeThreshold?: number },
 ): string {
-  const badge = badgeFor(r.findings);
-  const rest = [...unplaced].sort((a, b) => SEV_ORDER[a.severity] - SEV_ORDER[b.severity]).map((f) => {
-    const loc = f.line ? `\`${f.file}:${f.line}\`` : `\`${f.file}\``;
-    return `- ${SEV_ICON[f.severity]} ${loc} - ${escapeMd(f.note)}`;
-  });
-  const parts: string[] = [`### quellbot review`, ``];
+  const verdict = verdictFor(r.findings);
+  const parts: string[] = [verdictBanner(verdict), ``];
   if (opts.reReview) parts.push(`_Re-reviewed after new commits._`, ``);
+  parts.push(escapeMd(r.summary), ``);
+  const stats = statLine(r.findings, opts.placedCount);
+  if (stats) parts.push(stats, ``);
   if (opts.largeAdds && opts.largeThreshold && opts.largeAdds > opts.largeThreshold) {
-    parts.push(`> This PR adds ${opts.largeAdds.toLocaleString()} lines, over your ${opts.largeThreshold.toLocaleString()}-line threshold. Large PRs are harder to review well, so consider splitting future changes. I reviewed it anyway:`, ``);
+    parts.push(`> This PR adds ${opts.largeAdds.toLocaleString()} lines, over your ${opts.largeThreshold.toLocaleString()}-line threshold. Large PRs are harder to review well, so consider splitting future changes. I reviewed it anyway.`, ``);
   }
-  parts.push(escapeMd(r.summary), ``, `**${badge}**`, ``);
   const walk = renderWalkthrough(r.walkthrough);
   if (walk) parts.push(walk, ``);
-  if (opts.placedCount) parts.push(`💬 ${opts.placedCount} inline ${opts.placedCount > 1 ? 'comments' : 'comment'} on the diff below.`, ``);
-  if (rest.length) { if (opts.placedCount) parts.push(`Other notes:`); parts.push(...rest, ``); }
-  else if (!opts.placedCount) parts.push(`_No specific findings._`, ``);
+  // The accordion lists findings that could not be anchored inline (placed ones
+  // live on the diff). Keeps the summary scannable instead of a flat list.
+  const accordion = findingsAccordion(unplaced);
+  if (accordion) parts.push(accordion, ``);
+  else if (!opts.placedCount && !r.findings.length) parts.push(`_No specific findings. This looks clean._`, ``);
   parts.push(
     `<sub>Automated review by quellbot · model \`${model}\` · advisory only, a human still decides. Mention @quellbot to discuss.</sub>`,
     REVIEW_MARKER,
@@ -432,7 +502,8 @@ export function renderSummaryComment(
 /**
  * A fresh comment posted on a re-review (in addition to updating the summary),
  * so the author gets a notification with a clear delta: what the new commits
- * fixed, what still stands, and what they newly introduced.
+ * fixed, what still stands, and what they newly introduced. Kept scannable:
+ * new findings are shown, fixed and still-open are collapsed and capped.
  */
 export function renderReReviewDelta(opts: {
   fixed: OpenThread[];
@@ -442,22 +513,38 @@ export function renderReReviewDelta(opts: {
   model: string;
 }): string {
   const threadLine = (t: OpenThread): string => `- \`${t.file}${t.line ? `:${t.line}` : ''}\` - ${escapeMd(t.note)}`;
-  const findingLine = (f: Finding): string => `- ${SEV_ICON[f.severity]} ${f.line ? `\`${f.file}:${f.line}\`` : `\`${f.file}\``} - ${escapeMd(f.note)}`;
-  const parts: string[] = [`### quellbot re-review update`, ``];
+  // Verdict for the update: new blockers request changes; anything still open is
+  // at most a comment; a fully clean slate approves.
+  const verdict: ReviewVerdict =
+    opts.newFindings.some((f) => f.severity === 'blocker') ? 'request_changes'
+    : (opts.remaining.length || opts.newFindings.length) ? 'comment'
+    : 'approve';
+  const stat = [
+    opts.fixed.length ? `✅ ${opts.fixed.length} fixed` : '',
+    opts.remaining.length ? `🟠 ${opts.remaining.length} still open` : '',
+    opts.newFindings.length ? `🆕 ${opts.newFindings.length} new` : '',
+  ].filter(Boolean).join(' · ') || 'No change since the last review.';
+
+  const parts: string[] = [`## 🔁 quellbot re-review`, ``, stat, ``];
+
+  if (opts.newFindings.length) {
+    parts.push(`### 🆕 New in these commits${opts.placedCount ? ` (${opts.placedCount} left inline on the diff)` : ''}`, ``);
+    parts.push(findingsAccordion([...opts.newFindings].sort((a, b) => SEV_ORDER[a.severity] - SEV_ORDER[b.severity])), ``);
+  }
   if (opts.fixed.length) {
-    parts.push(`✅ **Fixed since the last review (${opts.fixed.length})** - I marked these threads resolved:`, ...opts.fixed.map(threadLine), ``);
+    const lines = opts.fixed.slice(0, 15).map(threadLine);
+    if (opts.fixed.length > 15) lines.push(`- …and ${opts.fixed.length - 15} more.`);
+    parts.push(`<details><summary>✅ Fixed and resolved (${opts.fixed.length})</summary>\n\n${lines.join('\n')}\n</details>`, ``);
   }
   if (opts.remaining.length) {
-    parts.push(`🟠 **Still open (${opts.remaining.length})** - not addressed by these commits:`, ...opts.remaining.map(threadLine), ``);
-  }
-  if (opts.newFindings.length) {
-    const nf = [...opts.newFindings].sort((a, b) => SEV_ORDER[a.severity] - SEV_ORDER[b.severity]);
-    parts.push(`🆕 **New in these commits (${opts.newFindings.length})**${opts.placedCount ? `, ${opts.placedCount} left inline on the diff below` : ''}:`, ...nf.map(findingLine), ``);
+    const lines = opts.remaining.slice(0, 15).map(threadLine);
+    if (opts.remaining.length > 15) lines.push(`- …and ${opts.remaining.length - 15} more in the review threads above.`);
+    parts.push(`<details><summary>🟠 Still open (${opts.remaining.length})</summary>\n\n${lines.join('\n')}\n</details>`, ``);
   }
   if (!opts.fixed.length && !opts.remaining.length && !opts.newFindings.length) {
     parts.push(`Nothing changed in my findings: the previous review still stands and these commits introduced no new issues.`, ``);
   }
-  parts.push(`<sub>quellbot re-review · model \`${opts.model}\` · advisory only, a human still decides.</sub>`);
+  parts.push(`<sub>${verdict === 'approve' ? '✅ Approving. ' : verdict === 'request_changes' ? '🔴 Requesting changes. ' : ''}quellbot re-review · model \`${opts.model}\` · advisory only, a human still decides.</sub>`);
   return parts.join('\n');
 }
 

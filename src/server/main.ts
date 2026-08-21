@@ -26,7 +26,7 @@ import { deploymentDefaults } from '../config/resolve.ts';
 import { DEFAULT_CONFIG, modelForTier, validateConfig } from '../config/schema.ts';
 import { matchAny } from '../domain/glob.ts';
 import { listModels } from '../shared/models.ts';
-import { reviewDiff, renderProgress, renderSummaryComment, renderReReviewDelta, inlineBody, answerComment, decideResolvedThreads, parseLinkedIssues, REVIEW_MARKER, type Finding, type OpenThread, type ReviewExtras } from '../shared/review.ts';
+import { reviewDiff, renderProgress, renderSummaryComment, renderReReviewDelta, renderReviewStub, inlineBody, answerComment, decideResolvedThreads, parseLinkedIssues, verdictFor, verdictEvent, REVIEW_MARKER, type Finding, type OpenThread, type ReviewExtras, type ReviewVerdict } from '../shared/review.ts';
 import { analyzeCiFailure, renderCiComment } from '../shared/ci.ts';
 import { laneRunner, type LaneId } from '../shared/lane.ts';
 import type { EngineCred, EngineRun } from '../shared/engine-types.ts';
@@ -410,6 +410,11 @@ interface IssuesPayload {
     head?: { ref?: string };
     user?: { login?: string; type?: string };
   };
+  // On a `synchronize` push, the SHAs before and after the push. Used to scope a
+  // re-review to just the new commits' delta (before...after), so it checks what
+  // changed rather than re-scanning the whole PR and inventing pre-existing issues.
+  before?: string;
+  after?: string;
 }
 
 const money = (cents: number): string => `$${(cents / 100).toFixed(2)}`;
@@ -714,9 +719,11 @@ async function buildReviewExtras(
 
   // Whole-file context for small PRs: fetch each changed (non-deleted) file at
   // the PR head so the reviewer reasons about the full file, not just the hunk.
+  // Skipped on a re-review: there the point is to look only at what changed, so
+  // handing over whole files would reintroduce the re-scan we are avoiding.
   const changed = files.filter((f) => f.status !== 'removed');
   const diffBytes = (prData.additions ?? 0) * 40; // rough guard; the diff-size check below is the real gate
-  if (changed.length <= FILE_CONTEXT_MAX_FILES && diffBytes <= FILE_CONTEXT_MAX_DIFF) {
+  if (!reReview && changed.length <= FILE_CONTEXT_MAX_FILES && diffBytes <= FILE_CONTEXT_MAX_DIFF) {
     const fetched = await Promise.all(
       changed.slice(0, FILE_CONTEXT_MAX_FILES).map(async (f) => {
         const content = await github.getFileText(f.filename, prData.head.ref).catch(() => null);
@@ -791,11 +798,34 @@ async function processPrReview(payload: IssuesPayload, reReview = false): Promis
     // dropped before we build the diff and the commentable-line map, so the
     // reviewer never spends tokens or leaves comments on them.
     const files = reviewCfg.ignore.length ? allFiles.filter((f) => !matchAny(reviewCfg.ignore, f.filename)) : allFiles;
-    const diff = collectDiff(files);
+    const diff = collectDiff(files); // full PR diff: used for the resolve check and for anchoring inline comments
     if (!diff.trim()) {
       await editOrComment(github, prNumber, progressId, `### quellbot review\n\nNothing textual to review in this diff.\n${REVIEW_MARKER}`);
       console.log(`[review] ${repoFullName}#${prNumber} no textual diff; skipping`);
       return;
+    }
+
+    // On a re-review, review ONLY the new commits' delta (before...after) rather
+    // than the whole PR. A re-review answers two questions: were the prior
+    // findings addressed, and did these commits introduce a new problem. Re-
+    // scanning the full PR every time would keep surfacing pre-existing issues we
+    // never mentioned, so the PR could never converge to Approved. Falls back to
+    // the full diff when the delta is unavailable (e.g. a manual /review).
+    let reviewFiles = files;
+    let reviewDiffText = diff;
+    if (reReview && payload.before && payload.after && payload.before !== payload.after) {
+      try {
+        const deltaAll = await github.compareFiles(payload.before, payload.after);
+        const deltaFiles = reviewCfg.ignore.length ? deltaAll.filter((f) => !matchAny(reviewCfg.ignore, f.filename)) : deltaAll;
+        const deltaDiff = collectDiff(deltaFiles);
+        if (deltaDiff.trim()) {
+          reviewFiles = deltaFiles;
+          reviewDiffText = deltaDiff;
+          console.log(`[review] ${repoFullName}#${prNumber} re-review scoped to delta (${deltaFiles.length} file(s) in ${payload.before.slice(0, 7)}..${payload.after.slice(0, 7)})`);
+        }
+      } catch (e) {
+        console.error('[review] delta compare failed, reviewing full diff:', (e as Error).message);
+      }
     }
 
     // Capture quellbot's own open threads BEFORE posting this review, so the
@@ -821,19 +851,42 @@ async function processPrReview(payload: IssuesPayload, reReview = false): Promis
       const failed = checks.filter((c) => c.conclusion === 'failure' || c.conclusion === 'timed_out');
       if (failed.length) ciFailures = failed.map((c) => `- ${c.name}`).join('\n');
     } catch { /* CI status is best-effort context */ }
-    const extras = await buildReviewExtras(github, prData, files, reviewCfg, reReview);
-    const result = await reviewDiff(ctx.cred, ctx.model, { title: prData.title, body: prData.body ?? '', diff, ...(ctx.conventions ? { conventions: ctx.conventions } : {}), ...(ciFailures ? { ciFailures } : {}) }, ctx.run, extras);
+    const extras = await buildReviewExtras(github, prData, reviewFiles, reviewCfg, reReview);
+    const result = await reviewDiff(ctx.cred, ctx.model, { title: prData.title, body: prData.body ?? '', diff: reviewDiffText, ...(ctx.conventions ? { conventions: ctx.conventions } : {}), ...(ciFailures ? { ciFailures } : {}) }, ctx.run, extras);
     if (!result) {
       await editOrComment(github, prNumber, progressId, `### quellbot review\n\nI could not reach the model to review this time, so nothing was posted. I will try again on the next commit.\n\n<sub>quellbot · advisory.</sub>\n${REVIEW_MARKER}`);
       console.log('[review] model unreachable, no review produced');
       return;
     }
 
-    // Anchor findings to diff lines where we can; the rest go into the summary.
+    // On a re-review, first resolve the prior threads these commits addressed.
+    // Doing this before the verdict lets the review Approve once everything is
+    // handled and nothing new was introduced. Only ever resolve a thread we
+    // actually offered the model (untrusted output, Invariant 5).
+    let fixed: OpenThread[] = [];
+    let remaining: OpenThread[] = priorThreads;
+    if (reReview && priorThreads.length) {
+      try {
+        const priorIds = new Set(priorThreads.map((t) => t.id));
+        const resolvedIds = (await decideResolvedThreads(ctx.cred, ctx.model, { diff, threads: priorThreads }, ctx.run)).filter((id) => priorIds.has(id));
+        const resolvedSet = new Set(resolvedIds);
+        for (const id of resolvedIds) await github.resolveReviewThread(id).catch(() => {});
+        fixed = priorThreads.filter((t) => resolvedSet.has(t.id));
+        remaining = priorThreads.filter((t) => !resolvedSet.has(t.id));
+      } catch (e) {
+        console.error('[review] resolve check failed:', (e as Error).message);
+      }
+    }
+
+    // Skip findings a prior open thread already covers (dedup, so the same note
+    // is never piled on again). Anchor the rest to diff lines where we can; the
+    // remainder go into the summary.
+    const priorKeys = new Set(priorThreads.map((t) => `${t.file}:${t.line ?? ''}`));
     const commentable = commentableLines(files);
     let placed: Array<{ path: string; line: number; side: 'RIGHT'; body: string; start_line?: number; start_side?: 'RIGHT' }> = [];
     let unplaced: Finding[] = [];
     for (const f of result.findings) {
+      if (reReview && f.line && priorKeys.has(`${f.file}:${f.line}`)) continue; // already flagged in an open thread
       const lines = commentable.get(f.file);
       if (f.severity !== 'praise' && f.line && lines?.has(f.line)) {
         // A multi-line suggestion needs every line of its range on the diff; if
@@ -848,39 +901,39 @@ async function processPrReview(payload: IssuesPayload, reReview = false): Promis
         });
       } else unplaced.push(f); // praise (and unanchorable findings) stay in the summary only
     }
-    if (placed.length) {
-      const body = `### quellbot review\n\n${result.summary}\n\n<sub>Inline notes on the diff below. Full summary in quellbot's comment. Model \`${ctx.model}\`.</sub>`;
+
+    // Verdict: a new blocker requests changes; otherwise, if prior findings are
+    // still open or these commits introduced a warning, comment; only when
+    // everything is addressed and nothing new was found does it Approve. This is
+    // what makes a converging PR end at "Approved" instead of looping.
+    const verdict: ReviewVerdict =
+      result.findings.some((f) => f.severity === 'blocker') ? 'request_changes'
+      : (remaining.length || result.findings.some((f) => f.severity === 'warning')) ? 'comment'
+      : 'approve';
+    const event = reviewCfg.verdicts ? verdictEvent(verdict) : 'COMMENT';
+    // Submit a review when there are inline notes, or when the verdict itself is
+    // meaningful (approve / request changes). A bare Comment with nothing inline
+    // adds no value beyond the summary comment, so we skip that case.
+    if (placed.length || event !== 'COMMENT') {
       try {
-        await github.createReviewWithComments(prNumber, body, placed);
+        await github.createReviewWithComments(prNumber, renderReviewStub(verdict, ctx.model), placed, event);
       } catch (e) {
-        console.error('[review] inline post failed, folding into summary:', (e as Error).message);
-        unplaced = [...result.findings];
+        console.error('[review] inline/verdict post failed, folding into summary:', (e as Error).message);
+        unplaced = result.findings.filter((f) => !(reReview && f.line && priorKeys.has(`${f.file}:${f.line}`)));
         placed = [];
       }
     }
     await editOrComment(github, prNumber, progressId, renderSummaryComment(result, ctx.model, unplaced, { reReview, placedCount: placed.length, ...(large ? { largeAdds: adds, largeThreshold: cfg.maxAdds } : {}) }));
-    console.log(`[review] ${repoFullName}#${prNumber} posted (${placed.length} inline, ${unplaced.length} summary)`);
+    console.log(`[review] ${repoFullName}#${prNumber} ${event} posted (${placed.length} inline, ${unplaced.length} summary${reReview ? `, ${fixed.length} fixed, ${remaining.length} still open` : ''})`);
 
-    // On a re-review, work out the delta vs the previous review: resolve the
-    // threads these commits addressed, then post a fresh comment (so the author
-    // gets a notification) listing what was fixed, what remains, and what is new.
+    // On a re-review, post a fresh delta comment (so the author gets a
+    // notification) listing what was fixed, what remains, and what these commits
+    // newly introduced.
     if (reReview) {
-      try {
-        // Only ever resolve a thread we actually offered the model (untrusted output, Invariant 5).
-        const priorIds = new Set(priorThreads.map((t) => t.id));
-        const resolvedIds = (priorThreads.length ? await decideResolvedThreads(ctx.cred, ctx.model, { diff, threads: priorThreads }, ctx.run) : []).filter((id) => priorIds.has(id));
-        const resolvedSet = new Set(resolvedIds);
-        for (const id of resolvedIds) await github.resolveReviewThread(id).catch(() => {});
-        const fixed = priorThreads.filter((t) => resolvedSet.has(t.id));
-        const remaining = priorThreads.filter((t) => !resolvedSet.has(t.id));
-        // "New" = this review's real findings that are not just a re-flag of a still-open thread.
-        const stillOpen = new Set(remaining.map((t) => `${t.file}:${t.line ?? ''}`));
-        const newFindings = result.findings.filter((f) => f.severity !== 'praise' && !stillOpen.has(`${f.file}:${f.line ?? ''}`));
-        await github.postIssueComment(prNumber, renderReReviewDelta({ fixed, remaining, newFindings, placedCount: placed.length, model: ctx.model })).catch(() => {});
-        console.log(`[review] ${repoFullName}#${prNumber} re-review delta: ${fixed.length} fixed, ${remaining.length} open, ${newFindings.length} new`);
-      } catch (e) {
+      const newFindings = result.findings.filter((f) => f.severity !== 'praise' && !priorKeys.has(`${f.file}:${f.line ?? ''}`));
+      await github.postIssueComment(prNumber, renderReReviewDelta({ fixed, remaining, newFindings, placedCount: placed.length, model: ctx.model })).catch((e) => {
         console.error('[review] re-review delta failed:', (e as Error).message);
-      }
+      });
     }
     await recordActivity(accountLogin, repoFullName, 'review', String(prNumber), { prNumber, ...(result.usage ? { usage: result.usage } : {}), ...(typeof result.costUsd === 'number' ? { costUsd: result.costUsd } : {}), model: ctx.model, note: `Reviewed PR #${prNumber}`, url: `https://github.com/${repoFullName}/pull/${prNumber}` });
   } catch (err) {

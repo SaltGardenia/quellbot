@@ -46,6 +46,8 @@ export interface RepoConfig {
     profile: 'default' | 'chill' | 'assertive';
     /** Glob paths excluded from PR review (lockfiles, generated code, vendored trees). */
     ignore: string[];
+    /** When true, a blocker submits Request changes and a clean review submits Approve; false keeps every review a plain Comment. */
+    verdicts: boolean;
   };
 }
 
@@ -69,7 +71,7 @@ export const DEFAULT_CONFIG: RepoConfig = {
   verify: { testCommands: [], setupCommands: [] },
   paths: { allow: [], deny: [], maxChangedFiles: 40, maxChangedLines: 3000 },
   comments: { verbosity: 'normal' },
-  review: { instructions: '', profile: 'default', ignore: [] },
+  review: { instructions: '', profile: 'default', ignore: [], verdicts: true },
 };
 
 export type ValidationResult =
@@ -244,6 +246,10 @@ export function validateConfig(input: unknown): ValidationResult {
     const ignore = stringArray(rv, 'ignore', 'review', 50);
     if (ignore instanceof ConfigError) return { ok: false, error: ignore };
     cfg.review.ignore = ignore;
+    if (rv['verdicts'] !== undefined) {
+      if (typeof rv['verdicts'] !== 'boolean') return fail('review.verdicts', 'must be a boolean');
+      cfg.review.verdicts = rv['verdicts'];
+    }
   }
 
   return { ok: true, config: cfg };

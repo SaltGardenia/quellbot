@@ -170,6 +170,7 @@ export class RestGitHubClient implements GitHubClient {
     n: number,
     body: string,
     comments: Array<{ path: string; line: number; side: 'RIGHT' | 'LEFT'; body: string; start_line?: number; start_side?: 'RIGHT' | 'LEFT' }>,
+    event: 'COMMENT' | 'APPROVE' | 'REQUEST_CHANGES' = 'COMMENT',
   ): Promise<void> {
     // GitHub rejects the whole review if any comment's line does not sit on the
     // diff, so a multi-line anchor is best-effort: keep start_line only when it
@@ -181,8 +182,8 @@ export class RestGitHubClient implements GitHubClient {
       const { start_line: _s, start_side: _ss, ...single } = c;
       return single;
     });
-    await this.api(`/repos/${this.slug}/pulls/${n}/reviews`, 'POST', { event: 'COMMENT', body, comments: clean });
-    this.log(`  [github] review + ${clean.length} inline comment(s) on PR #${n}`);
+    await this.api(`/repos/${this.slug}/pulls/${n}/reviews`, 'POST', { event, body, comments: clean });
+    this.log(`  [github] ${event} review + ${clean.length} inline comment(s) on PR #${n}`);
   }
   /** Reply to an existing review (inline) comment, threading under it. */
   async replyToReviewComment(n: number, inReplyToId: number, body: string): Promise<void> {
@@ -232,6 +233,13 @@ export class RestGitHubClient implements GitHubClient {
   }
 
   /** Commit subjects between two refs (base..head), oldest first. For release-note drafting. */
+  /** Files changed between base..head (compare API), same shape as listPullFiles, for delta re-reviews. */
+  async compareFiles(base: string, head: string): Promise<Array<{ filename: string; additions: number; deletions: number; status: string; patch?: string }>> {
+    const r = await this.api<{ files?: Array<{ filename: string; additions?: number; deletions?: number; status?: string; patch?: string }> }>(
+      `/repos/${this.slug}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`,
+    );
+    return (r.files ?? []).map((f) => ({ filename: f.filename, additions: f.additions ?? 0, deletions: f.deletions ?? 0, status: f.status ?? 'modified', ...(f.patch ? { patch: f.patch } : {}) }));
+  }
   async listCommitsBetween(base: string, head: string): Promise<Array<{ sha: string; message: string; author: string }>> {
     const r = await this.api<{ commits?: Array<{ sha: string; commit: { message: string }; author?: { login?: string } | null }> }>(
       `/repos/${this.slug}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}?per_page=250`,

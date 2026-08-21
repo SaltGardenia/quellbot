@@ -29,6 +29,18 @@ test('config: invalid review.profile rejected with path', () => {
   assert.equal(r.error.path, 'review.profile');
 });
 
+test('config: review.verdicts defaults on and can be disabled', () => {
+  const def = validateConfig({ version: 1 });
+  assert.ok(def.ok);
+  assert.equal(def.config.review.verdicts, true);
+  const off = validateConfig({ version: 1, review: { verdicts: false } });
+  assert.ok(off.ok);
+  assert.equal(off.config.review.verdicts, false);
+  const bad = validateConfig({ version: 1, review: { verdicts: 'yes' } });
+  assert.ok(!bad.ok);
+  assert.equal(bad.error.path, 'review.verdicts');
+});
+
 test('config: non-object root rejected', () => {
   assert.ok(!validateConfig(null).ok);
   assert.ok(!validateConfig([1, 2]).ok);

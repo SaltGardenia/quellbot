@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { splitDiffByFile, packBatches, renderSummaryComment, renderReReviewDelta, inlineBody, parseLinkedIssues, type ReviewResult, type OpenThread, type Finding } from '../src/shared/review.ts';
+import { splitDiffByFile, packBatches, renderSummaryComment, renderReReviewDelta, inlineBody, parseLinkedIssues, verdictFor, verdictEvent, reviewDiff, type ReviewResult, type OpenThread, type Finding } from '../src/shared/review.ts';
 
 // collectDiff frames each file as "\n--- <file> (...) ---\n<patch>\n".
 function frame(file: string, patch: string): string {
@@ -61,23 +61,48 @@ test('renderSummaryComment: normal PR has no split note', () => {
   assert.doesNotMatch(body, /over your/i);
 });
 
-test('renderReReviewDelta: separates fixed, still-open, and new', () => {
+test('renderReReviewDelta: separates fixed, still-open, and new with a stat line', () => {
   const fixed: OpenThread[] = [{ id: 'a', file: 'src/a.ts', line: 10, note: 'null deref' }];
   const remaining: OpenThread[] = [{ id: 'b', file: 'src/b.ts', line: 5, note: 'missing await' }];
   const newFindings: Finding[] = [{ file: 'src/c.ts', line: 3, severity: 'blocker', note: 'new race condition' }];
   const body = renderReReviewDelta({ fixed, remaining, newFindings, placedCount: 1, model: 'claude-sonnet-5' });
-  assert.match(body, /Fixed since the last review \(1\)/);
-  assert.match(body, /src\/a\.ts:10/);
-  assert.match(body, /Still open \(1\)/);
-  assert.match(body, /src\/b\.ts:5/);
-  assert.match(body, /New in these commits \(1\)/);
+  assert.match(body, /1 fixed/);
+  assert.match(body, /1 still open/);
+  assert.match(body, /1 new/);
+  // New findings are shown; fixed and still-open are collapsed into <details>.
+  assert.match(body, /New in these commits/);
   assert.match(body, /new race condition/);
+  assert.match(body, /<details><summary>✅ Fixed and resolved \(1\)<\/summary>/);
+  assert.match(body, /src\/a\.ts:10/);
+  assert.match(body, /<details><summary>🟠 Still open \(1\)<\/summary>/);
+  assert.match(body, /src\/b\.ts:5/);
+});
+
+test('renderReReviewDelta: big still-open list is collapsed and capped, not a wall', () => {
+  const remaining: OpenThread[] = Array.from({ length: 40 }, (_, i) => ({ id: `t${i}`, file: `src/f${i}.ts`, line: i + 1, note: `issue ${i}` }));
+  const body = renderReReviewDelta({ fixed: [], remaining, newFindings: [], placedCount: 0, model: 'claude-sonnet-5' });
+  assert.match(body, /🟠 Still open \(40\)/);
+  assert.match(body, /<details><summary>🟠 Still open/); // collapsed
+  assert.match(body, /and 25 more in the review threads above/); // capped at 15 shown
 });
 
 test('renderReReviewDelta: says nothing changed when all three are empty', () => {
   const body = renderReReviewDelta({ fixed: [], remaining: [], newFindings: [], placedCount: 0, model: 'claude-sonnet-5' });
   assert.match(body, /previous review still stands/i);
-  assert.doesNotMatch(body, /Fixed since/);
+  assert.doesNotMatch(body, /Fixed and resolved/);
+});
+
+test('verdictFor + summary banner: blocker requests changes, warning comments, clean approves', () => {
+  assert.equal(verdictFor([{ file: 'a', line: 1, severity: 'blocker', note: 'x' }]), 'request_changes');
+  assert.equal(verdictFor([{ file: 'a', line: 1, severity: 'warning', note: 'x' }]), 'comment');
+  assert.equal(verdictFor([{ file: 'a', line: 1, severity: 'nit', note: 'x' }]), 'approve');
+  assert.equal(verdictFor([]), 'approve');
+  assert.equal(verdictEvent(verdictFor([{ file: 'a', line: 1, severity: 'blocker', note: 'x' }])), 'REQUEST_CHANGES');
+  const clean = renderSummaryComment({ summary: 'ok', findings: [] }, 'claude-sonnet-5', [], { reReview: false, placedCount: 0 });
+  assert.match(clean, /## ✅ Looks good/);
+  const blocked = renderSummaryComment({ summary: 'nope', findings: [{ file: 'a', line: 1, severity: 'blocker', note: 'x' }] }, 'claude-sonnet-5', [{ file: 'a', line: 1, severity: 'blocker', note: 'x' }], { reReview: false, placedCount: 0 });
+  assert.match(blocked, /## 🔴 Changes requested/);
+  assert.match(blocked, /<details open><summary>🔴 Blockers \(1\)<\/summary>/);
 });
 
 test('inlineBody: renders a committable suggestion fence when a suggestion is present', () => {
@@ -119,4 +144,26 @@ test('parseLinkedIssues: pulls closing keywords, dedupes, ignores cross-repo', (
 test('parseLinkedIssues: caps runaway lists at 5', () => {
   const body = 'fixes #1 fixes #2 fixes #3 fixes #4 fixes #5 fixes #6 fixes #7';
   assert.equal(parseLinkedIssues(body).length, 5);
+});
+
+test('reviewDiff: retries once for JSON when the model answers in prose', async () => {
+  let calls = 0;
+  const fakeRun = async () => {
+    calls++;
+    if (calls === 1) return { text: 'Review complete: one off-by-one blocker on line 10.' }; // prose, no JSON
+    return { text: '{"summary":"Blocker: off-by-one.","walkthrough":[],"findings":[{"file":"a.ts","line":10,"endLine":10,"severity":"blocker","note":"off-by-one","suggestion":"const end = total;"}]}' };
+  };
+  const r = await reviewDiff({ kind: 'anthropic_api_key', secret: 'x' }, 'm', { title: 't', body: 'b', diff: '--- a.ts ---\n@@\n+bad' }, fakeRun as never);
+  assert.equal(calls, 2); // first prose, second strict-JSON
+  assert.ok(r);
+  assert.equal(r!.findings.length, 1);
+  assert.equal(r!.findings[0]!.suggestion, 'const end = total;');
+});
+
+test('reviewDiff: gives up after one failed retry (still prose)', async () => {
+  let calls = 0;
+  const fakeRun = async () => { calls++; return { text: 'still just prose, no json here' }; };
+  const r = await reviewDiff({ kind: 'anthropic_api_key', secret: 'x' }, 'm', { title: 't', body: 'b', diff: '--- a.ts ---\n@@\n+bad' }, fakeRun as never);
+  assert.equal(calls, 2); // original + one retry, then stop
+  assert.equal(r, null);
 });

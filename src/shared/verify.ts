@@ -9,6 +9,7 @@
  * but treat as connected.
  */
 const ANTHROPIC = 'https://api.anthropic.com';
+const OPENAI = 'https://api.openai.com';
 const FLY_MACHINES = 'https://api.machines.dev/v1';
 const FLY_GRAPHQL = 'https://api.fly.io/graphql';
 
@@ -64,6 +65,46 @@ export async function verifyClaudeCredential(
     return { ok: true, detail: `Token authenticated (Anthropic returned ${res.status}: ${body.slice(0, 120)}).` };
   } catch (err) {
     return { ok: false, detail: `Could not reach Anthropic: ${(err as Error).message}` };
+  }
+}
+
+/**
+ * Verify a Codex (OpenAI) credential is live.
+ *  - openai_api_key: GET /v1/models with a Bearer key (no token spend).
+ *  - chatgpt_token: a ChatGPT access token (JWT from `codex login`) that is not
+ *    an OpenAI API key, so we cannot hit the API with it. Best-effort: decode
+ *    the JWT and check it is well formed and not expired.
+ */
+export async function verifyCodexCredential(
+  kind: 'openai_api_key' | 'chatgpt_token',
+  secret: string,
+): Promise<VerifyResult> {
+  if (!secret) return { ok: false, detail: 'No key or token provided.' };
+  if (kind === 'chatgpt_token') {
+    const parts = secret.split('.');
+    if (parts.length !== 3) return { ok: false, detail: 'This does not look like a ChatGPT access token. Run `codex login` and paste the access token, or use an OpenAI API key.' };
+    try {
+      const payload = JSON.parse(Buffer.from(parts[1]!, 'base64url').toString('utf8')) as { exp?: number };
+      if (typeof payload.exp === 'number') {
+        // exp is unix seconds; a caller-supplied timestamp would be cleaner, but
+        // the token's own expiry is only meaningful against real wall-clock time.
+        const now = Math.floor(Date.now() / 1000);
+        if (payload.exp < now) return { ok: false, detail: 'This ChatGPT token has expired. Re-run `codex login` and paste a fresh one.' };
+        return { ok: true, detail: 'ChatGPT token looks valid. It will be confirmed on the first run.' };
+      }
+      return { ok: true, detail: 'ChatGPT token accepted. It will be confirmed on the first run.' };
+    } catch {
+      return { ok: false, detail: 'Could not read this ChatGPT token. Re-run `codex login` and paste the access token.' };
+    }
+  }
+  try {
+    const res = await fetch(`${OPENAI}/v1/models`, { headers: { Authorization: `Bearer ${secret}` } });
+    if (res.ok) return { ok: true, detail: 'API key accepted by OpenAI.' };
+    if (res.status === 401) return { ok: false, detail: 'OpenAI rejected this API key (401).' };
+    if (res.status === 429) return { ok: true, detail: 'Key authenticated, but OpenAI is rate-limiting (429).' };
+    return { ok: true, detail: `Key authenticated (OpenAI returned ${res.status}).` };
+  } catch (err) {
+    return { ok: false, detail: `Could not reach OpenAI: ${(err as Error).message}` };
   }
 }
 
