@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
 # quellbot sandbox entrypoint. Runs inside an ephemeral Fly Machine.
 #
-# Inputs (env, set at machine-create time by the control plane):
+# MODE selects the flow (default "fix"):
+#   fix     - clone the repo, run the agent, push a fix branch (inputs below).
+#   prompt  - review / CI triage / reply: fetch a prompt from the control plane
+#             (TASK_URL), run the lane CLI on it, POST the result to RESULT_URL.
+#             No clone, no push. Model auth comes in via env like the fix flow.
+#
+# Fix-mode inputs (env, set at machine-create time by the control plane):
 #   REPO            owner/repo
 #   BASE_BRANCH     branch to clone
 #   RESULT_BRANCH   branch to push the fix to (a quarantine branch)
@@ -23,6 +29,60 @@
 set -uo pipefail
 
 fail() { echo "QUELLBOT_RESULT=error"; echo "reason: $1" >&2; exit 1; }
+
+# --- Prompt mode (feature 008): review / CI triage / reply. Fetch a prompt from
+# the control plane, run the lane CLI on it (no clone, no push), and POST the
+# result (text + the CLI's self-reported cost) back. Always POST once so the
+# control plane resolves promptly instead of waiting for its timeout; empty text
+# is the failure signal it treats as null. ---
+if [ "${MODE:-fix}" = "prompt" ]; then
+  : "${TASK_URL:?}" "${RESULT_URL:?}"
+  post_result() { # $1=text $2=costUsd-or-null
+    jq -n --arg t "$1" --argjson c "${2:-null}" '{text:$t, costUsd:$c}' \
+      | curl -fsS --max-time 30 -X POST -H 'Content-Type: application/json' --data @- "$RESULT_URL" >/dev/null 2>&1 || true
+  }
+  task="$(curl -fsS --max-time 30 "$TASK_URL" 2>/dev/null)" || { post_result "" null; exit 0; }
+  P_LANE="$(printf '%s' "$task" | jq -r '.lane // "claude"')"
+  P_MODEL="$(printf '%s' "$task" | jq -r '.model // ""')"
+  P_EFFORT="$(printf '%s' "$task" | jq -r '.effort // ""')"
+  P_SYS="$(printf '%s' "$task" | jq -r '.systemPrompt // ""')"
+  P_USR="$(printf '%s' "$task" | jq -r '.userPrompt // ""')"
+
+  P_TEXT=""
+  P_COST="null"
+  if [ "$P_LANE" = "codex" ]; then
+    if command -v codex >/dev/null 2>&1 && [ -n "${CODEX_AUTH_SECRET:-}" ]; then
+      export CODEX_HOME=/work/codex-home
+      mkdir -p "$CODEX_HOME"
+      LOGIN_FLAG="--with-api-key"
+      [ "${CODEX_AUTH_KIND:-openai_api_key}" = "chatgpt_token" ] && LOGIN_FLAG="--with-access-token"
+      if printf '%s' "$CODEX_AUTH_SECRET" | codex login "$LOGIN_FLAG" >/dev/null 2>&1; then
+        unset CODEX_AUTH_SECRET
+        CX=(exec --ignore-user-config -s read-only --skip-git-repo-check -o /work/cx-out.txt)
+        [ -n "$P_EFFORT" ] && CX+=(-c "model_reasoning_effort=${P_EFFORT}")
+        [ -n "$P_MODEL" ] && CX+=(-m "$P_MODEL")
+        CX+=(-)
+        printf '%s\n\n%s' "$P_SYS" "$P_USR" | codex "${CX[@]}" >/dev/null 2>&1 || true
+        P_TEXT="$(cat /work/cx-out.txt 2>/dev/null || true)"
+      fi
+    fi
+  else
+    # A non-agentic prompt -> JSON call. The prompt is untrusted (PR diffs, issue
+    # text, CI logs) and this machine holds the raw credential with open egress,
+    # so we do NOT bypass permissions: any tool call (this task needs none) is
+    # denied rather than auto-approved, closing the exfiltration path.
+    RESP="$(printf '%s' "$P_USR" | claude -p --output-format json --model "$P_MODEL" --max-turns 12 \
+      --disallowedTools 'Bash,Read,Edit,Write,Glob,Grep,WebFetch,WebSearch,Task,TodoWrite,NotebookEdit' \
+      --append-system-prompt "$P_SYS" 2>/dev/null)" || true
+    if printf '%s' "$RESP" | jq -e '.subtype == "success" and (.result | type == "string")' >/dev/null 2>&1; then
+      P_TEXT="$(printf '%s' "$RESP" | jq -r '.result')"
+      P_COST="$(printf '%s' "$RESP" | jq -r '.total_cost_usd // "null"')"
+    fi
+  fi
+
+  post_result "$P_TEXT" "$P_COST"
+  exit 0
+fi
 
 : "${REPO:?}" "${BASE_BRANCH:?}" "${RESULT_BRANCH:?}" "${ISSUE_NUMBER:?}" "${CLONE_TOKEN:?}"
 LANE="${LANE:-claude}"

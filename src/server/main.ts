@@ -15,6 +15,7 @@ import { RestGitHubClient } from '../adapters/github/rest-client.ts';
 import { LocalClaudeRunner } from '../adapters/runner/local-claude.ts';
 import { FlyMachinesRunner } from '../adapters/runner/fly-machines.ts';
 import { SshRunner } from '../adapters/runner/ssh.ts';
+import { RunnerTaskRegistry, flyPromptEngineRun } from '../adapters/runner/prompt-runner.ts';
 import type { RunnerBackend } from '../ports/index.ts';
 import { mintAppJwt, loadPrivateKey, createInstallationToken, listInstallations, listInstallationRepos } from '../adapters/github/app-auth.ts';
 import { createMailer } from '../shared/email.ts';
@@ -66,6 +67,12 @@ const PRIVATE_KEY = process.env['GITHUB_APP_PRIVATE_KEY']?.trim()
 const OPS_TOKEN = process.env['OPS_TOKEN'];
 const RUNNER_BACKEND = process.env['RUNNER_BACKEND'] ?? 'local-claude';
 const REQUIRE_OWN_FLY = process.env['REQUIRE_OWN_FLY'] !== 'false'; // SaaS: each account brings its own Fly runner
+// Feature 008: run review/CI/reply model calls on the user's Fly runner instead
+// of in-process on the control plane. Rollout flag so the cutover is a secret
+// flip (and an instant off-switch), not an all-or-nothing deploy.
+const REVIEW_ON_RUNNER = process.env['REVIEW_ON_RUNNER'] === 'true';
+// In-flight review/CI/reply tasks awaiting their Fly machine's callback.
+const runnerTasks = new RunnerTaskRegistry();
 const SECRET_KEY = process.env['SECRET_KEY'] ?? WEBHOOK_SECRET; // encrypts tenant credentials
 const PUBLIC_URL = process.env['PUBLIC_URL'] ?? `http://localhost:${PORT}`;
 const defaults = deploymentDefaults();
@@ -700,6 +707,30 @@ async function editOrComment(github: RestGitHubClient, prNumber: number, id: num
   await github.postIssueComment(prNumber, body).catch(() => {});
 }
 
+/**
+ * Feature 008: resolve an EngineRun that runs on the account's own Fly runner,
+ * or null to keep running in-process. Mirrors the fix path's Fly resolution
+ * (repo override -> account -> deployment default for admins). Gated by
+ * REVIEW_ON_RUNNER so the cutover is a deliberate flip.
+ */
+function resolveFlyPromptRun(accountLogin: string, repoFullName: string, lane: LaneId): EngineRun | null {
+  if (!REVIEW_ON_RUNNER || RUNNER_BACKEND !== 'fly-machines') return null;
+  const flyConfig = tenant.resolveFly(accountLogin, repoFullName);
+  const flyDefaultAllowed = !REQUIRE_OWN_FLY || adminLogins.has(accountLogin.toLowerCase()) || tenant.isAdmin(accountLogin);
+  const flyApiToken = flyConfig?.apiToken ?? (flyDefaultAllowed ? process.env['FLY_API_TOKEN'] : undefined);
+  const app = flyConfig?.app ?? (flyDefaultAllowed ? process.env['FLY_SANDBOX_APP'] : undefined);
+  const image = flyConfig?.image ?? (flyDefaultAllowed ? process.env['SANDBOX_IMAGE_DIGEST'] : undefined);
+  // Require an https origin: the machine reaches PUBLIC_URL over the internet to
+  // fetch the prompt and post the result (both carry the per-task token), and a
+  // missing/plain-http/trailing-slash URL would send it in cleartext or produce
+  // an unreachable/mis-routed callback that hangs the run.
+  if (!flyApiToken || !app || !image || !/^https:\/\//.test(PUBLIC_URL)) {
+    console.log(`[review] ${repoFullName} REVIEW_ON_RUNNER on but no Fly runner or non-https PUBLIC_URL; running in-process`);
+    return null;
+  }
+  return flyPromptEngineRun(runnerTasks, { flyApiToken, app, image, publicUrl: PUBLIC_URL.replace(/\/+$/, ''), log: (m) => console.log(m) }, lane);
+}
+
 /** Resolve the model credential + model id + repo conventions for a PR account. */
 /**
  * Resolve everything a control-plane generation task (review, CI triage, reply)
@@ -727,7 +758,9 @@ async function reviewContext(github: RestGitHubClient, accountLogin: string, rep
     model = tenant.resolveModel(accountLogin, repoFullName, process.env['DEFAULT_MODEL'] || modelForTier(process.env['DEFAULT_MODEL_TIER'] === 'opus' ? 'opus' : 'sonnet'));
   }
   const conventions = (await github.getFileText('CLAUDE.md', baseRef)) ?? (await github.getFileText('AGENTS.md', baseRef)) ?? undefined;
-  const base = laneRunner(lane);
+  // Feature 008: prefer the user's own Fly runner; fall back to in-process only
+  // when the relocation is off or no runner resolves.
+  const base = resolveFlyPromptRun(accountLogin, repoFullName, lane) ?? laneRunner(lane);
   const run: EngineRun = (c, m, sys, usr, opts) => base(c, m, sys, usr, { ...opts, ...(effort ? { effort } : {}) });
   return { cred, model, run, lane, ...(conventions ? { conventions } : {}) };
 }
@@ -1432,6 +1465,40 @@ const server = createServer((req, res) => {
       console.error('[webhook] error', err);
       json(res, 500, { error: 'internal' });
     });
+    return;
+  }
+  // Feature 008 runner callbacks: an ephemeral Fly machine fetches its prompt
+  // and posts back the result. Auth is the per-task token (unguessable, checked
+  // in constant time); no session/cookie. The prompt carries no credential.
+  if (req.method === 'GET' && path.startsWith('/runner/task/')) {
+    const id = path.slice('/runner/task/'.length);
+    const token = new URL(url, 'http://x').searchParams.get('token') ?? '';
+    const payload = runnerTasks.fetch(id, token);
+    if (!payload) return json(res, 404, { error: 'unknown_task' });
+    return json(res, 200, payload);
+  }
+  if (req.method === 'POST' && path.startsWith('/runner/result/')) {
+    const id = path.slice('/runner/result/'.length);
+    const token = new URL(url, 'http://x').searchParams.get('token') ?? '';
+    readRawBody(req)
+      .then((raw) => {
+        let body: { text?: unknown; costUsd?: unknown; usage?: { inputTokens?: unknown; outputTokens?: unknown } };
+        try { body = JSON.parse(raw || '{}'); } catch { return json(res, 400, { error: 'bad_body' }); }
+        const result = {
+          text: typeof body.text === 'string' ? body.text : '',
+          // costUsd comes from the sandbox (untrusted, Inv. 5). Clamp a finite
+          // value into [0,100] rather than dropping it: an unexpectedly large
+          // report should still charge the capped cost (not $0), and a negative
+          // one can't credit the account. Non-finite is dropped.
+          ...(typeof body.costUsd === 'number' && Number.isFinite(body.costUsd) ? { costUsd: Math.min(100, Math.max(0, body.costUsd)) } : {}),
+          ...(body.usage && typeof body.usage.inputTokens === 'number' && typeof body.usage.outputTokens === 'number'
+            ? { usage: { inputTokens: body.usage.inputTokens, outputTokens: body.usage.outputTokens } }
+            : {}),
+        };
+        const ok = runnerTasks.submit(id, token, result);
+        return json(res, ok ? 200 : 404, { ok });
+      })
+      .catch(() => json(res, 400, { error: 'bad_body' }));
     return;
   }
   json(res, 404, { error: 'not_found' });
