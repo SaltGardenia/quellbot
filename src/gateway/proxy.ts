@@ -17,7 +17,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { CredentialProvider, GatewayTokenStore, RunStore, TokenUsage } from '../ports/index.ts';
 import { sha256 } from '../shared/crypto.ts';
-import { computeCostCents } from '../shared/cost.ts';
+import { computeCostCents, isPriced } from '../shared/cost.ts';
 import { enforcementFor } from './policy.ts';
 
 const UPSTREAM = 'https://api.anthropic.com';
@@ -199,7 +199,10 @@ export async function handleGatewayProxy(
   if (upstream.ok) {
     const usage = extractUsage(transcript, contentType);
     if (usage) {
-      const cost = computeCostCents(usage, model);
+      // A dynamically-selected model may not be in the price table; meter it at
+      // 0 rather than throwing mid-stream (cost is still visible via the CLI's
+      // own reported total elsewhere).
+      const cost = isPriced(model) ? computeCostCents(usage, model) : 0;
       const next = await deps.gatewayTokens.record(sha256(runToken), cost);
       await deps.store.addCost(state.runId, cost);
       // A successful call clears any soft rate-limit flag from earlier retries.

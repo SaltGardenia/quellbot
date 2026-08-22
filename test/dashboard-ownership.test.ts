@@ -55,6 +55,7 @@ function makeDeps(tenant: TenantStore, ownedRepos: string[]): DashboardDeps {
     flyDefaults: { app: 'app', image: 'img' },
     verifyInstall: async (): Promise<InstallStatus> => ({ installed: true, repos: ownedRepos, detail: '' }),
     listModels: async () => [],
+    listCodexModels: async () => [],
     // Unused on this code path; present to satisfy the type.
     mailer: { configured: false } as unknown as DashboardDeps['mailer'],
     data: {} as unknown as DashboardDeps['data'],

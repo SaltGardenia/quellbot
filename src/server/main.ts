@@ -26,7 +26,7 @@ import { isActive } from '../domain/types.ts';
 import { deploymentDefaults } from '../config/resolve.ts';
 import { DEFAULT_CONFIG, modelForTier, validateConfig } from '../config/schema.ts';
 import { matchAny } from '../domain/glob.ts';
-import { listModels } from '../shared/models.ts';
+import { listModels, listCodexModels } from '../shared/models.ts';
 import { reviewDiff, renderProgress, renderSummaryComment, renderReReviewDelta, renderReviewStub, inlineBody, answerComment, decideResolvedThreads, parseLinkedIssues, verdictFor, verdictEvent, REVIEW_MARKER, type Finding, type OpenThread, type ReviewExtras, type ReviewVerdict } from '../shared/review.ts';
 import { analyzeCiFailure, renderCiComment } from '../shared/ci.ts';
 import { laneRunner, type LaneId } from '../shared/lane.ts';
@@ -415,6 +415,10 @@ const dashboardDeps = {
     const s = credential.isConfigured() ? credential.secret() : null;
     return listModels(s ? { kind: credential.kind(), secret: s } : undefined);
   },
+  listCodexModels: (login: string) => {
+    const c = tenant.resolveCodexCredential(login);
+    return listCodexModels(c ? { kind: c.kind as 'openai_api_key' | 'chatgpt_token', secret: c.secret } : undefined);
+  },
   log: (m: string) => console.log(m),
 };
 console.log(`  email: ${mailer.configured ? `on (${mailer.from})` : 'off (set RESEND_API_KEY)'}`);
@@ -641,12 +645,16 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
         activitySpentCents,
         maxConcurrency: defaults.maxConcurrency,
         defaultModelTier: repoSettings.modelTier ?? (process.env['DEFAULT_MODEL_TIER'] === 'opus' ? 'opus' : 'sonnet'),
-        // Explicit model id: repo override -> account default -> platform default.
-        model: tenant.resolveModel(
-          accountLogin,
-          repoFullName,
-          process.env['DEFAULT_MODEL'] || modelForTier(process.env['DEFAULT_MODEL_TIER'] === 'opus' ? 'opus' : 'sonnet'),
-        ),
+        // Explicit model id, lane-aware (repo override -> account default ->
+        // lane default). A codex run must NOT get a Claude id here or `codex -m`
+        // rejects it; codex's platform default ('') lets codex pick.
+        model: runLane === 'codex'
+          ? tenant.resolveLaneModel(accountLogin, repoFullName, 'codex', '')
+          : tenant.resolveModel(
+              accountLogin,
+              repoFullName,
+              process.env['DEFAULT_MODEL'] || modelForTier(process.env['DEFAULT_MODEL_TIER'] === 'opus' ? 'opus' : 'sonnet'),
+            ),
       },
       { store, github, credential: runCredential, clock },
     );

@@ -104,6 +104,35 @@ test('cost: flyRunCostUsd scales with duration and disables at rate 0', () => {
 import { encryptSecret, decryptSecret } from '../src/shared/crypto.ts';
 import { TenantStore } from '../src/tenant/store.ts';
 import { resolveRunCredential, credentialFromSecret, isMeteredKind } from '../src/tenant/credentials.ts';
+import { listCodexModels } from '../src/shared/models.ts';
+
+test('models: listCodexModels fetches live from OpenAI and drops non-chat modalities', async () => {
+  const orig = globalThis.fetch;
+  let sawUrl = '';
+  globalThis.fetch = (async (url: string | URL) => {
+    sawUrl = String(url);
+    return new Response(JSON.stringify({ data: [
+      { id: 'gpt-5.1' }, { id: 'o5-mini' }, { id: 'text-embedding-3-large' },
+      { id: 'dall-e-3' }, { id: 'whisper-1' }, { id: 'gpt-4o-realtime' },
+    ] }), { status: 200 });
+  }) as typeof fetch;
+  try {
+    const models = await listCodexModels({ kind: 'openai_api_key', secret: 'sk-test' });
+    const ids = models.map((m) => m.id);
+    assert.ok(sawUrl.includes('/v1/models'));
+    assert.deepEqual(ids, ['gpt-5.1', 'o5-mini']); // chat/reasoning kept, sorted; media/embeddings dropped
+  } finally { globalThis.fetch = orig; }
+});
+
+test('models: listCodexModels returns [] for a ChatGPT token (no platform catalog) without calling fetch', async () => {
+  const orig = globalThis.fetch;
+  let called = false;
+  globalThis.fetch = (async () => { called = true; return new Response('{}', { status: 200 }); }) as typeof fetch;
+  try {
+    assert.deepEqual(await listCodexModels({ kind: 'chatgpt_token', secret: 'x' }), []);
+    assert.equal(called, false); // a subscription token can't list the platform catalog; don't even try
+  } finally { globalThis.fetch = orig; }
+});
 
 test('cost: isMeteredKind gates API keys, exempts subscriptions on both lanes', () => {
   // API keys are billed per token -> metered (gated).

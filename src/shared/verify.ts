@@ -8,6 +8,8 @@
  * credential authenticated and some downstream detail differs, which we report
  * but treat as connected.
  */
+import { normalizeCodexAuthJson } from './codex-cli.ts';
+
 const ANTHROPIC = 'https://api.anthropic.com';
 const OPENAI = 'https://api.openai.com';
 const FLY_MACHINES = 'https://api.machines.dev/v1';
@@ -71,9 +73,11 @@ export async function verifyClaudeCredential(
 /**
  * Verify a Codex (OpenAI) credential is live.
  *  - openai_api_key: GET /v1/models with a Bearer key (no token spend).
- *  - chatgpt_token: a ChatGPT access token (JWT from `codex login`) that is not
- *    an OpenAI API key, so we cannot hit the API with it. Best-effort: decode
- *    the JWT and check it is well formed and not expired.
+ *  - chatgpt_token: a ChatGPT subscription. Codex authenticates headlessly from
+ *    the auth.json that `codex login` writes (~/.codex/auth.json), NOT from a
+ *    raw token (`codex login --with-access-token` wants an "agent identity JWT"
+ *    and rejects a session token). So we validate the auth.json shape here and
+ *    check the embedded token's expiry.
  */
 export async function verifyCodexCredential(
   kind: 'openai_api_key' | 'chatgpt_token',
@@ -81,20 +85,23 @@ export async function verifyCodexCredential(
 ): Promise<VerifyResult> {
   if (!secret) return { ok: false, detail: 'No key or token provided.' };
   if (kind === 'chatgpt_token') {
-    const parts = secret.split('.');
-    if (parts.length !== 3) return { ok: false, detail: 'This does not look like a ChatGPT access token. Run `codex login` and paste the access token, or use an OpenAI API key.' };
+    const PASTE = 'Run `codex login` on your machine, then paste the whole contents of ~/.codex/auth.json here (it must include tokens.id_token). Or use an OpenAI API key instead.';
+    const authJson = normalizeCodexAuthJson(secret);
+    if (!authJson) return { ok: false, detail: `This is not a usable codex auth.json. ${PASTE}` };
+    const tokens = (JSON.parse(authJson) as { tokens?: Record<string, unknown> }).tokens ?? {};
+    // id_token is the JWT codex parses; fall back to access_token if it's a JWT.
+    const jwt = typeof tokens['id_token'] === 'string' ? tokens['id_token']
+      : typeof tokens['access_token'] === 'string' ? tokens['access_token'] : '';
+    const parts = jwt.split('.');
+    if (parts.length !== 3) return { ok: true, detail: 'auth.json accepted. It will be confirmed on the first run.' };
     try {
       const payload = JSON.parse(Buffer.from(parts[1]!, 'base64url').toString('utf8')) as { exp?: number };
-      if (typeof payload.exp === 'number') {
-        // exp is unix seconds; a caller-supplied timestamp would be cleaner, but
-        // the token's own expiry is only meaningful against real wall-clock time.
-        const now = Math.floor(Date.now() / 1000);
-        if (payload.exp < now) return { ok: false, detail: 'This ChatGPT token has expired. Re-run `codex login` and paste a fresh one.' };
-        return { ok: true, detail: 'ChatGPT token looks valid. It will be confirmed on the first run.' };
+      if (typeof payload.exp === 'number' && payload.exp < Math.floor(Date.now() / 1000)) {
+        return { ok: false, detail: `This ChatGPT session has expired. Re-run \`codex login\` and paste the refreshed auth.json.` };
       }
-      return { ok: true, detail: 'ChatGPT token accepted. It will be confirmed on the first run.' };
+      return { ok: true, detail: 'ChatGPT (auth.json) looks valid. It will be confirmed on the first run.' };
     } catch {
-      return { ok: false, detail: 'Could not read this ChatGPT token. Re-run `codex login` and paste the access token.' };
+      return { ok: true, detail: 'auth.json accepted. It will be confirmed on the first run.' };
     }
   }
   try {

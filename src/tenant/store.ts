@@ -348,12 +348,20 @@ export class TenantStore {
     }
     this.p((sql) => sql`update accounts set codex_model = ${model || null}, codex_effort = ${effort || null} where login = ${key}`);
   }
-  /** Model id for a lane: repo override -> account per-lane default -> platform default ('' = codex default). */
+  /**
+   * Model id for a lane: repo override -> account per-lane default -> platform
+   * default ('' = let codex pick).
+   *
+   * The per-repo `model` override is a single field whose options are the live
+   * Claude catalog, so it is a CLAUDE-lane override only. Applying it to codex
+   * handed a Claude id to `codex -m`, which rejects it and the run dies
+   * ("model unreachable"). Codex therefore resolves from the account's codex
+   * default; a per-repo codex model is a separate field (follow-up).
+   */
   resolveLaneModel(login: string | undefined, repoFullName: string, lane: 'claude' | 'codex', platformDefault: string): string {
-    const repo = this.repoSettings.get(repoFullName.toLowerCase())?.model;
-    if (repo) return repo;
     const a = login ? this.accounts.get(login.toLowerCase()) : undefined;
-    return lane === 'codex' ? (a?.codexModel ?? '') : (a?.defaultModel ?? platformDefault);
+    if (lane === 'codex') return a?.codexModel ?? '';
+    return this.repoSettings.get(repoFullName.toLowerCase())?.model ?? a?.defaultModel ?? platformDefault;
   }
   /** Codex reasoning effort: repo override -> account default -> medium. */
   resolveCodexEffort(login: string | undefined, repoFullName: string): string {

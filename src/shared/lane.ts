@@ -30,7 +30,7 @@ export function laneCredentialKinds(lane: LaneId): Array<{ value: string; label:
   return lane === 'codex'
     ? [
         { value: 'openai_api_key', label: 'OpenAI API key', hint: 'sk-... from platform.openai.com' },
-        { value: 'chatgpt_token', label: 'ChatGPT access token', hint: 'from codex login' },
+        { value: 'chatgpt_token', label: 'ChatGPT subscription (auth.json)', hint: 'run `codex login`, then paste the contents of ~/.codex/auth.json' },
       ]
     : [
         { value: 'claude_oauth_token', label: 'Claude subscription', hint: 'sk-ant-oat01-... from claude setup-token' },
@@ -51,17 +51,12 @@ export function laneEfforts(lane: LaneId): string[] {
 export const DEFAULT_CODEX_EFFORT = 'medium';
 
 /**
- * Static model options for a lane. Claude returns [] because its list is fetched
- * live from Anthropic; codex has no easy list endpoint, so we offer a small
- * curated set plus "default" (let codex pick). An empty model id means default.
+ * The always-present model option for a lane. Both lists are fetched live from
+ * the provider (Anthropic for claude, OpenAI for codex) and appended to this;
+ * no model id is hardcoded. An empty id means "let the lane pick its default",
+ * which is the only option a ChatGPT-subscription codex account needs (the
+ * platform model catalog isn't listable with a subscription token).
  */
 export function laneStaticModels(lane: LaneId): Array<{ id: string; name: string }> {
-  return lane === 'codex'
-    ? [
-        { id: '', name: 'Codex default' },
-        { id: 'gpt-5-codex', name: 'gpt-5-codex' },
-        { id: 'gpt-5', name: 'gpt-5' },
-        { id: 'o4-mini', name: 'o4-mini' },
-      ]
-    : [];
+  return lane === 'codex' ? [{ id: '', name: 'Codex default (auto)' }] : [];
 }

@@ -11,11 +11,12 @@
  * from touching the host or inheriting the operator's local codex config.
  */
 import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { acquireSlot, releaseSlot } from './cli-limit.ts';
 import { pickSafeEnv } from './cli-env.ts';
+import { redactString as redactSecrets } from './redact.ts';
 import type { EngineCred, EngineResult as CliResult } from './engine-types.ts';
 
 export type CodexCred = EngineCred;
@@ -39,20 +40,73 @@ function stripEmDash(s: string): string {
   return s.replace(/—/g, ', ').replace(/–/g, '-');
 }
 
-/** Authenticate a throwaway CODEX_HOME with the tenant credential (key/token on stdin). */
-function codexLogin(codexHome: string, cred: CodexCred): Promise<boolean> {
-  const flag = cred.kind === 'chatgpt_token' ? '--with-access-token' : '--with-api-key';
+/**
+ * Authenticate a throwaway CODEX_HOME with the tenant credential.
+ *
+ * ChatGPT (subscription) auth is NOT `codex login --with-access-token`: that
+ * flag wants an "agent identity JWT", not a ChatGPT session token, and rejects
+ * one with "invalid agent identity JWT format". The supported headless path is
+ * the auth.json that `codex login` writes on the user's own machine
+ * (~/.codex/auth.json), so we write that file into CODEX_HOME directly.
+ * API keys still use `codex login --with-api-key` (stdin).
+ */
+export async function codexLogin(codexHome: string, cred: CodexCred): Promise<boolean> {
+  if (cred.kind === 'chatgpt_token') {
+    const authJson = normalizeCodexAuthJson(cred.secret);
+    if (!authJson) {
+      console.error('[codex-cli] chatgpt credential is not a usable auth.json (expected the contents of ~/.codex/auth.json)');
+      return false;
+    }
+    try {
+      await writeFile(join(codexHome, 'auth.json'), authJson, { mode: 0o600 });
+      return true;
+    } catch (e) {
+      console.error('[codex-cli] could not write auth.json:', (e as Error).message);
+      return false;
+    }
+  }
   return new Promise((resolve) => {
     let child;
     try {
-      child = spawn('codex', ['login', flag], { env: buildCodexEnv(codexHome), stdio: ['pipe', 'ignore', 'ignore'] });
+      child = spawn('codex', ['login', '--with-api-key'], { env: buildCodexEnv(codexHome), stdio: ['pipe', 'ignore', 'pipe'] });
     } catch { resolve(false); return; }
+    let err = '';
+    child.stderr.on('data', (d) => (err += d));
     child.on('error', () => resolve(false));
-    child.on('close', (code) => resolve(code === 0));
+    child.on('close', (code) => {
+      // Surface WHY (redacted) instead of a blind "bad credential?".
+      if (code !== 0 && err.trim()) console.error(`[codex-cli] login failed: ${redactSecrets(err).slice(0, 300)}`);
+      resolve(code === 0);
+    });
     child.stdin.on('error', () => { /* ignore EPIPE */ });
     child.stdin.write(cred.secret);
     child.stdin.end();
   });
+}
+
+/**
+ * Accept what a user can realistically paste for ChatGPT auth and return the
+ * auth.json body codex expects, or null if it can't be used:
+ *  - the full contents of ~/.codex/auth.json (the documented path), or
+ *  - a bare tokens object ({id_token, access_token, account_id, ...}), wrapped.
+ *
+ * The CLI hard-requires the full token set (`id_token`, parsed as a JWT, plus
+ * `access_token` and `refresh_token`) and errors with "missing field ..." /
+ * "Invalid input length" otherwise, so we require all three here and fail with
+ * guidance rather than writing a file codex will reject at run time.
+ */
+export const CODEX_TOKEN_FIELDS = ['id_token', 'access_token', 'refresh_token'] as const;
+
+export function normalizeCodexAuthJson(secret: string): string | null {
+  const raw = secret.trim();
+  if (!raw.startsWith('{')) return null; // a bare token string is not enough
+  let parsed: Record<string, unknown>;
+  try { parsed = JSON.parse(raw) as Record<string, unknown>; } catch { return null; }
+  const isTokens = (v: unknown): v is Record<string, unknown> =>
+    !!v && typeof v === 'object' && CODEX_TOKEN_FIELDS.every((f) => typeof (v as Record<string, unknown>)[f] === 'string');
+  if (isTokens(parsed['tokens'])) return JSON.stringify({ OPENAI_API_KEY: null, last_refresh: new Date().toISOString(), ...parsed });
+  if (isTokens(parsed)) return JSON.stringify({ OPENAI_API_KEY: null, tokens: parsed, last_refresh: new Date().toISOString() });
+  return null;
 }
 
 /**

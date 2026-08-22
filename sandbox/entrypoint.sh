@@ -30,6 +30,26 @@ set -uo pipefail
 
 fail() { echo "QUELLBOT_RESULT=error"; echo "reason: $1" >&2; exit 1; }
 
+# Authenticate CODEX_HOME from CODEX_AUTH_KIND/CODEX_AUTH_SECRET. ChatGPT
+# (subscription) auth is NOT `codex login --with-access-token`: that flag wants
+# an "agent identity JWT" and rejects a ChatGPT session token. The supported
+# headless path is the auth.json that `codex login` writes on the user's own
+# machine, so we write it into CODEX_HOME directly. API keys use --with-api-key.
+codex_auth() { # $1 = CODEX_HOME (already created)
+  if [ "${CODEX_AUTH_KIND:-openai_api_key}" = "chatgpt_token" ]; then
+    # codex hard-requires the full token set (id_token parsed as a JWT, plus
+    # access_token and refresh_token). Accept the full auth.json or a bare tokens
+    # object, and refuse rather than write a file codex will reject at run time.
+    printf '%s' "$CODEX_AUTH_SECRET" | jq -e '
+      (if .tokens then . else {OPENAI_API_KEY:null, tokens:., last_refresh:"1970-01-01T00:00:00Z"} end)
+      | select(all(.tokens.id_token, .tokens.access_token, .tokens.refresh_token; type == "string"))' \
+      > "$1/auth.json" 2>/dev/null || { rm -f "$1/auth.json"; return 1; }
+    chmod 600 "$1/auth.json" 2>/dev/null || true
+    return 0
+  fi
+  printf '%s' "$CODEX_AUTH_SECRET" | codex login --with-api-key >/dev/null 2>&1
+}
+
 # --- Prompt mode (feature 008): review / CI triage / reply. Fetch a prompt from
 # the control plane, run the lane CLI on it (no clone, no push), and POST the
 # result (text + the CLI's self-reported cost) back. Always POST once so the
@@ -54,9 +74,7 @@ if [ "${MODE:-fix}" = "prompt" ]; then
     if command -v codex >/dev/null 2>&1 && [ -n "${CODEX_AUTH_SECRET:-}" ]; then
       export CODEX_HOME=/work/codex-home
       mkdir -p "$CODEX_HOME"
-      LOGIN_FLAG="--with-api-key"
-      [ "${CODEX_AUTH_KIND:-openai_api_key}" = "chatgpt_token" ] && LOGIN_FLAG="--with-access-token"
-      if printf '%s' "$CODEX_AUTH_SECRET" | codex login "$LOGIN_FLAG" >/dev/null 2>&1; then
+      if codex_auth "$CODEX_HOME"; then
         unset CODEX_AUTH_SECRET
         CX=(exec --ignore-user-config -s read-only --skip-git-repo-check -o /work/cx-out.txt)
         [ -n "$P_EFFORT" ] && CX+=(-c "model_reasoning_effort=${P_EFFORT}")
@@ -131,9 +149,7 @@ if [ "$LANE" = "codex" ]; then
   : "${CODEX_AUTH_SECRET:?}"
   export CODEX_HOME=/work/codex-home
   mkdir -p "$CODEX_HOME"
-  LOGIN_FLAG="--with-api-key"
-  [ "${CODEX_AUTH_KIND:-openai_api_key}" = "chatgpt_token" ] && LOGIN_FLAG="--with-access-token"
-  printf '%s' "$CODEX_AUTH_SECRET" | codex login "$LOGIN_FLAG" >/dev/null 2>&1 || fail "codex login failed (bad credential?)"
+  codex_auth "$CODEX_HOME" || fail "codex auth failed: for a ChatGPT subscription paste the contents of ~/.codex/auth.json (from \`codex login\`), not a raw token"
   unset CODEX_AUTH_SECRET
   CODEX_ARGS=(exec --ignore-user-config --skip-git-repo-check -C /work/repo --dangerously-bypass-approvals-and-sandbox)
   [ -n "${MODEL:-}" ] && CODEX_ARGS+=(-m "$MODEL")

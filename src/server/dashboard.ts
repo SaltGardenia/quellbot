@@ -82,6 +82,8 @@ export interface DashboardDeps {
   adminLogins: Set<string>;
   verifyInstall: (login: string) => Promise<InstallStatus>;
   listModels: () => Promise<ModelInfo[]>;
+  /** Live OpenAI model list for an account's codex lane (empty for ChatGPT tokens). */
+  listCodexModels: (login: string) => Promise<ModelInfo[]>;
   flyDefaults: { app: string; image: string };
   openSignup: boolean;
   log?: (m: string) => void;
@@ -563,7 +565,7 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
       deps.listModels().catch((): ModelInfo[] => []),
     ]);
     body = viewRepos(deps, login, ctx.url, snap, inst, models);
-  } else if (view === 'conn') body = viewConnections(deps, login, ctx.url);
+  } else if (view === 'conn') body = await viewConnections(deps, login, ctx.url);
   else if (view === 'triggers') body = viewTriggers(deps, login, ctx.url);
   else if (view === 'usage') body = viewUsage(snap, ctx.url);
   else if (view === 'alerts') body = viewAlerts(await deps.alerts.list(login).catch(() => []), ctx.url);
@@ -1081,7 +1083,7 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
   </div>`;
 }
 
-function viewConnections(deps: DashboardDeps, login: string, url: URL): string {
+async function viewConnections(deps: DashboardDeps, login: string, url: URL): Promise<string> {
   const cred = deps.tenant.accountCredentialInfo(login);
   const fly = deps.tenant.accountFlyInfo(login);
   const codex = deps.tenant.accountCodexCredentialInfo(login);
@@ -1089,7 +1091,12 @@ function viewConnections(deps: DashboardDeps, login: string, url: URL): string {
   const defaultLane = acct?.defaultLane === 'codex' ? 'codex' : 'claude';
   const codexModel = acct?.codexModel ?? '';
   const codexEffort = acct?.codexEffort ?? 'medium';
-  const codexModelOpts = laneStaticModels('codex').map((m) => `<option value="${escapeAttr(m.id)}"${codexModel === m.id ? ' selected' : ''}>${escapeHtml(m.name)}</option>`).join('');
+  // "Codex default" plus the account's live OpenAI catalog (empty for a ChatGPT
+  // token). No hardcoded model ids. Include the saved id if a live fetch missed it.
+  const liveCodex = await deps.listCodexModels(login).catch((): ModelInfo[] => []);
+  const codexChoices = [...laneStaticModels('codex'), ...liveCodex];
+  if (codexModel && !codexChoices.some((m) => m.id === codexModel)) codexChoices.push({ id: codexModel, name: codexModel });
+  const codexModelOpts = codexChoices.map((m) => `<option value="${escapeAttr(m.id)}"${codexModel === m.id ? ' selected' : ''}>${escapeHtml(m.name)}</option>`).join('');
   const codexEffortOpts = laneEfforts('codex').map((e) => `<option value="${e}"${codexEffort === e ? ' selected' : ''}>${e}</option>`).join('');
   const laneOpt = (v: string, label: string) => `<option value="${v}"${defaultLane === v ? ' selected' : ''}>${label}</option>`;
   // Infra card (where fixes run). Rendered after the two model-lane cards so the
@@ -1150,8 +1157,9 @@ function viewConnections(deps: DashboardDeps, login: string, url: URL): string {
         ${codex ? `<div class="credchip"><span class="mono sm ok">${escapeHtml(codex.kind)}</span><span class="mono sm dim">••••${escapeHtml(codex.lastFour.replace(/^…/, ''))}</span></div>` : ''}
         <form method="POST" action="/app/api/codex">
           <div class="row-cred mt${codex ? '18' : '0'}">
-            <div class="field"><label>Credential type</label><select name="kind" id="codex-kind"><option value="openai_api_key">OpenAI API key (recommended)</option><option value="chatgpt_token">ChatGPT access token</option></select></div>
-            <div class="field"><label>${codex ? 'Replace key or token' : 'Key or token'}</label><input name="secret" id="codex-secret" type="password" placeholder="sk-..." autocomplete="off" class="mono"></div>
+            <div class="field"><label>Credential type</label><select name="kind" id="codex-kind"><option value="openai_api_key">OpenAI API key (recommended)</option><option value="chatgpt_token">ChatGPT subscription (auth.json)</option></select></div>
+            <div class="field"><label>${codex ? 'Replace key or auth.json' : 'Key or auth.json'}</label><input name="secret" id="codex-secret" type="password" placeholder="sk-...  or  {&quot;tokens&quot;:{...}} from ~/.codex/auth.json" autocomplete="off" class="mono"></div>
+            <p class="faint sm mt6">On a <b>ChatGPT subscription</b>, run <code>codex login</code> on your machine and paste the whole contents of <code>~/.codex/auth.json</code>. A raw access token will not work: the CLI's token login expects an agent identity JWT, not a session token.</p>
           </div>
           <div class="formactions mt18"><button class="btn btnp" type="submit">Verify &amp; save</button><button class="btn btns" type="button" onclick="qbTest('codex')">Test connection</button>${codex ? '<button class="btn btnd ml-a" type="submit" name="secret" value="">Disconnect</button>' : ''}</div>
         </form>
