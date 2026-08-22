@@ -10,7 +10,7 @@ import {
   verifyCookie,
 } from '../src/shared/crypto.ts';
 import { redactString, redactDeep } from '../src/shared/redact.ts';
-import { computeCostCents, priceFor, isPriced, resolveModel, flyRunCostUsd } from '../src/shared/cost.ts';
+import { computeCostCents, priceFor, isPriced, resolveModel, flyRunCostUsd, overCap } from '../src/shared/cost.ts';
 
 test('crypto: sha256Hex is stable and 64 chars', () => {
   assert.equal(sha256Hex('abc'), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
@@ -79,6 +79,20 @@ test('cost: unknown model throws (never silently free)', () => {
   assert.throws(() => priceFor('mystery-model'));
 });
 
+test('cost: overCap gates metered accounts at/over the cap, never subsidized ones', () => {
+  // subsidized (flat subscription): never gated, whatever the spend
+  assert.equal(overCap(true, 100, 999), false);
+  // metered, under cap: allowed
+  assert.equal(overCap(false, 100, 99), false);
+  // metered, at cap: gated
+  assert.equal(overCap(false, 100, 100), true);
+  // metered, over cap: gated
+  assert.equal(overCap(false, 100, 250), true);
+  // no cap (0 or negative): never gated
+  assert.equal(overCap(false, 0, 500), false);
+  assert.equal(overCap(false, -1, 500), false);
+});
+
 test('cost: flyRunCostUsd scales with duration and disables at rate 0', () => {
   assert.equal(flyRunCostUsd(0), 0);
   assert.equal(flyRunCostUsd(-5), 0); // guards against clock skew
@@ -89,7 +103,19 @@ test('cost: flyRunCostUsd scales with duration and disables at rate 0', () => {
 
 import { encryptSecret, decryptSecret } from '../src/shared/crypto.ts';
 import { TenantStore } from '../src/tenant/store.ts';
-import { resolveRunCredential, credentialFromSecret } from '../src/tenant/credentials.ts';
+import { resolveRunCredential, credentialFromSecret, isMeteredKind } from '../src/tenant/credentials.ts';
+
+test('cost: isMeteredKind gates API keys, exempts subscriptions on both lanes', () => {
+  // API keys are billed per token -> metered (gated).
+  assert.equal(isMeteredKind('anthropic_api_key'), true);
+  assert.equal(isMeteredKind('openai_api_key'), true); // Codex on an API key is billed too
+  // Subscriptions/logins are flat/prepaid -> not metered.
+  assert.equal(isMeteredKind('claude_oauth_token'), false);
+  assert.equal(isMeteredKind('chatgpt_token'), false); // ChatGPT/Codex login
+  // Unknown / missing kinds fail safe to metered (never silently uncapped).
+  assert.equal(isMeteredKind(undefined), true);
+  assert.equal(isMeteredKind('some_future_provider_key'), true);
+});
 
 test('crypto: encryptSecret round-trips and rejects tampering', () => {
   const key = 'deployment-secret-key';

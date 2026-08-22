@@ -142,11 +142,12 @@ export class PgRunStore implements RunStore {
   }
 
   async monthlySpend(installationId: bigint, month: string): Promise<number> {
+    const { start, end } = monthRangeUtc(month);
     const rows = await this.sql`
       select coalesce(sum(cost_cents), 0)::int as total from runs
       where installation_id = ${String(installationId)} and finished_at is not null
-      and to_char(finished_at at time zone 'UTC', 'YYYY-MM') = ${month}`;
-    return rows[0]!['total'];
+      and finished_at >= ${start} and finished_at < ${end}`;
+    return Number(rows[0]?.['total'] ?? 0);
   }
 
   async appendEvent(runId: string, kind: string, detail: Record<string, unknown>): Promise<void> {
@@ -284,6 +285,31 @@ export class PgActivityStore implements ActivityStore {
     const rows = await this.sql`select * from activity where account = ${account.toLowerCase()} order by created_at desc limit ${limit}`;
     return rows.map(rowToActivity);
   }
+  async monthlySpend(account: string, month: string): Promise<number> {
+    const { start, end } = monthRangeUtc(month);
+    const rows = await this.sql`
+      select coalesce(sum(cost_cents), 0)::int as total from activity
+      where account = ${account.toLowerCase()}
+      and created_at >= ${start} and created_at < ${end}`;
+    return Number(rows[0]?.['total'] ?? 0);
+  }
+}
+
+/** UTC half-open [start, next-month) range for a 'YYYY-MM' key. Sargable (an
+ * index on the timestamp column applies) and unambiguous across timestamp vs
+ * timestamptz, unlike a to_char(... 'YYYY-MM') predicate rendered in session TZ.
+ * Rejects a malformed key with a legible error rather than a RangeError deep in
+ * `toISOString()` (and rules out the 2-digit-year legacy-Date surprise). */
+export function monthRangeUtc(month: string): { start: string; end: string } {
+  const match = /^(\d{4})-(\d{2})$/.exec(month);
+  if (!match) throw new Error(`monthRangeUtc: expected a 'YYYY-MM' key, got '${month}'`);
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  if (m < 1 || m > 12) throw new Error(`monthRangeUtc: month out of range in '${month}'`);
+  return {
+    start: new Date(Date.UTC(y, m - 1, 1)).toISOString(),
+    end: new Date(Date.UTC(y, m, 1)).toISOString(),
+  };
 }
 
 function rowToActivity(r: Record<string, unknown>): Activity {

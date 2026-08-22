@@ -108,6 +108,17 @@ test('trigger: monthly cap reached refused_budget (AC-004-4)', async () => {
   assert.equal(out.verdict, 'refused_budget');
 });
 
+test('trigger: review/CI/reply spend counts toward the monthly cap (activitySpentCents)', async () => {
+  const gh = new FakeGitHub({ permissions: { maintainer: 'write' }, issue: OPEN_ISSUE });
+  const d = deps(gh);
+  // No fix runs at all this month, but reviews/replies already spent the cap.
+  const out = await evaluateTrigger(baseInput({ monthlyCapCents: 2000, activitySpentCents: 2000 }), d);
+  assert.equal(out.verdict, 'refused_budget');
+  // Under cap once activity spend is below it: accepted.
+  const ok = await evaluateTrigger(baseInput({ deliveryGuid: 'd2', monthlyCapCents: 2000, activitySpentCents: 1999 }), d);
+  assert.equal(ok.verdict, 'accepted');
+});
+
 test('trigger: second trigger while active is coalesced (AC-001-4)', async () => {
   const gh = new FakeGitHub({ permissions: { maintainer: 'write' }, issue: OPEN_ISSUE });
   const d = deps(gh);

@@ -19,7 +19,7 @@ import type { RunnerBackend } from '../ports/index.ts';
 import { mintAppJwt, loadPrivateKey, createInstallationToken, listInstallations, listInstallationRepos } from '../adapters/github/app-auth.ts';
 import { createMailer } from '../shared/email.ts';
 import type { InstallStatus, DashboardData, RunRow, RunDetail } from './dashboard.ts';
-import { evaluateTrigger } from '../orchestrator/trigger.ts';
+import { evaluateTrigger, monthKey } from '../orchestrator/trigger.ts';
 import { executeRun } from '../orchestrator/run.ts';
 import { isActive } from '../domain/types.ts';
 import { deploymentDefaults } from '../config/resolve.ts';
@@ -30,7 +30,7 @@ import { reviewDiff, renderProgress, renderSummaryComment, renderReReviewDelta, 
 import { analyzeCiFailure, renderCiComment } from '../shared/ci.ts';
 import { laneRunner, type LaneId } from '../shared/lane.ts';
 import type { EngineCred, EngineRun } from '../shared/engine-types.ts';
-import { computeCostCents, isPriced, flyRunCostUsd } from '../shared/cost.ts';
+import { computeCostCents, isPriced, flyRunCostUsd, overCap } from '../shared/cost.ts';
 import { envCredentialProvider, loadEnv } from '../shared/env.ts';
 import { handleGatewayProxy } from '../gateway/proxy.ts';
 import { opsPageHtml, type OpsState } from './ops.ts';
@@ -38,7 +38,7 @@ import { handleDashboard } from './dashboard.ts';
 import { TenantStore } from '../tenant/store.ts';
 import postgres from 'postgres';
 import { PgRunStore, PgGatewayTokenStore, PgAlertStore, PgActivityStore } from '../adapters/postgres/stores.ts';
-import { resolveRunCredential } from '../tenant/credentials.ts';
+import { resolveRunCredential, isMeteredKind } from '../tenant/credentials.ts';
 import { timingSafeEqualStr } from '../shared/crypto.ts';
 import type { TriggerSource, CredentialProvider, RunStore, GatewayTokenStore, RunRecord, AlertStore, AlertType, ActivityStore, ActivityKind } from '../ports/index.ts';
 
@@ -272,10 +272,62 @@ function accountSubsidized(login: string): boolean {
   return kind === 'claude_oauth_token';
 }
 
+/**
+ * Whether a run in this repo is **metered** (billed per token to an API key),
+ * as opposed to flat/prepaid (a Claude subscription OAuth token, or a Codex run
+ * on a ChatGPT/Codex login). The axis is the credential type, not the lane: a
+ * Codex run on an OpenAI API key IS billed and must be capped. Repo-aware, since
+ * a repo can override the account credential. Only metered runs count against the
+ * dollar cap. Conservative: anything not a known subscription kind is metered.
+ */
+function runMetered(accountLogin: string, repoFullName: string): boolean {
+  const kind = tenant.getLane(accountLogin, repoFullName) === 'codex'
+    ? tenant.resolveCodexCredential(accountLogin)?.kind
+    : (resolveRunCredential(tenant, credential, accountLogin, repoFullName)?.provider.kind()
+        ?? (credential.isConfigured() ? credential.kind() : undefined));
+  return isMeteredKind(kind);
+}
+
 /** Seconds a run took, from its create/finish timestamps (0 while still running). */
 function runDurationSec(r: { createdAt: string; finishedAt: string | null }): number {
   if (!r.finishedAt) return 0;
   return Math.max(0, (Date.parse(r.finishedAt) - Date.parse(r.createdAt)) / 1000);
+}
+
+/**
+ * Accurate month-to-date model spend (cents) for an account: this month's fix
+ * runs (the run ledger) plus its review/CI/reply activity. Both aggregates are
+ * un-truncated month sums (not a recent-N window), so a busy account's cap is
+ * enforced on real spend. A GitHub App has one installation per account, so the
+ * installation id keys the run ledger; activity is account-scoped.
+ */
+async function monthSpendCents(accountLogin: string, installationId: number): Promise<number> {
+  const month = monthKey(clock.now());
+  const [runCents, actCents] = await Promise.all([
+    store.monthlySpend(BigInt(installationId), month),
+    activity.monthlySpend(accountLogin, month),
+  ]);
+  return runCents + actCents;
+}
+
+/**
+ * Whether a metered (API-key) run in this repo is at/over the account's monthly
+ * cap. Flat/prepaid runs (a Claude subscription or a ChatGPT/Codex login) are
+ * never gated - only real metered API-key spend counts. This is the soft cap
+ * that covers every path (fix, build, review, CI, reply); the true hard ceiling
+ * is the spend limit the user sets with their provider. Fails OPEN: any error
+ * computing spend allows the run rather than suppressing all of the work.
+ */
+async function overMonthlyCap(accountLogin: string, installationId: number, repoFullName: string): Promise<boolean> {
+  try {
+    if (!runMetered(accountLogin, repoFullName)) return false;
+    const cap = tenant.getBudget(accountLogin, defaults).monthlyCapCents;
+    if (!(cap > 0)) return false;
+    return overCap(false, cap, await monthSpendCents(accountLogin, installationId));
+  } catch (e) {
+    console.error('[budget] month-spend check failed, allowing run:', (e as Error).message);
+    return false;
+  }
 }
 
 const dashboardData: DashboardData = {
@@ -487,10 +539,11 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
   const runLane = tenant.getLane(accountLogin, repoFullName);
   const codexCred = runLane === 'codex' ? tenant.resolveCodexCredential(accountLogin) : null;
   const runEffort = runLane === 'codex' ? tenant.resolveCodexEffort(accountLogin, repoFullName) : undefined;
-  // Subscription/flat credit (Claude OAuth, or any codex run billed to the
-  // tenant's own OpenAI account) is not metered by us, so the monthly dollar cap
-  // does not apply; the per-run gateway budget still bounds claude runs (Inv. 2).
-  const subsidizedRun = runLane === 'codex' || runCredential.kind() === 'claude_oauth_token';
+  // Flat/prepaid credit (a Claude subscription OAuth token, or a Codex run on a
+  // ChatGPT/Codex login) is not metered by us, so the monthly dollar cap does
+  // not apply; the per-run budget still bounds each run. A Codex run on an
+  // OpenAI API key IS billed, so it is metered like any API key.
+  const subsidizedRun = !isMeteredKind(runLane === 'codex' ? codexCred?.kind : runCredential.kind());
   const repoSettings = tenant.getRepoSettings(repoFullName);
   // Each account brings its own Fly runner (repo override -> account).
   const flyConfig = tenant.resolveFly(accountLogin, repoFullName);
@@ -558,6 +611,11 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
     const defaultBranch = await github.getDefaultBranch();
     console.log(`[process] ${owner}/${repo}#${issueNumber} via ${source} by @${actorLogin}`);
 
+    // Review/CI/reply spend this month counts against the monthly cap too, so a
+    // fix run sees the full picture (best-effort; a query error never blocks).
+    const activitySpentCents = subsidizedRun
+      ? 0
+      : await activity.monthlySpend(accountLogin, monthKey(clock.now())).catch(() => 0);
     const decision = await evaluateTrigger(
       {
         deliveryGuid: `wh-${owner}-${repo}-${issueNumber}-${clock.now().getTime()}`,
@@ -573,6 +631,7 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
         guidance,
         monthlyCapCents: subsidizedRun ? Number.MAX_SAFE_INTEGER : budget.monthlyCapCents,
         perRunCapCents: budget.perRunCapCents,
+        activitySpentCents,
         maxConcurrency: defaults.maxConcurrency,
         defaultModelTier: repoSettings.modelTier ?? (process.env['DEFAULT_MODEL_TIER'] === 'opus' ? 'opus' : 'sonnet'),
         // Explicit model id: repo override -> account default -> platform default.
@@ -763,6 +822,14 @@ async function processPrReview(payload: IssuesPayload, reReview = false): Promis
   if (!tenant.isRepoEnabled(repoFullName)) return;
   // Never review our own fix PRs or other bots.
   if ((pr?.head?.ref ?? '').startsWith('quellbot/') || pr?.user?.type === 'Bot') return;
+  // Budget cap: a metered (API-key) account over its monthly cap skips the
+  // review - reviews cost real tokens, so they count against the cap like any
+  // other compute. Flat subscriptions are never gated. Logged, not commented,
+  // so an over-cap account isn't spammed on every PR; spend shows in the console.
+  if (await overMonthlyCap(accountLogin, installationId, repoFullName)) {
+    console.log(`[review] ${repoFullName}#${prNumber} skipped: monthly budget cap reached for ${accountLogin}`);
+    return;
+  }
 
   let progressId: number | null = null;
   try {
@@ -968,6 +1035,11 @@ async function processPrCommentReply(payload: IssuesPayload, questionOverride?: 
       const cs = await github.listIssueComments(prNumber);
       thread = cs.map((c) => `${c.user?.login ?? '?'}: ${c.body ?? ''}`).join('\n\n---\n\n');
     } catch { /* thread context is best-effort */ }
+    if (await overMonthlyCap(accountLogin, installationId, repoFullName)) {
+      await github.postIssueComment(prNumber, `I've reached this account's monthly budget cap, so I'm holding off until it resets or the cap is raised in the console.\n\n<sub>quellbot · advisory.</sub>`).catch(() => {});
+      console.log(`[review] reply skipped (budget cap) on ${repoFullName}#${prNumber}`);
+      return;
+    }
     const answer = await answerComment(ctx.cred, ctx.model, { title: prData.title, body: prData.body ?? '', diff: collectDiff(files, 150_000), ...(ctx.conventions ? { conventions: ctx.conventions } : {}), ...(thread ? { thread } : {}), question }, ctx.run);
     if (!answer) return;
     await github.postIssueComment(prNumber, `${answer.text}\n\n<sub>quellbot · advisory · model \`${ctx.model}\`.</sub>`);
@@ -1011,6 +1083,11 @@ async function processReviewCommentReply(payload: IssuesPayload): Promise<void> 
         .map((x) => `${x.user?.login ?? '?'}: ${x.body ?? ''}`)
         .join('\n\n---\n\n');
     } catch { /* thread context is best-effort */ }
+    if (await overMonthlyCap(accountLogin, installationId, repoFullName)) {
+      await github.replyToReviewComment(prNumber, c.in_reply_to_id ?? c.id, `I've reached this account's monthly budget cap, so I'm holding off until it resets or the cap is raised in the console.\n\n<sub>quellbot · advisory.</sub>`).catch(() => {});
+      console.log(`[review] inline reply skipped (budget cap) on ${repoFullName}#${prNumber}`);
+      return;
+    }
     const q = `On \`${c.path ?? '(file)'}\`:\n\`\`\`diff\n${(c.diff_hunk ?? '').slice(0, 4000)}\n\`\`\`\nThe comment: ${question}`;
     const answer = await answerComment(ctx.cred, ctx.model, { title: prData.title, body: prData.body ?? '', diff: collectDiff(files, 120_000), ...(ctx.conventions ? { conventions: ctx.conventions } : {}), ...(thread ? { thread } : {}), question: q }, ctx.run);
     if (!answer) return;
@@ -1082,6 +1159,11 @@ async function processCiFailure(payload: IssuesPayload): Promise<void> {
   const accountLogin = tenant.accountForInstallation(installationId) ?? owner;
   if (!tenant.getCiTriage(accountLogin).on) return;
   if (!tenant.isRepoEnabled(repoFullName)) return;
+  // Budget cap: skip triage for a metered account over its monthly cap.
+  if (await overMonthlyCap(accountLogin, installationId, repoFullName)) {
+    console.log(`[ci] ${repoFullName} triage skipped: monthly budget cap reached for ${accountLogin}`);
+    return;
+  }
 
   try {
     const jwt = mintAppJwt(APP_ID, PRIVATE_KEY, Math.floor(clock.now().getTime() / 1000));

@@ -302,6 +302,16 @@ export class MemoryActivityStore implements ActivityStore {
     const key = account.toLowerCase();
     return this.rows.filter((r) => r.account === key).sort((x, y) => y.createdAt.getTime() - x.createdAt.getTime()).slice(0, limit);
   }
+  async monthlySpend(account: string, month: string): Promise<number> {
+    const key = account.toLowerCase();
+    let total = 0;
+    for (const r of this.rows) {
+      if (r.account !== key) continue;
+      const m = `${r.createdAt.getUTCFullYear()}-${String(r.createdAt.getUTCMonth() + 1).padStart(2, '0')}`;
+      if (m === month) total += r.costCents;
+    }
+    return total;
+  }
 }
 
 export class SystemClock implements Clock {

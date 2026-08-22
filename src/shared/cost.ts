@@ -72,6 +72,18 @@ export function flyRunCostUsd(durationSec: number, ratePerSec = FLY_USD_PER_SEC_
   return durationSec * ratePerSec;
 }
 
+/**
+ * Whether a run should be refused because the account is at/over its monthly
+ * cap. Flat (subscription/OAuth) accounts are `subsidized` and never gated -
+ * their cost is prepaid. Only metered API-key spend counts against the cap. A
+ * cap of 0 (or negative) means "no cap". Pure, so the budget rule is testable.
+ */
+export function overCap(subsidized: boolean, monthlyCapCents: number, spendCents: number): boolean {
+  if (subsidized) return false;
+  if (!(monthlyCapCents > 0)) return false;
+  return spendCents >= monthlyCapCents;
+}
+
 /** Compute the integer-cent cost of one usage record, rounded up (never free). */
 export function computeCostCents(usage: TokenUsage, model: string): number {
   const p = priceFor(model);

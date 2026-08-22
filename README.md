@@ -40,15 +40,23 @@ pnpm demo
 The security model is the product. Seven invariants (see
 [SECURITY.md](SECURITY.md)) are enforced by tests:
 
-- The **sandbox holds no credentials**. The agent reaches the model only through
-  a budget-capped gateway token; pushing and PR creation happen on the control
-  plane, after a deterministic policy gate.
-- **Prompt injection has no exfiltration path**: deny-by-default egress + no
-  secrets in the environment. The worst an injected agent can do is produce a
-  diff, which the policy gate blocks (workflow edits, secrets, oversized changes,
-  symlinks/submodules, out-of-allowlist paths).
-- **Hard budgets** are enforced where the money moves, by an atomic debit at the
-  gateway, not by asking the agent nicely.
+- **Compute runs on your own infra, with your own credential.** Every model
+  run (fix, review, CI triage, reply) happens on your own runner (your Fly
+  account or host), never on quellbot's control plane. We don't claim a
+  credential-free sandbox: your key runs on your own machine, and what protects
+  it is **deny-by-default egress** (a prompt-injected agent can't send it
+  anywhere), plus **ephemeral, per-run machines** for anything that writes code
+  or runs tests. Pushing and PR creation happen on the control plane after a
+  deterministic policy gate.
+- **Compute runs on your own runner.** Fixes already run there in your own
+  ephemeral machine; reviews, CI triage, and replies are being moved off the
+  control plane onto your runner too (the goal: the control plane runs no agent
+  compute, only orchestration, GitHub I/O, the dashboard, and your data).
+- **Budgets** are enforced by accounting: each run reports its cost, the per-run
+  bound is a hard gateway debit on a single run, and a monthly cap holds new work
+  of every kind (fixes, builds, reviews, CI triage, replies) once metered spend
+  crosses it. The monthly cap is a soft stop, so for a guaranteed dollar ceiling
+  set a spend limit with your model provider (Anthropic / OpenAI) as well.
 - A Claude **subscription OAuth token** (`claude setup-token`) is the primary,
   recommended credential, so your cost is predictable. An API key is supported
   too.

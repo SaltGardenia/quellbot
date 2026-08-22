@@ -1261,7 +1261,8 @@ function viewUsage(snap: Snapshot, url: URL): string {
     </div>
     <div class="card">
       <div class="cardtitle">Budget caps</div>
-      <p class="dim sm mt4 mb18">The gateway enforces these with an atomic debit, it does not ask the agent nicely. Blank a field to fall back to the deployment default.${snap.subsidized ? ' Your Claude subscription is a flat cost, so the monthly cap does not apply to it; the per-run cap still bounds each run.' : ''}</p>
+      <p class="dim sm mt4 mb14">The <b>per-run cap</b> is hard: the gateway enforces it with an atomic debit mid-run. The <b>monthly cap</b> covers every path that spends tokens, fixes, builds, reviews, replies, and CI triage all count toward it; once you cross it, new work waits until the cap resets or you raise it. Blank a field to fall back to the deployment default.${snap.subsidized ? ' Your Claude subscription is a flat cost, so the monthly cap does not apply to it; the per-run cap still bounds each run.' : ''}</p>
+      ${snap.subsidized ? '' : `<div class="banner">quellbot's monthly cap is a soft stop, it holds new work but cannot guarantee a hard dollar limit. For a real ceiling across <b>all</b> API spend, set a spend limit with your provider itself: <a href="https://console.anthropic.com/settings/limits" target="_blank" rel="noopener">Anthropic Console → Limits</a> or <a href="https://platform.openai.com/settings/organization/limits" target="_blank" rel="noopener">OpenAI → Usage limits</a>.</div>`}
       <form method="POST" action="/app/api/budget">
         <div class="row3">
           <div class="field"><label>Monthly cap <span class="faint">(USD)</span></label><input name="monthlyCap" type="number" min="0" step="0.01" value="${(snap.monthlyCapCents / 100).toFixed(2)}" class="mono"></div>

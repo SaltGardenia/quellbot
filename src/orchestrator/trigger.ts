@@ -29,6 +29,9 @@ export interface TriggerInput {
   /** Deployment-level monthly cap and per-run cap, in cents. */
   monthlyCapCents: number;
   perRunCapCents: number;
+  /** Review/CI/reply spend already booked this month (cents). Added to the
+   * run ledger so the monthly cap counts all compute, not just fix runs. */
+  activitySpentCents?: number;
   maxConcurrency: number;
   /** Deployment default model tier, used when the repo config doesn't set one. */
   defaultModelTier?: 'sonnet' | 'opus';
@@ -57,7 +60,8 @@ export interface TriggerDeps {
   clock: Clock;
 }
 
-function monthKey(d: Date): string {
+/** Calendar-month key 'YYYY-MM' (UTC), the unit the monthly spend cap sums over. */
+export function monthKey(d: Date): string {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
 }
 
@@ -149,8 +153,8 @@ export async function evaluateTrigger(
     };
   }
 
-  // Monthly spend cap.
-  const spent = await store.monthlySpend(input.installationId, monthKey(clock.now()));
+  // Monthly spend cap: fix-run ledger + this month's review/CI/reply spend.
+  const spent = (await store.monthlySpend(input.installationId, monthKey(clock.now()))) + (input.activitySpentCents ?? 0);
   if (spent >= input.monthlyCapCents) {
     await record('refused_budget', { actorPermission: permission });
     await store.bumpCounter('budget_aborts');

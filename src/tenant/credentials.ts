@@ -7,6 +7,27 @@ import type { CredentialProvider } from '../ports/index.ts';
 import type { CredentialKind } from '../domain/types.ts';
 import type { TenantStore } from './store.ts';
 
+/** A Claude subscription OAuth token: flat/prepaid, not billed per token.
+ * `satisfies CredentialKind` so a rename of the kind is a compile error. */
+const CLAUDE_SUBSCRIPTION_KIND = 'claude_oauth_token' satisfies CredentialKind;
+/** A ChatGPT/Codex login token: the Codex-lane peer of the above, also flat. */
+const CODEX_SUBSCRIPTION_KIND = 'chatgpt_token';
+
+/** The flat/prepaid credential kinds across both lanes (subscriptions). Every
+ * other kind is an API key, billed per token. */
+export const SUBSCRIPTION_KINDS: readonly string[] = [CLAUDE_SUBSCRIPTION_KIND, CODEX_SUBSCRIPTION_KIND];
+
+/**
+ * Whether a resolved credential kind is **metered** (billed per token to an API
+ * key), as opposed to a flat subscription. The axis is the credential type, not
+ * the model lane: a Codex run on an OpenAI API key is billed just like an
+ * Anthropic API key. A missing or unknown kind is treated as metered, so a new
+ * or misconfigured credential kind is capped rather than silently uncapped.
+ */
+export function isMeteredKind(kind: string | undefined | null): boolean {
+  return !SUBSCRIPTION_KINDS.includes(kind ?? '');
+}
+
 /** A CredentialProvider backed by a single resolved secret. */
 export function credentialFromSecret(secret: string, kind: CredentialKind): CredentialProvider {
   let invalid = false;

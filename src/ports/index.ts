@@ -191,6 +191,10 @@ export interface Activity {
 export interface ActivityStore {
   record(a: Omit<Activity, 'id' | 'createdAt'>): Promise<void>;
   list(account: string, limit?: number): Promise<Activity[]>; // newest first, account-scoped
+  /** Total review/CI/reply spend (cents) for an account in a calendar month
+   * 'YYYY-MM' (UTC). Un-truncated aggregate: the budget gate must see every
+   * row this month, not just a recent window. */
+  monthlySpend(account: string, month: string): Promise<number>;
 }
 
 /** Per-tenant health alerts (dead token, budget cap, rate limit, run failure).
