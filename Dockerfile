@@ -20,6 +20,10 @@ RUN pnpm install --prod
 COPY src ./src
 COPY scripts ./scripts
 
+# Codex refuses to install helper binaries under a temp dir and then runs
+# degraded, so each run's CODEX_HOME is created under here instead.
+RUN mkdir -p /var/lib/quellbot/codex
+
 ENV NODE_ENV=production
 ENV PORT=8080
 EXPOSE 8080

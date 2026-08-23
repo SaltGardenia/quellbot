@@ -11,7 +11,7 @@
  * from touching the host or inheriting the operator's local codex config.
  */
 import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { acquireSlot, releaseSlot } from './cli-limit.ts';
@@ -84,6 +84,29 @@ function stripEmDash(s: string): string {
  * (~/.codex/auth.json), so we write that file into CODEX_HOME directly.
  * API keys still use `codex login --with-api-key` (stdin).
  */
+/**
+ * Where a run's throwaway CODEX_HOME lives.
+ *
+ * NOT the system temp dir. Codex refuses to install its helper binaries under a
+ * temporary directory and only warns ("Refusing to create helper binaries under
+ * temporary dir"), continuing in a degraded state, which is how a run ends up
+ * authenticated but never returning. Prior art agrees: pullfrog puts its codex
+ * home under /var/lib for exactly this reason.
+ *
+ * Overridable via CODEX_HOME_ROOT, and it falls back to the temp dir only if
+ * the preferred root cannot be created, since a degraded run still beats no run.
+ */
+async function makeCodexHome(): Promise<string> {
+  const preferred = process.env['CODEX_HOME_ROOT'] || '/var/lib/quellbot/codex';
+  try {
+    await mkdir(preferred, { recursive: true });
+    return await mkdtemp(join(preferred, 'run-'));
+  } catch (e) {
+    console.warn(`[codex-cli] could not use ${preferred} (${(e as Error).message}); falling back to the temp dir, where codex runs degraded`);
+    return mkdtemp(join(tmpdir(), 'qb-codex-'));
+  }
+}
+
 export async function codexLogin(codexHome: string, cred: CodexCred): Promise<boolean> {
   if (cred.kind === 'chatgpt_token') {
     const authJson = normalizeCodexAuthJson(cred.secret);
@@ -158,7 +181,7 @@ export async function runCodex(
   await acquireSlot();
   let dir: string | null = null;
   try {
-    dir = await mkdtemp(join(tmpdir(), 'qb-codex-'));
+    dir = await makeCodexHome();
     if (!(await codexLogin(dir, cred))) {
       console.error('[codex-cli] login failed (bad credential?)');
       return null;
