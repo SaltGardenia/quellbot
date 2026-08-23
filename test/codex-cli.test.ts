@@ -34,7 +34,7 @@ test('lane: credential kinds and effort options differ by lane', () => {
   assert.ok(credKindForLane('codex', 'openai_api_key'));
   assert.ok(!credKindForLane('codex', 'claude_oauth_token'));
   assert.ok(credKindForLane('claude', 'anthropic_api_key'));
-  assert.deepEqual(laneEfforts('codex'), ['low', 'medium', 'high']);
+  assert.deepEqual(laneEfforts('codex'), ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
   assert.deepEqual(laneEfforts('claude'), []); // claude has no effort knob
   assert.ok(laneCredentialKinds('codex').length === 2);
 });

@@ -1,0 +1,30 @@
+{
+  "name": "quellbot-connect",
+  "version": "0.1.0",
+  "description": "Connect your local Claude, Codex, or Fly credentials to quellbot without copy-pasting secrets into a browser.",
+  "bin": {
+    "quellbot-connect": "index.js"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "files": [
+    "index.js",
+    "README.md"
+  ],
+  "keywords": [
+    "quellbot",
+    "codex",
+    "claude",
+    "code-review",
+    "github-app"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/abdulmunimjemal/quellbot.git",
+    "directory": "packages/connect"
+  },
+  "homepage": "https://quellbot.vercel.app"
+}

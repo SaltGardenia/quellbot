@@ -30,6 +30,19 @@ set -uo pipefail
 
 fail() { echo "QUELLBOT_RESULT=error"; echo "reason: $1" >&2; exit 1; }
 
+# Feature 009: the ChatGPT refresh token ROTATES ON EVERY USE, so a rotation the
+# codex CLI performs inside this machine would die with the machine and strand
+# the account on a spent token. If the control plane gave us a writeback URL,
+# send the on-disk chain back at the end of the run. Best-effort and silent: a
+# failed writeback must never fail the run (it degrades to "reconnect").
+codex_writeback() { # $1 = CODEX_HOME
+  [ -n "${CODEX_WRITEBACK_URL:-}" ] || return 0
+  [ "${CODEX_AUTH_KIND:-}" = "chatgpt_token" ] || return 0
+  [ -s "$1/auth.json" ] || return 0
+  jq -c '{codexAuth: .}' "$1/auth.json" 2>/dev/null \
+    | curl -fsS --max-time 20 -X POST -H 'Content-Type: application/json' --data @- "$CODEX_WRITEBACK_URL" >/dev/null 2>&1 || true
+}
+
 # Authenticate CODEX_HOME from CODEX_AUTH_KIND/CODEX_AUTH_SECRET. ChatGPT
 # (subscription) auth is NOT `codex login --with-access-token`: that flag wants
 # an "agent identity JWT" and rejects a ChatGPT session token. The supported
@@ -98,6 +111,7 @@ if [ "${MODE:-fix}" = "prompt" ]; then
     fi
   fi
 
+  codex_writeback "${CODEX_HOME:-/work/codex-home}"
   post_result "$P_TEXT" "$P_COST"
   exit 0
 fi
@@ -155,6 +169,7 @@ if [ "$LANE" = "codex" ]; then
   [ -n "${MODEL:-}" ] && CODEX_ARGS+=(-m "$MODEL")
   [ -n "${EFFORT:-}" ] && CODEX_ARGS+=(-c "model_reasoning_effort=${EFFORT}")
   printf '%s' "$PROMPT" | codex "${CODEX_ARGS[@]}" - || fail "agent run failed"
+  codex_writeback "$CODEX_HOME"
 else
   # Auth comes from the gateway (ANTHROPIC_BASE_URL + ANTHROPIC_AUTH_TOKEN) or a
   # direct subscription token, whichever the control plane provided in the env.

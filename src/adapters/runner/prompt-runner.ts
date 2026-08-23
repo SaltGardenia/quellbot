@@ -110,6 +110,13 @@ export interface FlyPromptConfig {
   extraEnv?: Record<string, string>;
   /** Machine-state poll interval while awaiting the callback (default 4000ms). */
   pollIntervalMs?: number;
+  /**
+   * Feature 009: mint a writeback URL for a rotating ChatGPT chain. A prompt run
+   * can outlive its access token, and a rotation that dies with the machine
+   * leaves the stored refresh token spent (the NEXT run then latches and forces
+   * a reconnect). Returns null when the credential does not rotate.
+   */
+  codexWritebackUrl?: (cred: EngineCred) => string | null;
   log?: (m: string) => void;
 }
 
@@ -138,12 +145,14 @@ export function flyPromptEngineRun(registry: RunnerTaskRegistry, cfg: FlyPromptC
       { lane, model, ...(opts?.effort ? { effort: opts.effort } : {}), systemPrompt, userPrompt },
       modelTimeout + 45_000, // room for machine boot + the callback beyond the model's own budget
     );
+    const writeback = cfg.codexWritebackUrl?.(cred) ?? null;
     const env: Record<string, string> = {
       ...(cfg.extraEnv ?? {}),
       MODE: 'prompt',
       TASK_URL: `${cfg.publicUrl}/runner/task/${id}?token=${token}`,
       RESULT_URL: `${cfg.publicUrl}/runner/result/${id}?token=${token}`,
       ...modelAuthEnv(lane, cred),
+      ...(writeback ? { CODEX_WRITEBACK_URL: writeback } : {}),
     };
     let machineId: string | null = null;
     try {

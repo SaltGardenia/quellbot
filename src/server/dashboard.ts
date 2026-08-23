@@ -968,7 +968,7 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
         <div class="row3 mt14">
           <div class="field"><label>Lane</label><select name="lane" id="f_lane"><option value="">Inherit account default</option><option value="claude">Claude</option><option value="codex">Codex</option></select></div>
           <div class="field"><label>Model <span class="faint">(override)</span></label><select name="model" id="f_model">${modelOpts('', 'Inherit account default')}</select></div>
-          <div class="field"><label>Codex effort</label><select name="effort" id="f_effort"><option value="">Inherit</option><option value="low">low</option><option value="medium">medium</option><option value="high">high</option></select></div>
+          <div class="field"><label>Codex effort</label><select name="effort" id="f_effort"><option value="">Inherit</option>${laneEfforts('codex').map((e) => `<option value="${e}">${e}</option>`).join('')}</select></div>
         </div>
         <div class="field mt14"><label>Per-run budget <span class="faint">(cents)</span></label><input name="budgetCents" id="f_budget" type="number" placeholder="inherit" class="mono"></div>
         <div class="field mt14"><label>Extra run env <span class="faint">(KEY=value per line)</span></label><input name="env" id="f_env" placeholder="NODE_ENV=test" class="mono"></div>
@@ -1087,6 +1087,9 @@ async function viewConnections(deps: DashboardDeps, login: string, url: URL): Pr
   const cred = deps.tenant.accountCredentialInfo(login);
   const fly = deps.tenant.accountFlyInfo(login);
   const codex = deps.tenant.accountCodexCredentialInfo(login);
+  // Feature 009: a latched OAuth rejection is shown here, so a dead ChatGPT
+  // connection is visible in the console instead of discovered on a failed run.
+  const codexRejectedAt = deps.tenant.codexRejectedAt(login);
   const acct = deps.tenant.getAccount(login);
   const defaultLane = acct?.defaultLane === 'codex' ? 'codex' : 'claude';
   const codexModel = acct?.codexModel ?? '';
@@ -1094,8 +1097,11 @@ async function viewConnections(deps: DashboardDeps, login: string, url: URL): Pr
   // "Codex default" plus the account's live OpenAI catalog (empty for a ChatGPT
   // token). No hardcoded model ids. Include the saved id if a live fetch missed it.
   const liveCodex = await deps.listCodexModels(login).catch((): ModelInfo[] => []);
-  const codexChoices = [...laneStaticModels('codex'), ...liveCodex];
-  if (codexModel && !codexChoices.some((m) => m.id === codexModel)) codexChoices.push({ id: codexModel, name: codexModel });
+  const codexChoices = [...laneStaticModels('codex')];
+  // Append the live catalog (API-key accounts only), skipping ids the curated
+  // list already names so the dropdown has no duplicates.
+  for (const m of liveCodex) if (!codexChoices.some((c) => c.id === m.id)) codexChoices.push(m);
+  if (codexModel && !codexChoices.some((m) => m.id === codexModel)) codexChoices.push({ id: codexModel, name: `${codexModel} (saved)` });
   const codexModelOpts = codexChoices.map((m) => `<option value="${escapeAttr(m.id)}"${codexModel === m.id ? ' selected' : ''}>${escapeHtml(m.name)}</option>`).join('');
   const codexEffortOpts = laneEfforts('codex').map((e) => `<option value="${e}"${codexEffort === e ? ' selected' : ''}>${e}</option>`).join('');
   const laneOpt = (v: string, label: string) => `<option value="${v}"${defaultLane === v ? ' selected' : ''}>${label}</option>`;
@@ -1164,6 +1170,7 @@ async function viewConnections(deps: DashboardDeps, login: string, url: URL): Pr
           <div class="formactions mt18"><button class="btn btnp" type="submit">Verify &amp; save</button><button class="btn btns" type="button" onclick="qbTest('codex')">Test connection</button>${codex ? '<button class="btn btnd ml-a" type="submit" name="secret" value="">Disconnect</button>' : ''}</div>
         </form>
         <p class="testline mt10" id="codex-line">${codex ? `Connected - ${escapeHtml(codex.kind)}` : ''}</p>
+        ${codexRejectedAt ? `<div class="banner bad">OpenAI rejected this ChatGPT connection${codexRejectedAt ? ` on ${escapeHtml(codexRejectedAt.toISOString().slice(0, 10))}` : ''}, so Codex runs are paused. ChatGPT sessions rotate and expire: run <code>codex login</code> again and reconnect above to resume.</div>` : ''}
         <details class="mt16"><summary>How to connect Codex</summary><ol class="howto"><li>Install the Codex CLI: <code>npm i -g @openai/codex</code></li><li>Paste an OpenAI API key, or run <code>codex login</code> and paste the access token. Stored encrypted; spend is on your own OpenAI account.</li></ol></details>
       </div>
     </div>

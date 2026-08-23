@@ -112,7 +112,7 @@ export class TenantStore {
   private readonly accounts = new Map<string, Account>();
   private readonly accountCred = new Map<string, StoredCredential>();
   // Codex-lane credential, stored separately so the existing claude-lane table is untouched.
-  private readonly accountCodexCred = new Map<string, { kind: string; ciphertext: string; lastFour: string }>();
+  private readonly accountCodexCred = new Map<string, { kind: string; ciphertext: string; lastFour: string; refreshedAt?: Date; rejectedAt?: Date }>();
   private readonly accountFly = new Map<string, FlyConfig>();
   private readonly accountTriggers = new Map<string, AccountTriggers>();
   private readonly repoSettings = new Map<string, RepoSettings>(); // key: owner/repo
@@ -171,7 +171,13 @@ export class TenantStore {
     for (const r of await sql`select * from account_credentials`)
       this.accountCred.set(String(r['account_login']).toLowerCase(), { kind: r['kind'] as CredentialKind, ciphertext: r['ciphertext'] as string, lastFour: r['last_four'] as string, updatedAt: new Date(r['updated_at'] as string) });
     for (const r of await sql`select * from account_codex_credentials`)
-      this.accountCodexCred.set(String(r['account_login']).toLowerCase(), { kind: r['kind'] as string, ciphertext: r['ciphertext'] as string, lastFour: r['last_four'] as string });
+      this.accountCodexCred.set(String(r['account_login']).toLowerCase(), {
+        kind: r['kind'] as string,
+        ciphertext: r['ciphertext'] as string,
+        lastFour: r['last_four'] as string,
+        ...(r['refreshed_at'] ? { refreshedAt: new Date(r['refreshed_at'] as string) } : {}),
+        ...(r['rejected_at'] ? { rejectedAt: new Date(r['rejected_at'] as string) } : {}),
+      });
     for (const r of await sql`select * from account_fly`)
       this.accountFly.set(String(r['account_login']).toLowerCase(), { apiTokenCiphertext: r['api_token_ciphertext'] as string, app: r['app'] as string, image: r['image'] as string, lastFour: r['last_four'] as string });
     for (const r of await sql`select * from account_triggers`)
@@ -306,9 +312,11 @@ export class TenantStore {
 
   // --- codex-lane credential (peer of the claude-lane account credential) ---
   setCodexCredential(login: string, kind: string, plaintext: string): void {
+    // Reconnecting clears any permanent-rejection latch: this is a brand new
+    // chain, so past invalid_grant results say nothing about it.
     const c = { kind, ciphertext: encryptSecret(plaintext, this.encKey), lastFour: '…' + plaintext.slice(-4) };
     this.accountCodexCred.set(login.toLowerCase(), c);
-    this.p((sql) => sql`insert into account_codex_credentials (account_login, kind, ciphertext, last_four) values (${login.toLowerCase()}, ${c.kind}, ${c.ciphertext}, ${c.lastFour}) on conflict (account_login) do update set kind = excluded.kind, ciphertext = excluded.ciphertext, last_four = excluded.last_four, updated_at = now()`);
+    this.p((sql) => sql`insert into account_codex_credentials (account_login, kind, ciphertext, last_four, refreshed_at, rejected_at) values (${login.toLowerCase()}, ${c.kind}, ${c.ciphertext}, ${c.lastFour}, null, null) on conflict (account_login) do update set kind = excluded.kind, ciphertext = excluded.ciphertext, last_four = excluded.last_four, refreshed_at = null, rejected_at = null, updated_at = now()`);
   }
   clearCodexCredential(login: string): void {
     this.accountCodexCred.delete(login.toLowerCase());
@@ -325,6 +333,45 @@ export class TenantStore {
     if (!c) return null;
     const s = decryptSecret(c.ciphertext, this.encKey);
     return s ? { secret: s, kind: c.kind } : null;
+  }
+
+  /**
+   * Persist a rotated codex chain, but ONLY if the stored secret is still the
+   * one the caller started from (compare-and-swap). A refresh token rotates per
+   * use, so a blind write could clobber a newer chain another dispatch just
+   * obtained and strand the account. Returns false when the CAS failed, which
+   * means someone else refreshed first and the caller should re-read.
+   */
+  updateCodexSecretIfUnchanged(login: string, expectedSecret: string, nextSecret: string): boolean {
+    const key = login.toLowerCase();
+    const c = this.accountCodexCred.get(key);
+    if (!c) return false;
+    if (decryptSecret(c.ciphertext, this.encKey) !== expectedSecret) return false;
+    c.ciphertext = encryptSecret(nextSecret, this.encKey);
+    c.lastFour = '…' + nextSecret.slice(-4);
+    c.refreshedAt = new Date();
+    delete c.rejectedAt; // a successful refresh clears any stale latch
+    this.p((sql) => sql`update account_codex_credentials set ciphertext = ${c.ciphertext}, last_four = ${c.lastFour}, refreshed_at = now(), rejected_at = null, updated_at = now() where account_login = ${key}`);
+    return true;
+  }
+
+  /**
+   * Latch a permanent refresh rejection. The refresh token rotates per use, so
+   * an invalid_grant can never succeed later: recording it stops us retrying on
+   * every run and lets the UI say "reconnect" instead of failing silently.
+   */
+  markCodexRejected(login: string): void {
+    const key = login.toLowerCase();
+    const c = this.accountCodexCred.get(key);
+    if (!c) return;
+    c.rejectedAt = new Date();
+    this.p((sql) => sql`update account_codex_credentials set rejected_at = now() where account_login = ${key}`);
+  }
+
+  /** Whether the codex chain is latched as permanently rejected (needs reconnect). */
+  codexRejectedAt(login: string | undefined): Date | null {
+    if (!login) return null;
+    return this.accountCodexCred.get(login.toLowerCase())?.rejectedAt ?? null;
   }
 
   // --- lane selection ---

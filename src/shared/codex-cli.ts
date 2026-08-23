@@ -21,7 +21,17 @@ import type { EngineCred, EngineResult as CliResult } from './engine-types.ts';
 
 export type CodexCred = EngineCred;
 
-const EFFORTS = ['low', 'medium', 'high'] as const;
+/**
+ * Reasoning efforts codex accepts, newest tiers last. Verified against the Codex
+ * models doc + CLI v0.149.0 (Aug 2026); 'extra_high'/'extra-high' are aliases of
+ * xhigh. The top tiers are model-dependent (the GPT-5.6 family advertises all of
+ * them) and an unsupported level is coerced to the nearest supported one.
+ *
+ * Single source of truth: lane.ts re-exposes this for the UI, so a new tier is
+ * added in one place and never silently downgraded to medium below.
+ */
+export const CODEX_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const;
+const EFFORTS: readonly string[] = CODEX_EFFORTS;
 
 /**
  * Per-call environment: a strict allowlist of safe system vars (never the

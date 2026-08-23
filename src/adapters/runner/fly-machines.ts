@@ -34,6 +34,8 @@ export interface FlyRunnerConfig {
   github: RestGitHubClient;
   /** Extra environment injected into the run (per-repo env from the dashboard). */
   extraEnv?: Record<string, string>;
+  /** Feature 009: URL the machine POSTs a rotated ChatGPT OAuth chain to. */
+  codexWritebackUrl?: string;
   guest?: { cpus: number; memory_mb: number };
   /** Fly org to create the sandbox app in if missing (default 'personal'). */
   orgSlug?: string;
@@ -111,6 +113,8 @@ export class FlyMachinesRunner implements RunnerBackend {
       MODEL: task.model,
       CLONE_TOKEN: this.cfg.cloneToken,
       ...modelEnv,
+      // After the fixed vars so a repo's configured env can never redirect it.
+      ...(this.cfg.codexWritebackUrl ? { CODEX_WRITEBACK_URL: this.cfg.codexWritebackUrl } : {}),
     };
 
     await this.ensureApp();

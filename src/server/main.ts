@@ -16,6 +16,7 @@ import { LocalClaudeRunner } from '../adapters/runner/local-claude.ts';
 import { FlyMachinesRunner } from '../adapters/runner/fly-machines.ts';
 import { SshRunner } from '../adapters/runner/ssh.ts';
 import { RunnerTaskRegistry, flyPromptEngineRun } from '../adapters/runner/prompt-runner.ts';
+import { verifyClaudeCredential, verifyCodexCredential, verifyFly } from '../shared/verify.ts';
 import type { RunnerBackend } from '../ports/index.ts';
 import { mintAppJwt, loadPrivateKey, createInstallationToken, listInstallations, listInstallationRepos } from '../adapters/github/app-auth.ts';
 import { createMailer } from '../shared/email.ts';
@@ -40,6 +41,15 @@ import { TenantStore } from '../tenant/store.ts';
 import postgres from 'postgres';
 import { PgRunStore, PgGatewayTokenStore, PgAlertStore, PgActivityStore } from '../adapters/postgres/stores.ts';
 import { resolveRunCredential, isMeteredKind } from '../tenant/credentials.ts';
+import { resolveFreshCodexCredential } from '../tenant/codex-refresh.ts';
+import { CodexWritebackSlots } from './codex-writeback.ts';
+import { normalizeCodexAuthJson } from '../shared/codex-cli.ts';
+
+/** Credential kinds the connect CLI may deliver. */
+type ConnectKind = 'codex_chatgpt' | 'codex_api_key' | 'claude_oauth' | 'claude_api_key' | 'fly';
+function isConnectKind(v: unknown): v is ConnectKind {
+  return v === 'codex_chatgpt' || v === 'codex_api_key' || v === 'claude_oauth' || v === 'claude_api_key' || v === 'fly';
+}
 import { timingSafeEqualStr } from '../shared/crypto.ts';
 import type { TriggerSource, CredentialProvider, RunStore, GatewayTokenStore, RunRecord, AlertStore, AlertType, ActivityStore, ActivityKind } from '../ports/index.ts';
 
@@ -73,6 +83,8 @@ const REQUIRE_OWN_FLY = process.env['REQUIRE_OWN_FLY'] !== 'false'; // SaaS: eac
 const REVIEW_ON_RUNNER = process.env['REVIEW_ON_RUNNER'] === 'true';
 // In-flight review/CI/reply tasks awaiting their Fly machine's callback.
 const runnerTasks = new RunnerTaskRegistry();
+// Slots a run uses to return a rotated ChatGPT OAuth chain (feature 009).
+const codexWriteback = new CodexWritebackSlots();
 const SECRET_KEY = process.env['SECRET_KEY'] ?? WEBHOOK_SECRET; // encrypts tenant credentials
 const PUBLIC_URL = process.env['PUBLIC_URL'] ?? `http://localhost:${PORT}`;
 const defaults = deploymentDefaults();
@@ -548,7 +560,10 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
   const runCredential: CredentialProvider = resolved ? resolved.provider : credential;
   // Which model lane this fix runs on (repo override -> account default -> claude).
   const runLane = tenant.getLane(accountLogin, repoFullName);
-  const codexCred = runLane === 'codex' ? tenant.resolveCodexCredential(accountLogin) : null;
+  // Feature 009: refresh the rotating ChatGPT chain before handing it to a run,
+  // and surface a latched rejection instead of failing with "login failed".
+  const codexResolved = runLane === 'codex' ? await resolveFreshCodexCredential(tenant, accountLogin) : { status: 'none' as const };
+  const codexCred = codexResolved.status === 'ok' ? codexResolved.cred : null;
   const runEffort = runLane === 'codex' ? tenant.resolveCodexEffort(accountLogin, repoFullName) : undefined;
   // Flat/prepaid credit (a Claude subscription OAuth token, or a Codex run on a
   // ChatGPT/Codex login) is not metered by us, so the monthly dollar cap does
@@ -572,8 +587,13 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
     // The codex lane needs a connected Codex account; refuse clearly rather than
     // silently falling back to a lane the user did not choose.
     if (runLane === 'codex' && !codexCred) {
-      await github.createIssueComment(issueNumber, '### quellbot\n\nThis repository is set to the **Codex lane**, but no Codex (OpenAI) account is connected. Connect one in the console under **Connections → Codex**, or switch the repo back to the Claude lane, then re-trigger.').catch(() => {});
-      console.log(`[process] ${owner}/${repo}#${issueNumber} refused: codex lane with no codex credential for @${accountLogin}`);
+      // Key the remedy off WHICH credential is in play: a rejected subscription
+      // has no API-key dashboard to rotate in, it needs reconnecting.
+      const body = codexResolved.status === 'rejected'
+        ? `### quellbot\n\nOpenAI rejected this account's **ChatGPT connection**, so the Codex lane can't run. ChatGPT sessions expire and their refresh token rotates, so this one needs reconnecting: run \`codex login\` and reconnect under **Connections → Codex**, then re-trigger.`
+        : '### quellbot\n\nThis repository is set to the **Codex lane**, but no Codex (OpenAI) account is connected. Connect one in the console under **Connections → Codex**, or switch the repo back to the Claude lane, then re-trigger.';
+      await github.createIssueComment(issueNumber, body).catch(() => {});
+      console.log(`[process] ${owner}/${repo}#${issueNumber} refused: codex ${codexResolved.status} for @${accountLogin}`);
       return;
     }
     const modelToken = runLane === 'codex' ? codexCred!.secret : runCredential.secret();
@@ -593,7 +613,12 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
       const flyApp = flyConfig?.app ?? (flyDefaultAllowed ? process.env['FLY_SANDBOX_APP'] : undefined);
       const image = flyConfig?.image ?? (flyDefaultAllowed ? process.env['SANDBOX_IMAGE_DIGEST'] : undefined);
       if (flyToken && flyApp && image && modelToken) {
-        runnerForRun = new FlyMachinesRunner({ flyApiToken: flyToken, app: flyApp, image, cloneToken: token, modelToken, modelKind, ...laneOpts, github, ...(repoSettings.env ? { extraEnv: repoSettings.env } : {}) });
+        // A codex-subscription fix run can outlive its access token, so give it
+        // a slot to return the rotated chain (feature 009).
+        const wb = runLane === 'codex' && modelKind === 'chatgpt_token' && /^https:\/\//.test(PUBLIC_URL)
+          ? codexWriteback.create(accountLogin, modelToken, 90 * 60_000)
+          : null;
+        runnerForRun = new FlyMachinesRunner({ flyApiToken: flyToken, app: flyApp, image, cloneToken: token, modelToken, modelKind, ...laneOpts, github, ...(repoSettings.env ? { extraEnv: repoSettings.env } : {}), ...(wb ? { codexWritebackUrl: `${PUBLIC_URL.replace(/\/+$/, '')}/runner/codex-auth/${wb.id}?token=${wb.token}` } : {}) });
       } else {
         console.error('[process] RUNNER_BACKEND=fly-machines but FLY_API_TOKEN/FLY_SANDBOX_APP/SANDBOX_IMAGE_DIGEST/credential missing; falling back to local');
       }
@@ -736,7 +761,19 @@ function resolveFlyPromptRun(accountLogin: string, repoFullName: string, lane: L
     console.log(`[review] ${repoFullName} REVIEW_ON_RUNNER on but no Fly runner or non-https PUBLIC_URL; running in-process`);
     return null;
   }
-  return flyPromptEngineRun(runnerTasks, { flyApiToken, app, image, publicUrl: PUBLIC_URL.replace(/\/+$/, ''), log: (m) => console.log(m) }, lane);
+  const base = PUBLIC_URL.replace(/\/+$/, '');
+  return flyPromptEngineRun(runnerTasks, {
+    flyApiToken, app, image, publicUrl: base,
+    // Feature 009: a prompt run can outlive its access token, so a rotating
+    // ChatGPT chain gets a slot to return the rotation. Without it the machine's
+    // refresh would be lost and the NEXT run would latch on a spent token.
+    codexWritebackUrl: (cred) => {
+      if (lane !== 'codex' || cred.kind !== 'chatgpt_token') return null;
+      const wb = codexWriteback.create(accountLogin, cred.secret, 15 * 60_000);
+      return `${base}/runner/codex-auth/${wb.id}?token=${wb.token}`;
+    },
+    log: (m) => console.log(m),
+  }, lane);
 }
 
 /** Resolve the model credential + model id + repo conventions for a PR account. */
@@ -752,8 +789,14 @@ async function reviewContext(github: RestGitHubClient, accountLogin: string, rep
   let model: string;
   let effort: string | undefined;
   if (lane === 'codex') {
-    const c = tenant.resolveCodexCredential(accountLogin);
-    if (!c) { console.log(`[review] ${repoFullName} on codex lane but no codex credential connected; skipping`); return null; }
+    // Feature 009: refresh the rotating ChatGPT chain before the run uses it.
+    const r = await resolveFreshCodexCredential(tenant, accountLogin);
+    if (r.status !== 'ok') {
+      const why = r.status === 'rejected' ? `codex credential rejected by OpenAI (${r.detail})` : 'no codex credential connected';
+      console.log(`[review] ${repoFullName} on codex lane but ${why}; skipping`);
+      return null;
+    }
+    const c = r.cred;
     cred = { kind: c.kind, secret: c.secret };
     model = tenant.resolveLaneModel(accountLogin, repoFullName, 'codex', ''); // '' = codex default
     effort = tenant.resolveCodexEffort(accountLogin, repoFullName);
@@ -949,6 +992,18 @@ async function processPrReview(payload: IssuesPayload, reReview = false): Promis
       }
     }
 
+    // FR-011: if the codex credential is the reason we can't review, say THAT
+    // (with the remedy that applies to it) instead of a generic "model
+    // unreachable" the maintainer can do nothing with.
+    if (tenant.getLane(accountLogin, repoFullName) === 'codex') {
+      const health = await resolveFreshCodexCredential(tenant, accountLogin);
+      if (health.status === 'rejected') {
+        const msg = `### quellbot\n\nI couldn't review: ${health.detail}\n\nChatGPT sessions rotate and expire, so this needs reconnecting rather than a key rotation:\n\n\`\`\`bash\nnpx quellbot-connect codex\n\`\`\`\n\nOr reconnect under **Connections → Codex** in the console.\n\n<sub>quellbot · advisory.</sub>`;
+        await editOrComment(github, prNumber, progressId, msg);
+        console.log(`[review] ${repoFullName}#${prNumber} skipped: codex credential rejected for @${accountLogin}`);
+        return;
+      }
+    }
     const ctx = await reviewContext(github, accountLogin, repoFullName, prData.base?.ref);
     if (!ctx) { console.log('[review] no credential; skipping'); return; }
     if (progressId) await github.editIssueComment(progressId, renderProgress('reviewing', reReview)).catch(() => {});
@@ -1067,6 +1122,13 @@ async function processPrCommentReply(payload: IssuesPayload, questionOverride?: 
     const jwt = mintAppJwt(APP_ID, PRIVATE_KEY, Math.floor(clock.now().getTime() / 1000));
     const { token } = await createInstallationToken(jwt, installationId);
     const github = new RestGitHubClient({ owner, repo, token });
+    // Budget first: resolving the context refreshes a rotating codex chain, and a
+    // run we are about to refuse should not spend a rotation.
+    if (await overMonthlyCap(accountLogin, installationId, repoFullName)) {
+      await github.postIssueComment(prNumber, `I've reached this account's monthly budget cap, so I'm holding off until it resets or the cap is raised in the console.\n\n<sub>quellbot · advisory.</sub>`).catch(() => {});
+      console.log(`[review] reply skipped (budget cap) on ${repoFullName}#${prNumber}`);
+      return;
+    }
     const prData = await github.getPullRequest(prNumber);
     const files = await github.listPullFiles(prNumber);
     const ctx = await reviewContext(github, accountLogin, repoFullName, prData.base?.ref);
@@ -1076,11 +1138,6 @@ async function processPrCommentReply(payload: IssuesPayload, questionOverride?: 
       const cs = await github.listIssueComments(prNumber);
       thread = cs.map((c) => `${c.user?.login ?? '?'}: ${c.body ?? ''}`).join('\n\n---\n\n');
     } catch { /* thread context is best-effort */ }
-    if (await overMonthlyCap(accountLogin, installationId, repoFullName)) {
-      await github.postIssueComment(prNumber, `I've reached this account's monthly budget cap, so I'm holding off until it resets or the cap is raised in the console.\n\n<sub>quellbot · advisory.</sub>`).catch(() => {});
-      console.log(`[review] reply skipped (budget cap) on ${repoFullName}#${prNumber}`);
-      return;
-    }
     const answer = await answerComment(ctx.cred, ctx.model, { title: prData.title, body: prData.body ?? '', diff: collectDiff(files, 150_000), ...(ctx.conventions ? { conventions: ctx.conventions } : {}), ...(thread ? { thread } : {}), question }, ctx.run);
     if (!answer) return;
     await github.postIssueComment(prNumber, `${answer.text}\n\n<sub>quellbot · advisory · model \`${ctx.model}\`.</sub>`);
@@ -1110,6 +1167,12 @@ async function processReviewCommentReply(payload: IssuesPayload): Promise<void> 
     const jwt = mintAppJwt(APP_ID, PRIVATE_KEY, Math.floor(clock.now().getTime() / 1000));
     const { token } = await createInstallationToken(jwt, installationId);
     const github = new RestGitHubClient({ owner, repo, token });
+    // Budget first: resolving the context refreshes a rotating codex chain.
+    if (await overMonthlyCap(accountLogin, installationId, repoFullName)) {
+      await github.replyToReviewComment(prNumber, c.in_reply_to_id ?? c.id, `I've reached this account's monthly budget cap, so I'm holding off until it resets or the cap is raised in the console.\n\n<sub>quellbot · advisory.</sub>`).catch(() => {});
+      console.log(`[review] inline reply skipped (budget cap) on ${repoFullName}#${prNumber}`);
+      return;
+    }
     const prData = await github.getPullRequest(prNumber);
     const files = await github.listPullFiles(prNumber);
     const ctx = await reviewContext(github, accountLogin, repoFullName, prData.base?.ref);
@@ -1124,11 +1187,6 @@ async function processReviewCommentReply(payload: IssuesPayload): Promise<void> 
         .map((x) => `${x.user?.login ?? '?'}: ${x.body ?? ''}`)
         .join('\n\n---\n\n');
     } catch { /* thread context is best-effort */ }
-    if (await overMonthlyCap(accountLogin, installationId, repoFullName)) {
-      await github.replyToReviewComment(prNumber, c.in_reply_to_id ?? c.id, `I've reached this account's monthly budget cap, so I'm holding off until it resets or the cap is raised in the console.\n\n<sub>quellbot · advisory.</sub>`).catch(() => {});
-      console.log(`[review] inline reply skipped (budget cap) on ${repoFullName}#${prNumber}`);
-      return;
-    }
     const q = `On \`${c.path ?? '(file)'}\`:\n\`\`\`diff\n${(c.diff_hunk ?? '').slice(0, 4000)}\n\`\`\`\nThe comment: ${question}`;
     const answer = await answerComment(ctx.cred, ctx.model, { title: prData.title, body: prData.body ?? '', diff: collectDiff(files, 120_000), ...(ctx.conventions ? { conventions: ctx.conventions } : {}), ...(thread ? { thread } : {}), question: q }, ctx.run);
     if (!answer) return;
@@ -1505,6 +1563,98 @@ const server = createServer((req, res) => {
         };
         const ok = runnerTasks.submit(id, token, result);
         return json(res, ok ? 200 : 404, { ok });
+      })
+      .catch(() => json(res, 400, { error: 'bad_body' }));
+    return;
+  }
+  // Feature 009: a run returns its rotated ChatGPT OAuth chain here. Auth is the
+  // per-run slot token; the write is a compare-and-swap against the chain the
+  // run started from, so a late writeback cannot clobber a newer one.
+  if (req.method === 'POST' && path.startsWith('/runner/codex-auth/')) {
+    const id = path.slice('/runner/codex-auth/'.length);
+    const token = new URL(url, 'http://x').searchParams.get('token') ?? '';
+    readRawBody(req)
+      .then((raw) => {
+        const slot = codexWriteback.resolve(id, token);
+        if (!slot) return json(res, 404, { error: 'unknown_slot' });
+        let body: { codexAuth?: unknown };
+        try { body = JSON.parse(raw || '{}'); } catch { return json(res, 400, { error: 'bad_body' }); }
+        const auth = body.codexAuth;
+        // Only accept a shape codex can actually load; anything else would
+        // replace a working chain with a file the CLI refuses.
+        if (!auth || typeof auth !== 'object') return json(res, 400, { error: 'bad_auth' });
+        const next = JSON.stringify(auth);
+        if (!normalizeCodexAuthJson(next)) return json(res, 400, { error: 'bad_auth' });
+        const stored = tenant.resolveCodexCredential(slot.account);
+        if (stored && stored.secret === next) { codexWriteback.consume(id); return json(res, 200, { ok: true, changed: false }); }
+        const ok = tenant.updateCodexSecretIfUnchanged(slot.account, slot.startedFrom, next);
+        codexWriteback.consume(id);
+        if (ok) console.log(`[codex] stored a rotated OAuth chain returned by a run for @${slot.account}`);
+        return json(res, 200, { ok: true, changed: ok });
+      })
+      .catch(() => json(res, 400, { error: 'bad_body' }));
+    return;
+  }
+  // Feature 009: `npx quellbot connect` delivers a credential it minted locally.
+  // Identity is the user's OWN GitHub CLI token (`gh auth token`) sent as the
+  // bearer: they are already authenticated to GitHub, so there is no pairing
+  // code, no callback server, and no second login. The token is used once here
+  // to learn the login and is never stored.
+  if (req.method === 'POST' && path === '/api/connect') {
+    const auth = req.headers['authorization'];
+    const ghToken = typeof auth === 'string' && auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+    readRawBody(req)
+      .then(async (raw) => {
+        if (!ghToken) return json(res, 401, { error: 'github_token_required' });
+        let body: { kind?: unknown; secret?: unknown; app?: unknown; image?: unknown };
+        try { body = JSON.parse(raw || '{}'); } catch { return json(res, 400, { error: 'bad_body' }); }
+        const kind = body.kind;
+        const secret = typeof body.secret === 'string' ? body.secret.trim() : '';
+        if (!isConnectKind(kind) || !secret) return json(res, 400, { error: 'kind_and_secret_required' });
+
+        // Resolve the GitHub identity behind the token.
+        let login = '';
+        try {
+          const r = await fetch('https://api.github.com/user', {
+            headers: { authorization: `Bearer ${ghToken}`, 'user-agent': 'quellbot', accept: 'application/vnd.github+json' },
+          });
+          if (!r.ok) return json(res, 401, { error: 'github_rejected_token', detail: `GitHub returned ${r.status}. Run \`gh auth login\`.` });
+          login = ((await r.json()) as { login?: string }).login ?? '';
+        } catch (e) {
+          return json(res, 502, { error: 'github_unreachable', detail: (e as Error).message });
+        }
+        if (!login) return json(res, 401, { error: 'github_rejected_token' });
+        // Only an existing quellbot account may be written to: signing in to the
+        // console once is what creates it, and that is where the terms live.
+        if (!tenant.getAccount(login)) {
+          return json(res, 403, { error: 'no_account', detail: `No quellbot account for @${login}. Sign in at ${PUBLIC_URL}/app once, then re-run.` });
+        }
+
+        try {
+          if (kind === 'codex_chatgpt' || kind === 'codex_api_key') {
+            const k = kind === 'codex_chatgpt' ? 'chatgpt_token' : 'openai_api_key';
+            const v = await verifyCodexCredential(k, secret);
+            if (!v.ok) return json(res, 400, { error: 'rejected', detail: v.detail });
+            tenant.setCodexCredential(login, k, secret);
+          } else if (kind === 'claude_oauth' || kind === 'claude_api_key') {
+            const k = kind === 'claude_oauth' ? 'claude_oauth_token' : 'anthropic_api_key';
+            const v = await verifyClaudeCredential(k, secret);
+            if (!v.ok) return json(res, 400, { error: 'rejected', detail: v.detail });
+            tenant.setAccountCredential(login, k, secret);
+          } else {
+            const app = typeof body.app === 'string' && body.app.trim() ? body.app.trim() : `${login.toLowerCase()}-quellbot-sandbox`;
+            const image = typeof body.image === 'string' && body.image.trim() ? body.image.trim() : (process.env['DEFAULT_SANDBOX_IMAGE'] ?? '');
+            if (!image) return json(res, 400, { error: 'no_sandbox_image_configured' });
+            const v = await verifyFly(secret);
+            if (!v.ok) return json(res, 400, { error: 'rejected', detail: v.detail });
+            tenant.setAccountFly(login, secret, app, image);
+          }
+          console.log(`[connect] ${kind} connected for @${login} via the CLI`);
+          return json(res, 200, { ok: true, account: login, kind });
+        } catch (e) {
+          console.error('[connect] failed:', (e as Error).message);
+          return json(res, 500, { error: 'internal' });
+        }
       })
       .catch(() => json(res, 400, { error: 'bad_body' }));
     return;

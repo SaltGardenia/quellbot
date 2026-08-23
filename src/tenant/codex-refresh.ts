@@ -1,0 +1,119 @@
+/**
+ * Refresh-before-use for the rotating ChatGPT/Codex credential (feature 009).
+ *
+ * The choke point every run goes through. Given an account, it returns the
+ * credential to hand the runner, refreshing the OAuth chain first when the
+ * access token is near expiry and persisting the rotated result.
+ *
+ * Two safeties, because a rotating refresh token is easy to lose:
+ *  - a per-account promise mutex, so concurrent dispatches on this instance
+ *    queue behind one refresh instead of each spending the same token;
+ *  - a compare-and-swap on persist, so if some other writer rotated the chain
+ *    underneath us we discard our result rather than clobber theirs.
+ *
+ * API keys pass straight through: they do not rotate.
+ */
+import { parseCodexAuth, refreshCodexAuth, type CodexAuth } from '../shared/codex-oauth.ts';
+import { normalizeCodexAuthJson } from '../shared/codex-cli.ts';
+import type { TenantStore } from './store.ts';
+
+export interface FreshCodexCredential {
+  secret: string;
+  kind: string;
+}
+
+export type CodexResolveResult =
+  | { status: 'ok'; cred: FreshCodexCredential }
+  | { status: 'none' } // nothing connected
+  | { status: 'rejected'; detail: string }; // needs reconnect (latched)
+
+/** In-flight refresh per account, so N dispatches spend exactly one refresh. */
+const inFlight = new Map<string, Promise<CodexResolveResult>>();
+
+export interface RefreshDeps {
+  now?: () => number;
+  fetchImpl?: typeof fetch;
+  log?: (m: string) => void;
+}
+
+/**
+ * Resolve the codex credential for a run, refreshing the chain if needed.
+ * Never throws: a transient provider failure returns the existing credential,
+ * because a stale-but-possibly-valid token beats refusing to run.
+ */
+export async function resolveFreshCodexCredential(
+  tenant: TenantStore,
+  login: string | undefined,
+  deps: RefreshDeps = {},
+): Promise<CodexResolveResult> {
+  if (!login) return { status: 'none' };
+  const key = login.toLowerCase();
+  const existing = inFlight.get(key);
+  if (existing) return existing; // coalesce concurrent dispatches (SC-002)
+  const p = doResolve(tenant, login, deps).finally(() => inFlight.delete(key));
+  inFlight.set(key, p);
+  return p;
+}
+
+async function doResolve(tenant: TenantStore, login: string, deps: RefreshDeps): Promise<CodexResolveResult> {
+  const log = deps.log ?? ((m: string) => console.log(m));
+  const cred = tenant.resolveCodexCredential(login);
+  if (!cred) return { status: 'none' };
+
+  // Only the ChatGPT subscription chain rotates; API keys are static.
+  if (cred.kind !== 'chatgpt_token') return { status: 'ok', cred };
+
+  // A latched rejection is permanent until the user reconnects: do not spend
+  // another provider round trip on a chain we know is dead.
+  if (tenant.codexRejectedAt(login)) {
+    return { status: 'rejected', detail: 'This ChatGPT connection was rejected by OpenAI and needs reconnecting.' };
+  }
+
+  // A stored chain the codex CLI cannot load is dead on arrival: passing it
+  // through makes every batch of a review retry the same doomed login and
+  // report "model unreachable", hiding the real cause. Fail once, clearly.
+  const auth: CodexAuth | null = parseCodexAuth(cred.secret);
+  if (!auth || !normalizeCodexAuthJson(cred.secret)) {
+    return {
+      status: 'rejected',
+      detail: 'The stored ChatGPT credential is not a usable codex auth.json (it needs id_token, access_token and refresh_token together).',
+    };
+  }
+
+  const outcome = await refreshCodexAuth(auth, {
+    ...(deps.now ? { now: deps.now() } : {}),
+    ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
+  });
+
+  switch (outcome.status) {
+    case 'refreshed': {
+      const next = JSON.stringify(outcome.auth);
+      // CAS: only persist if nobody rotated the chain while we were away.
+      if (tenant.updateCodexSecretIfUnchanged(login, cred.secret, next)) {
+        log(`[codex] refreshed OAuth chain for @${login}`);
+        return { status: 'ok', cred: { secret: next, kind: cred.kind } };
+      }
+      // Someone else won; their chain is newer than ours, so use it.
+      log(`[codex] refresh raced for @${login}; using the newer stored chain`);
+      const reread = tenant.resolveCodexCredential(login);
+      return reread ? { status: 'ok', cred: reread } : { status: 'none' };
+    }
+    case 'rejected':
+      tenant.markCodexRejected(login);
+      log(`[codex] OAuth chain permanently rejected for @${login}: ${outcome.detail}`);
+      return { status: 'rejected', detail: `${outcome.detail} Reconnect your ChatGPT account.` };
+    case 'unavailable':
+      // Transient: keep the current credential rather than failing the run.
+      log(`[codex] refresh unavailable for @${login} (${outcome.detail}); using the current chain`);
+      return { status: 'ok', cred };
+    case 'not_needed':
+    case 'not_refreshable':
+    default:
+      return { status: 'ok', cred };
+  }
+}
+
+/** Test seam: drop any coalesced in-flight refreshes. */
+export function _resetInFlight(): void {
+  inFlight.clear();
+}

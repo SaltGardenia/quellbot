@@ -124,6 +124,13 @@ create table if not exists account_codex_credentials (
   updated_at timestamptz not null default now()
 );
 
+-- Rotation bookkeeping for the ChatGPT subscription chain, whose refresh token
+-- rotates on every use (feature 009). refreshed_at is observability;
+-- rejected_at latches a permanent invalid_grant so we stop retrying a spent
+-- chain on every run and can tell the user to reconnect.
+alter table account_codex_credentials add column if not exists refreshed_at timestamptz;
+alter table account_codex_credentials add column if not exists rejected_at timestamptz;
+
 create table if not exists alerts (
   id bigserial primary key,
   account text not null,
