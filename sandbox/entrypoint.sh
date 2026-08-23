@@ -89,7 +89,11 @@ if [ "${MODE:-fix}" = "prompt" ]; then
       mkdir -p "$CODEX_HOME"
       if codex_auth "$CODEX_HOME"; then
         unset CODEX_AUTH_SECRET
-        CX=(exec --ignore-user-config -s read-only --skip-git-repo-check -o /work/cx-out.txt)
+        # Empty workdir: `codex exec` is an agent loop and read-only still lets
+        # it read, so an inherited cwd turns a self-contained prompt into a
+        # filesystem crawl. The prompt already carries everything it needs.
+        mkdir -p /work/empty
+        CX=(exec --ignore-user-config -s read-only --skip-git-repo-check -C /work/empty -o /work/cx-out.txt)
         [ -n "$P_EFFORT" ] && CX+=(-c "model_reasoning_effort=${P_EFFORT}")
         [ -n "$P_MODEL" ] && CX+=(-m "$P_MODEL")
         CX+=(-)

@@ -188,11 +188,21 @@ export async function runCodex(
     }
     const out = join(dir, 'last.txt');
     const effort = opts?.effort && (EFFORTS as readonly string[]).includes(opts.effort) ? opts.effort : 'medium';
+    // Run in an EMPTY directory. `codex exec` is an agent loop, not a single
+    // completion, and read-only still lets it read: inheriting the control
+    // plane's cwd pointed it at /app, so a one-line diff turned into the model
+    // exploring our whole source tree and node_modules, taking tens of minutes
+    // and often never converging. These prompts are self-contained (the diff is
+    // in the text), so there is nothing it should need from disk. The claude
+    // lane gets the same guarantee via --disallowedTools.
+    const workdir = join(dir, 'empty');
+    await mkdir(workdir, { recursive: true });
     const args = [
       'exec',
       '--ignore-user-config',
       '-s', 'read-only',
       '--skip-git-repo-check',
+      '-C', workdir,
       '-c', `model_reasoning_effort=${effort}`,
       '-o', out,
     ];
@@ -205,7 +215,7 @@ export async function runCodex(
     const text = await new Promise<string | null>((resolve) => {
       let child;
       try {
-        child = spawn('codex', args, { env, stdio: ['pipe', 'ignore', 'pipe'] });
+        child = spawn('codex', args, { env, cwd: workdir, stdio: ['pipe', 'ignore', 'pipe'] });
       } catch (e) {
         console.error('[codex-cli] spawn failed:', (e as Error).message);
         resolve(null);
