@@ -261,6 +261,23 @@ async function promptSecret(question) {
   }
 }
 
+/** The user's Fly org, so the minted token is scoped to the right one. */
+function flyOrgSlug(bin) {
+  try {
+    const out = execFileSync(bin, ['orgs', 'list', '--json'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    const parsed = JSON.parse(out);
+    // `fly orgs list --json` is {slug: "Display Name"}, so the SLUG is the key.
+    // Older/array shapes carry it as a field instead.
+    const slugs = Array.isArray(parsed)
+      ? parsed.map((o) => o.Slug ?? o.slug).filter(Boolean)
+      : Object.keys(parsed);
+    const personal = slugs.find((sName) => sName === 'personal');
+    if (personal) return personal;
+    if (slugs.length) return String(slugs[0]);
+  } catch { /* fall back below */ }
+  return 'personal';
+}
+
 async function gather(what) {
   if (what === 'codex') {
     if (process.env.OPENAI_API_KEY) {
@@ -293,21 +310,43 @@ async function gather(what) {
   }
   if (what === 'fly') {
     if (process.env.FLY_API_TOKEN) return { kind: 'fly', secret: process.env.FLY_API_TOKEN, label: 'using the token from $FLY_API_TOKEN' };
-    for (const bin of ['flyctl', 'fly']) {
-      try {
-        const t = execFileSync(bin, ['auth', 'token'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-        if (t) return { kind: 'fly', secret: t, label: `read the token from \`${bin} auth token\`` };
-      } catch { /* not installed / not logged in */ }
+    const bin = ['flyctl', 'fly'].find((b) => hasTool(b));
+    if (!bin) {
+      return {
+        error: 'flyctl is not installed, so there is no Fly token to read.',
+        hint: ['install it:   https://fly.io/docs/flyctl/install', 'then sign in: fly auth login'].join('\n'),
+      };
     }
+    // Mint a LONG-LIVED org token rather than reading `fly auth token`.
+    // That command returns the CLI's own session macaroon, which expires and
+    // rotates: it works the day you connect and then quietly starts returning
+    // 403 on machine create, which reads as quellbot being broken. An org
+    // deploy token is scoped to the org, survives CLI re-logins, and is what
+    // creating the sandbox app and launching machines actually needs.
+    const org = flyOrgSlug(bin);
+    try {
+      const out = execFileSync(bin, ['tokens', 'create', 'org', org, '--name', 'quellbot-runner', '--expiry', '8760h'], {
+        encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+      });
+      const tok = (/FlyV1 [A-Za-z0-9_,=/+-]+/.exec(out) ?? [])[0];
+      if (tok) return { kind: 'fly', secret: tok.trim(), label: `minted a year-long Fly token for org ${org}` };
+    } catch { /* fall through to the session token below */ }
+    // Older flyctl without `tokens create org`: use the session token and say
+    // plainly that it will need reconnecting, rather than failing later.
+    try {
+      const t = execFileSync(bin, ['auth', 'token'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+      if (t) {
+        cont(`${C.y}!${C.x} ${C.dim}could not mint an org token, using this CLI session's token instead.${C.x}`);
+        cont(`${C.dim}  it expires, so reconnect if Fly starts refusing runs.${C.x}`);
+        return { kind: 'fly', secret: t, label: `read the session token from \`${bin} auth token\`` };
+      }
+    } catch { /* nothing usable */ }
     return {
-      error: 'no Fly token found on this machine.',
-      hint: [
-        'install flyctl:  https://fly.io/docs/flyctl/install',
-        'then sign in:    fly auth login',
-        'or pass it in:   FLY_API_TOKEN=fm2_... npx quellbot-connect fly <CODE>',
-      ].join('\n'),
+      error: 'could not get a Fly token from this machine.',
+      hint: ['sign in first:  fly auth login', 'or pass one in:  FLY_API_TOKEN=... npx quellbot-connect fly <CODE>'].join('\n'),
     };
   }
+
   return { error: `Unknown target "${what}". Try codex, claude, or fly.` };
 }
 

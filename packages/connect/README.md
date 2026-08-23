@@ -32,7 +32,9 @@ That token is static for about a year, so unlike Codex there is no chain to rota
 
 ## Fly
 
-Read from `$FLY_API_TOKEN`, or `fly auth token` if you are signed in to flyctl.
+`npx quellbot-connect fly <CODE>` mints a **year-long org token** for you (`fly tokens create org`) and uploads it.
+
+It deliberately does not use `fly auth token`: that returns the CLI's own session macaroon, which expires and rotates, so it works the day you connect and then quietly starts refusing to launch machines. `$FLY_API_TOKEN` is used instead when set.
 
 ## Self-hosting
 
