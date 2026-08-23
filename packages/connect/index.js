@@ -20,33 +20,57 @@
  * Zero dependencies. Nothing is written outside a temp dir that is removed.
  */
 import { readFileSync, existsSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { createInterface } from 'node:readline/promises';
 
 const DEFAULT_HOST = 'https://console.quellbot.dev';
 
+/** What each target is called in the log. */
+const LANES = { codex: 'Codex (OpenAI)', claude: 'Claude (Anthropic)', fly: 'Fly.io runner' };
+
 const C = process.stdout.isTTY
-  ? { dim: '\x1b[2m', b: '\x1b[1m', g: '\x1b[32m', r: '\x1b[31m', x: '\x1b[0m' }
-  : { dim: '', b: '', g: '', r: '', x: '' };
+  ? { dim: '\x1b[2m', b: '\x1b[1m', g: '\x1b[32m', r: '\x1b[31m', y: '\x1b[33m', x: '\x1b[0m' }
+  : { dim: '', b: '', g: '', r: '', y: '', x: '' };
 
 const say = (m = '') => console.log(m);
-const ok = (m) => say(`${C.g}✓${C.x} ${m}`);
-const bad = (m) => say(`${C.r}✗${C.x} ${m}`);
 const note = (m) => say(`${C.dim}${m}${C.x}`);
+
+/**
+ * A framed step log, so a run reads as a sequence of things that happened
+ * rather than loose lines interleaved with vendor output.
+ *   head -> step/active/cont -> foot
+ */
+const bar = () => say(`${C.dim}│${C.x}`);
+const head = (m) => { say(`${C.dim}┌${C.x}  ${C.b}${m}${C.x}`); bar(); };
+const step = (m) => { say(`${C.g}◇${C.x}  ${m}`); bar(); };
+const active = (m) => say(`${C.b}●${C.x}  ${m}`);
+/** A continuation line inside the frame (vendor output, notes, echoed commands). */
+const cont = (m = '') => say(m === '' ? `${C.dim}│${C.x}` : `${C.dim}│${C.x}  ${m}`);
+const foot = (m) => say(`${C.dim}└${C.x}  ${m}`);
+const bad = (m) => { say(`${C.r}▲${C.x}  ${m}`); };
+const ok = (m) => say(`${C.g}✓${C.x} ${m}`);
 
 function usage(code = 0) {
   say(`${C.b}quellbot connect${C.x} - attach a credential to your quellbot account
 
   ${C.b}npx quellbot-connect codex  <CODE>${C.x}   ChatGPT / Codex  (one browser approval)
-  ${C.b}npx quellbot-connect claude <CODE>${C.x}   Claude subscription token
+  ${C.b}npx quellbot-connect claude <CODE>${C.x}   Claude subscription  (one browser approval)
   ${C.b}npx quellbot-connect fly    <CODE>${C.x}   Fly.io runner token
 
 Get your code (and the whole command, ready to paste) in the console under
 ${C.b}Connections${C.x}. It expires in 10 minutes.
 Self-hosted? ${C.b}--host https://your-instance${C.x} or QUELLBOT_HOST.`);
   process.exit(code);
+}
+
+/** Whether a command exists on PATH and runs, so we can bail before narrating. */
+function hasTool(bin) {
+  try {
+    execFileSync(bin, ['--version'], { stdio: 'ignore' });
+    return true;
+  } catch { return false; }
 }
 
 async function post(host, connectCode, payload) {
@@ -73,11 +97,30 @@ function openBrowser(url) {
  * chain to disk instead of the OS keyring where we could not read it.
  */
 async function mintCodex() {
+  if (!hasTool('codex')) {
+    return {
+      error: 'the `codex` CLI is not installed, so there is nothing to authorize.',
+      hint: [
+        'install it:   npm i -g @openai/codex',
+        'or skip it:   OPENAI_API_KEY=sk-... npx quellbot-connect codex <CODE>',
+      ].join('\n'),
+    };
+  }
   const dir = mkdtempSync(join(tmpdir(), 'quellbot-codex-'));
   try {
     writeFileSync(join(dir, 'config.toml'), 'cli_auth_credentials_store = "file"\n');
-    say('Starting a browser approval for ChatGPT...');
-    note('(this authorizes quellbot separately; your own `codex` login is untouched)');
+    active('signing in via Codex device authorization. open the URL Codex prints');
+    cont('below, enter the one-time code, and approve in your browser.');
+    cont();
+    // Say this BEFORE it can bite: Codex exits early with the reason buried in
+    // its own output, and the fix is a one-time setting most people don't know.
+    cont(`${C.dim}note: if your ChatGPT account doesn't have device-code auth enabled,${C.x}`);
+    cont(`${C.dim}Codex will exit early. enable it at https://chatgpt.com/#settings/Security${C.x}`);
+    cont(`${C.dim}then re-run this command. quellbot is authorized separately, so your${C.x}`);
+    cont(`${C.dim}own \`codex\` login keeps working.${C.x}`);
+    cont();
+    cont(`${C.dim}$ codex login --device-auth${C.x}`);
+    cont();
     const code = await new Promise((resolve) => {
       let child;
       try {
@@ -87,25 +130,65 @@ async function mintCodex() {
         });
       } catch { resolve(127); return; }
       let opened = false;
+      let needsSetting = false;
       const scan = (chunk) => {
-        const s = String(chunk);
-        process.stdout.write(s);
-        const m = /https:\/\/\S*(?:device|activate)\S*/i.exec(s);
-        if (m && !opened) { opened = true; openBrowser(m[0]); }
+        const raw = String(chunk);
+        // Indent vendor output into the frame so the run reads as one flow.
+        for (const l of raw.replace(/\n$/, '').split('\n')) cont(l);
+        // The CLI colourises its output, so strip ANSI before matching: an
+        // escape sequence swallowed by the URL turns it into a 404 link.
+        const clean = raw.replace(/\u001b\[[0-9;]*[A-Za-z]/g, '');
+        if (/device code authorization/i.test(clean)) needsSetting = true;
+        const m = /https:\/\/[^\s'"<>)]+/i.exec(clean);
+        if (m && !opened && /device|activate/i.test(m[0])) {
+          opened = true;
+          openBrowser(m[0]);
+          cont(`${C.dim}» opened ${m[0]} in browser (paste manually if it didn't open)${C.x}`);
+        }
       };
       child.stdout.on('data', scan);
       child.stderr.on('data', scan);
       child.on('error', () => resolve(127));
       child.on('close', (c) => resolve(c ?? 1));
     });
-    if (code === 127) return { error: 'The `codex` CLI is not installed. Install it, or connect an OpenAI API key instead.' };
-    if (code !== 0) return { error: 'The codex login did not complete.' };
+    if (code === 127) {
+      return {
+        error: 'the `codex` CLI is not installed, so there is nothing to authorize.',
+        hint: [
+          'install it:   npm i -g @openai/codex',
+          'or skip it:   OPENAI_API_KEY=sk-... npx quellbot-connect codex <CODE>',
+        ].join('\n'),
+      };
+    }
+    if (code !== 0) {
+      if (needsSetting) {
+        return {
+          error: 'ChatGPT needs device-code authorization enabled before this can work.',
+          hint: [
+            'Turn it on once at https://chatgpt.com/#settings/Security ("device code authorization"), then re-run this command.',
+            'Or skip it with an API key:  OPENAI_API_KEY=sk-... npx quellbot-connect codex <CODE>',
+          ].join('\n'),
+        };
+      }
+      return {
+        error: 'the Codex login did not finish.',
+        hint: 'run the command again when you are ready to approve it in the browser.',
+      };
+    }
     const authPath = join(dir, 'auth.json');
-    if (!existsSync(authPath)) return { error: 'codex did not write an auth.json (is the CLI up to date?).' };
+    if (!existsSync(authPath)) {
+      return {
+        error: 'Codex signed in but wrote no credential file.',
+        hint: 'update the CLI (`npm i -g @openai/codex@latest`) and try again.',
+      };
+    }
     const raw = readFileSync(authPath, 'utf8');
     const t = JSON.parse(raw).tokens ?? {};
     if (!['id_token', 'access_token', 'refresh_token'].every((f) => typeof t[f] === 'string')) {
-      return { error: 'The credential codex produced is missing required tokens.' };
+      return {
+        error: 'the credential Codex produced is incomplete.',
+        hint: 'sign out (`codex logout`) and run this again, or use an OpenAI API key.',
+      };
     }
     return { kind: 'codex_chatgpt', secret: raw };
   } catch (e) {
@@ -113,6 +196,60 @@ async function mintCodex() {
   } finally {
     rmSync(dir, { recursive: true, force: true }); // the temp chain never lingers
   }
+}
+
+/**
+ * Mint a Claude subscription token with the CLI, so nobody copies a secret by
+ * hand. `claude setup-token` does the browser round trip and prints a
+ * long-lived sk-ant-oat01 token; we capture it straight from its output.
+ *
+ * Unlike codex there is no chain to fight over: the token is static for about a
+ * year, so this neither disturbs nor depends on the local login.
+ */
+async function mintClaude() {
+  if (!hasTool('claude')) {
+    return { error: 'the `claude` CLI is not installed, so I cannot mint a token for you.', manual: true,
+      hint: 'install it with `npm i -g @anthropic-ai/claude-code` to skip the paste next time.' };
+  }
+  active('creating a Claude subscription token. approve in your browser when');
+  cont('Claude Code opens it.');
+  cont();
+  cont(`${C.dim}$ claude setup-token${C.x}`);
+  cont();
+  let token = '';
+  const code = await new Promise((resolve) => {
+    let child;
+    try {
+      child = spawn('claude', ['setup-token'], { stdio: ['inherit', 'pipe', 'pipe'] });
+    } catch { resolve(127); return; }
+    let opened = false;
+    const scan = (chunk) => {
+      const raw = String(chunk);
+      for (const l of raw.replace(/\n$/, '').split('\n')) cont(l);
+      const clean = raw.replace(/\u001b\[[0-9;]*[A-Za-z]/g, '');
+      const t = /sk-ant-oat[\w-]+/.exec(clean);
+      if (t) token = t[0];
+      const u = /https:\/\/[^\s'"<>)]+/i.exec(clean);
+      if (u && !opened && /anthropic|claude/i.test(u[0])) {
+        opened = true;
+        openBrowser(u[0]);
+        cont(`${C.dim}» opened ${u[0]} in browser (paste manually if it didn't open)${C.x}`);
+      }
+    };
+    child.stdout.on('data', scan);
+    child.stderr.on('data', scan);
+    child.on('error', () => resolve(127));
+    child.on('close', (c) => resolve(c ?? 1));
+  });
+  if (code === 127) {
+    return { error: 'the `claude` CLI is not installed, so I cannot mint a token for you.', manual: true,
+      hint: 'install it with `npm i -g @anthropic-ai/claude-code` to skip the paste next time.' };
+  }
+  if (!token) {
+    return { error: '`claude setup-token` did not produce a token.', manual: true,
+      hint: 'a Claude subscription is required for a setup token; an API key works too.' };
+  }
+  return { kind: 'claude_oauth', secret: token, label: 'authorized' };
 }
 
 async function promptSecret(question) {
@@ -127,30 +264,49 @@ async function promptSecret(question) {
 async function gather(what) {
   if (what === 'codex') {
     if (process.env.OPENAI_API_KEY) {
-      return { kind: 'codex_api_key', secret: process.env.OPENAI_API_KEY, label: 'OpenAI API key ($OPENAI_API_KEY)' };
+      return { kind: 'codex_api_key', secret: process.env.OPENAI_API_KEY, label: 'using the OpenAI API key from $OPENAI_API_KEY' };
     }
     const r = await mintCodex();
-    return r.error ? r : { ...r, label: 'ChatGPT subscription (newly authorized)' };
+    return r.error ? r : { ...r, label: 'authorized' };
   }
   if (what === 'claude') {
     if (process.env.CLAUDE_CODE_OAUTH_TOKEN) {
-      return { kind: 'claude_oauth', secret: process.env.CLAUDE_CODE_OAUTH_TOKEN, label: 'Claude subscription ($CLAUDE_CODE_OAUTH_TOKEN)' };
+      return { kind: 'claude_oauth', secret: process.env.CLAUDE_CODE_OAUTH_TOKEN, label: 'using the token from $CLAUDE_CODE_OAUTH_TOKEN' };
     }
-    note('Run `claude setup-token` in another terminal, then paste the sk-ant-oat01-… value.');
-    const secret = await promptSecret('Claude token: ');
-    if (!secret) return { error: 'No token entered.' };
+    if (process.env.ANTHROPIC_API_KEY) {
+      return { kind: 'claude_api_key', secret: process.env.ANTHROPIC_API_KEY, label: 'using the API key from $ANTHROPIC_API_KEY' };
+    }
+    const r = await mintClaude();
+    if (!r.error) return r;
+    // Only fall back to typing it in if the CLI could not do it for us.
+    if (!r.manual) return r;
+    bad(r.error);
+    if (r.hint) cont(`${C.dim}${r.hint}${C.x}`);
+    cont();
+    active('paste a Claude subscription token instead');
+    cont(`${C.dim}run \`claude setup-token\` elsewhere, then paste the sk-ant-oat01-… value.${C.x}`);
+    cont();
+    const secret = await promptSecret(`${C.dim}│${C.x}  token: `);
+    if (!secret) return { error: 'no token entered.' };
     // A static ~1-year token: shape-check leniently, let the server decide.
-    return { kind: secret.startsWith('sk-ant-oat') ? 'claude_oauth' : 'claude_api_key', secret, label: 'Claude token' };
+    return { kind: secret.startsWith('sk-ant-oat') ? 'claude_oauth' : 'claude_api_key', secret, label: 'token accepted' };
   }
   if (what === 'fly') {
-    if (process.env.FLY_API_TOKEN) return { kind: 'fly', secret: process.env.FLY_API_TOKEN, label: 'Fly token ($FLY_API_TOKEN)' };
+    if (process.env.FLY_API_TOKEN) return { kind: 'fly', secret: process.env.FLY_API_TOKEN, label: 'using the token from $FLY_API_TOKEN' };
     for (const bin of ['flyctl', 'fly']) {
       try {
         const t = execFileSync(bin, ['auth', 'token'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-        if (t) return { kind: 'fly', secret: t, label: `Fly token (\`${bin} auth token\`)` };
+        if (t) return { kind: 'fly', secret: t, label: `read the token from \`${bin} auth token\`` };
       } catch { /* not installed / not logged in */ }
     }
-    return { error: 'No Fly token found. Run `fly auth login` first.' };
+    return {
+      error: 'no Fly token found on this machine.',
+      hint: [
+        'install flyctl:  https://fly.io/docs/flyctl/install',
+        'then sign in:    fly auth login',
+        'or pass it in:   FLY_API_TOKEN=fm2_... npx quellbot-connect fly <CODE>',
+      ].join('\n'),
+    };
   }
   return { error: `Unknown target "${what}". Try codex, claude, or fly.` };
 }
@@ -164,33 +320,51 @@ async function main() {
   const what = positional[0];
   const connectCode = positional[1] || valueOf('code') || process.env.QUELLBOT_CODE;
 
-  say(`${C.b}quellbot connect${C.x} ${C.dim}-> ${host}${C.x}\n`);
-  if (!what) usage(1);
-  if (!connectCode) {
-    bad('Missing your connect code.');
-    note('Open the console under Connections, hit "Get my connect command", and paste the line it shows.');
-    process.exit(1);
+  if (!what || !LANES[what]) {
+    if (what) { say(''); bad(`Unknown target "${what}".`); say(''); }
+    usage(what ? 1 : 0);
   }
 
-  const cred = await gather(what);
-  if (cred.error) { bad(cred.error); process.exit(1); }
+  head(`quellbot connect ${what}`);
 
-  process.stdout.write(`\nConnecting ${cred.label}... `);
+  if (!connectCode) {
+    bad('missing your connect code.');
+    cont();
+    cont(`${C.dim}open the console under Connections, hit "Get my connect command",${C.x}`);
+    cont(`${C.dim}and paste the line it shows. the code is what identifies you.${C.x}`);
+    foot('nothing was connected.');
+    say('');
+    process.exit(1);
+  }
+  step(`connecting ${LANES[what]} to ${host.replace(/^https?:\/\//, '')}`);
+
+  const cred = await gather(what);
+  if (cred.error) {
+    bad(cred.error);
+    if (cred.hint) { cont(); for (const l of String(cred.hint).split('\n')) cont(`${C.dim}${l}${C.x}`); }
+    foot('nothing was connected.');
+    say('');
+    process.exit(1);
+  }
+  step(cred.label);
+
   try {
     const { status, body } = await post(host, connectCode, { kind: cred.kind, secret: cred.secret });
     if (status === 200) {
-      say(`${C.g}done${C.x}${body.account ? ` ${C.dim}(@${body.account})${C.x}` : ''}`);
+      step(`saved ${cred.kind} credential to account ${C.b}@${body.account ?? 'you'}${C.x}`);
+      foot('done.');
       say('');
-      ok('Connected. Check Connections in the console to confirm.');
       return;
     }
-    say(`${C.r}failed${C.x}`);
+    bad(body.detail || body.error || `the server returned ${status}.`);
+    if (status === 401) { cont(); cont(`${C.dim}codes last 10 minutes. get a fresh command from the console.${C.x}`); }
+    foot('nothing was connected.');
     say('');
-    bad(body.detail || body.error || `Server returned ${status}.`);
     process.exit(1);
   } catch (e) {
-    say(`${C.r}failed${C.x}`);
-    bad(`Could not reach ${host}: ${e.message}`);
+    bad(`could not reach ${host}: ${e.message}`);
+    foot('nothing was connected.');
+    say('');
     process.exit(1);
   }
 }

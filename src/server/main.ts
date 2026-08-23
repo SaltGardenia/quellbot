@@ -431,6 +431,12 @@ const dashboardDeps = {
     return listModels(s ? { kind: credential.kind(), secret: s } : undefined);
   },
   createConnectCode: (login: string) => connectTokens.create(login),
+  laneStatus: (login: string) => ({
+    // Claude runs on the account credential or the deployment default.
+    claude: Boolean(tenant.accountCredentialInfo(login)) || credential.isConfigured(),
+    // Codex is account-only, and a latched rejection means it cannot run either.
+    codex: Boolean(tenant.resolveCodexCredential(login)) && !tenant.codexRejectedAt(login),
+  }),
   listCodexModels: (login: string) => {
     const c = tenant.resolveCodexCredential(login);
     return listCodexModels(c ? { kind: c.kind as 'openai_api_key' | 'chatgpt_token', secret: c.secret } : undefined);

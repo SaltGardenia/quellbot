@@ -83,6 +83,10 @@ export interface DashboardDeps {
   adminLogins: Set<string>;
   verifyInstall: (login: string) => Promise<InstallStatus>;
   listModels: () => Promise<ModelInfo[]>;
+  /** Whether each lane can actually run for this account, so the UI never
+   * offers a lane that would fail. Claude may fall back to a deployment
+   * credential; codex is account-only. */
+  laneStatus: (login: string) => { claude: boolean; codex: boolean };
   /** Mint a short-lived code for the `npx quellbot-connect` onboarding command. */
   createConnectCode: (login: string) => { code: string; expiresInSec: number };
   /** Live OpenAI model list for an account's codex lane (empty for ChatGPT tokens). */
@@ -922,6 +926,8 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
   const list = [...names];
   const curModel = deps.tenant.getAccountModel(login) ?? '';
   const accountLane = deps.tenant.getAccount(login)?.defaultLane === 'codex' ? 'codex' : 'claude';
+  // A repo cannot be pointed at a lane the account has not connected.
+  const repoLanes = deps.laneStatus(login);
   const optsFrom = (choices: ModelInfo[]) => (selected: string, inheritLabel: string) =>
     `<option value=""${selected ? '' : ' selected'}>${inheritLabel}</option>` +
     choices.map((m) => `<option value="${escapeAttr(m.id)}"${selected === m.id ? ' selected' : ''}>${escapeHtml(m.name)}</option>`).join('');
@@ -1003,7 +1009,7 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
       <form id="repoform">
         <div class="field mt16"><label>Repository <span class="faint">(owner/repo)</span></label><input name="repo" id="f_repo" placeholder="acme/api" required></div>
         <div class="row3 mt14">
-          <div class="field"><label>Lane</label><select name="lane" id="f_lane"><option value="">Inherit account default</option><option value="claude">Claude</option><option value="codex">Codex</option></select></div>
+          <div class="field"><label>Lane</label><select name="lane" id="f_lane"><option value="">Inherit account default</option><option value="claude"${repoLanes.claude ? '' : ' disabled'}>Claude${repoLanes.claude ? '' : ' - not connected'}</option><option value="codex"${repoLanes.codex ? '' : ' disabled'}>Codex${repoLanes.codex ? '' : ' - not connected'}</option></select></div>
           <div class="field" id="fw_model"><label>Model <span class="faint">(Claude)</span></label><select name="model" id="f_model">${modelOpts('', 'Inherit account default')}</select></div>
           <div class="field" id="fw_codexmodel" hidden><label>Model <span class="faint">(Codex)</span></label><select name="codexModel" id="f_codexmodel">${codexModelOpts('', 'Inherit account default')}</select></div>
           <div class="field" id="fw_effort" hidden><label>Codex effort</label><select name="effort" id="f_effort"><option value="">Inherit</option>${laneEfforts('codex').map((e) => `<option value="${e}">${e}</option>`).join('')}</select></div>
@@ -1150,7 +1156,13 @@ async function viewConnections(deps: DashboardDeps, login: string, url: URL): Pr
   if (codexModel && !codexChoices.some((m) => m.id === codexModel)) codexChoices.push({ id: codexModel, name: `${codexModel} (saved)` });
   const codexModelOpts = codexChoices.map((m) => `<option value="${escapeAttr(m.id)}"${codexModel === m.id ? ' selected' : ''}>${escapeHtml(m.name)}</option>`).join('');
   const codexEffortOpts = laneEfforts('codex').map((e) => `<option value="${e}"${codexEffort === e ? ' selected' : ''}>${e}</option>`).join('');
-  const laneOpt = (v: string, label: string) => `<option value="${v}"${defaultLane === v ? ' selected' : ''}>${label}</option>`;
+  const lanes = deps.laneStatus(login);
+  // A lane with no credential cannot run, so it is not selectable. The one
+  // already saved stays selectable so we never silently rewrite the config.
+  const laneOpt = (v: 'claude' | 'codex', label: string) => {
+    const ready = lanes[v] || defaultLane === v;
+    return `<option value="${v}"${defaultLane === v ? ' selected' : ''}${ready ? '' : ' disabled'}>${label}${lanes[v] ? '' : ' - not connected'}</option>`;
+  };
   // Infra card (where fixes run). Rendered after the two model-lane cards so the
   // brains (Claude, Codex) sit together and the machine that runs them follows.
   const flyCard = `
@@ -1158,7 +1170,15 @@ async function viewConnections(deps: DashboardDeps, login: string, url: URL): Pr
       <div class="conn-head"><div class="ico">${ICON.fly}</div><div class="grow min0"><div class="cardtitle">Fly.io <span class="warn nrm sm">· required</span></div><p class="dim sm mt3">Fixes run in your own ephemeral Fly Machines. Just paste your Fly API token - the sandbox app and image default automatically (override under Advanced).</p></div>
         <span class="pill ${fly ? 'ok' : 'warn'}" id="fly-pill"><span class="dot"></span>${fly ? 'Connected' : 'Required'}</span></div>
       <div class="cardpad bt">
-        <form method="POST" action="/app/api/fly">
+        <p class="sm">Run one command on a machine signed in to flyctl. It reads your token and connects this account.</p>
+        ${connectCode ? `
+          <p class="mt10"><code id="fly-cmd">npx quellbot-connect fly ${escapeHtml(connectCode)}</code>
+             <button class="btn btns ml8" type="button" onclick="qbCopy('fly-cmd',this)">Copy</button></p>
+          <p class="faint sm mt6">Valid for 10 minutes.</p>
+        ` : `<div class="formactions mt14"><form method="POST" action="/app/api/connect-code"><button class="btn btnp" type="submit">${fly ? 'Reconnect Fly.io' : 'Connect Fly.io'}</button></form></div>`}
+
+        <details class="mt18"><summary>Paste a token instead</summary>
+        <form method="POST" action="/app/api/fly" class="mt10">
           <label>Fly API token</label><input name="apiToken" id="fly-token" type="password" placeholder="fm2_…" autocomplete="off" class="mono">
           <details class="mt14"><summary>Advanced - sandbox app &amp; image (optional)</summary>
             <div class="row2 mt12">
@@ -1169,6 +1189,7 @@ async function viewConnections(deps: DashboardDeps, login: string, url: URL): Pr
           </details>
           <div class="formactions mt18"><button class="btn btnp" type="submit">Verify &amp; save</button><button class="btn btns" type="button" onclick="qbTest('fly')">Test connection</button>${fly ? '<button class="btn btnd ml-a" type="submit" name="apiToken" value="">Disconnect</button>' : ''}</div>
         </form>
+        </details>
         <p class="testline mt10" id="fly-line">${fly ? `Connected - app ${escapeHtml(fly.app)}, token ${escapeHtml(fly.lastFour)}` : ''}</p>
       </div>
     </div>`;
@@ -1185,52 +1206,57 @@ async function viewConnections(deps: DashboardDeps, login: string, url: URL): Pr
       <div class="conn-head"><div class="ico accent">${ICON.claude}</div><div class="grow min0"><div class="cardtitle">Claude</div><p class="dim sm mt3">The agent that reads the issue and writes the fix.</p></div>
         <span class="pill ${cred ? 'ok' : ''}" id="claude-pill"><span class="dot"></span>${cred ? 'Connected' : 'Not connected'}</span></div>
       <div class="cardpad bt">
-        ${cred ? `<div class="credchip"><span class="mono sm ok">${escapeHtml(cred.kind)}</span><span class="mono sm dim">••••${escapeHtml(cred.lastFour.replace(/^…/, ''))}</span><span class="ml-a dim sm">${cred.kind === 'claude_oauth_token' ? 'Subscription · flat rate' : 'API key · metered'}</span></div>` : ''}
-        <form method="POST" action="/app/api/credential">
-          <div class="row-cred mt${cred ? '18' : '0'}">
-            <div class="field"><label>Credential type</label><select name="kind" id="claude-kind"><option value="claude_oauth_token">Claude subscription token (recommended)</option><option value="anthropic_api_key">Anthropic API key</option></select></div>
-            <div class="field"><label>${cred ? 'Replace token or key' : 'Token or key'}</label><input name="secret" id="claude-secret" type="password" placeholder="sk-ant-oat01-…" autocomplete="off" class="mono"></div>
-          </div>
-          <div class="formactions mt18">
-            <button class="btn btnp" type="submit">Verify &amp; save</button>
-            <button class="btn btns" type="button" onclick="qbTest('claude')">Test connection</button>
-            ${cred ? '<button class="btn btnd ml-a" type="submit" name="secret" value="">Disconnect</button>' : ''}
-          </div>
-        </form>
-        <p class="testline mt10" id="claude-line">${cred ? `Connected - ${escapeHtml(cred.kind)}` : ''}</p>
-        <details class="mt16"><summary>How to get a subscription token</summary><ol class="howto"><li>Install Claude Code: <code>npm i -g @anthropic-ai/claude-code</code></li><li>Run <code>claude setup-token</code> and log in with your subscription.</li><li>Paste the <code>sk-ant-oat01-…</code> value. Stored encrypted; never enters a sandbox.</li></ol></details>
-      </div>
-    </div>
+        ${cred ? `<div class="credchip mb18"><span class="mono sm ok">${escapeHtml(cred.kind)}</span><span class="mono sm dim">••••${escapeHtml(cred.lastFour.replace(/^…/, ''))}</span><span class="ml-a dim sm">${cred.kind === 'claude_oauth_token' ? 'Subscription · flat rate' : 'API key · metered'}</span></div>` : ''}
 
-    <div class="card p0">
-      <div class="conn-head"><div class="ico">${ICON.spark ?? ''}</div><div class="grow min0"><div class="cardtitle">Connect from your machine</div>
-        <p class="dim sm mt3">The simplest way to connect Codex: get a command, run it where you use the tool, approve once. Nothing to paste back, no GitHub CLI, no redirect.</p></div></div>
-      <div class="cardpad bt">
+        <p class="sm">Run one command on the machine where you use Claude Code. It runs <code>claude setup-token</code> for you, you approve in the browser, and the token is connected automatically.</p>
         ${connectCode ? `
-          <p class="sm mb6">Run this on the machine where you use Codex (valid 10 minutes):</p>
-          <p><code id="cc-cmd">npx quellbot-connect codex ${escapeHtml(connectCode)}</code>
-             <button class="btn btns ml8" type="button" onclick="qbCopy('cc-cmd',this)">Copy</button></p>
-          <p class="faint sm mt6">It opens a browser approval for ChatGPT and connects this account. Your own <code>codex</code> login is untouched. Swap <code>codex</code> for <code>claude</code> or <code>fly</code> to connect those instead.</p>
-        ` : `<form method="POST" action="/app/api/connect-code"><button class="btn btnp" type="submit">Get my connect command</button></form>`}
+          <p class="mt10"><code id="cl-cmd">npx quellbot-connect claude ${escapeHtml(connectCode)}</code>
+             <button class="btn btns ml8" type="button" onclick="qbCopy('cl-cmd',this)">Copy</button></p>
+          <p class="faint sm mt6">Valid for 10 minutes.</p>
+        ` : `<div class="formactions mt14"><form method="POST" action="/app/api/connect-code"><button class="btn btnp" type="submit">${cred ? 'Reconnect Claude' : 'Connect Claude'}</button></form></div>`}
+        <p class="testline mt10" id="claude-line"></p>
+
+        <details class="mt18"><summary>Paste a token or API key instead</summary>
+          <p class="faint sm mt10">Run <code>claude setup-token</code> and paste the <code>sk-ant-oat01-…</code> value, or paste an Anthropic API key. Stored encrypted; never enters a sandbox.</p>
+          <form method="POST" action="/app/api/credential" class="mt10">
+            <div class="row-cred">
+              <div class="field"><label>Credential type</label><select name="kind" id="claude-kind"><option value="claude_oauth_token">Claude subscription token</option><option value="anthropic_api_key">Anthropic API key</option></select></div>
+              <div class="field"><label>${cred ? 'Replace token or key' : 'Token or key'}</label><input name="secret" id="claude-secret" type="password" placeholder="sk-ant-oat01-…" autocomplete="off" class="mono"></div>
+            </div>
+            <div class="formactions mt14">
+              <button class="btn btnp" type="submit">Verify &amp; save</button>
+              <button class="btn btns" type="button" onclick="qbTest('claude')">Test connection</button>
+              ${cred ? '<button class="btn btnd ml-a" type="submit" name="secret" value="">Disconnect</button>' : ''}
+            </div>
+          </form>
+        </details>
       </div>
     </div>
 
     <div class="card p0">
-      <div class="conn-head"><div class="ico">${ICON.spark ?? ''}</div><div class="grow min0"><div class="cardtitle">Codex <span class="dim nrm sm">· OpenAI</span></div><p class="dim sm mt3">A second model lane. Connect an OpenAI account to run reviews, CI triage, and replies on Codex instead of Claude.</p></div>
+      <div class="conn-head"><div class="ico">${ICON.spark ?? ''}</div><div class="grow min0"><div class="cardtitle">Codex <span class="dim nrm sm">· OpenAI</span></div><p class="dim sm mt3">A second model lane: run reviews, CI triage, and replies on Codex instead of Claude.</p></div>
         <span class="pill ${codex ? 'ok' : ''}" id="codex-pill"><span class="dot"></span>${codex ? 'Connected' : 'Not connected'}</span></div>
       <div class="cardpad bt">
-        ${codex ? `<div class="credchip"><span class="mono sm ok">${escapeHtml(codex.kind)}</span><span class="mono sm dim">••••${escapeHtml(codex.lastFour.replace(/^…/, ''))}</span></div>` : ''}
-        <form method="POST" action="/app/api/codex">
-          <div class="row-cred mt${codex ? '18' : '0'}">
-            <div class="field"><label>Credential type</label><select name="kind" id="codex-kind"><option value="openai_api_key">OpenAI API key (recommended)</option><option value="chatgpt_token">ChatGPT subscription (auth.json)</option></select></div>
-            <div class="field"><label>${codex ? 'Replace key or auth.json' : 'Key or auth.json'}</label><input name="secret" id="codex-secret" type="password" placeholder="sk-...  or  {&quot;tokens&quot;:{...}} from ~/.codex/auth.json" autocomplete="off" class="mono"></div>
-            <p class="faint sm mt6">On a <b>ChatGPT subscription</b>, the easy path is the connect command above: run it where you use Codex and approve once. To paste instead, run <code>codex login</code> and paste the whole contents of <code>~/.codex/auth.json</code>. A raw access token will not work, the CLI's token login expects an agent identity JWT, not a session token.</p>
-          </div>
-          <div class="formactions mt18"><button class="btn btnp" type="submit">Verify &amp; save</button><button class="btn btns" type="button" onclick="qbTest('codex')">Test connection</button>${codex ? '<button class="btn btnd ml-a" type="submit" name="secret" value="">Disconnect</button>' : ''}</div>
-        </form>
-        <p class="testline mt10" id="codex-line">${codex ? `Connected - ${escapeHtml(codex.kind)}` : ''}</p>
-        ${codexRejectedAt ? `<div class="banner bad">OpenAI rejected this ChatGPT connection${codexRejectedAt ? ` on ${escapeHtml(codexRejectedAt.toISOString().slice(0, 10))}` : ''}, so Codex runs are paused. ChatGPT sessions rotate and expire: run <code>codex login</code> again and reconnect above to resume.</div>` : ''}
-        <details class="mt16"><summary>How to connect Codex</summary><ol class="howto"><li><b>ChatGPT subscription:</b> get your connect command above and run it where you use Codex. It approves in the browser and leaves your own <code>codex</code> login untouched.</li><li><b>OpenAI API key:</b> paste it in the field above and hit <b>Test connection</b>.</li><li>To paste a subscription by hand instead, run <code>codex login</code> and paste the whole <code>~/.codex/auth.json</code>. A bare access token will not work: the CLI's token login expects an agent identity JWT, not a session token.</li><li>Stored encrypted, refreshed automatically, and spend stays on your own OpenAI account.</li></ol></details>
+        ${codex ? `<div class="credchip mb18"><span class="mono sm ok">${escapeHtml(codex.kind)}</span><span class="mono sm dim">••••${escapeHtml(codex.lastFour.replace(/^…/, ''))}</span></div>` : ''}
+        ${codexRejectedAt ? `<div class="banner bad">OpenAI rejected this ChatGPT connection on ${escapeHtml(codexRejectedAt.toISOString().slice(0, 10))}, so Codex runs are paused. ChatGPT sessions rotate and expire, so reconnect below to resume.</div>` : ''}
+
+        <p class="sm">Run one command on the machine where you use Codex. It approves in your browser and connects this account. Nothing to paste back, and your own <code>codex</code> login is untouched.</p>
+        ${connectCode ? `
+          <p class="mt10"><code id="cc-cmd">npx quellbot-connect codex ${escapeHtml(connectCode)}</code>
+             <button class="btn btns ml8" type="button" onclick="qbCopy('cc-cmd',this)">Copy</button></p>
+          <p class="faint sm mt6">Valid for 10 minutes. Swap <code>codex</code> for <code>claude</code> or <code>fly</code> to connect those with the same code.</p>
+          <p class="faint sm mt6">On a ChatGPT subscription this uses device-code sign-in, which ChatGPT requires you to enable once under <a href="https://chatgpt.com/#settings/Security" target="_blank" rel="noopener">Settings &rarr; Security</a>. To skip it, set <code>OPENAI_API_KEY</code> before the command and it connects an API key instead.</p>
+        ` : `<div class="formactions mt14"><form method="POST" action="/app/api/connect-code"><button class="btn btnp" type="submit">${codex ? 'Reconnect Codex' : 'Connect Codex'}</button></form></div>`}
+        <p class="testline mt10" id="codex-line"></p>
+
+        <details class="mt18"><summary>Use an OpenAI API key instead</summary>
+          <p class="faint sm mt10">An API key is a plain secret with no session to expire, so pasting one here is fine. A <b>ChatGPT subscription</b> should use the command above: its credential rotates on every use, so a pasted copy goes stale.</p>
+          <form method="POST" action="/app/api/codex" class="mt10">
+            <input type="hidden" name="kind" value="openai_api_key">
+            <div class="field"><label>${codex ? 'Replace with an API key' : 'OpenAI API key'}</label><input name="secret" id="codex-secret" type="password" placeholder="sk-..." autocomplete="off" class="mono"></div>
+            <div class="formactions mt14"><button class="btn btnp" type="submit">Verify &amp; save</button><button class="btn btns" type="button" onclick="qbTest('codex')">Test connection</button>${codex ? '<button class="btn btnd ml-a" type="submit" name="secret" value="">Disconnect</button>' : ''}</div>
+          </form>
+        </details>
       </div>
     </div>
 

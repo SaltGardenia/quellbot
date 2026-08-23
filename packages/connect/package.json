@@ -1,7 +1,7 @@
 {
   "name": "quellbot-connect",
-  "version": "0.2.0",
-  "description": "Connect your Claude, Codex, or Fly.io credentials to quellbot with one command from the console.",
+  "version": "0.5.0",
+  "description": "Connect your Claude, Codex, or Fly.io credentials to quellbot with one command. No secrets to copy.",
   "bin": {
     "quellbot-connect": "index.js"
   },

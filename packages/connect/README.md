@@ -12,18 +12,27 @@ npx quellbot-connect fly    ABCD-2345    # Fly.io runner token
 
 The code **is** the identity: it is minted for one signed-in account and expires in 10 minutes. Nothing to install, no separate login, no redirect.
 
-## Codex: a separate credential, not a copy of yours
+## Codex: two ways, pick by what you have
 
-`codex` runs OpenAI's **device-code** flow in a throwaway `CODEX_HOME` and uploads the credential that produces. You approve once in the browser and never handle a token.
+**1. Authorize quellbot separately (default).** `npx quellbot-connect codex <CODE>` runs OpenAI's device-code flow in a throwaway `CODEX_HOME`. quellbot gets its own credential and your local `codex` login is untouched.
 
-It deliberately does **not** read your `~/.codex/auth.json`. That chain's refresh token rotates on every use, so copying it would leave your machine and quellbot fighting over the same token until one of them is invalidated. Two independent credentials cannot collide.
+> ChatGPT requires **device code authorization** to be enabled once, under [Settings -> Security](https://chatgpt.com/#settings/Security). If it is off, the CLI says so and stops; turn it on and re-run.
 
-If `OPENAI_API_KEY` is set, that is used instead (an API key does not rotate).
+**2. An OpenAI API key.** Nothing to authorize, and API keys do not rotate:
 
-## Claude and Fly
+```bash
+OPENAI_API_KEY=sk-... npx quellbot-connect codex <CODE>
+```
 
-- **Claude**: run `claude setup-token` and paste the value when prompted. That token is static for about a year, so there is nothing to rotate.
-- **Fly**: read from `$FLY_API_TOKEN`, or `fly auth token` if you are signed in to flyctl.
+## Claude
+
+`npx quellbot-connect claude <CODE>` runs `claude setup-token` for you, you approve in the browser, and the token it prints is captured and uploaded. Nothing to copy.
+
+That token is static for about a year, so unlike Codex there is no chain to rotate and nothing to conflict with your local login. `$CLAUDE_CODE_OAUTH_TOKEN` or `$ANTHROPIC_API_KEY` are used instead when set.
+
+## Fly
+
+Read from `$FLY_API_TOKEN`, or `fly auth token` if you are signed in to flyctl.
 
 ## Self-hosting
 
