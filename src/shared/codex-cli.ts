@@ -30,6 +30,48 @@ export type CodexCred = EngineCred;
  * Single source of truth: lane.ts re-exposes this for the UI, so a new tier is
  * added in one place and never silently downgraded to medium below.
  */
+/**
+ * Codex features that must be OFF for a headless, prompt-only run.
+ *
+ * `codex features list` shows ~36 surfaces ON by default. Two classes break a
+ * non-interactive run outright:
+ *
+ *  - ELICITATION (`auth_elicitation`, `tool_call_mcp_elicitation`,
+ *    `guardian_approval`): these ask a human for input. `codex exec` has nobody
+ *    to answer, so the run simply waits. This is what stalled reviews: the
+ *    session log recorded task_started and the user message, then nothing, for
+ *    as long as we let it sit.
+ *  - REACHING OUTSIDE THE RUN (browser/computer control, plugins, hooks, apps,
+ *    subagent fan-out): pointless for reviewing a diff we already put in the
+ *    prompt, and each is a way to hang or to escape a prompt-only task.
+ *
+ * Tool surfaces go too: these prompts are self-contained, so the model needs no
+ * shell and no filesystem. It is the codex-side equivalent of the claude lane's
+ * --disallowedTools, which is why that lane never had this problem.
+ *
+ * Unknown keys are ignored by codex, so this list is safe across CLI bumps.
+ * Re-check it on every bump with `codex features list`: a NEW on-by-default
+ * interactive surface would reintroduce exactly this hang.
+ */
+export const CODEX_DISABLED_FEATURES = [
+  // asks a human something; nobody is listening in exec mode
+  'auth_elicitation', 'tool_call_mcp_elicitation', 'guardian_approval',
+  // browser / desktop control
+  'browser_use', 'browser_use_external', 'browser_use_full_cdp_access',
+  'computer_use', 'in_app_browser',
+  // third-party code in the agent process
+  'plugins', 'remote_plugin', 'plugin_sharing', 'skill_mcp_dependency_install',
+  // repo-sourced lifecycle commands, connectors, ungated fan-out
+  'hooks', 'apps', 'multi_agent', 'multi_agent_v2',
+  // tool surfaces: a self-contained prompt needs none of them
+  'shell_tool', 'unified_exec', 'shell_snapshot',
+] as const;
+
+/** The repeatable --disable flags for the list above. */
+export function codexDisableFlags(): string[] {
+  return CODEX_DISABLED_FEATURES.flatMap((f) => ['--disable', f]);
+}
+
 export const CODEX_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const;
 
 /**
@@ -203,6 +245,7 @@ export async function runCodex(
       '-s', 'read-only',
       '--skip-git-repo-check',
       '-C', workdir,
+      ...codexDisableFlags(),
       '-c', `model_reasoning_effort=${effort}`,
       '-o', out,
     ];

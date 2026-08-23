@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildCodexEnv } from '../src/shared/codex-cli.ts';
 import { laneRunner, laneCredentialKinds, laneEfforts, credKindForLane, isLane } from '../src/shared/lane.ts';
-import { codexTimeoutMs } from '../src/shared/codex-cli.ts';
+import { codexTimeoutMs, codexDisableFlags, CODEX_DISABLED_FEATURES } from '../src/shared/codex-cli.ts';
+import { readFileSync } from 'node:fs';
 import { runClaude } from '../src/shared/claude-cli.ts';
 import { runCodex } from '../src/shared/codex-cli.ts';
 
@@ -48,4 +49,24 @@ test('codex: the time budget follows the effort, so thorough runs are not cut of
   assert.equal(codexTimeoutMs('high'), codexTimeoutMs('ultra'));
   // An unknown or absent effort must not produce a tiny budget.
   assert.ok(codexTimeoutMs(undefined) >= codexTimeoutMs('medium'));
+});
+
+test('codex: the sandbox lane disables exactly what the control plane does', () => {
+  // The feature lockdown is what keeps a headless run from waiting on a human
+  // that is not there. It exists in two places (this module and the sandbox
+  // entrypoint), so drift would silently leave one lane able to hang.
+  const entrypoint = readFileSync(new URL('../sandbox/entrypoint.sh', import.meta.url), 'utf8');
+  const missing = CODEX_DISABLED_FEATURES.filter((f) => !entrypoint.includes(f));
+  assert.deepEqual(missing, [], 'sandbox entrypoint is missing feature disables');
+});
+
+test('codex: the disable flags are well formed for the CLI', () => {
+  const flags = codexDisableFlags();
+  // Repeatable --disable <name> pairs, one per feature.
+  assert.equal(flags.length, CODEX_DISABLED_FEATURES.length * 2);
+  assert.ok(flags.filter((f) => f === '--disable').length === CODEX_DISABLED_FEATURES.length);
+  // The elicitation surfaces are the ones that actually caused the hang.
+  for (const f of ['auth_elicitation', 'tool_call_mcp_elicitation', 'guardian_approval']) {
+    assert.ok(flags.includes(f), `${f} must stay disabled`);
+  }
 });

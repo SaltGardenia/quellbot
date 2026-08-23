@@ -93,7 +93,19 @@ if [ "${MODE:-fix}" = "prompt" ]; then
         # it read, so an inherited cwd turns a self-contained prompt into a
         # filesystem crawl. The prompt already carries everything it needs.
         mkdir -p /work/empty
-        CX=(exec --ignore-user-config -s read-only --skip-git-repo-check -C /work/empty -o /work/cx-out.txt)
+        # Same feature lockdown as the control plane (src/shared/codex-cli.ts):
+        # elicitation surfaces ask a human something and `codex exec` has nobody
+        # to answer, which hangs the run outright; the rest reach outside a
+        # prompt-only task. Self-contained prompt, so no tools either.
+        CX=(exec --ignore-user-config -s read-only --skip-git-repo-check -C /work/empty)
+        for f in auth_elicitation tool_call_mcp_elicitation guardian_approval \
+                 browser_use browser_use_external browser_use_full_cdp_access \
+                 computer_use in_app_browser plugins remote_plugin plugin_sharing \
+                 skill_mcp_dependency_install hooks apps multi_agent multi_agent_v2 \
+                 shell_tool unified_exec shell_snapshot; do
+          CX+=(--disable "$f")
+        done
+        CX+=(-o /work/cx-out.txt)
         [ -n "$P_EFFORT" ] && CX+=(-c "model_reasoning_effort=${P_EFFORT}")
         [ -n "$P_MODEL" ] && CX+=(-m "$P_MODEL")
         CX+=(-)

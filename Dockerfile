@@ -3,6 +3,16 @@
 # step. All secrets come from the environment (Fly secrets), never the image.
 FROM node:24-slim
 
+# The codex CLI is a native binary and validates TLS against the SYSTEM trust
+# store, which node:24-slim ships empty. Without this it cannot reach OpenAI at
+# all ("invalid peer certificate: UnknownIssuer") and retries forever, so a
+# codex review authenticates, records the prompt, and then hangs with no reply.
+# Node bundles its own CAs, which is why the claude lane and every fetch() here
+# worked and hid the problem.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ca-certificates \
+  && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 # Pin the CLI: runClaude parses its --output-format json by field name, so an
 # unpinned upstream release could silently change the schema and break reviews.
