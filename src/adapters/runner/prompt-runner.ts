@@ -16,8 +16,7 @@ import { generateToken, timingSafeEqualStr } from '../../shared/crypto.ts';
 import type { EngineRun, EngineCred, EngineResult } from '../../shared/engine-types.ts';
 import type { LaneId } from '../../shared/lane.ts';
 import { codexTimeoutMs } from '../../shared/codex-cli.ts';
-
-const MACHINES_API = 'https://api.machines.dev/v1';
+import { MACHINES_API, ensureFlyApp } from './fly-app.ts';
 
 export interface RunnerTaskPayload {
   lane: LaneId;
@@ -159,6 +158,10 @@ export function flyPromptEngineRun(registry: RunnerTaskRegistry, cfg: FlyPromptC
     };
     let machineId: string | null = null;
     try {
+      // Onboarding is a token only, so the app may not exist yet. The fix runner
+      // already did this; without it here, flipping reviews onto the user's
+      // machine 404s for anyone who has never run a fix.
+      await ensureFlyApp(cfg.flyApiToken, cfg.app, { log });
       const created = await flyApi<{ id: string }>(cfg, `/apps/${cfg.app}/machines`, 'POST', {
         config: {
           image: cfg.image,

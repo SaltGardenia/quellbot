@@ -15,7 +15,7 @@
 import type { RunnerBackend, RunResult, RunTask } from '../../ports/index.ts';
 import type { RestGitHubClient } from '../github/rest-client.ts';
 
-const MACHINES_API = 'https://api.machines.dev/v1';
+import { MACHINES_API, ensureFlyApp } from './fly-app.ts';
 
 export interface FlyRunnerConfig {
   flyApiToken: string;
@@ -71,19 +71,12 @@ export class FlyMachinesRunner implements RunnerBackend {
     return (text ? JSON.parse(text) : {}) as T;
   }
 
-  /** Create the sandbox app in the user's Fly org if it doesn't exist yet, so
-   * onboarding is just a token - no `fly apps create` needed. Best-effort. */
-  private async ensureApp(): Promise<void> {
-    try {
-      await this.api(`/apps/${this.cfg.app}`, 'GET');
-      return; // already exists
-    } catch { /* 404 -> create below */ }
-    try {
-      await this.api('/apps', 'POST', { app_name: this.cfg.app, org_slug: this.cfg.orgSlug ?? 'personal' });
-      this.log(`  [fly] created sandbox app ${this.cfg.app}`);
-    } catch (e) {
-      this.log(`  [fly] ensureApp: ${(e as Error).message.slice(0, 120)}`);
-    }
+  /** Shared with the prompt runner so both paths create the app identically. */
+  private ensureApp(): Promise<void> {
+    return ensureFlyApp(this.cfg.flyApiToken, this.cfg.app, {
+      ...(this.cfg.orgSlug ? { orgSlug: this.cfg.orgSlug } : {}),
+      log: this.log,
+    });
   }
 
   async execute(task: RunTask, opts?: { deadline: Date; gatewayToken: string }): Promise<RunResult> {
