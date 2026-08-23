@@ -222,4 +222,7 @@ alter table repo_settings add column if not exists trigger_command text;
 alter table repo_settings add column if not exists account_login text;
 -- explicit model id override for this repo (full model id, e.g. claude-opus-5)
 alter table repo_settings add column if not exists model text;
+-- Feature: a model only means anything on its own lane, so the codex model is
+-- stored separately from the claude one (mixing them hands a Claude id to codex).
+alter table repo_settings add column if not exists codex_model text;
 alter table repo_settings add column if not exists enabled boolean not null default true;

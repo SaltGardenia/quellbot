@@ -1,22 +1,20 @@
 # quellbot-connect
 
-Attach a model or runner credential to your [quellbot](https://quellbot.vercel.app) account from the terminal.
+Attach a model or runner credential to your [quellbot](https://quellbot.vercel.app) account from the machine where you already use the tool.
+
+Get the command from the console (**Connections → Get my connect command**) and run it:
 
 ```bash
-npx quellbot-connect codex     # ChatGPT / Codex, via one browser approval
-npx quellbot-connect claude    # Claude subscription token
-npx quellbot-connect fly       # Fly.io runner token
+npx quellbot-connect codex  ABCD-2345    # ChatGPT / Codex, one browser approval
+npx quellbot-connect claude ABCD-2345    # Claude subscription token
+npx quellbot-connect fly    ABCD-2345    # Fly.io runner token
 ```
 
-## Identity: your GitHub CLI session
-
-quellbot knows you by your GitHub login, and you are already signed in to GitHub. The helper reads `gh auth token`, sends it once so the server can identify you, and never stores it. So there is no pairing code, no callback server, and no second login.
-
-Run `gh auth login` first if you have not.
+The code **is** the identity: it is minted for one signed-in account and expires in 10 minutes. Nothing to install, no separate login, no redirect.
 
 ## Codex: a separate credential, not a copy of yours
 
-`npx quellbot-connect codex` runs the OpenAI **device-code** flow into a throwaway `CODEX_HOME` and uploads the credential that produces. You approve once in the browser and never handle a token.
+`codex` runs OpenAI's **device-code** flow in a throwaway `CODEX_HOME` and uploads the credential that produces. You approve once in the browser and never handle a token.
 
 It deliberately does **not** read your `~/.codex/auth.json`. That chain's refresh token rotates on every use, so copying it would leave your machine and quellbot fighting over the same token until one of them is invalidated. Two independent credentials cannot collide.
 
@@ -30,7 +28,7 @@ If `OPENAI_API_KEY` is set, that is used instead (an API key does not rotate).
 ## Self-hosting
 
 ```bash
-npx quellbot-connect codex --host https://your-instance
+npx quellbot-connect codex ABCD-2345 --host https://your-instance
 # or: export QUELLBOT_HOST=https://your-instance
 ```
 

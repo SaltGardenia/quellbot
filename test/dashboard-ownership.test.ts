@@ -56,6 +56,7 @@ function makeDeps(tenant: TenantStore, ownedRepos: string[]): DashboardDeps {
     verifyInstall: async (): Promise<InstallStatus> => ({ installed: true, repos: ownedRepos, detail: '' }),
     listModels: async () => [],
     listCodexModels: async () => [],
+    createConnectCode: () => ({ code: 'TEST-CODE', expiresInSec: 600 }),
     // Unused on this code path; present to satisfy the type.
     mailer: { configured: false } as unknown as DashboardDeps['mailer'],
     data: {} as unknown as DashboardDeps['data'],

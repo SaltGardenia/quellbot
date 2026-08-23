@@ -59,8 +59,12 @@ export interface RepoSettings {
   env?: Record<string, string>;
   /** Per-repo trigger overrides (blank fields inherit the defaults). */
   trigger?: TriggerOverride;
-  /** Explicit model id for this repo (full id, e.g. claude-opus-5, or a codex id). */
+  /** Explicit CLAUDE model id for this repo (e.g. claude-opus-5). */
   model?: string;
+  /** Explicit CODEX model id for this repo ('' = let codex pick). Separate from
+   * `model` because a model only means anything on its own lane: mixing them
+   * hands a Claude id to `codex -m`, which rejects it. */
+  codexModel?: string;
   /** Which model lane this repo uses (overrides the account default lane). */
   lane?: 'claude' | 'codex';
   /** Reasoning effort for the codex lane (low|medium|high); ignored for claude. */
@@ -202,6 +206,7 @@ export class TenantStore {
       }
       if (r['account_login']) s.accountLogin = r['account_login'] as string;
       if (r['model']) s.model = r['model'] as string;
+      if (r['codex_model']) s.codexModel = r['codex_model'] as string;
       if (r['lane'] === 'codex' || r['lane'] === 'claude') s.lane = r['lane'] as 'claude' | 'codex';
       if (r['effort']) s.effort = r['effort'] as string;
       if (r['enabled'] != null) s.enabled = r['enabled'] as boolean;
@@ -405,10 +410,15 @@ export class TenantStore {
    * ("model unreachable"). Codex therefore resolves from the account's codex
    * default; a per-repo codex model is a separate field (follow-up).
    */
-  resolveLaneModel(login: string | undefined, repoFullName: string, lane: 'claude' | 'codex', platformDefault: string): string {
+  resolveLaneModel(login: string | undefined, repoFullName: string, lane: 'claude' | 'codex', platformDefault = ''): string {
     const a = login ? this.accounts.get(login.toLowerCase()) : undefined;
-    if (lane === 'codex') return a?.codexModel ?? '';
-    return this.repoSettings.get(repoFullName.toLowerCase())?.model ?? a?.defaultModel ?? platformDefault;
+    const repo = this.repoSettings.get(repoFullName.toLowerCase());
+    // Each lane reads only ITS OWN saved model, at both levels. A model chosen
+    // for one lane is never offered to the other, so switching lanes can never
+    // hand a Claude id to codex (or the reverse).
+    return lane === 'codex'
+      ? (repo?.codexModel ?? a?.codexModel ?? '')
+      : (repo?.model ?? a?.defaultModel ?? platformDefault);
   }
   /** Codex reasoning effort: repo override -> account default -> medium. */
   resolveCodexEffort(login: string | undefined, repoFullName: string): string {
@@ -464,12 +474,12 @@ export class TenantStore {
     const next = { ...cur, ...patch };
     this.repoSettings.set(repoFullName.toLowerCase(), next);
     this.p((sql) => sql`
-      insert into repo_settings (repo_full_name, model_tier, budget_cents, cred_kind, cred_ciphertext, cred_last_four, fly_api_token_ciphertext, fly_app, fly_image, fly_last_four, env, trigger_label, trigger_slug, trigger_command, account_login, model, lane, effort, enabled)
+      insert into repo_settings (repo_full_name, model_tier, budget_cents, cred_kind, cred_ciphertext, cred_last_four, fly_api_token_ciphertext, fly_app, fly_image, fly_last_four, env, trigger_label, trigger_slug, trigger_command, account_login, model, codex_model, lane, effort, enabled)
       values (${repoFullName.toLowerCase()}, ${next.modelTier ?? null}, ${next.budgetCents ?? null},
         ${next.credential?.kind ?? null}, ${next.credential?.ciphertext ?? null}, ${next.credential?.lastFour ?? null},
         ${next.fly?.apiTokenCiphertext ?? null}, ${next.fly?.app ?? null}, ${next.fly?.image ?? null}, ${next.fly?.lastFour ?? null},
         ${next.env ? sql.json(next.env as never) : null},
-        ${next.trigger?.label ?? null}, ${next.trigger?.slug ?? null}, ${next.trigger?.command ?? null}, ${next.accountLogin ?? null}, ${next.model ?? null}, ${next.lane ?? null}, ${next.effort ?? null}, ${next.enabled ?? true})
+        ${next.trigger?.label ?? null}, ${next.trigger?.slug ?? null}, ${next.trigger?.command ?? null}, ${next.accountLogin ?? null}, ${next.model ?? null}, ${next.codexModel ?? null}, ${next.lane ?? null}, ${next.effort ?? null}, ${next.enabled ?? true})
       on conflict (repo_full_name) do update set
         model_tier = excluded.model_tier, budget_cents = excluded.budget_cents,
         cred_kind = excluded.cred_kind, cred_ciphertext = excluded.cred_ciphertext, cred_last_four = excluded.cred_last_four,
@@ -477,7 +487,7 @@ export class TenantStore {
         env = excluded.env,
         trigger_label = excluded.trigger_label, trigger_slug = excluded.trigger_slug, trigger_command = excluded.trigger_command,
         account_login = coalesce(excluded.account_login, repo_settings.account_login),
-        model = excluded.model, lane = excluded.lane, effort = excluded.effort, enabled = excluded.enabled`);
+        model = excluded.model, codex_model = excluded.codex_model, lane = excluded.lane, effort = excluded.effort, enabled = excluded.enabled`);
   }
 
   // --- account-level trigger defaults (with on/off switches) ---
@@ -569,12 +579,6 @@ export class TenantStore {
     this.p((sql) => sql`update accounts set monthly_cap_cents = ${acct.monthlyCapCents ?? null}, per_run_cap_cents = ${acct.perRunCapCents ?? null} where login = ${key}`);
   }
 
-  /** Resolve the model id for a run: repo override -> account default -> platform default. */
-  resolveModel(accountLogin: string | undefined, repoFullName: string, platformDefault: string): string {
-    const repo = this.repoSettings.get(repoFullName.toLowerCase())?.model;
-    const acct = accountLogin ? this.accounts.get(accountLogin.toLowerCase())?.defaultModel : undefined;
-    return repo || acct || platformDefault;
-  }
   setRepoCredential(repoFullName: string, kind: CredentialKind, plaintext: string): void {
     this.setRepoSettings(repoFullName, { credential: this.wrap(kind, plaintext) });
   }

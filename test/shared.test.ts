@@ -202,3 +202,27 @@ test('tenant: account Fly connection resolves and round-trips', () => {
   t.clearAccountFly('acme');
   assert.equal(t.resolveFly('acme', 'acme/api'), null);
 });
+
+test('lanes: a model chosen for one lane is never handed to the other', () => {
+  const t = new TenantStore('k');
+  // The exact trap: pick a Claude model, then switch the account to codex.
+  t.setAccountModel('acme', 'claude-opus-5');
+  t.setDefaultLane('acme', 'codex');
+  assert.equal(t.resolveLaneModel('acme', 'acme/api', 'codex'), '', 'codex must not inherit a Claude id');
+  assert.equal(t.resolveLaneModel('acme', 'acme/api', 'claude', 'fallback'), 'claude-opus-5');
+
+  // Same at the repo level: a repo pinned to a Claude model, running on codex.
+  t.setRepoSettings('acme/api', { model: 'claude-sonnet-5', lane: 'codex' });
+  assert.equal(t.resolveLaneModel('acme', 'acme/api', 'codex'), '');
+
+  // And each lane honours its own repo override.
+  t.setRepoSettings('acme/api', { codexModel: 'gpt-5.6-luna' });
+  assert.equal(t.resolveLaneModel('acme', 'acme/api', 'codex'), 'gpt-5.6-luna');
+  assert.equal(t.resolveLaneModel('acme', 'acme/api', 'claude', 'fallback'), 'claude-sonnet-5');
+});
+
+test('lanes: with nothing pinned, each lane falls back on its own terms', () => {
+  const t = new TenantStore('k');
+  assert.equal(t.resolveLaneModel('acme', 'acme/api', 'claude', 'platform-default'), 'platform-default');
+  assert.equal(t.resolveLaneModel('acme', 'acme/api', 'codex', 'platform-default'), '', 'codex picks its own current default');
+});

@@ -11,6 +11,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { signCookie, verifyCookie, generateToken, timingSafeEqualStr } from '../shared/crypto.ts';
 import { verifyClaudeCredential, verifyCodexCredential, verifyFly } from '../shared/verify.ts';
+import { connectCredential, type ConnectKind } from '../tenant/connect-credential.ts';
 import { laneStaticModels, laneEfforts } from '../shared/lane.ts';
 import type { TenantStore, RepoSettings } from '../tenant/store.ts';
 import type { Alert, AlertStore } from '../ports/index.ts';
@@ -82,12 +83,35 @@ export interface DashboardDeps {
   adminLogins: Set<string>;
   verifyInstall: (login: string) => Promise<InstallStatus>;
   listModels: () => Promise<ModelInfo[]>;
+  /** Mint a short-lived code for the `npx quellbot-connect` onboarding command. */
+  createConnectCode: (login: string) => { code: string; expiresInSec: number };
   /** Live OpenAI model list for an account's codex lane (empty for ChatGPT tokens). */
   listCodexModels: (login: string) => Promise<ModelInfo[]>;
   flyDefaults: { app: string; image: string };
   openSignup: boolean;
   log?: (m: string) => void;
 }
+
+/** The account-credential forms on the Connections page. */
+const CREDENTIAL_FORMS: Array<{
+  path: string;
+  flash: string;
+  kindOf: (v: string | undefined) => ConnectKind;
+  clear: (deps: DashboardDeps, login: string) => void;
+}> = [
+  {
+    path: '/app/api/credential',
+    flash: 'claude',
+    kindOf: (v) => (v === 'anthropic_api_key' ? 'claude_api_key' : 'claude_oauth'),
+    clear: (deps, login) => deps.tenant.clearAccountCredential(login),
+  },
+  {
+    path: '/app/api/codex',
+    flash: 'codex',
+    kindOf: (v) => (v === 'chatgpt_token' ? 'codex_chatgpt' : 'codex_api_key'),
+    clear: (deps, login) => deps.tenant.clearCodexCredential(login),
+  },
+];
 
 const COOKIE = 'qb_session';
 const STATE = 'qb_state';
@@ -307,28 +331,20 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     }
 
     // connect actions
-    if (req.method === 'POST' && path === '/app/api/credential') {
+    // The two credential forms differ only in which lane they target, so they
+    // share one handler; connectCredential does the verify-then-store.
+    for (const form of CREDENTIAL_FORMS) {
+      if (req.method !== 'POST' || path !== form.path) continue;
       const body = await readBody(req);
-      const kind = (body['kind'] === 'anthropic_api_key' ? 'anthropic_api_key' : 'claude_oauth_token') as CredentialKind;
       const secret = (body['secret'] ?? '').trim();
-      if (!secret) {
-        deps.tenant.clearAccountCredential(login);
-        redirect(res, '/app/connections?claude=cleared');
-        return true;
-      }
-      const v = await verifyClaudeCredential(kind, secret);
-      if (v.ok) deps.tenant.setAccountCredential(login, kind, secret);
-      redirect(res, `/app/connections?claude=${v.ok ? 'ok' : 'bad'}&msg=${encodeURIComponent(v.detail)}`);
+      if (!secret) { form.clear(deps, login); redirect(res, `/app/connections?${form.flash}=cleared`); return true; }
+      const v = await connectCredential(deps.tenant, login, form.kindOf(body['kind']), secret);
+      redirect(res, `/app/connections?${form.flash}=${v.ok ? 'ok' : 'bad'}&msg=${encodeURIComponent(v.detail)}`);
       return true;
     }
-    if (req.method === 'POST' && path === '/app/api/codex') {
-      const body = await readBody(req);
-      const kind = body['kind'] === 'chatgpt_token' ? 'chatgpt_token' : 'openai_api_key';
-      const secret = (body['secret'] ?? '').trim();
-      if (!secret) { deps.tenant.clearCodexCredential(login); redirect(res, '/app/connections?codex=cleared'); return true; }
-      const v = await verifyCodexCredential(kind, secret);
-      if (v.ok) deps.tenant.setCodexCredential(login, kind, secret);
-      redirect(res, `/app/connections?codex=${v.ok ? 'ok' : 'bad'}&msg=${encodeURIComponent(v.detail)}`);
+    if (req.method === 'POST' && path === '/app/api/connect-code') {
+      const { code } = deps.createConnectCode(login);
+      redirect(res, `/app/connections?code=${encodeURIComponent(code)}`);
       return true;
     }
     if (req.method === 'POST' && path === '/app/api/lane') {
@@ -372,8 +388,12 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
           return true;
         }
         const patch: Record<string, unknown> = { accountLogin: login };
+        // A model is saved against its own lane, so switching lanes can never
+        // hand a Claude id to codex (or the reverse).
         const model = (body['model'] ?? '').trim();
         patch['model'] = model || undefined; // '' = inherit account/platform default
+        const codexModel = (body['codexModel'] ?? '').trim();
+        patch['codexModel'] = codexModel || undefined;
         const lane = body['lane'];
         patch['lane'] = lane === 'codex' || lane === 'claude' ? lane : undefined; // '' = inherit account default lane
         const effort = (body['effort'] ?? '').trim();
@@ -648,6 +668,12 @@ function shell(o: { view: View; title: string; sub: string; ctx: Ctx; activeCoun
 <script>
 function qbBell(){var p=document.getElementById('notifpop');if(p)p.hidden=!p.hidden;}
 document.addEventListener('click',function(e){var p=document.getElementById('notifpop'),b=document.getElementById('bell');if(p&&!p.hidden&&!p.contains(e.target)&&b&&!b.contains(e.target))p.hidden=true;});
+function qbCopy(id,btn){var el=document.getElementById(id);if(!el)return;var t=el.textContent||'';
+  var done=function(){var o=btn.textContent;btn.textContent='Copied';setTimeout(function(){btn.textContent=o;},1400);};
+  if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(done,function(){});return;}
+  // Fallback for non-secure contexts, where the async clipboard API is absent.
+  var ta=document.createElement('textarea');ta.value=t;document.body.appendChild(ta);ta.select();
+  try{document.execCommand('copy');done();}catch(e){}document.body.removeChild(ta);}
 async function qbTest(kind){
   var pill=document.getElementById(kind+'-pill'),line=document.getElementById(kind+'-line'),prev=pill?pill.className:'';
   if(pill){pill.className='pill testing';pill.innerHTML='<span class="dot"></span>Testing…';}
@@ -895,16 +921,21 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
   overrides.forEach((o) => names.add(o.repo));
   const list = [...names];
   const curModel = deps.tenant.getAccountModel(login) ?? '';
-  const modelOpts = (selected: string, inheritLabel: string) =>
+  const accountLane = deps.tenant.getAccount(login)?.defaultLane === 'codex' ? 'codex' : 'claude';
+  const optsFrom = (choices: ModelInfo[]) => (selected: string, inheritLabel: string) =>
     `<option value=""${selected ? '' : ' selected'}>${inheritLabel}</option>` +
-    models.map((m) => `<option value="${escapeAttr(m.id)}"${selected === m.id ? ' selected' : ''}>${escapeHtml(m.name)}</option>`).join('');
+    choices.map((m) => `<option value="${escapeAttr(m.id)}"${selected === m.id ? ' selected' : ''}>${escapeHtml(m.name)}</option>`).join('');
+  const modelOpts = optsFrom(models);
+  // The codex lane has its own catalog, so a repo pinned to codex is offered
+  // codex models and never a Claude id it would choke on.
+  const codexModelOpts = optsFrom(laneStaticModels('codex').filter((m) => m.id));
   const defaultCard = `<div class="card">
     <div class="row-c gap10"><div class="cardtitle">Default model</div><span class="dim sm ml-a">applies to all your repos</span></div>
     <p class="dim sm mt4 mw62">The model quellbot runs unless a repository overrides it. This list is fetched live from Anthropic and cached, so new models show up on their own.</p>
     <form method="POST" action="/app/api/model" class="modelform mt14"><select name="model" class="grow">${modelOpts(curModel, 'Platform default')}</select><button class="btn btnp" type="submit">Save</button></form>
   </div>`;
 
-  const settingsMap: Record<string, { model: string; budgetCents: string; label: string; slug: string; command: string; env: string; lane: string; effort: string; enabled: boolean }> = {};
+  const settingsMap: Record<string, { model: string; codexModel: string; budgetCents: string; label: string; slug: string; command: string; env: string; lane: string; effort: string; enabled: boolean }> = {};
   const rows = list.map((name) => {
     const s = deps.tenant.getRepoSettings(name);
     const rr = snap.runs.filter((r) => r.repo.toLowerCase() === name.toLowerCase());
@@ -916,10 +947,16 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
       model: s.model ?? '', budgetCents: s.budgetCents != null ? String(s.budgetCents) : '',
       label: s.trigger?.label ?? '', slug: s.trigger?.slug ?? '', command: s.trigger?.command ?? '',
       env: s.env ? Object.entries(s.env).map(([k, v]) => `${k}=${v}`).join('\n') : '',
+      codexModel: s.codexModel ?? '',
       lane: s.lane ?? '', effort: s.effort ?? '', enabled,
     };
     const tags: string[] = [];
-    if (s.model) tags.push(s.model.replace('claude-', '')); else if (s.modelTier) tags.push(s.modelTier);
+    // Tag the lane and the model that lane will actually use, so the row never
+    // advertises a model the repo would not run.
+    const rowLane = s.lane ?? accountLane;
+    if (s.lane) tags.push(s.lane);
+    const laneModel = rowLane === 'codex' ? s.codexModel : s.model;
+    if (laneModel) tags.push(laneModel.replace('claude-', '')); else if (rowLane !== 'codex' && s.modelTier) tags.push(s.modelTier);
     if (s.budgetCents) tags.push(`${s.budgetCents}¢/run`);
     if (s.trigger?.slug) tags.push(`slug:${s.trigger.slug}`);
     if (s.trigger?.label) tags.push(`label:${s.trigger.label}`);
@@ -967,8 +1004,9 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
         <div class="field mt16"><label>Repository <span class="faint">(owner/repo)</span></label><input name="repo" id="f_repo" placeholder="acme/api" required></div>
         <div class="row3 mt14">
           <div class="field"><label>Lane</label><select name="lane" id="f_lane"><option value="">Inherit account default</option><option value="claude">Claude</option><option value="codex">Codex</option></select></div>
-          <div class="field"><label>Model <span class="faint">(override)</span></label><select name="model" id="f_model">${modelOpts('', 'Inherit account default')}</select></div>
-          <div class="field"><label>Codex effort</label><select name="effort" id="f_effort"><option value="">Inherit</option>${laneEfforts('codex').map((e) => `<option value="${e}">${e}</option>`).join('')}</select></div>
+          <div class="field" id="fw_model"><label>Model <span class="faint">(Claude)</span></label><select name="model" id="f_model">${modelOpts('', 'Inherit account default')}</select></div>
+          <div class="field" id="fw_codexmodel" hidden><label>Model <span class="faint">(Codex)</span></label><select name="codexModel" id="f_codexmodel">${codexModelOpts('', 'Inherit account default')}</select></div>
+          <div class="field" id="fw_effort" hidden><label>Codex effort</label><select name="effort" id="f_effort"><option value="">Inherit</option>${laneEfforts('codex').map((e) => `<option value="${e}">${e}</option>`).join('')}</select></div>
         </div>
         <div class="field mt14"><label>Per-run budget <span class="faint">(cents)</span></label><input name="budgetCents" id="f_budget" type="number" placeholder="inherit" class="mono"></div>
         <div class="field mt14"><label>Extra run env <span class="faint">(KEY=value per line)</span></label><input name="env" id="f_env" placeholder="NODE_ENV=test" class="mono"></div>
@@ -982,9 +1020,10 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
       </form>
     </div>
   </div>`;
-  const reposScript = `<script>window.__repoSettings=${JSON.stringify(settingsMap).split('<').join('\\u003c')};
+  const reposScript = `<script>window.__accountLane=${JSON.stringify(accountLane)};window.__repoSettings=${JSON.stringify(settingsMap).split('<').join('\\u003c')};
 (function(){
   var S=window.__repoSettings||{}, listEl=document.getElementById('repolist');
+  document.addEventListener('change',function(e){if(e.target&&e.target.id==='f_lane')laneFields();});
   var search=document.getElementById('reposearch'), info=document.getElementById('repoinfo');
   var modal=document.getElementById('repomodal'), bulkbar=document.getElementById('bulkbar'), bulkcount=document.getElementById('bulkcount');
   var rows=listEl?[].slice.call(listEl.querySelectorAll('.repolistrow')):[];
@@ -1023,7 +1062,12 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
   if(bd)bd.addEventListener('click',function(){bulkSet(false);});
   if(bcl)bcl.addEventListener('click',function(){rows.forEach(function(r){var c=r.querySelector('.repocheck');if(c)c.checked=false;});updateBulk();});
   function setv(id,v){var el=document.getElementById(id);if(el)el.value=v||'';}
-  function openModal(repo){var s=S[repo]||{};setv('f_repo',repo);var fr=document.getElementById('f_repo');fr.readOnly=!!repo;setv('f_model',s.model);setv('f_budget',s.budgetCents);setv('f_env',s.env);setv('f_label',s.label);setv('f_slug',s.slug);setv('f_command',s.command);setv('f_lane',s.lane);setv('f_effort',s.effort);document.getElementById('modaltitle').textContent=repo?'Configure '+repo:'Add a repository';modal.hidden=false;}
+  function laneFields(){var lane=(document.getElementById('f_lane')||{}).value||(window.__accountLane||'claude');var codex=lane==='codex';
+    var show=function(id,on){var el=document.getElementById(id);if(el)el.hidden=!on;};
+    // Only the active lane's model is shown, so a Claude id can never be saved
+    // against a codex repo (or the reverse).
+    show('fw_model',!codex);show('fw_codexmodel',codex);show('fw_effort',codex);}
+  function openModal(repo){var s=S[repo]||{};setv('f_repo',repo);var fr=document.getElementById('f_repo');fr.readOnly=!!repo;setv('f_model',s.model);setv('f_codexmodel',s.codexModel);setv('f_budget',s.budgetCents);setv('f_env',s.env);setv('f_label',s.label);setv('f_slug',s.slug);setv('f_command',s.command);setv('f_lane',s.lane);setv('f_effort',s.effort);laneFields();document.getElementById('modaltitle').textContent=repo?'Configure '+repo:'Add a repository';modal.hidden=false;}
   function closeModal(){modal.hidden=true;}
   var mc=document.getElementById('modalclose'),mx=document.getElementById('modalcancel'),ar=document.getElementById('addrepo');
   if(mc)mc.addEventListener('click',closeModal);if(mx)mx.addEventListener('click',closeModal);
@@ -1090,6 +1134,8 @@ async function viewConnections(deps: DashboardDeps, login: string, url: URL): Pr
   // Feature 009: a latched OAuth rejection is shown here, so a dead ChatGPT
   // connection is visible in the console instead of discovered on a failed run.
   const codexRejectedAt = deps.tenant.codexRejectedAt(login);
+  // A freshly minted onboarding code, shown once after the POST redirect.
+  const connectCode = (url.searchParams.get('code') ?? '').replace(/[^A-Z0-9-]/gi, '').slice(0, 16);
   const acct = deps.tenant.getAccount(login);
   const defaultLane = acct?.defaultLane === 'codex' ? 'codex' : 'claude';
   const codexModel = acct?.codexModel ?? '';
@@ -1157,6 +1203,19 @@ async function viewConnections(deps: DashboardDeps, login: string, url: URL): Pr
     </div>
 
     <div class="card p0">
+      <div class="conn-head"><div class="ico">${ICON.spark ?? ''}</div><div class="grow min0"><div class="cardtitle">Connect from your machine</div>
+        <p class="dim sm mt3">The simplest way to connect Codex: get a command, run it where you use the tool, approve once. Nothing to paste back, no GitHub CLI, no redirect.</p></div></div>
+      <div class="cardpad bt">
+        ${connectCode ? `
+          <p class="sm mb6">Run this on the machine where you use Codex (valid 10 minutes):</p>
+          <p><code id="cc-cmd">npx quellbot-connect codex ${escapeHtml(connectCode)}</code>
+             <button class="btn btns ml8" type="button" onclick="qbCopy('cc-cmd',this)">Copy</button></p>
+          <p class="faint sm mt6">It opens a browser approval for ChatGPT and connects this account. Your own <code>codex</code> login is untouched. Swap <code>codex</code> for <code>claude</code> or <code>fly</code> to connect those instead.</p>
+        ` : `<form method="POST" action="/app/api/connect-code"><button class="btn btnp" type="submit">Get my connect command</button></form>`}
+      </div>
+    </div>
+
+    <div class="card p0">
       <div class="conn-head"><div class="ico">${ICON.spark ?? ''}</div><div class="grow min0"><div class="cardtitle">Codex <span class="dim nrm sm">· OpenAI</span></div><p class="dim sm mt3">A second model lane. Connect an OpenAI account to run reviews, CI triage, and replies on Codex instead of Claude.</p></div>
         <span class="pill ${codex ? 'ok' : ''}" id="codex-pill"><span class="dot"></span>${codex ? 'Connected' : 'Not connected'}</span></div>
       <div class="cardpad bt">
@@ -1165,13 +1224,13 @@ async function viewConnections(deps: DashboardDeps, login: string, url: URL): Pr
           <div class="row-cred mt${codex ? '18' : '0'}">
             <div class="field"><label>Credential type</label><select name="kind" id="codex-kind"><option value="openai_api_key">OpenAI API key (recommended)</option><option value="chatgpt_token">ChatGPT subscription (auth.json)</option></select></div>
             <div class="field"><label>${codex ? 'Replace key or auth.json' : 'Key or auth.json'}</label><input name="secret" id="codex-secret" type="password" placeholder="sk-...  or  {&quot;tokens&quot;:{...}} from ~/.codex/auth.json" autocomplete="off" class="mono"></div>
-            <p class="faint sm mt6">On a <b>ChatGPT subscription</b>, run <code>codex login</code> on your machine and paste the whole contents of <code>~/.codex/auth.json</code>. A raw access token will not work: the CLI's token login expects an agent identity JWT, not a session token.</p>
+            <p class="faint sm mt6">On a <b>ChatGPT subscription</b>, the easy path is the connect command above: run it where you use Codex and approve once. To paste instead, run <code>codex login</code> and paste the whole contents of <code>~/.codex/auth.json</code>. A raw access token will not work, the CLI's token login expects an agent identity JWT, not a session token.</p>
           </div>
           <div class="formactions mt18"><button class="btn btnp" type="submit">Verify &amp; save</button><button class="btn btns" type="button" onclick="qbTest('codex')">Test connection</button>${codex ? '<button class="btn btnd ml-a" type="submit" name="secret" value="">Disconnect</button>' : ''}</div>
         </form>
         <p class="testline mt10" id="codex-line">${codex ? `Connected - ${escapeHtml(codex.kind)}` : ''}</p>
         ${codexRejectedAt ? `<div class="banner bad">OpenAI rejected this ChatGPT connection${codexRejectedAt ? ` on ${escapeHtml(codexRejectedAt.toISOString().slice(0, 10))}` : ''}, so Codex runs are paused. ChatGPT sessions rotate and expire: run <code>codex login</code> again and reconnect above to resume.</div>` : ''}
-        <details class="mt16"><summary>How to connect Codex</summary><ol class="howto"><li>Install the Codex CLI: <code>npm i -g @openai/codex</code></li><li>Paste an OpenAI API key, or run <code>codex login</code> and paste the access token. Stored encrypted; spend is on your own OpenAI account.</li></ol></details>
+        <details class="mt16"><summary>How to connect Codex</summary><ol class="howto"><li><b>ChatGPT subscription:</b> get your connect command above and run it where you use Codex. It approves in the browser and leaves your own <code>codex</code> login untouched.</li><li><b>OpenAI API key:</b> paste it in the field above and hit <b>Test connection</b>.</li><li>To paste a subscription by hand instead, run <code>codex login</code> and paste the whole <code>~/.codex/auth.json</code>. A bare access token will not work: the CLI's token login expects an agent identity JWT, not a session token.</li><li>Stored encrypted, refreshed automatically, and spend stays on your own OpenAI account.</li></ol></details>
       </div>
     </div>
 
@@ -1564,7 +1623,9 @@ a{color:inherit;text-decoration:none}
 .mono{font-family:var(--mono)}.b{font-weight:600}.nrm{font-weight:400}.dim{color:var(--dim)}.faint{color:var(--faint)}
 .sm{font-size:12.5px}.sm2{font-size:13.5px}.grow{flex:1}.min0{min-width:0}.ml-a{margin-left:auto}.ib{display:inline-block}.block{display:block}.tar{text-align:right}.inl{display:inline}
 .mt2{margin-top:2px}.mt3{margin-top:3px}.mt4{margin-top:4px}.mt5{margin-top:5px}.mt7{margin-top:7px}.mt9{margin-top:9px}.mt10{margin-top:10px}.mt12{margin-top:12px}.mt13{margin-top:13px}.mt14{margin-top:14px}.mt16{margin-top:16px}.mt18{margin-top:18px}.mt20{margin-top:20px}.mt22{margin-top:22px}
-.mb6{margin-bottom:6px}.mb7{margin-bottom:7px}.mb12{margin-bottom:12px}.mb14{margin-bottom:14px}.mb15{margin-bottom:15px}.mb16{margin-bottom:16px}.mb18{margin-bottom:18px}
+.mb6{margin-bottom:6px}
+.mt6{margin-top:6px}
+.ml8{margin-left:8px}.mb7{margin-bottom:7px}.mb12{margin-bottom:12px}.mb14{margin-bottom:14px}.mb15{margin-bottom:15px}.mb16{margin-bottom:16px}.mb18{margin-bottom:18px}
 .mw62{max-width:62ch}.mw820{max-width:820px}.mw880{max-width:880px}.w60{width:60px}.ml6{margin-left:6px}
 .ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}.accent{color:var(--accent)}
 code{font-family:var(--mono);font-size:12px;background:var(--panel2);border:1px solid var(--line);padding:2px 6px;border-radius:6px;color:var(--accent-ink)}

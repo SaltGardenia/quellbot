@@ -3,13 +3,14 @@
  * quellbot connect: attach a model or runner credential to your quellbot
  * account from the terminal.
  *
- *   npx quellbot-connect codex        # ChatGPT/Codex, via a browser approval
- *   npx quellbot-connect claude       # Claude subscription token
- *   npx quellbot-connect fly          # Fly.io runner token
+ *   npx quellbot-connect codex  <CODE>   # ChatGPT/Codex, via a browser approval
+ *   npx quellbot-connect claude <CODE>   # Claude subscription token
+ *   npx quellbot-connect fly    <CODE>   # Fly.io runner token
  *
- * Identity: your existing GitHub CLI session (`gh auth token`). You are already
- * authenticated to GitHub, so there is no pairing code, no callback server, and
- * no second login. The token is sent once, used to identify you, never stored.
+ * <CODE> comes from the console (Connections -> "Get my connect command"), which
+ * shows the whole line ready to paste. The code is the identity: it was minted
+ * for one signed-in account and expires in minutes, so there is nothing to
+ * install, no separate login, and no redirect.
  *
  * Codex specifically mints a NEW credential through the device-code flow into a
  * throwaway CODEX_HOME. It deliberately does not read ~/.codex/auth.json: that
@@ -38,28 +39,20 @@ const note = (m) => say(`${C.dim}${m}${C.x}`);
 function usage(code = 0) {
   say(`${C.b}quellbot connect${C.x} - attach a credential to your quellbot account
 
-  ${C.b}npx quellbot-connect codex${C.x}    ChatGPT / Codex  (one browser approval)
-  ${C.b}npx quellbot-connect claude${C.x}   Claude subscription token
-  ${C.b}npx quellbot-connect fly${C.x}      Fly.io runner token
+  ${C.b}npx quellbot-connect codex  <CODE>${C.x}   ChatGPT / Codex  (one browser approval)
+  ${C.b}npx quellbot-connect claude <CODE>${C.x}   Claude subscription token
+  ${C.b}npx quellbot-connect fly    <CODE>${C.x}   Fly.io runner token
 
-Identity comes from your GitHub CLI session, so run ${C.b}gh auth login${C.x} first.
+Get your code (and the whole command, ready to paste) in the console under
+${C.b}Connections${C.x}. It expires in 10 minutes.
 Self-hosted? ${C.b}--host https://your-instance${C.x} or QUELLBOT_HOST.`);
   process.exit(code);
 }
 
-/** Your GitHub CLI token, used once to identify you. Never stored by us. */
-function githubToken() {
-  try {
-    const t = execFileSync('gh', ['auth', 'token'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-    if (t) return t;
-  } catch { /* not installed, or not logged in */ }
-  return null;
-}
-
-async function post(host, ghToken, payload) {
+async function post(host, connectCode, payload) {
   const res = await fetch(`${host.replace(/\/+$/, '')}/api/connect`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${ghToken}` },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${connectCode}` },
     body: JSON.stringify(payload),
   });
   let body = {};
@@ -167,15 +160,15 @@ async function main() {
   if (argv.includes('-h') || argv.includes('--help')) usage(0);
   const valueOf = (n) => { const i = argv.indexOf(`--${n}`); return i >= 0 ? argv[i + 1] : undefined; };
   const host = valueOf('host') || process.env.QUELLBOT_HOST || DEFAULT_HOST;
-  const what = argv.find((a) => !a.startsWith('--') && a !== valueOf('host'));
+  const positional = argv.filter((a) => !a.startsWith('--') && a !== valueOf('host'));
+  const what = positional[0];
+  const connectCode = positional[1] || valueOf('code') || process.env.QUELLBOT_CODE;
 
   say(`${C.b}quellbot connect${C.x} ${C.dim}-> ${host}${C.x}\n`);
   if (!what) usage(1);
-
-  const ghToken = githubToken();
-  if (!ghToken) {
-    bad('No GitHub CLI session found.');
-    note('quellbot identifies you by your GitHub login. Run `gh auth login`, then re-run this.');
+  if (!connectCode) {
+    bad('Missing your connect code.');
+    note('Open the console under Connections, hit "Get my connect command", and paste the line it shows.');
     process.exit(1);
   }
 
@@ -184,7 +177,7 @@ async function main() {
 
   process.stdout.write(`\nConnecting ${cred.label}... `);
   try {
-    const { status, body } = await post(host, ghToken, { kind: cred.kind, secret: cred.secret });
+    const { status, body } = await post(host, connectCode, { kind: cred.kind, secret: cred.secret });
     if (status === 200) {
       say(`${C.g}done${C.x}${body.account ? ` ${C.dim}(@${body.account})${C.x}` : ''}`);
       say('');
