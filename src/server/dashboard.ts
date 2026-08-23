@@ -13,7 +13,11 @@ import { signCookie, verifyCookie, generateToken, timingSafeEqualStr } from '../
 import { verifyClaudeCredential, verifyCodexCredential, verifyFly } from '../shared/verify.ts';
 import { connectCredential, type ConnectKind } from '../tenant/connect-credential.ts';
 import { laneStaticModels, laneEfforts } from '../shared/lane.ts';
+import { CURRENT_TERMS_VERSION, TERMS_URL, PRIVACY_URL, needsConsent } from '../shared/terms.ts';
+import { readCappedBody } from './body.ts';
+import { planForStatus, planNeedsAttention } from '../tenant/plan.ts';
 import type { TenantStore, RepoSettings } from '../tenant/store.ts';
+import { DEFAULT_ACCOUNT_TRIGGERS } from '../tenant/store.ts';
 import type { Alert, AlertStore } from '../ports/index.ts';
 import type { Mailer } from '../shared/email.ts';
 import type { ModelInfo } from '../shared/models.ts';
@@ -23,6 +27,9 @@ export interface InstallStatus {
   installed: boolean;
   repoCount?: number;
   repos?: string[];
+  /** Lowercased full names of the PRIVATE repos, so the console can show which
+   *  ones the plan gate is holding. */
+  privateRepos?: string[];
   detail: string;
 }
 
@@ -93,6 +100,20 @@ export interface DashboardDeps {
   listCodexModels: (login: string) => Promise<ModelInfo[]>;
   flyDefaults: { app: string; image: string };
   openSignup: boolean;
+  /** Called once when sign-in creates a brand-new account (welcome mail). */
+  onAccountCreated?: (login: string) => void;
+  /**
+   * Absent when Dodo is not configured (local dev, CI), which is why it is
+   * optional rather than a disabled object: with no billing there is no plan,
+   * no upsell, and nothing gated, so the UI omits the whole surface.
+   */
+  billing?: {
+    /** Where a fresh checkout sends the user; the plan is granted by webhook. */
+    startCheckout: (login: string) => Promise<string>;
+    /** Hosted portal to change or cancel; null before anyone has ever paid. */
+    portalLink: (login: string) => Promise<string | null>;
+    priceLabel: string;
+  };
   log?: (m: string) => void;
 }
 
@@ -122,7 +143,7 @@ const STATE = 'qb_state';
 const INVITE = 'qb_invite';
 const THEME = 'qb_theme';
 
-type View = 'overview' | 'runs' | 'run' | 'repos' | 'conn' | 'triggers' | 'usage' | 'alerts' | 'invites';
+type View = 'overview' | 'runs' | 'run' | 'repos' | 'conn' | 'triggers' | 'usage' | 'billing' | 'alerts' | 'invites';
 
 // ------------------------------- plumbing -------------------------------
 
@@ -135,21 +156,95 @@ function cookies(req: IncomingMessage): Record<string, string> {
   return out;
 }
 
+/**
+ * The address to send transactional mail to.
+ *
+ * Prefers the primary VERIFIED address from /user/emails. Unverified addresses
+ * are skipped deliberately: sending to one means mailing an address the owner
+ * has never proven they control, which is both a deliverability problem and a
+ * way to have quellbot send mail to a stranger. Falls back to the public
+ * profile address, then to nothing, and never throws: a failure here must not
+ * be able to break sign-in.
+ */
+async function primaryVerifiedEmail(accessToken: string, publicEmail: string | null): Promise<string | null> {
+  try {
+    const res = await fetch('https://api.github.com/user/emails', {
+      headers: { authorization: `Bearer ${accessToken}`, 'user-agent': 'quellbot', accept: 'application/vnd.github+json' },
+    });
+    if (res.ok) {
+      const list = (await res.json()) as Array<{ email?: string; primary?: boolean; verified?: boolean }>;
+      const hit = list.find((e) => e.primary && e.verified && e.email) ?? list.find((e) => e.verified && e.email);
+      if (hit?.email) return hit.email;
+    }
+  } catch { /* fall through to the public address */ }
+  return publicEmail;
+}
+
 export function sessionLogin(req: IncomingMessage, sessionSecret: string): string | null {
   const c = cookies(req)[COOKIE];
   return c ? verifyCookie(c, sessionSecret) : null;
 }
 
-async function readBody(req: IncomingMessage): Promise<Record<string, string>> {
-  const chunks: Buffer[] = [];
-  for await (const c of req) chunks.push(c as Buffer);
-  const params = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
-  return Object.fromEntries(params);
+/**
+ * Read a dashboard form body. Capped: these are settings forms and pasted
+ * credentials, so 1MB is already generous, and without a limit a signed-in
+ * (or merely session-less) caller can make the process buffer arbitrarily much.
+ * Oversized bodies read as empty, which every caller already treats as a
+ * missing field rather than a valid value.
+ */
+const MAX_FORM_BYTES = 1_000_000;
+
+/**
+ * Read a dashboard form body, or null when it is too large.
+ *
+ * NULL, not `{}`. Handlers read checkboxes as "present or not", so an empty
+ * object is indistinguishable from a form with every box unticked: an oversized
+ * body used to silently save slugOn=false, autoBuild=false and labelingOn=false,
+ * meaning a megabyte pasted into one field turned three features off instead of
+ * being rejected. Callers must treat null as refuse, never as "no fields set".
+ */
+async function readBody(req: IncomingMessage): Promise<Record<string, string> | null> {
+  try {
+    const raw = await readCappedBody(req, MAX_FORM_BYTES);
+    return Object.fromEntries(new URLSearchParams(raw.toString('utf8')));
+  } catch {
+    return null;
+  }
 }
 
 /** A client fetch sends this header so the endpoint answers 204 instead of a redirect (no page reload). */
 function isXhr(req: IncomingMessage): boolean {
   return (req.headers['x-requested-with'] ?? '') === 'fetch';
+}
+
+/**
+ * CSRF defence for state-changing requests: the browser must say the request
+ * came from our own origin.
+ *
+ * The session cookie is SameSite=Lax, which already stops a cross-site form
+ * POST from carrying it, so this is the second lock rather than the only one.
+ * `requireHeader` decides what an absent Origin AND Referer means, and both
+ * answers are correct for their surface:
+ *
+ *  - Browser surfaces (`/app`) pass true. Every browser sends Origin on a
+ *    cross-site POST, so absence is not a normal browser request and trusting
+ *    it lets anything that strips the header walk through the gate.
+ *  - Non-browser callers (the connect CLI on /api/connect) pass false: curl and
+ *    Node send neither header, and they cannot be induced to carry a victim's
+ *    cookie, which is the whole premise of CSRF.
+ */
+export function sameOrigin(
+  headers: { origin?: string | undefined; referer?: string | undefined },
+  publicUrl: string,
+  requireHeader = false,
+): boolean {
+  const claimed = headers.origin || headers.referer;
+  if (!claimed) return !requireHeader;
+  try {
+    return new URL(claimed).origin === new URL(publicUrl).origin;
+  } catch {
+    return false; // an unparseable Origin is a forgery attempt, not a bare client
+  }
 }
 
 /**
@@ -182,8 +277,21 @@ function json(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) });
   res.end(payload);
 }
+/**
+ * Whether cookies may carry the Secure flag.
+ *
+ * Set from the deployment's own PUBLIC_URL rather than per-request, because a
+ * request's own scheme is http behind Fly's TLS-terminating proxy and would
+ * make production look insecure. Local dev on http://localhost must NOT set
+ * Secure or the browser drops the cookie and sign-in silently fails.
+ */
+let secureCookies = false;
+export function setSecureCookies(on: boolean): void { secureCookies = on; }
+
 function cookie(name: string, value: string, maxAge: number): string {
-  return `${name}=${encodeURIComponent(value)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}`;
+  // Secure keeps the session cookie off any plaintext request. Without it a
+  // single http:// link to the console leaks a valid session to the network.
+  return `${name}=${encodeURIComponent(value)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAge}${secureCookies ? '; Secure' : ''}`;
 }
 function themeCookie(req: IncomingMessage): 'dark' | 'light' {
   return cookies(req)[THEME] === 'light' ? 'light' : 'dark';
@@ -213,6 +321,11 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     authorize.searchParams.set('client_id', deps.clientId);
     authorize.searchParams.set('redirect_uri', `${deps.publicUrl}/auth/github/callback`);
     authorize.searchParams.set('state', state);
+    // Without this the token cannot read /user/emails, and GitHub only returns
+    // an address on /user if the user made it public, which most have not. No
+    // address means no welcome mail and no health alerts, so the feature would
+    // silently do nothing for nearly everyone.
+    authorize.searchParams.set('scope', 'user:email');
     redirect(res, authorize.toString(), setCookies);
     return true;
   }
@@ -237,9 +350,10 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       const userRes = await fetch('https://api.github.com/user', {
         headers: { authorization: `Bearer ${tok.access_token}`, 'user-agent': 'quellbot', accept: 'application/vnd.github+json' },
       });
-      const user = (await userRes.json()) as { login?: string };
+      const user = (await userRes.json()) as { login?: string; email?: string | null };
       if (!user.login) throw new Error('no user');
       const login = user.login;
+      const email = await primaryVerifiedEmail(tok.access_token, user.email ?? null);
 
       let inviteEmail: string | null = null;
       const inviteTok = jar[INVITE];
@@ -253,8 +367,27 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
         return true;
       }
       if (inviteEmail) deps.tenant.acceptEmailInvite(inviteEmail, login);
-      deps.tenant.ensureAccount(login, isAdmin ? 'admin-seed' : 'oauth', isAdmin ? { role: 'admin' } : {});
-      redirect(res, '/app', [
+      const isNewAccount = !deps.tenant.getAccount(login);
+      deps.tenant.ensureAccount(login, isAdmin ? 'admin-seed' : 'oauth', {
+        ...(isAdmin ? { role: 'admin' as const } : {}),
+        ...(email ? { email } : {}),
+      });
+      // Isolated: this is optional mail running INSIDE the OAuth callback. A
+      // synchronous throw would fail sign-in after the account already exists,
+      // and the retry would see an existing account and skip the welcome
+      // forever, losing both the session and the email.
+      if (isNewAccount) {
+        try {
+          void Promise.resolve(deps.onAccountCreated?.(login)).catch((e: unknown) =>
+            deps.log?.(`[welcome] ${(e as Error).message}`));
+        } catch (e) {
+          deps.log?.(`[welcome] ${(e as Error).message}`);
+        }
+      }
+      // The /app guard would redirect here anyway; going straight there saves a
+      // hop and makes the consent step the first thing a new account sees.
+      const landing = needsConsent(deps.tenant.acceptedTermsVersion(login)) ? '/app/consent' : '/app';
+      redirect(res, landing, [
         cookie(COOKIE, signCookie(login, deps.sessionSecret), 604800),
         `${STATE}=; Path=/; Max-Age=0`,
         `${INVITE}=; Path=/; Max-Age=0`,
@@ -267,12 +400,35 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
   }
 
   if (path === '/auth/logout') {
-    redirect(res, '/app', `${COOKIE}=; HttpOnly; Path=/; Max-Age=0`);
+    // Attributes must match the cookie that was set, Secure included, or the
+    // browser treats this as a different cookie and the session survives logout.
+    redirect(res, '/app', `${COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${secureCookies ? '; Secure' : ''}`);
     return true;
   }
 
   if (path === '/app' || path.startsWith('/app/')) {
     const theme = themeCookie(req);
+    // CSRF: every state-changing dashboard request in one place, so a new
+    // endpoint is covered the day it is added rather than the day someone
+    // remembers to guard it. Connecting a credential, changing a budget and
+    // disabling a repo are all reachable by POST from this session.
+    if (req.method === 'POST' && !sameOrigin(req.headers as { origin?: string; referer?: string }, deps.publicUrl, true)) {
+      if (isXhr(req)) return json(res, 403, { ok: false, detail: 'Request blocked: it did not come from quellbot.' }), true;
+      html(res, 403, minimalPage('Blocked', 'That request did not come from quellbot. Go back and try again.', theme));
+      return true;
+    }
+    // Read the form ONCE here and refuse an oversized one before any handler
+    // runs, so no handler can observe the "every checkbox unticked" illusion.
+    let postBody: Record<string, string> = {};
+    if (req.method === 'POST') {
+      const parsed = await readBody(req);
+      if (parsed === null) {
+        if (isXhr(req)) return json(res, 413, { ok: false, detail: 'That form was too large.' }), true;
+        html(res, 413, minimalPage('Too large', 'That form was too large to process. Shorten the fields and try again.', theme));
+        return true;
+      }
+      postBody = parsed;
+    }
     // Theme toggle works signed-in or out (the sign-in page has a toggle too).
     if (path === '/app/theme') {
       const to = url.searchParams.get('to') || '/app';
@@ -285,6 +441,36 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       html(res, 200, signinPage(deps, theme, url.searchParams.get('denied') ? 'denied' : 'signin', null));
       return true;
     }
+
+    // Feature 007: the consent gate. Guards app ENTRY, not just the OAuth
+    // callback, so a deep link or a still-valid session from before the version
+    // bump cannot walk past it. /app/consent itself is exempt or it would
+    // redirect to itself forever.
+    const accepted = deps.tenant.acceptedTermsVersion(login);
+    if (path === '/app/consent') {
+      if (req.method === 'POST') {
+        const body = postBody;
+        if (body['agree'] !== 'yes') {
+          html(res, 200, consentPage(theme, login, !!accepted, true));
+          return true;
+        }
+        deps.tenant.recordTermsAcceptance(login, CURRENT_TERMS_VERSION);
+        deps.log?.(`[consent] ${login} accepted terms ${CURRENT_TERMS_VERSION}`);
+        redirect(res, '/app');
+        return true;
+      }
+      // Already up to date: nothing to consent to, so don't show a dead page.
+      if (!needsConsent(accepted)) { redirect(res, '/app'); return true; }
+      html(res, 200, consentPage(theme, login, !!accepted));
+      return true;
+    }
+    if (needsConsent(accepted)) {
+      // XHR callers get a status they can act on rather than a login page's HTML.
+      if (isXhr(req)) return json(res, 403, { ok: false, detail: 'Accept the updated terms to continue.' }), true;
+      redirect(res, '/app/consent');
+      return true;
+    }
+
     const isAdmin = deps.adminLogins.has(login.toLowerCase()) || deps.tenant.isAdmin(login);
 
     // live test endpoints. POST tests the value typed into the form (before
@@ -298,7 +484,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       let kind: CredentialKind = 'claude_oauth_token';
       let secret = '';
       if (req.method === 'POST') {
-        const b = await readBody(req);
+        const b = postBody;
         secret = (b['secret'] ?? '').trim();
         kind = b['kind'] === 'anthropic_api_key' ? 'anthropic_api_key' : 'claude_oauth_token';
       }
@@ -310,7 +496,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     if (path === '/app/api/test/fly') {
       let apiToken = '', app = '';
       if (req.method === 'POST') {
-        const b = await readBody(req);
+        const b = postBody;
         apiToken = (b['apiToken'] ?? '').trim();
         app = (b['app'] ?? '').trim();
       }
@@ -323,7 +509,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       let kind: 'openai_api_key' | 'chatgpt_token' = 'openai_api_key';
       let secret = '';
       if (req.method === 'POST') {
-        const b = await readBody(req);
+        const b = postBody;
         secret = (b['secret'] ?? '').trim();
         kind = b['kind'] === 'chatgpt_token' ? 'chatgpt_token' : 'openai_api_key';
       }
@@ -339,7 +525,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     // share one handler; connectCredential does the verify-then-store.
     for (const form of CREDENTIAL_FORMS) {
       if (req.method !== 'POST' || path !== form.path) continue;
-      const body = await readBody(req);
+      const body = postBody;
       const secret = (body['secret'] ?? '').trim();
       if (!secret) { form.clear(deps, login); redirect(res, `/app/connections?${form.flash}=cleared`); return true; }
       const v = await connectCredential(deps.tenant, login, form.kindOf(body['kind']), secret);
@@ -352,7 +538,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       return true;
     }
     if (req.method === 'POST' && path === '/app/api/lane') {
-      const body = await readBody(req);
+      const body = postBody;
       const lane = body['defaultLane'] === 'codex' ? 'codex' : 'claude';
       deps.tenant.setDefaultLane(login, lane);
       deps.tenant.setCodexDefaults(login, (body['codexModel'] ?? '').trim() || null, (body['codexEffort'] ?? '').trim() || null);
@@ -360,7 +546,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       return true;
     }
     if (req.method === 'POST' && path === '/app/api/fly') {
-      const body = await readBody(req);
+      const body = postBody;
       const apiToken = (body['apiToken'] ?? '').trim();
       if (!apiToken) {
         deps.tenant.clearAccountFly(login);
@@ -382,7 +568,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       return true;
     }
     if (req.method === 'POST' && path === '/app/api/repo') {
-      const body = await readBody(req);
+      const body = postBody;
       const repo = (body['repo'] ?? '').trim();
       if (repo.includes('/')) {
         // Only ever write settings for a repo this account owns (App installed on it).
@@ -404,14 +590,12 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
         patch['effort'] = effort || undefined;
         const budget = body['budgetCents'];
         if (budget) patch['budgetCents'] = Number.parseInt(budget, 10) || 0;
-        const trigger: Record<string, string> = {};
-        const tl = body['triggerLabel']?.trim();
-        const ts = body['triggerSlug']?.trim();
-        const tc = body['triggerCommand']?.trim();
-        if (tl) trigger['label'] = tl;
-        if (ts) trigger['slug'] = ts;
-        if (tc) trigger['command'] = tc;
-        if (Object.keys(trigger).length) patch['trigger'] = trigger;
+        // Blank means "inherit the account default", so an empty box clears the
+        // override rather than configuring the repo with no triggers at all.
+        const slugs = (body['triggerSlugs'] ?? '').split('\n').map((s) => s.trim()).filter(Boolean).slice(0, 10);
+        patch['trigger'] = slugs.length ? { slugs } : undefined;
+        const ab = (body['autoBuild'] ?? '').trim();
+        patch['autoBuild'] = ab === 'on' ? true : ab === 'off' ? false : undefined;
         const envRaw = body['env'];
         if (envRaw && envRaw.trim()) {
           const env: Record<string, string> = {};
@@ -435,7 +619,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     }
 
     if (req.method === 'POST' && path === '/app/api/repo/enabled') {
-      const body = await readBody(req);
+      const body = postBody;
       const repo = (body['repo'] ?? '').trim();
       const enabled = body['enabled'] === 'true';
       if (repo.includes('/')) {
@@ -453,7 +637,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     }
 
     if (req.method === 'POST' && path === '/app/api/repo/bulk-enabled') {
-      const body = await readBody(req);
+      const body = postBody;
       const enabled = body['enabled'] === 'true';
       const repos = (body['repos'] ?? '').split(',').map((s) => s.trim()).filter((r) => r.includes('/'));
       // Only ever toggle repos this account owns (App installed on them).
@@ -464,13 +648,13 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       return true;
     }
     if (req.method === 'POST' && path === '/app/api/model') {
-      const body = await readBody(req);
+      const body = postBody;
       deps.tenant.setAccountModel(login, (body['model'] ?? '').trim() || null);
       redirect(res, '/app/repositories?model=ok');
       return true;
     }
     if (req.method === 'POST' && path === '/app/api/prreview') {
-      const body = await readBody(req);
+      const body = postBody;
       const on = body['on'] === 'on';
       const maxAdds = Math.max(100, Number.parseInt(body['maxAdds'] ?? '', 10) || 7000);
       deps.tenant.setPrReview(login, on, maxAdds);
@@ -478,13 +662,30 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       return true;
     }
     if (req.method === 'POST' && path === '/app/api/ci') {
-      const body = await readBody(req);
+      const body = postBody;
       deps.tenant.setCiTriage(login, body['on'] === 'on');
       redirect(res, '/app/triggers?saved=1');
       return true;
     }
+    // Billing. Both of these hand the user off to a Dodo-hosted page: no card
+    // details ever reach quellbot, and nothing here grants a plan. Entitlement
+    // is only ever set by the verified webhook, never by the user coming back
+    // from checkout, which anyone could do by visiting the return URL.
+    if (req.method === 'POST' && (path === '/app/api/billing/checkout' || path === '/app/api/billing/portal')) {
+      if (!deps.billing) { redirect(res, '/app'); return true; }
+      const wantsPortal = path.endsWith('/portal');
+      try {
+        const to = wantsPortal ? await deps.billing.portalLink(login) : await deps.billing.startCheckout(login);
+        if (!to) { redirect(res, '/app/billing?err=no_subscription'); return true; }
+        redirect(res, to);
+      } catch (e) {
+        deps.log?.(`[billing] ${wantsPortal ? 'portal' : 'checkout'} failed for @${login}: ${(e as Error).message}`);
+        redirect(res, '/app/billing?err=billing_unavailable');
+      }
+      return true;
+    }
     if (req.method === 'POST' && path === '/app/api/budget') {
-      const body = await readBody(req);
+      const body = postBody;
       const toCents = (v?: string): number | null | undefined => {
         const t = (v ?? '').trim();
         if (!t) return null; // blank clears back to the deployment default
@@ -499,25 +700,30 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       return true;
     }
     if (req.method === 'POST' && path === '/app/api/alerts/dismiss') {
-      const body = await readBody(req);
+      const body = postBody;
       const id = (body['id'] ?? '').trim();
       if (id) await deps.alerts.dismiss(login, id); // account-scoped inside the store
       redirect(res, '/app/alerts');
       return true;
     }
     if (req.method === 'POST' && path === '/app/api/triggers') {
-      const body = await readBody(req);
+      const body = postBody;
+      // The slug box is one-per-line. An empty list would silently disable
+       // auto-triggering while the toggle still said "on", so it falls back to
+       // the defaults; turning it off is what the toggle is for.
+      const slugs = (body['slugs'] ?? '').split('\n').map((s) => s.trim()).filter(Boolean).slice(0, 10);
       deps.tenant.setAccountTriggers(login, {
-        labelOn: body['labelOn'] === 'on', label: (body['label'] ?? '').trim() || 'fix-me',
-        slugOn: body['slugOn'] === 'on', slug: (body['slug'] ?? '').trim() || 'fix:',
-        commandOn: body['commandOn'] === 'on', command: (body['command'] ?? '').trim() || '/fix',
+        slugOn: body['slugOn'] === 'on',
+        slugs: slugs.length ? slugs : [...DEFAULT_ACCOUNT_TRIGGERS.slugs],
+        autoBuild: body['autoBuild'] === 'on',
+        labelingOn: body['labelingOn'] === 'on',
       });
       redirect(res, '/app/triggers?saved=1');
       return true;
     }
     if (req.method === 'POST' && path === '/app/api/invite') {
       if (!isAdmin) return json(res, 403, { error: 'admin_only' }), true;
-      const body = await readBody(req);
+      const body = postBody;
       const email = (body['email'] ?? '').trim().toLowerCase();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
         redirect(res, '/app/invitations?invite=bad&msg=' + encodeURIComponent('Enter a valid email.'));
@@ -533,7 +739,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     }
     if (req.method === 'POST' && path === '/app/api/invite/revoke') {
       if (!isAdmin) return json(res, 403, { error: 'admin_only' }), true;
-      const body = await readBody(req);
+      const body = postBody;
       const em = body['email'];
       if (em) deps.tenant.revokeEmailInvite(em);
       redirect(res, '/app/invitations');
@@ -549,6 +755,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     else if (path === '/app/connections') view = 'conn';
     else if (path === '/app/triggers') view = 'triggers';
     else if (path === '/app/usage') view = 'usage';
+    else if (path === '/app/billing') view = 'billing';
     else if (path === '/app/alerts') view = 'alerts';
     else if (path === '/app/invitations') view = 'invites';
     else if (path !== '/app') { redirect(res, '/app'); return true; }
@@ -585,17 +792,18 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
   } else if (view === 'runs') body = viewRuns(snap, ctx.url);
   else if (view === 'repos') {
     const [inst, models] = await Promise.all([
-      deps.verifyInstall(login).catch((): InstallStatus => ({ installed: false, repos: [], detail: '' })),
+      deps.verifyInstall(login).catch((): InstallStatus => ({ installed: false, repos: [], privateRepos: [], detail: '' })),
       deps.listModels().catch((): ModelInfo[] => []),
     ]);
     body = viewRepos(deps, login, ctx.url, snap, inst, models);
   } else if (view === 'conn') body = await viewConnections(deps, login, ctx.url);
   else if (view === 'triggers') body = viewTriggers(deps, login, ctx.url);
   else if (view === 'usage') body = viewUsage(snap, ctx.url);
+  else if (view === 'billing') body = viewBilling(deps, login, ctx.url);
   else if (view === 'alerts') body = viewAlerts(await deps.alerts.list(login).catch(() => []), ctx.url);
   else if (view === 'invites') body = viewInvites(deps, ctx.url);
   else {
-    const inst = await deps.verifyInstall(login).catch((): InstallStatus => ({ installed: false, repos: [], detail: '' }));
+    const inst = await deps.verifyInstall(login).catch((): InstallStatus => ({ installed: false, repos: [], privateRepos: [], detail: '' }));
     body = viewOverview(deps, login, snap, inst);
   }
 
@@ -607,6 +815,7 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
     conn: ['Connections', 'verified live'],
     triggers: ['Triggers', 'account defaults'],
     usage: ['Usage & budget', monthLabel()],
+    billing: ['Plan & billing', planLabel(deps, login)],
     alerts: ['Alerts', ''],
     invites: ['Team & invites', humanCount(deps.tenant.listEmailInvites().length, 'invite')],
   };
@@ -632,6 +841,7 @@ function shell(o: { view: View; title: string; sub: string; ctx: Ctx; activeCoun
       ${nav('runs', '/app/runs', 'Runs', NAV.runs, o.activeCount ? `<span class="navbadge">${o.activeCount}</span>` : '')}
       ${nav('repos', '/app/repositories', 'Repositories', NAV.repos)}
       ${nav('usage', '/app/usage', 'Usage & budget', NAV.usage)}
+      ${ctx.deps.billing ? nav('billing', '/app/billing', 'Plan & billing', NAV.billing) : ''}
       <div class="navdiv"></div>
       <div class="navsect">Settings</div>
       ${nav('conn', '/app/connections', 'Connections', NAV.conn)}
@@ -651,7 +861,7 @@ function shell(o: { view: View; title: string; sub: string; ctx: Ctx; activeCoun
         <div class="acct-id"><div class="acct-login">@${escapeHtml(login)}</div><div class="faint sm">${isAdmin ? 'Admin' : 'Member'}</div></div>
         <a href="/auth/logout" class="faint sm signout">Sign out</a>
       </div>
-      <div class="legalrow"><a href="https://quellbot.vercel.app/privacy.html" target="_blank" rel="noopener">Privacy</a><span>·</span><a href="https://quellbot.vercel.app/terms.html" target="_blank" rel="noopener">Terms</a></div>
+      <div class="legalrow"><a href="https://quellbot.dev/privacy" target="_blank" rel="noopener">Privacy</a><span>·</span><a href="https://quellbot.dev/terms" target="_blank" rel="noopener">Terms</a><span>·</span><a href="https://quellbot.dev/refunds" target="_blank" rel="noopener">Refunds</a><span>·</span><a href="mailto:support@quellbot.dev">Support</a></div>
     </div>
   </aside>
   <div class="main">
@@ -660,7 +870,7 @@ function shell(o: { view: View; title: string; sub: string; ctx: Ctx; activeCoun
       <div class="grow"></div>
       <button class="iconbtn" onclick="qbTheme()" title="Toggle theme"><span class="ic-sun">${ICON.sun}</span><span class="ic-moon">${ICON.moon}</span></button>
       <button class="iconbtn" id="bell" onclick="qbBell()" title="Recent activity"><span class="belldot"></span>${ICON.bell}</button>
-      <a class="topdoc" href="https://quellbot.vercel.app" target="_blank" rel="noopener">Docs ↗</a>
+      <a class="topdoc" href="https://quellbot.dev" target="_blank" rel="noopener">Docs ↗</a>
     </header>
     <div class="notifpop" id="notifpop" hidden>
       <div class="notifhead"><span>Recent activity</span><a href="/app/runs" class="faint sm">All runs</a></div>
@@ -743,7 +953,7 @@ function viewOverview(deps: DashboardDeps, login: string, snap: Snapshot, inst: 
   const statCard = (kick: string, num: string, sub: string, chart: string) =>
     `<div class="card stat"><div class="kick">${kick}</div><div class="statrow"><span class="statnum">${num}</span>${sub}</div>${chart}</div>`;
 
-  return `${setup}
+  return `${planGateBanner(deps, login, inst)}${setup}
   <div class="stats">
     ${statCard('Activity · 30d', String(in30.length), last7 ? `<span class="delta ok">+${last7} · 7d</span>` : `<span class="delta dim">no activity</span>`, spark)}
     ${statCard('PRs opened', String(prs.length), `<span class="dim sm">of ${fixes.length} fix${fixes.length === 1 ? '' : 'es'}</span>`, `<div class="dim sm statnote">${noFix} no-fix · ${blocked} blocked</div>`)}
@@ -919,6 +1129,7 @@ function checkRow(name: string, val: string, tone: string): string {
 }
 
 function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot, inst: InstallStatus, models: ModelInfo[]): string {
+  const gateBanner = planGateBanner(deps, login, inst);
   const overrides = deps.tenant.listRepoSettingsForAccount(login);
   const names = new Set<string>();
   (inst.repos ?? []).forEach((n) => names.add(n));
@@ -941,7 +1152,7 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
     <form method="POST" action="/app/api/model" class="modelform mt14"><select name="model" class="grow">${modelOpts(curModel, 'Platform default')}</select><button class="btn btnp" type="submit">Save</button></form>
   </div>`;
 
-  const settingsMap: Record<string, { model: string; codexModel: string; budgetCents: string; label: string; slug: string; command: string; env: string; lane: string; effort: string; enabled: boolean }> = {};
+  const settingsMap: Record<string, { model: string; codexModel: string; budgetCents: string; slugs: string; autoBuild: string; env: string; lane: string; effort: string; enabled: boolean }> = {};
   const rows = list.map((name) => {
     const s = deps.tenant.getRepoSettings(name);
     const rr = snap.runs.filter((r) => r.repo.toLowerCase() === name.toLowerCase());
@@ -951,7 +1162,8 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
     const enabled = s.enabled !== false;
     settingsMap[name] = {
       model: s.model ?? '', budgetCents: s.budgetCents != null ? String(s.budgetCents) : '',
-      label: s.trigger?.label ?? '', slug: s.trigger?.slug ?? '', command: s.trigger?.command ?? '',
+      slugs: (s.trigger?.slugs ?? []).join('\n'),
+      autoBuild: s.autoBuild === undefined ? '' : s.autoBuild ? 'on' : 'off',
       env: s.env ? Object.entries(s.env).map(([k, v]) => `${k}=${v}`).join('\n') : '',
       codexModel: s.codexModel ?? '',
       lane: s.lane ?? '', effort: s.effort ?? '', enabled,
@@ -964,9 +1176,8 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
     const laneModel = rowLane === 'codex' ? s.codexModel : s.model;
     if (laneModel) tags.push(laneModel.replace('claude-', '')); else if (rowLane !== 'codex' && s.modelTier) tags.push(s.modelTier);
     if (s.budgetCents) tags.push(`${s.budgetCents}¢/run`);
-    if (s.trigger?.slug) tags.push(`slug:${s.trigger.slug}`);
-    if (s.trigger?.label) tags.push(`label:${s.trigger.label}`);
-    if (s.trigger?.command) tags.push(`cmd:${s.trigger.command}`);
+    if (s.trigger?.slugs?.length) tags.push(`slugs:${s.trigger.slugs.join(' ')}`);
+    if (s.autoBuild !== undefined) tags.push(s.autoBuild ? 'auto-build' : 'approve-first');
     if (s.credential) tags.push('repo-token');
     if (s.fly) tags.push('own-fly');
     if (!tags.length) tags.push('inherits defaults');
@@ -1016,11 +1227,10 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
         </div>
         <div class="field mt14"><label>Per-run budget <span class="faint">(cents)</span></label><input name="budgetCents" id="f_budget" type="number" placeholder="inherit" class="mono"></div>
         <div class="field mt14"><label>Extra run env <span class="faint">(KEY=value per line)</span></label><input name="env" id="f_env" placeholder="NODE_ENV=test" class="mono"></div>
-        <div class="sectlabel mt18">Triggers</div>
-        <div class="row3">
-          <div class="field"><label>Label</label><input name="triggerLabel" id="f_label" placeholder="fix-me" class="mono"></div>
-          <div class="field"><label>Opening slug</label><input name="triggerSlug" id="f_slug" placeholder="fix:" class="mono"></div>
-          <div class="field"><label>Comment command</label><input name="triggerCommand" id="f_command" placeholder="/fix" class="mono"></div>
+        <div class="sectlabel mt18">Issues</div>
+        <div class="row2">
+          <div class="field"><label>Opening slugs <span class="faint">(one per line, blank inherits)</span></label><textarea name="triggerSlugs" id="f_slugs" rows="3" placeholder="quell:" class="mono"></textarea></div>
+          <div class="field"><label>Auto-build</label><select name="autoBuild" id="f_autobuild"><option value="">Inherit account default</option><option value="on">Yes, build after planning</option><option value="off">No, wait for /build</option></select></div>
         </div>
         <div class="formactions mt20"><button class="btn btnp" type="submit" id="modalsave">Save</button><button type="button" class="btn btns" id="modalcancel">Cancel</button></div>
       </form>
@@ -1073,7 +1283,7 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
     // Only the active lane's model is shown, so a Claude id can never be saved
     // against a codex repo (or the reverse).
     show('fw_model',!codex);show('fw_codexmodel',codex);show('fw_effort',codex);}
-  function openModal(repo){var s=S[repo]||{};setv('f_repo',repo);var fr=document.getElementById('f_repo');fr.readOnly=!!repo;setv('f_model',s.model);setv('f_codexmodel',s.codexModel);setv('f_budget',s.budgetCents);setv('f_env',s.env);setv('f_label',s.label);setv('f_slug',s.slug);setv('f_command',s.command);setv('f_lane',s.lane);setv('f_effort',s.effort);laneFields();document.getElementById('modaltitle').textContent=repo?'Configure '+repo:'Add a repository';modal.hidden=false;}
+  function openModal(repo){var s=S[repo]||{};setv('f_repo',repo);var fr=document.getElementById('f_repo');fr.readOnly=!!repo;setv('f_model',s.model);setv('f_codexmodel',s.codexModel);setv('f_budget',s.budgetCents);setv('f_env',s.env);setv('f_slugs',s.slugs);setv('f_autobuild',s.autoBuild);setv('f_lane',s.lane);setv('f_effort',s.effort);laneFields();document.getElementById('modaltitle').textContent=repo?'Configure '+repo:'Add a repository';modal.hidden=false;}
   function closeModal(){modal.hidden=true;}
   var mc=document.getElementById('modalclose'),mx=document.getElementById('modalcancel'),ar=document.getElementById('addrepo');
   if(mc)mc.addEventListener('click',closeModal);if(mx)mx.addEventListener('click',closeModal);
@@ -1088,6 +1298,7 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
 
   return `
   ${flash(url)}
+  ${gateBanner}
   <style>
 #repolist.repolist{max-height:52vh;overflow-y:auto;overflow-x:hidden}
 .repolistrow{display:flex;align-items:center;gap:12px;padding:13px 16px;border-bottom:1px solid var(--line);transition:background .14s ease}
@@ -1292,11 +1503,23 @@ function viewTriggers(deps: DashboardDeps, login: string, url: URL): string {
   <div class="col">
     <div class="card">
       <div class="cardtitle-lg">Your trigger defaults</div>
-      <p class="dim sm mt4 mb6 mw62">These apply to every repository on your account. Turn a mechanism off to disable it entirely, or change the word it listens for. Per-repo overrides win over these.</p>
+      <p class="dim sm mt4 mb6 mw62">These apply to every repository on your account. Per-repo overrides win over them.</p>
       <form method="POST" action="/app/api/triggers">
-        ${row('Opening slug', 'Issues whose title or body starts with this word are fixed.', 'slugOn', t.slugOn, 'slug', t.slug)}
-        ${row('Label', 'Adding this label to an issue triggers a fix.', 'labelOn', t.labelOn, 'label', t.label)}
-        ${row('Comment command', 'Commenting this on an issue triggers a fix.', 'commandOn', t.commandOn, 'command', t.command)}
+        <div class="field">
+          <label><input type="checkbox" name="slugOn" ${t.slugOn ? 'checked' : ''}> Auto-start work from a new issue</label>
+          <p class="faint sm mt6">One slug per line. A NEW issue whose title or body starts with one of these is planned automatically. This is the <b>only</b> thing that starts work on its own. Anyone with write access can also comment <code>/build</code> on any issue.</p>
+          <textarea name="slugs" rows="3" class="mono" placeholder="quell:">${escapeHtml(t.slugs.join('\n'))}</textarea>
+        </div>
+        <div class="hair mt16 mb14"></div>
+        <div class="field">
+          <label><input type="checkbox" name="autoBuild" ${t.autoBuild ? 'checked' : ''}> Build automatically after planning</label>
+          <p class="faint sm mt6">quellbot always posts a plan first. With this on it then implements the plan and opens a pull request, and you approve by reviewing that pull request. Turn it off to make it post the plan and <b>wait</b> until someone replies <code>/build</code>.</p>
+        </div>
+        <div class="hair mt16 mb14"></div>
+        <div class="field">
+          <label><input type="checkbox" name="labelingOn" ${t.labelingOn ? 'checked' : ''}> Label new issues</label>
+          <p class="faint sm mt6">Applies up to three labels from a fixed set (bug, enhancement, documentation, question, security, performance, needs-info), creating any that are missing. Only ever adds: it never removes your labels and never closes an issue.</p>
+        </div>
         <div class="formactions mt20"><button class="btn btnp" type="submit">Save defaults</button></div>
       </form>
     </div>
@@ -1456,7 +1679,7 @@ export function signinPage(deps: DashboardDeps, theme: 'dark' | 'light', state: 
     <div class="showcase">
       <div class="kick">Issue → pull request</div>
       <h2>The agent writes the fix. You still hold the merge button.</h2>
-      <p class="lead">Every run is credential-free, budget-capped, and passes a deterministic policy gate before a single line reaches your remote.</p>
+      <p class="lead">Every run happens in a throwaway machine in your own cloud, budget-capped, and passes a deterministic policy gate before a single line reaches your remote.</p>
       <div class="card sc-card p0">
         <div class="sc-bar"><span class="d"></span><span class="d"></span><span class="d"></span><span class="mono sm faint ml6">acme/api · issue #412</span></div>
         <div class="sc-body">
@@ -1468,13 +1691,157 @@ export function signinPage(deps: DashboardDeps, theme: 'dark' | 'light', state: 
           ${scStep('', 'Pull request opened for review', '-', 'dim')}
         </div>
       </div>
-      <div class="sc-stats"><div><div class="scn">7</div><div class="dim sm mt5">security invariants</div></div><div><div class="scn">0</div><div class="dim sm mt5">credentials in the sandbox</div></div><div><div class="scn">MIT</div><div class="dim sm mt5">self-hosted, your keys</div></div></div>
+      <div class="sc-stats"><div><div class="scn">8</div><div class="dim sm mt5">security invariants</div></div><div><div class="scn">0</div><div class="dim sm mt5">model runs on our servers</div></div><div><div class="scn">$0</div><div class="dim sm mt5">on public repos, forever</div></div></div>
     </div>
   </div>
 </div></body></html>`;
 }
 function scStep(glyph: string, text: string, time: string, tone: string): string {
   return `<div class="sc-step"><span class="checkg ${tone}">${glyph}</span><span class="grow sm ${tone === 'dim' ? 'faint' : ''}">${text}</span><span class="mono sm faint">${time}</span></div>`;
+}
+
+/**
+ * Feature 007: the consent page. Shown once per Terms version, between a
+ * successful sign-in and the app. `again` distinguishes a first acceptance from
+ * a re-prompt after a version bump, so a returning user is told why they are
+ * seeing this instead of assuming something broke.
+ */
+export function consentPage(theme: 'dark' | 'light', login: string, again: boolean, error = false): string {
+  return `<!doctype html><html lang="en" data-theme="${theme}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Before you start · quellbot</title>${HEAD}</head><body>
+<div class="signin">
+  <div class="signin-left">
+    <div class="signin-brand">${LOGO(24)}<span><b>quell</b><span class="q">bot</span></span></div>
+    <button class="iconbtn signin-theme" onclick="qbTheme()" title="Toggle theme"><span class="ic-sun">${ICON.sun}</span><span class="ic-moon">${ICON.moon}</span></button>
+    <div class="signin-card">
+      <h1>${again ? 'Our terms have changed' : 'One thing before you start'}</h1>
+      <p class="lead">${again
+        ? `We have updated the Terms and Privacy Policy since you last agreed. Please review and accept them to keep using quellbot as <b>@${escapeHtml(login)}</b>.`
+        : `Signed in as <b>@${escapeHtml(login)}</b>. Please read and accept the Terms of Service and Privacy Policy to continue.`}</p>
+      <div class="card bd">
+        <div class="dim sm">The short version, which does not replace reading them:</div>
+        <div class="col gap12 mt10">
+          <div class="wn"><span class="fnum sm">1</span><span class="dim sm">You connect <b>your own</b> model credential and <b>your own</b> Fly account. We store those credentials encrypted and hand them to a machine in your cloud for the length of a run.</span></div>
+          <div class="wn"><span class="fnum sm">2</span><span class="dim sm">Model usage is billed by your provider, to you. quellbot's budget cap is a <b>soft</b> stop, so set a hard spend limit with your provider too.</span></div>
+          <div class="wn"><span class="fnum sm">3</span><span class="dim sm">quellbot opens pull requests and comments. It never merges and never pushes to your default branch. You approve everything.</span></div>
+        </div>
+      </div>
+      ${error ? `<div class="card bad-note mt14">Tick the box to confirm you accept the Terms and Privacy Policy.</div>` : ''}
+      <form method="POST" action="/app/consent" class="mt18">
+        <label class="row-c gap11" style="cursor:pointer">
+          <input type="checkbox" name="agree" value="yes" required>
+          <span class="sm">I have read and accept the
+            <a href="${TERMS_URL}" target="_blank" rel="noopener noreferrer">Terms of Service</a> and the
+            <a href="${PRIVACY_URL}" target="_blank" rel="noopener noreferrer">Privacy Policy</a>.</span>
+        </label>
+        <div class="row-c gap11 mt18">
+          <button class="btn btns" type="submit">Agree and continue</button>
+          <a class="faint sm" href="/auth/logout">Cancel and sign out</a>
+        </div>
+      </form>
+      <div class="faint sm mt14">Version ${escapeHtml(CURRENT_TERMS_VERSION)}</div>
+    </div>
+  </div>
+  <div class="signin-right"><div class="glow"></div></div>
+</div></body></html>`;
+}
+
+/**
+ * The banner shown when the plan gate is actually holding something back.
+ *
+ * The gate is deliberately silent on GitHub: a "your plan expired" comment on a
+ * pull request is a bad way to find out, and on a private repo the whole team
+ * would see it. That silence is only defensible if the console is loud, which
+ * is this. Renders nothing when billing is off, when there is a plan, or when
+ * the account has no private repos, so nobody is nagged about a limit they are
+ * not hitting.
+ */
+function planGateBanner(deps: DashboardDeps, login: string, inst: InstallStatus): string {
+  if (!deps.billing) return '';
+  if (planForStatus(deps.tenant.subscriptionStatus(login)) === 'pro') return '';
+  const gated = inst.privateRepos ?? [];
+  if (!gated.length) return '';
+  const shown = gated.slice(0, 3).map((r) => `<code>${escapeHtml(r)}</code>`).join(', ');
+  const more = gated.length > 3 ? ` and ${gated.length - 3} more` : '';
+  return `<div class="banner warn">
+    <b>${gated.length} private ${gated.length === 1 ? 'repository is' : 'repositories are'} being skipped.</b>
+    quellbot is installed on ${shown}${more}, but private repositories need a plan, so nothing runs on them.
+    Public repositories are unaffected and stay free.
+    <a href="/app/billing">See plans &rarr;</a>
+  </div>`;
+}
+
+/** The plan name, for the page subtitle. */
+function planLabel(deps: DashboardDeps, login: string): string {
+  return planForStatus(deps.tenant.subscriptionStatus(login)) === 'pro' ? 'Pro' : 'Free';
+}
+
+/**
+ * Plan & billing.
+ *
+ * The framing is deliberate: quellbot charges for the product, not for compute,
+ * because the user is already paying their own model and infrastructure bills.
+ * Saying so plainly is what makes an unlimited-runs plan believable rather than
+ * suspicious.
+ */
+function viewBilling(deps: DashboardDeps, login: string, url: URL): string {
+  const billing = deps.billing;
+  if (!billing) return `<div class="card"><p class="dim">Billing is not configured on this deployment.</p></div>`;
+  const status = deps.tenant.subscriptionStatus(login);
+  const plan = planForStatus(status);
+  const acct = deps.tenant.getAccount(login);
+  const renews = acct?.subscriptionRenewsAt;
+  const attention = planNeedsAttention(status);
+
+  const row = (on: boolean, text: string) =>
+    `<div class="row-c gap11"><span class="checkg ${on ? 'ok' : 'dim'}">${on ? '✓' : '·'}</span><span class="sm ${on ? '' : 'faint'}">${text}</span></div>`;
+
+  return `
+  ${flash(url)}
+  <div class="col">
+    ${attention ? `<div class="banner bad">Your last payment did not go through, so the subscription is on hold. Private repositories keep working while the card is retried. Update your payment method below to clear it.</div>` : ''}
+    ${status === 'cancelled' ? `<div class="banner">Your subscription is cancelled and will not renew${renews ? ` on ${escapeHtml(renews.toISOString().slice(0, 10))}` : ''}. Private repositories keep working until then.</div>` : ''}
+
+    <div class="card">
+      <div class="row-end">
+        <div>
+          <div class="kick">Current plan</div>
+          <div class="bignum mt10">${plan === 'pro' ? 'Pro' : 'Free'}<span class="dim nrm sm"> ${plan === 'pro' ? billing.priceLabel : 'public repositories, unlimited'}</span></div>
+        </div>
+        ${plan === 'pro'
+          ? `<form method="POST" action="/app/api/billing/portal"><button class="btn btns" type="submit">Manage subscription</button></form>`
+          : `<form method="POST" action="/app/api/billing/checkout"><button class="btn btnp" type="submit">Upgrade to Pro</button></form>`}
+      </div>
+      ${plan === 'pro' && renews ? `<div class="faint sm mt14">${status === 'cancelled' ? 'Access ends' : 'Renews'} ${escapeHtml(renews.toISOString().slice(0, 10))}</div>` : ''}
+    </div>
+
+    <div class="card">
+      <div class="cardtitle mb16">What each plan includes</div>
+      <div class="row2">
+        <div>
+          <div class="kick mb10">Free</div>
+          <div class="col" style="gap:9px">
+            ${row(true, '<b>Public repositories</b>, unlimited')}
+            ${row(true, 'Fixes, reviews, CI triage, replies')}
+            ${row(true, 'Both model lanes (Claude and Codex)')}
+            ${row(false, 'Private repositories')}
+          </div>
+        </div>
+        <div>
+          <div class="kick mb10">Pro &middot; ${escapeHtml(billing.priceLabel)}</div>
+          <div class="col" style="gap:9px">
+            ${row(true, 'Everything in Free')}
+            ${row(true, '<b>Private repositories</b>')}
+            ${row(true, 'Unlimited runs, no per-seat pricing')}
+            ${row(true, 'Priority support')}
+          </div>
+        </div>
+      </div>
+      <div class="hair mt16 mb14"></div>
+      <p class="dim sm">There is no usage metering here, and that is not a promotion. You connect <b>your own</b> model credential and <b>your own</b> Fly account, so every run is already billed to you by Anthropic or OpenAI and by Fly. quellbot never sits between you and those bills, which means running more costs us essentially nothing and there is nothing for us to ration.</p>
+      <p class="faint sm mt10">Payments are handled by <b>Dodo Payments</b>, our merchant of record, who collect and remit any sales tax or VAT for your country. Card details never reach quellbot.</p>
+      <p class="faint sm mt6">Cancel any time from <b>Manage subscription</b>; access runs to the end of the period you paid for. Full refund within 14 days of your first payment, no reason needed. See the <a href="https://quellbot.dev/refunds" target="_blank" rel="noopener">refund policy</a> or email <a href="mailto:support@quellbot.dev">support@quellbot.dev</a>.</p>
+    </div>
+  </div>`;
 }
 
 function minimalPage(title: string, body: string, theme: 'dark' | 'light'): string {
@@ -1544,6 +1911,12 @@ function flash(url: URL): string {
   if (q.get('invite') === 'sent') return banner('ok', `Invitation emailed to ${m}.`);
   if (q.get('invite') === 'link') return banner('warn', `Invite created. Email isn't configured, so share this link:<br><code>${m}</code>`);
   if (q.get('invite') === 'bad') return banner('bad', m);
+  // Dodo appends status=success to the return URL. It is acknowledged, never
+  // acted on: the plan is granted by the verified webhook, which may land a
+  // moment after the redirect.
+  if (q.get('status') === 'success') return banner('ok', 'Payment received. Your plan activates within a few seconds, refresh if it still says Free.');
+  if (q.get('err') === 'billing_unavailable') return banner('bad', "Couldn't reach the payment provider. Try again in a moment.");
+  if (q.get('err') === 'no_subscription') return banner('warn', 'No subscription to manage yet.');
   return '';
 }
 function banner(tone: string, msg: string): string {
@@ -1614,11 +1987,12 @@ const NAV = {
   triggers: `<svg viewBox="0 0 24 24" fill="none"><path d="M13 2 4 14h7l-1 8 9-12h-7z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>`,
   alerts: `<svg viewBox="0 0 24 24" fill="none"><path d="M18 15V10a6 6 0 10-12 0v5l-1.6 2.4A.6.6 0 004.9 19h14.2a.6.6 0 00.5-1.6L18 15zM10 21.5a2.4 2.4 0 004 0" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   invites: `<svg viewBox="0 0 24 24" fill="none"><rect x="3" y="5" width="18" height="14" rx="2" stroke="currentColor" stroke-width="1.6"/><path d="M4 7l8 6 8-6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`,
+  billing: `<svg viewBox="0 0 24 24" fill="none"><rect x="2.5" y="5" width="19" height="14" rx="2.5" stroke="currentColor" stroke-width="1.6"/><path d="M2.5 10h19M6 15h4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`,
 };
 
 // ------------------------------- styles -------------------------------
 
-const HEAD = `<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Geist:wght@300..800&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet"><style>${STYLE()}</style><script>function qbTheme(){var e=document.documentElement,n=e.getAttribute('data-theme')==='light'?'dark':'light';e.setAttribute('data-theme',n);try{localStorage.setItem('qb_theme',n);}catch(x){}document.cookie='qb_theme='+n+'; Path=/; Max-Age=31536000; SameSite=Lax';}</script>`;
+const HEAD = `<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M7 32 14 19 21 45 28 24 34 36Q38 32 44 32H57' fill='none' stroke='%23E0531F' stroke-width='6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Geist:wght@300..800&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet"><style>${STYLE()}</style><script>function qbTheme(){var e=document.documentElement,n=e.getAttribute('data-theme')==='light'?'dark':'light';e.setAttribute('data-theme',n);try{localStorage.setItem('qb_theme',n);}catch(x){}document.cookie='qb_theme='+n+'; Path=/; Max-Age=31536000; SameSite=Lax';}</script>`;
 
 function STYLE(): string {
   return `

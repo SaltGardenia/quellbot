@@ -10,11 +10,12 @@ covered by tests.
 |---|---|
 | 1 | Unsigned / badly-signed webhooks are rejected with no side effects |
 | 2 | Only users with write/maintain/admin permission can trigger a run |
-| 3 | For API keys, the model credential never leaves the control-plane gateway |
+| 3 | A runner carries only your own credential on your own infra, plus a scoped clone token, with deny-by-default egress; executing work runs in an ephemeral machine |
 | 4 | Diffs touching `.github/workflows/**` are blocked (and the App lacks the `workflows` permission) |
-| 5 | API-key runs stop at a hard cost ceiling |
+| 5 | Runs stop at a hard per-run cost ceiling, and the monthly cap holds new work of every kind |
 | 6 | quellbot never pushes to a default branch and never merges |
 | 7 | Replayed webhook deliveries produce exactly one run |
+| 8 | The control plane runs no model/CLI agent; with no runner connected, compute features are off (no fallback) |
 
 ## The policy gate
 
@@ -41,15 +42,18 @@ deleted.
 
 - **API key** — injected upstream by the gateway only; the sandbox sees a
   single-run gateway token, never the key.
-- **Subscription OAuth token in self-host mode** — passed to *your own* runner
-  (Fly Machine or SSH host) so the agent can authenticate. This is your
-  infrastructure. The stricter multi-tenant posture keeps it in the gateway
-  too, at the cost of exposing the gateway publicly.
+- **Subscription OAuth token** — passed to *your own* runner (a Fly Machine in
+  your account, or an SSH host you own) so the agent can authenticate. That
+  machine is your infrastructure, and it is destroyed when the run ends.
 
-Secret-shaped strings are redacted from logs, and quellbot persists no
-third-party credentials.
+Your model credential and Fly token **are** stored, encrypted at rest
+(AES-256-GCM), because a run has to start when a webhook arrives and nobody is
+at a keyboard. They are decrypted only to hand to a machine in your own
+infrastructure, and are removed when you disconnect them. Secret-shaped strings
+are redacted from logs.
 
 ## Reporting a vulnerability
 
-Please report privately via GitHub Security Advisories on the repository, or by
-email to the maintainer. Don't open a public issue for security reports.
+Email **security@quellbot.dev** (or support@quellbot.dev). Please do not report
+security issues in a public forum. You can expect an acknowledgement within a
+few days.

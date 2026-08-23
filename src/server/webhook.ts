@@ -32,10 +32,33 @@ export interface RoutedTrigger {
   guidance: string | null;
 }
 
+/** The only comment command. See routeIssueEvent for why there is just one. */
+const BUILD_COMMAND = '/build';
+
 /**
- * Decide whether a parsed webhook payload is a trigger, and of what kind.
- * Returns null for events/actions we ignore. `triggerLabel`, `slugs`, and
- * `command` come from resolved config; here we only pattern-match.
+ * Match a slash command at the start of a comment, returning the trailing text
+ * as guidance. Requires a boundary so `/buildings are nice` is prose, not a
+ * command, and so a command buried mid-sentence never starts work.
+ */
+function matchCommand(body: string, command: string): { guidance: string | null } | null {
+  if (body !== command && !body.startsWith(command + ' ') && !body.startsWith(command + '\n')) return null;
+  const rest = body.slice(command.length).trim();
+  return { guidance: rest.length > 0 ? rest : null };
+}
+
+/**
+ * Decide whether a payload starts work, and who asked.
+ *
+ * There is exactly ONE way work starts on its own: a configured slug on a NEWLY
+ * OPENED issue. The `fix-me` label and the `/fix` command are both gone. A label
+ * fires on an action maintainers use for their own triage, so it started runs
+ * nobody asked for, and three spellings for one behaviour made quellbot hard to
+ * predict.
+ *
+ * `/build` is not a fourth trigger, it is the human's half of the loop: it
+ * approves a plan that is waiting, and on an issue with no plan yet it means
+ * "plan this and build it". Because it is always an explicit act by someone
+ * with write access, it is never gated by the auto-build setting.
  */
 export function routeIssueEvent(
   event: string,
@@ -45,25 +68,16 @@ export function routeIssueEvent(
     issue?: { title?: string; body?: string | null; state?: string; pull_request?: unknown };
     comment?: { body?: string };
   },
-  cfg: { triggerLabel: string; slugs: readonly string[]; command: string },
+  cfg: { slugs: readonly string[]; slugTriggerEnabled?: boolean },
 ): RoutedTrigger | null {
-  if (event === 'issues' && payload.action === 'labeled') {
-    if (payload.label?.name === cfg.triggerLabel && payload.issue && !payload.issue.pull_request) {
-      return { source: 'label', guidance: null };
-    }
-    return null;
-  }
   if (event === 'issues' && payload.action === 'opened' && payload.issue && !payload.issue.pull_request) {
+    if (cfg.slugTriggerEnabled === false) return null;
     const match = detectSlugTrigger(payload.issue.title ?? '', payload.issue.body ?? '', cfg.slugs);
     return match ? { source: 'slug_pattern', guidance: null } : null;
   }
   if (event === 'issue_comment' && payload.action === 'created' && payload.comment?.body && payload.issue && !payload.issue.pull_request) {
-    const body = payload.comment.body.trimStart();
-    if (body === cfg.command || body.startsWith(cfg.command + ' ') || body.startsWith(cfg.command + '\n')) {
-      const guidance = body.slice(cfg.command.length).trim();
-      return { source: 'command', guidance: guidance.length > 0 ? guidance : null };
-    }
-    return null;
+    const m = matchCommand(payload.comment.body.trimStart(), BUILD_COMMAND);
+    return m ? { source: 'command', guidance: m.guidance } : null;
   }
   return null;
 }

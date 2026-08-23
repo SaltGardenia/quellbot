@@ -7,6 +7,8 @@
  * `configured: false`, so the dashboard can fall back to showing the raw
  * invite link instead of failing.
  */
+import { welcomeEmail, firstResultEmail, alertEmail, inviteEmail, toText } from './email-render.ts';
+
 const RESEND_API = 'https://api.resend.com';
 
 export interface SendArgs {
@@ -23,6 +25,10 @@ export interface Mailer {
   send(a: SendArgs): Promise<{ ok: boolean; id?: string; error?: string }>;
   sendInvite(to: string, inviteUrl: string, invitedBy: string): Promise<{ ok: boolean; error?: string }>;
   sendAlertEmail(to: string, kind: 'credential_invalid' | 'budget_cap_reached', message: string, consoleUrl: string): Promise<{ ok: boolean; error?: string }>;
+  /** Sent once when an account is created. */
+  sendWelcome(to: string, login: string, consoleUrl: string, docsUrl: string): Promise<{ ok: boolean; error?: string }>;
+  /** Sent once, the first time quellbot does real work on a repo. */
+  sendFirstResult(to: string, a: { login: string; what: string; repo: string; url: string; consoleUrl: string }): Promise<{ ok: boolean; error?: string }>;
 }
 
 export interface MailerOptions {
@@ -60,87 +66,27 @@ export function createMailer(opts: MailerOptions): Mailer {
     }
   }
 
-  async function sendInvite(to: string, inviteUrl: string, invitedBy: string): Promise<{ ok: boolean; error?: string }> {
-    const r = await send({
-      to,
-      subject: "You're invited to quellbot",
-      html: inviteHtml(inviteUrl, invitedBy),
-      text: `You've been invited to quellbot by ${invitedBy}.\n\nGet started: ${inviteUrl}\n\nquellbot turns bug issues into pull requests with a Claude agent.`,
-    });
+  /** Send a rendered template, always with a text alternative. */
+  async function sendTemplate(to: string, tpl: { subject: string; html: string }): Promise<{ ok: boolean; error?: string }> {
+    const r = await send({ to, subject: tpl.subject, html: tpl.html, text: toText(tpl.html) });
     return { ok: r.ok, ...(r.error ? { error: r.error } : {}) };
   }
 
-  async function sendAlertEmail(to: string, kind: 'credential_invalid' | 'budget_cap_reached', message: string, consoleUrl: string): Promise<{ ok: boolean; error?: string }> {
-    const title = kind === 'credential_invalid' ? 'Action needed: your Claude connection stopped working' : 'Action needed: your monthly budget cap was reached';
-    const r = await send({
-      to,
-      subject: kind === 'credential_invalid' ? 'quellbot: reconnect your Claude token' : 'quellbot: monthly budget cap reached',
-      html: alertHtml(title, message, consoleUrl),
-      text: `${title}\n\n${message}\n\nOpen the console: ${consoleUrl}`,
-    });
-    return { ok: r.ok, ...(r.error ? { error: r.error } : {}) };
+  async function sendInvite(to: string, inviteUrl: string, invitedBy: string) {
+    return sendTemplate(to, inviteEmail({ inviteUrl, invitedBy }));
   }
 
-  return { configured, from, send, sendInvite, sendAlertEmail };
-}
+  async function sendAlertEmail(to: string, kind: 'credential_invalid' | 'budget_cap_reached', message: string, consoleUrl: string) {
+    return sendTemplate(to, alertEmail({ kind, message, consoleUrl }));
+  }
 
-/** Branded HTML invitation. Inline styles only (email clients strip <style>). */
-function inviteHtml(inviteUrl: string, invitedBy: string): string {
-  const accent = '#e0531f';
-  const ink = '#111210';
-  const dim = '#625f58';
-  return `<!doctype html><html><body style="margin:0;background:#f6f5f2;padding:32px 16px;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:${ink};">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #e7e4dd;border-radius:16px;overflow:hidden;">
-    <tr><td style="padding:28px 32px 8px;">
-      <div style="font-weight:800;font-size:22px;letter-spacing:-0.02em;">quell<span style="color:${accent};">bot</span></div>
-    </td></tr>
-    <tr><td style="padding:8px 32px 0;">
-      <h1 style="font-size:22px;line-height:1.25;margin:12px 0 6px;">You're invited</h1>
-      <p style="font-size:15px;line-height:1.6;color:${dim};margin:0 0 20px;">
-        <strong style="color:${ink};">${escapeHtml(invitedBy)}</strong> invited you to quellbot, a bot that turns bug issues
-        into reviewed pull requests with a Claude agent. Sign in with GitHub to set it up on your repos.
-      </p>
-      <a href="${escapeAttr(inviteUrl)}" style="display:inline-block;background:${accent};color:#ffffff;text-decoration:none;font-weight:700;font-size:15px;padding:12px 22px;border-radius:10px;">Accept invitation</a>
-      <p style="font-size:13px;line-height:1.6;color:${dim};margin:22px 0 0;">
-        Or paste this link into your browser:<br>
-        <a href="${escapeAttr(inviteUrl)}" style="color:${accent};word-break:break-all;">${escapeHtml(inviteUrl)}</a>
-      </p>
-    </td></tr>
-    <tr><td style="padding:24px 32px 28px;">
-      <hr style="border:none;border-top:1px solid #eee;margin:0 0 14px;">
-      <p style="font-size:12px;line-height:1.5;color:#9a968c;margin:0;">
-        You received this because someone invited you to a quellbot deployment. If you weren't expecting it, you can ignore this email.
-      </p>
-    </td></tr>
-  </table>
-</body></html>`;
-}
+  async function sendWelcome(to: string, login: string, consoleUrl: string, docsUrl: string) {
+    return sendTemplate(to, welcomeEmail({ login, consoleUrl, docsUrl }));
+  }
 
-function alertHtml(title: string, message: string, consoleUrl: string): string {
-  const accent = '#e0531f';
-  const ink = '#111210';
-  const dim = '#625f58';
-  return `<!doctype html><html><body style="margin:0;background:#f6f5f2;padding:32px 16px;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:${ink};">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #e7e4dd;border-radius:16px;overflow:hidden;">
-    <tr><td style="padding:28px 32px 8px;">
-      <div style="font-weight:800;font-size:22px;letter-spacing:-0.02em;">quell<span style="color:${accent};">bot</span></div>
-    </td></tr>
-    <tr><td style="padding:8px 32px 0;">
-      <h1 style="font-size:20px;line-height:1.3;margin:12px 0 6px;">${escapeHtml(title)}</h1>
-      <p style="font-size:15px;line-height:1.6;color:${dim};margin:0 0 20px;">${escapeHtml(message)}</p>
-      <a href="${escapeAttr(consoleUrl)}" style="display:inline-block;background:${accent};color:#ffffff;text-decoration:none;font-weight:700;font-size:15px;padding:12px 22px;border-radius:10px;">Open the console</a>
-    </td></tr>
-    <tr><td style="padding:24px 32px 28px;">
-      <hr style="border:none;border-top:1px solid #eee;margin:0 0 14px;">
-      <p style="font-size:12px;line-height:1.5;color:#9a968c;margin:0;">You received this because you own a quellbot account. Manage alerts in the console.</p>
-    </td></tr>
-  </table>
-</body></html>`;
-}
+  async function sendFirstResult(to: string, a: { login: string; what: string; repo: string; url: string; consoleUrl: string }) {
+    return sendTemplate(to, firstResultEmail(a));
+  }
 
-function escapeHtml(s: string): string {
-  return s.replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c] as string));
-}
-function escapeAttr(s: string): string {
-  return s.replace(/["<>&]/g, (c) => ({ '"': '&quot;', '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c] as string));
+  return { configured, from, send, sendInvite, sendAlertEmail, sendWelcome, sendFirstResult };
 }

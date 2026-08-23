@@ -112,6 +112,27 @@ alter table accounts add column if not exists max_model_calls_per_run int;
 alter table accounts add column if not exists default_lane text;
 alter table accounts add column if not exists codex_model text;
 alter table accounts add column if not exists codex_effort text;
+-- Feature 007: Terms/Privacy consent. Nullable and additive on purpose: existing
+-- rows read as null, which means "never accepted", so they are prompted on their
+-- next sign-in rather than silently grandfathered.
+alter table accounts add column if not exists terms_accepted_at timestamptz;
+alter table accounts add column if not exists terms_version text;
+-- Billing (Dodo Payments). Nullable: an account with no row here is on the free
+-- plan, which is also the correct reading for a self-hosted deployment that has
+-- no Dodo configuration at all.
+alter table accounts add column if not exists dodo_customer_id text;
+alter table accounts add column if not exists dodo_subscription_id text;
+alter table accounts add column if not exists subscription_status text;
+alter table accounts add column if not exists subscription_renews_at timestamptz;
+-- Lifecycle mail. Nullable timestamps rather than booleans: knowing WHEN a
+-- welcome went out is worth having, and a null reads as "never sent", which is
+-- the correct state for every existing row.
+alter table accounts add column if not exists welcome_email_at timestamptz;
+alter table accounts add column if not exists first_result_email_at timestamptz;
+-- The provider timestamp of the subscription event that produced the current
+-- status. Dodo retries and can deliver out of order, so without this a delayed
+-- 'active' arriving after 'expired' would silently re-grant a cancelled plan.
+alter table accounts add column if not exists subscription_event_at timestamptz;
 alter table repo_settings add column if not exists lane text;
 alter table repo_settings add column if not exists effort text;
 
@@ -218,6 +239,16 @@ create table if not exists account_triggers (
 alter table repo_settings add column if not exists trigger_label text;
 alter table repo_settings add column if not exists trigger_slug text;
 alter table repo_settings add column if not exists trigger_command text;
+-- Feature 005: the fix-me label and the /fix command stopped being triggers, so
+-- their columns are dead but left in place (dropping them would break a rollback
+-- and they cost nothing). What replaced them: a slug LIST rather than one slug,
+-- and auto_build, which decides whether a posted plan is implemented straight
+-- away or waits for someone to reply /build.
+alter table account_triggers add column if not exists slugs text;
+alter table account_triggers add column if not exists auto_build boolean;
+alter table account_triggers add column if not exists labeling_on boolean;
+alter table repo_settings add column if not exists trigger_slugs text;
+alter table repo_settings add column if not exists auto_build boolean;
 -- which account configured this repo (for per-account listing in the dashboard)
 alter table repo_settings add column if not exists account_login text;
 -- explicit model id override for this repo (full model id, e.g. claude-opus-5)

@@ -1,9 +1,9 @@
 # quellbot
 
-**An AI teammate for your whole dev loop.** quellbot is an open-source,
-self-hosted GitHub App that works alongside your team across the whole cycle:
+**An AI teammate for your whole dev loop.** quellbot is a GitHub App that
+works alongside your team across the whole cycle:
 
-- a `fix:` bug issue becomes a **pull request** (fixed in a credential-free sandbox),
+- a `fix:` bug issue becomes a **pull request** (built in an ephemeral machine in your own cloud),
 - every new PR gets an **inline review** against your repo's conventions, with
   committable suggestions, a per-file walkthrough, and an **Approve / Request
   changes** verdict,
@@ -13,14 +13,20 @@ self-hosted GitHub App that works alongside your team across the whole cycle:
 Everything lands as a PR or a comment **you** approve. It never merges for you,
 never touches your default branch, and never edits your CI.
 
-You run your own instance with your own GitHub App, your own runner (Fly.io or
-Docker), and your own model credential. Two model **lanes** are supported as
-peers: **Claude** (Anthropic) and **Codex** (OpenAI). Nobody else holds your secrets.
+Two model **lanes** are supported as peers: **Claude** (Anthropic) and
+**Codex** (OpenAI). You bring your own model credential and your own runner
+either way, and every model call runs on **your** infrastructure.
+
+quellbot runs as a hosted service at
+[console.quellbot.dev](https://console.quellbot.dev). We run the control plane
+and hold your credential encrypted at rest, so we can hand it to a machine in
+**your own** Fly account for the duration of a run. The control plane itself
+runs no agent compute.
 
 > Published as the npm package **`quellbot`** (`npm i -g quellbot` gives you the
 > `quellbot` command). A reference instance runs at
-> [quellbot.fly.dev](https://quellbot.fly.dev); docs at
-> [quellbot.vercel.app](https://quellbot.vercel.app).
+> [console.quellbot.dev](https://console.quellbot.dev); docs at
+> [quellbot.dev](https://quellbot.dev).
 
 > Status: **v0.1, public beta.** The full pipeline (fix, review, CI triage,
 > replies, release notes) is implemented, deployed, and running against live
@@ -37,21 +43,20 @@ pnpm demo
 
 ## Why it is safe
 
-The security model is the product. Seven invariants (see
+The security model is the product. Eight invariants (see
 [SECURITY.md](SECURITY.md)) are enforced by tests:
 
 - **Compute runs on your own infra, with your own credential.** Every model
-  run (fix, review, CI triage, reply) happens on your own runner (your Fly
-  account or host), never on quellbot's control plane. We don't claim a
-  credential-free sandbox: your key runs on your own machine, and what protects
-  it is **deny-by-default egress** (a prompt-injected agent can't send it
-  anywhere), plus **ephemeral, per-run machines** for anything that writes code
-  or runs tests. Pushing and PR creation happen on the control plane after a
-  deterministic policy gate.
-- **Compute runs on your own runner.** Fixes already run there in your own
-  ephemeral machine; reviews, CI triage, and replies are being moved off the
-  control plane onto your runner too (the goal: the control plane runs no agent
-  compute, only orchestration, GitHub I/O, the dashboard, and your data).
+  run (fix, build, review, CI triage, reply) happens in an ephemeral machine in
+  your own Fly account, destroyed after the run. The control plane runs no
+  agent compute at all: it does orchestration, GitHub I/O, the dashboard, and
+  your data. If no runner is connected, those features are simply **off** for
+  your account, and nothing silently runs on ours instead.
+- **Your credential, protected by egress rather than absence.** We don't claim
+  a credential-free sandbox: your key runs on your own machine, and what
+  protects it is **deny-by-default egress** (a prompt-injected agent can't send
+  it anywhere) plus the per-run machine being thrown away. Pushing and PR
+  creation happen on the control plane, after a deterministic policy gate.
 - **Budgets** are enforced by accounting: each run reports its cost, the per-run
   bound is a hard gateway debit on a single run, and a monthly cap holds new work
   of every kind (fixes, builds, reviews, CI triage, replies) once metered spend
@@ -67,7 +72,7 @@ Requires Node 22+ (uses native TypeScript execution) and pnpm.
 
 ```bash
 pnpm install         # dev tooling only (typescript, @types/node)
-pnpm test            # run the full suite (141 tests, zero external services)
+pnpm test            # run the full suite (zero external services)
 pnpm check           # typecheck
 pnpm demo            # watch the pipeline end to end
 pnpm dev             # boot the HTTP edge on :8788
@@ -100,9 +105,13 @@ names of anything missing. Per-repository behavior is set in
 ```yaml
 version: 1
 trigger:
-  label: fix-me
-  slugs: ["fix:"]          # auto-trigger on new issues whose title/body starts with this
+  slugs: ["quell:", "build:", "fix:"]   # a NEW issue starting with one of these auto-starts
+  slugTriggerEnabled: true # false: nothing auto-starts; /plan and /build still work
   allowAuthorTrigger: false
+issues:
+  autoBuild: true             # false: post the plan and wait for a /build reply
+  labeling:
+    enabled: true             # triage labels on newly opened issues
 run:
   modelTier: sonnet        # or: opus
   budgetCents: 100         # per-run ceiling (also clamped to the deployment cap)
@@ -120,13 +129,40 @@ The model **lane** (Claude or Codex), model, and reasoning effort are set per
 account and can be overridden per repo from the dashboard (**Connections →
 Model lane**, **Repositories → Configure**).
 
+### Billing (hosted deployments only)
+
+Billing is **off unless configured**, so a local development instance has no
+plans, no upsell, and gates nothing. Setting all three of these turns it on:
+
+```bash
+DODO_PAYMENTS_API_KEY=dodo_test_...     # or dodo_live_...
+DODO_PAYMENTS_WEBHOOK_KEY=whsec_...     # from Developer -> Webhooks
+DODO_PRO_PRODUCT_ID=pdt_...             # the Pro subscription product
+DODO_PAYMENTS_ENVIRONMENT=live_mode     # optional; ANY other value means test
+DODO_PRO_PRICE_LABEL="$19/mo"           # optional, display only
+```
+
+`DODO_PAYMENTS_ENVIRONMENT` defaults to **test**, unlike Dodo's own SDK, which
+defaults to live: only the exact string `live_mode` charges real cards, so a
+missing or misspelled value can never do it by accident.
+
+Point a Dodo webhook at `https://<your-host>/webhooks/dodo` and subscribe it to
+the `subscription.*` events. That endpoint is the only thing that grants or
+revokes a plan; returning from checkout proves nothing, since anyone can visit
+the return URL.
+
+With billing on: **public repositories are free for everyone, unlimited**, and
+private repositories need an active plan. A run on a private repo without one is
+skipped silently on GitHub and recorded in the console, so nobody's pull request
+carries a billing notice.
+
 ## Architecture
 
 ```
 GitHub --webhook--> [ingest: verify + dedup + route] --> [trigger evaluation]
                                                               |
                                                          [run lifecycle]
-   clone (installation token) -> stage workspace -> [ sandbox: agent, no creds ]
+   clone (installation token) -> stage workspace -> [ YOUR machine: agent + your cred ]
                                                               |  git bundle + report
                             [policy gate] -> push branch -> open PR   |
                                    ^                                  |
@@ -178,8 +214,8 @@ land in your `.env`; quellbot never stores them anywhere else.
 Both run the identical flow: clone with a short-lived installation token → run
 the **real Claude Code CLI** → push a bot branch → the control plane
 policy-gates it and opens the PR. The model credential is injected server-side
-via the gateway for API keys; for a subscription token in self-host mode it is
-passed to the runner (your own infra).
+via the gateway for API keys; a subscription token is passed to the runner,
+which is a machine in your own infrastructure.
 
 - **Fly**: `./scripts/fly-deploy.sh` builds and pushes the sandbox image and
   creates the sandbox app; then set `FLY_API_TOKEN`, `FLY_SANDBOX_APP`,
@@ -189,7 +225,8 @@ passed to the runner (your own infra).
 
 ### 3. Install the App on your repos and go
 Install the App on the repositories you want, then open an issue whose title
-starts with `fix:` (or add the `fix-me` label). A bot PR appears in about a
+starts with `fix:` (or comment `/build` on any issue). quellbot posts a plan,
+then a PR appears in about a
 minute. Per-repo behavior is tuned in `.github/quellbot.yml`.
 
 > `local-claude` is a dev-only backend that runs the agent on the control-plane

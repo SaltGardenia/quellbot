@@ -52,22 +52,52 @@ test('config: budget out of range rejected', () => {
   assert.equal(r.error.path, 'run.budgetCents');
 });
 
-test('config: bad command pattern rejected', () => {
-  const r = validateConfig({ version: 1, trigger: { command: 'fix' } });
-  assert.ok(!r.ok);
-  assert.equal(r.error.path, 'trigger.command');
+test('config: a retired trigger key is ignored with a warning, never fatal', () => {
+  // Hard-failing here would take the repo's WHOLE config down (budgets, path
+  // policy, review settings) over a key that no longer does anything, on an
+  // upgrade the maintainer did not ask for.
+  const r = validateConfig({ version: 1, trigger: { label: 'fix-me', command: '/fix' }, run: { budgetCents: 250 } });
+  assert.ok(r.ok);
+  assert.equal(r.config.run.budgetCents, 250, 'the rest of the config still applies');
+  assert.deepEqual(r.warnings.map((w) => w.path).sort(), ['trigger.command', 'trigger.label']);
 });
 
-test('config: custom slugs and label accepted', () => {
-  const r = validateConfig({ version: 1, trigger: { label: 'auto-fix', slugs: ['bug:', 'fix:'] } });
+test('config: custom slugs accepted; an empty list is rejected as ambiguous', () => {
+  const r = validateConfig({ version: 1, trigger: { slugs: ['bug:', 'fix:'] } });
   assert.ok(r.ok);
-  assert.equal(r.config.trigger.label, 'auto-fix');
   assert.deepEqual(r.config.trigger.slugs, ['bug:', 'fix:']);
+  assert.equal(r.warnings.length, 0);
+
+  // An empty list would silently disable auto-triggering while looking
+  // configured; slugTriggerEnabled: false is how you say that on purpose.
+  const empty = validateConfig({ version: 1, trigger: { slugs: [] } });
+  assert.ok(!empty.ok);
+  assert.equal(empty.error.path, 'trigger.slugs');
+  const off = validateConfig({ version: 1, trigger: { slugTriggerEnabled: false } });
+  assert.ok(off.ok);
+  assert.equal(off.config.trigger.slugTriggerEnabled, false);
 });
 
 test('config: too many slugs rejected', () => {
-  const r = validateConfig({ version: 1, trigger: { slugs: ['a', 'b', 'c', 'd', 'e', 'f'] } });
+  const r = validateConfig({ version: 1, trigger: { slugs: Array.from({ length: 11 }, (_, i) => `s${i}:`) } });
   assert.ok(!r.ok);
+});
+
+test('config: the issues block parses, and defaults to auto-build with labelling on', () => {
+  const d = validateConfig({ version: 1 });
+  assert.ok(d.ok);
+  assert.equal(d.config.issues.autoBuild, true, 'the pull request is the approval by default');
+  assert.equal(d.config.issues.labeling.enabled, true);
+
+  const r = validateConfig({ version: 1, issues: { autoBuild: false, labeling: { enabled: false, instructions: 'prefer bug' } } });
+  assert.ok(r.ok);
+  assert.equal(r.config.issues.autoBuild, false);
+  assert.equal(r.config.issues.labeling.enabled, false);
+  assert.equal(r.config.issues.labeling.instructions, 'prefer bug');
+
+  const bad = validateConfig({ version: 1, issues: { autoBuild: 'yes' } });
+  assert.ok(!bad.ok);
+  assert.equal(bad.error.path, 'issues.autoBuild');
 });
 
 test('resolve: path limits clamped down to hard caps', () => {
@@ -79,7 +109,7 @@ test('resolve: path limits clamped down to hard caps', () => {
 test('resolve: absent config gives defaults', () => {
   const r = resolveConfig(null);
   assert.ok(r.ok);
-  assert.equal(r.config.trigger.label, 'fix-me');
+  assert.deepEqual(r.config.trigger.slugs, ['quell:', 'build:', 'fix:']);
 });
 
 test('deploymentDefaults: env parsed and clamped', () => {

@@ -25,17 +25,25 @@ import { executeRun } from '../orchestrator/run.ts';
 import { isActive } from '../domain/types.ts';
 import { deploymentDefaults } from '../config/resolve.ts';
 import { DEFAULT_CONFIG, modelForTier, validateConfig } from '../config/schema.ts';
+import { canTrigger } from '../domain/types.ts';
 import { matchAny } from '../domain/glob.ts';
 import { listModels, listCodexModels } from '../shared/models.ts';
 import { reviewDiff, renderProgress, renderSummaryComment, renderReReviewDelta, renderReviewStub, inlineBody, answerComment, decideResolvedThreads, parseLinkedIssues, verdictFor, verdictEvent, REVIEW_MARKER, type Finding, type OpenThread, type ReviewExtras, type ReviewVerdict } from '../shared/review.ts';
 import { analyzeCiFailure, renderCiComment } from '../shared/ci.ts';
-import { laneRunner, type LaneId } from '../shared/lane.ts';
+import { laneRunner, computePlacement, type LaneId } from '../shared/lane.ts';
+import { RateLimiter, clientIp, LIMITS } from './rate-limit.ts';
+import { readCappedBody } from './body.ts';
+import { setSecurityHeaders } from './headers.ts';
+import { dodoConfigFromEnv, verifyDodoWebhook, createCheckout, createPortalSession, type DodoEvent } from '../shared/dodo.ts';
+import { checkPlanGate, gateReasonLabel } from '../tenant/plan.ts';
+import { findPlan, isQuellbotComment, renderPlanComment, PLAN_SYSTEM_PROMPT, planUserPrompt } from '../shared/plan.ts';
+import { TRIAGE_LABELS, TRIAGE_SYSTEM_PROMPT, triageUserPrompt, parseTriageLabels } from '../shared/triage.ts';
 import type { EngineCred, EngineRun } from '../shared/engine-types.ts';
 import { computeCostCents, isPriced, flyRunCostUsd, overCap } from '../shared/cost.ts';
 import { envCredentialProvider, loadEnv } from '../shared/env.ts';
 import { handleGatewayProxy } from '../gateway/proxy.ts';
 import { opsPageHtml, type OpsState } from './ops.ts';
-import { handleDashboard } from './dashboard.ts';
+import { handleDashboard, setSecureCookies } from './dashboard.ts';
 import { TenantStore } from '../tenant/store.ts';
 import postgres from 'postgres';
 import { PgRunStore, PgGatewayTokenStore, PgAlertStore, PgActivityStore } from '../adapters/postgres/stores.ts';
@@ -185,14 +193,16 @@ async function verifyInstall(login: string): Promise<InstallStatus> {
     const it = await createInstallationToken(jwt, mine.id);
     const repos = await listInstallationRepos(it.token).catch(() => ({ repositories: [] }));
     // Order like GitHub: most recently pushed first, name as a stable tiebreak.
-    const names = repos.repositories
+    const ordered = repos.repositories
       .slice()
-      .sort((a, b) => (Date.parse(b.pushed_at ?? '') || 0) - (Date.parse(a.pushed_at ?? '') || 0) || a.full_name.localeCompare(b.full_name))
-      .map((r) => r.full_name);
+      .sort((a, b) => (Date.parse(b.pushed_at ?? '') || 0) - (Date.parse(a.pushed_at ?? '') || 0) || a.full_name.localeCompare(b.full_name));
+    const names = ordered.map((r) => r.full_name);
     return {
       installed: true,
       repoCount: mine.repository_selection === 'all' ? names.length : names.length,
       repos: names,
+      // The console uses this to show which repos the plan gate is holding.
+      privateRepos: ordered.filter((r) => r.private).map((r) => r.full_name.toLowerCase()),
       detail: mine.repository_selection === 'all'
         ? `Installed on @${login} with access to all repositories.`
         : `Installed on @${login} · ${names.length} repo${names.length === 1 ? '' : 's'}: ${names.slice(0, 6).join(', ')}${names.length > 6 ? '…' : ''}`,
@@ -275,7 +285,7 @@ function ownedBy(r: RunRecord, login: string): boolean {
   return (tenant.accountForInstallation(Number(r.installationId)) ?? '').toLowerCase() === login.toLowerCase();
 }
 
-// Fly infra rate (USD/sec). Unset -> library default; set to 0 to disable (self-hosted runners).
+// Fly infra rate (USD/sec). Unset -> library default; set to 0 to disable (SSH/local runners).
 const FLY_RATE = ((): number | undefined => {
   const raw = process.env['FLY_MACHINE_USD_PER_SEC'];
   if (raw === undefined || raw === '') return undefined;
@@ -408,6 +418,10 @@ const dashboardData: DashboardData = {
   },
 };
 
+
+/** Dodo billing config, or null when billing is not configured (local dev, CI). */
+const dodo = dodoConfigFromEnv();
+
 const dashboardDeps = {
   tenant,
   mailer,
@@ -426,6 +440,30 @@ const dashboardDeps = {
   },
   // Open GitHub sign-up by default; set REQUIRE_INVITE=true to gate on invites.
   openSignup: process.env['REQUIRE_INVITE'] !== 'true',
+  onAccountCreated: (login: string) => sendWelcomeEmail(login),
+  // Omitted entirely when Dodo is not configured, so a local instance shows no
+  // plan, no upsell, and gates nothing.
+  ...(dodo
+    ? {
+        billing: {
+          priceLabel: process.env['DODO_PRO_PRICE_LABEL'] ?? '',
+          startCheckout: async (login: string) => {
+            const email = tenant.getAccount(login)?.email;
+            const r = await createCheckout(dodo, {
+              githubLogin: login,
+              ...(email ? { email } : {}),
+              returnUrl: `${PUBLIC_URL.replace(/\/+$/, '')}/app/billing`,
+            });
+            return r.checkoutUrl;
+          },
+          portalLink: async (login: string) => {
+            const customerId = tenant.dodoCustomerId(login);
+            if (!customerId) return null;
+            return createPortalSession(dodo, customerId, `${PUBLIC_URL.replace(/\/+$/, '')}/app/billing`);
+          },
+        },
+      }
+    : {}),
   listModels: () => {
     const s = credential.isConfigured() ? credential.secret() : null;
     return listModels(s ? { kind: credential.kind(), secret: s } : undefined);
@@ -453,10 +491,10 @@ function json(res: ServerResponse, status: number, body: unknown): void {
   res.end(payload);
 }
 
-async function readRawBody(req: IncomingMessage): Promise<string> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of req) chunks.push(chunk as Buffer);
-  return Buffer.concat(chunks).toString('utf8');
+/** A review result or a pasted credential; nothing here is legitimately bigger. */
+const MAX_BODY_BYTES = 2_000_000;
+async function readRawBody(req: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<string> {
+  return (await readCappedBody(req, maxBytes)).toString('utf8');
 }
 
 interface IssuesPayload {
@@ -465,7 +503,7 @@ interface IssuesPayload {
   issue?: { number?: number; title?: string; body?: string | null; state?: string; user?: { login?: string }; pull_request?: unknown };
   comment?: { body?: string; user?: { login?: string; type?: string }; id?: number; in_reply_to_id?: number; path?: string; diff_hunk?: string };
   sender?: { login?: string };
-  repository?: { name?: string; owner?: { login?: string }; id?: number };
+  repository?: { name?: string; owner?: { login?: string }; id?: number; private?: boolean };
   installation?: { id?: number };
   number?: number;
   workflow_run?: {
@@ -505,6 +543,43 @@ interface IssuesPayload {
 const money = (cents: number): string => `$${(cents / 100).toFixed(2)}`;
 
 /** Raise a per-tenant alert and, for actionable types, send one throttled email. Best-effort, never throws. */
+const DOCS_URL = 'https://quellbot.dev';
+
+/**
+ * Welcome mail, once per account.
+ *
+ * Fire-and-forget on purpose: this runs inside the OAuth callback, and a slow
+ * or failing mail provider must never delay or break someone signing in.
+ */
+function sendWelcomeEmail(login: string): void {
+  if (!mailer.configured) return;
+  const email = tenant.getAccount(login)?.email;
+  if (!email) return;
+  if (!tenant.claimLifecycleEmail(login, 'welcome')) return;
+  void mailer
+    .sendWelcome(email, login, `${PUBLIC_URL}/app`, DOCS_URL)
+    .then((r) => console.log(`[email] welcome -> @${login}: ${r.ok ? 'sent' : r.error}`))
+    .catch((e) => console.error('[email] welcome failed:', (e as Error).message));
+}
+
+/**
+ * The first time quellbot does real work for an account, tell them.
+ *
+ * Called from every path that produces something a human will look at, and
+ * de-duplicated by the store, so whichever one happens first wins and the rest
+ * are no-ops.
+ */
+function sendFirstResultEmail(account: string, what: string, repo: string, url: string): void {
+  if (!mailer.configured) return;
+  const email = tenant.getAccount(account)?.email;
+  if (!email) return;
+  if (!tenant.claimLifecycleEmail(account, 'firstResult')) return;
+  void mailer
+    .sendFirstResult(email, { login: account, what, repo, url, consoleUrl: `${PUBLIC_URL}/app` })
+    .then((r) => console.log(`[email] first-result -> @${account}: ${r.ok ? 'sent' : r.error}`))
+    .catch((e) => console.error('[email] first-result failed:', (e as Error).message));
+}
+
 async function notify(account: string, type: AlertType, message: string, extra?: { repo?: string; runId?: string }): Promise<void> {
   try {
     const alert = await alerts.raise({
@@ -542,6 +617,138 @@ async function recordActivity(account: string, repo: string, kind: ActivityKind,
 }
 
 /** Background: mint a token and run the fix pipeline. Never throws to caller. */
+/**
+ * Feature 005: apply triage labels to a newly opened issue.
+ *
+ * Additive and advisory. It never removes a maintainer's label, never closes
+ * the issue, and never starts a run. Failure is silent: an issue that opens
+ * without labels is a non-event, and a comment apologising for it would be
+ * worse than the missing label.
+ */
+async function labelNewIssue(payload: IssuesPayload): Promise<void> {
+  const owner = payload.repository?.owner?.login;
+  const repo = payload.repository?.name;
+  const issueNumber = payload.issue?.number;
+  const installationId = payload.installation?.id;
+  if (!owner || !repo || !issueNumber || !installationId || !APP_ID || !PRIVATE_KEY) return;
+  const repoFullName = `${owner}/${repo}`;
+  const accountLogin = tenant.accountForInstallation(installationId) ?? owner;
+  if (!tenant.isRepoEnabled(repoFullName)) return;
+  if (!tenant.labelingEnabled(accountLogin)) return;
+  // The plan gate applies, but silently: labelling every opened issue would
+  // otherwise write a "skipped" activity row per issue and drown the feed.
+  if (!checkPlanGate({
+    billingEnabled: !!dodo,
+    repoIsPrivate: payload.repository?.private === true,
+    subscriptionStatus: tenant.subscriptionStatus(accountLogin),
+    isAdmin: adminLogins.has(accountLogin.toLowerCase()) || tenant.isAdmin(accountLogin),
+  }).allowed) return;
+  try {
+    const jwt = mintAppJwt(APP_ID, PRIVATE_KEY, Math.floor(clock.now().getTime() / 1000));
+    const { token } = await createInstallationToken(jwt, installationId);
+    const github = new RestGitHubClient({ owner, repo, token });
+    const ctx = await reviewContext(github, accountLogin, repoFullName);
+    if (!ctx) return;
+    const answer = await ctx.run(
+      ctx.cred,
+      ctx.model,
+      TRIAGE_SYSTEM_PROMPT,
+      triageUserPrompt({ title: payload.issue?.title ?? '', body: payload.issue?.body }),
+      { timeoutMs: 120_000 },
+    );
+    const labels = parseTriageLabels(answer?.text ?? '');
+    if (!labels.length) return;
+    // Create only the ones this repo is missing, and only from the fixed
+    // taxonomy, so triage can never invent a label in someone's repository.
+    const existing = new Set((await github.listRepoLabels().catch(() => [])).map((l) => l.toLowerCase()));
+    for (const name of labels) {
+      if (existing.has(name)) continue;
+      const def = TRIAGE_LABELS.find((l) => l.name === name);
+      if (def) await github.ensureLabel(def.name, def.color, def.description);
+    }
+    await github.addLabels(issueNumber, labels);
+    void activity.record({
+      account: accountLogin.toLowerCase(),
+      repo: repoFullName,
+      kind: 'reply',
+      ref: String(issueNumber),
+      costCents: Math.round((answer?.costUsd ?? 0) * 100),
+      model: ctx.model,
+      note: `Triaged #${issueNumber}: ${labels.join(', ')}.`,
+    }).catch(() => {});
+  } catch (e) {
+    console.log(`[triage] ${repoFullName}#${issueNumber}: ${(e as Error).message.slice(0, 120)}`);
+  }
+}
+
+/**
+ * Issues currently being planned, as `repo#number`.
+ *
+ * evaluateTrigger coalesces concurrent BUILDS, but planning happens before it,
+ * so without this two quick `/build`s would each pay for a plan and post two
+ * plan comments. In-process is the right scope: the control plane is one
+ * always-on machine, the same place the run registry already lives.
+ */
+const planningNow = new Set<string>();
+
+/**
+ * Feature 005: produce the plan for an issue, on the account's own runner with
+ * the repository cloned so the agent can read the code.
+ *
+ * Returns the plan text, or null if the run could not produce one. Invariant 8
+ * applies here as everywhere: with no runner resolved there is no plan, and
+ * nothing runs on the control plane instead.
+ */
+async function runPlan(opts: {
+  accountLogin: string;
+  repoFullName: string;
+  lane: LaneId;
+  cred: EngineCred;
+  model: string;
+  effort?: string | undefined;
+  baseBranch: string;
+  cloneToken: string;
+  issue: { number: number; title: string; body?: string | null | undefined };
+  guidance: string | null;
+  conventions?: string | undefined;
+}): Promise<{ text: string; costUsd?: number } | null> {
+  const flyConfig = tenant.resolveFly(opts.accountLogin, opts.repoFullName);
+  const flyDefaultAllowed = !REQUIRE_OWN_FLY || adminLogins.has(opts.accountLogin.toLowerCase()) || tenant.isAdmin(opts.accountLogin);
+  const flyApiToken = flyConfig?.apiToken ?? (flyDefaultAllowed ? process.env['FLY_API_TOKEN'] : undefined);
+  const app = flyConfig?.app ?? (flyDefaultAllowed ? process.env['FLY_SANDBOX_APP'] : undefined);
+  const image = flyConfig?.image ?? (flyDefaultAllowed ? process.env['SANDBOX_IMAGE_DIGEST'] : undefined);
+  if (!flyApiToken || !app || !image || !/^https:\/\//.test(PUBLIC_URL)) {
+    console.log(`[plan] ${opts.repoFullName}#${opts.issue.number}: no runner resolved; cannot plan`);
+    return null;
+  }
+  const base = PUBLIC_URL.replace(/\/+$/, '');
+  const run = flyPromptEngineRun(runnerTasks, {
+    flyApiToken, app, image, publicUrl: base,
+    repo: { fullName: opts.repoFullName, baseBranch: opts.baseBranch, cloneToken: opts.cloneToken },
+    codexWritebackUrl: (cred) => {
+      if (opts.lane !== 'codex' || cred.kind !== 'chatgpt_token') return null;
+      const wb = codexWriteback.create(opts.accountLogin, cred.secret);
+      return `${base}/runner/codex-auth/${wb.id}?token=${wb.token}`;
+    },
+    log: (m) => console.log(m),
+  }, opts.lane);
+  const r = await run(
+    opts.cred,
+    opts.model,
+    PLAN_SYSTEM_PROMPT,
+    planUserPrompt({
+      issueNumber: opts.issue.number,
+      title: opts.issue.title,
+      body: opts.issue.body,
+      guidance: opts.guidance,
+      conventions: opts.conventions,
+    }),
+    { ...(opts.effort ? { effort: opts.effort } : {}) },
+  );
+  if (!r?.text?.trim()) return null;
+  return { text: r.text.trim(), ...(r.costUsd !== undefined ? { costUsd: r.costUsd } : {}) };
+}
+
 async function processTrigger(event: string, source: TriggerSource, guidance: string | null, payload: IssuesPayload): Promise<void> {
   const owner = payload.repository?.owner?.login;
   const repo = payload.repository?.name;
@@ -565,6 +772,7 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
   const repoFullName = `${owner}/${repo}`;
   const accountLogin = tenant.accountForInstallation(installationId) ?? owner;
   if (!tenant.isRepoEnabled(repoFullName)) { console.log(`[process] ${repoFullName} is disabled; skipping`); return; }
+  if (planBlocked(accountLogin, repoFullName, payload.repository?.private, 'hotfix')) return;
   const budget = tenant.getBudget(accountLogin, defaults);
   const resolved = resolveRunCredential(tenant, credential, accountLogin, repoFullName);
   const runCredential: CredentialProvider = resolved ? resolved.provider : credential;
@@ -614,7 +822,7 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
     // is allowed only for admin accounts (and when REQUIRE_OWN_FLY is off).
     const flyDefaultAllowed = !REQUIRE_OWN_FLY || adminLogins.has(accountLogin.toLowerCase()) || tenant.isAdmin(accountLogin);
     if (backend === 'fly-machines' && !flyConfig && !flyDefaultAllowed) {
-      await github.createIssueComment(issueNumber, "### quellbot\n\nThis account hasn't connected a **Fly.io runner** yet, so I can't run fixes here. Fixes run in your own ephemeral Fly Machines \u2014 connect yours in the console under **Connections \u2192 Fly.io** (API token, sandbox app, and image ref), then re-trigger.\n\nSetup guide: https://quellbot.vercel.app/#guide").catch(() => {});
+      await github.createIssueComment(issueNumber, "### quellbot\n\nThis account hasn't connected a **Fly.io runner** yet, so I can't run fixes here. Fixes run in your own ephemeral Fly Machines \u2014 connect yours in the console under **Connections \u2192 Fly.io** (API token, sandbox app, and image ref), then re-trigger.\n\nSetup guide: https://quellbot.dev/#guide").catch(() => {});
       console.log(`[process] ${owner}/${repo}#${issueNumber} refused: no Fly runner for @${accountLogin}`);
       return;
     }
@@ -657,6 +865,118 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
     const defaultBranch = await github.getDefaultBranch();
     console.log(`[process] ${owner}/${repo}#${issueNumber} via ${source} by @${actorLogin}`);
 
+    // --- Feature 005: plan, then execute. -------------------------------
+    // The actor check has to happen BEFORE the plan too: planning spends
+    // tokens and speaks in quellbot's voice on the issue, so it is a run, not
+    // a free preview. evaluateTrigger below re-checks it for the build.
+    // Planning spends tokens and speaks in quellbot's voice on the issue, so it
+    // is a run and gets the same authorization as one. Doing it here rather than
+    // leaving it to evaluateTrigger below matters: otherwise anyone could open
+    // issues titled "fix: ..." and make the account pay to plan them before the
+    // refusal lands. evaluateTrigger still re-checks for the build itself.
+    //
+    // Mirrors the rule in orchestrator/trigger.ts exactly, including
+    // allowAuthorTrigger, which lets a repo opt into slug triggers from issue
+    // authors who do not have write access.
+    const planActorOk = await github
+      .resolveActorPermission(BigInt(payload.repository?.id ?? 0), actorLogin)
+      .then(canTrigger)
+      .catch(() => false); // fail CLOSED: an unreadable permission is not permission
+    const rawRepoConfig = await github.fetchConfig(BigInt(payload.repository?.id ?? 0), defaultBranch).catch(() => null);
+    const validated = validateConfig(rawRepoConfig ?? { version: 1 });
+    const authorSelfTrigger = source === 'slug_pattern' && actorLogin === (payload.issue?.user?.login ?? '');
+    const allowAuthor = validated.ok && validated.config.trigger.allowAuthorTrigger;
+    if (!planActorOk && !(authorSelfTrigger && allowAuthor)) {
+      console.log(`[process] ${repoFullName}#${issueNumber}: @${actorLogin} lacks write access; nothing started`);
+      return;
+    }
+    if (validated.ok && validated.warnings.length) {
+      for (const w of validated.warnings) console.log(`[config] ${repoFullName}: ${w.path} ${w.message}`);
+    }
+
+    // --- plan, then build ------------------------------------------------
+    // Planning is not optional. Every triggered issue gets a plan posted on it
+    // before a line of code is written, so what is about to happen is readable
+    // and reviewable. What IS optional is whether the build follows straight
+    // after (auto-build) or waits for a maintainer to reply `/build`.
+    const existingComments = await github.listIssueComments(issueNumber).catch(() => []);
+    const existingPlan = findPlan(existingComments, (c) => isQuellbotComment(c, BOT_HANDLE));
+    const autoBuild = tenant.autoBuildEnabled(accountLogin, repoFullName);
+    const planKey = `${repoFullName}#${issueNumber}`;
+
+    let planText = existingPlan?.text ?? null;
+    if (!planText) {
+      if (planningNow.has(planKey)) {
+        // Two triggers landing together must not each pay for a plan and post
+        // two plan comments. evaluateTrigger coalesces builds, but planning
+        // happens before it, so this is the guard for that half.
+        console.log(`[process] ${planKey}: already planning; coalescing`);
+        return;
+      }
+      if (!modelToken) {
+        await github.createIssueComment(issueNumber, "### quellbot\n\nNo model credential is connected for this account, so I can't plan or build. Connect one in the console under **Connections**, then comment `/build` to retry.\n\n<sub>quellbot · advisory.</sub>").catch(() => {});
+        console.log(`[process] ${planKey}: no model credential`);
+        return;
+      }
+      const conventions = (await github.getFileText('CLAUDE.md')) ?? (await github.getFileText('AGENTS.md')) ?? undefined;
+      const planModel = tenant.resolveLaneModel(accountLogin, repoFullName, runLane, claudePlatformDefault());
+      planningNow.add(planKey);
+      const planned = await runPlan({
+        accountLogin,
+        repoFullName,
+        lane: runLane,
+        cred: { kind: modelKind, secret: modelToken },
+        model: planModel,
+        effort: runEffort,
+        baseBranch: defaultBranch,
+        cloneToken: token,
+        issue: { number: issueNumber, title: payload.issue?.title ?? '', body: payload.issue?.body },
+        guidance,
+        conventions,
+      }).finally(() => planningNow.delete(planKey));
+      if (!planned) {
+        await github.createIssueComment(issueNumber, '### quellbot\n\nI could not produce a plan for this issue. That is usually a runner or credential problem rather than the issue itself, so check **Connections** in the console, then comment `/build` to retry.\n\n<sub>quellbot · advisory.</sub>').catch(() => {});
+        return;
+      }
+      planText = planned.text;
+
+      // `/build` is an explicit act by someone with write access, so it IS the
+      // approval: it builds even on an account that makes slug triggers wait.
+      // Only an automatic slug trigger is subject to auto-build.
+      const waitForApproval = !autoBuild && source !== 'command';
+      await github.createIssueComment(issueNumber, renderPlanComment({
+        plan: planText,
+        issueNumber,
+        model: planModel || 'default',
+        awaitingApproval: waitForApproval,
+      })).catch(() => {});
+      void activity.record({
+        account: accountLogin.toLowerCase(),
+        repo: repoFullName,
+        kind: 'hotfix',
+        ref: String(issueNumber),
+        costCents: Math.round((planned.costUsd ?? 0) * 100),
+        model: planModel ?? '',
+        note: waitForApproval ? `Planned #${issueNumber}; awaiting /build.` : `Planned #${issueNumber}.`,
+      }).catch(() => {});
+      if (waitForApproval) {
+        console.log(`[process] ${planKey}: plan posted, awaiting /build`);
+        return;
+      }
+    } else if (source !== 'command') {
+      // A plan already exists and nobody asked for anything. Re-running the
+      // build off the back of an automatic trigger would rebuild work that is
+      // already in flight or already approved, so stop.
+      console.log(`[process] ${planKey}: a plan already exists; waiting for /build`);
+      return;
+    }
+
+    // The plan becomes the agent's brief, alongside any trailing guidance the
+    // maintainer typed on the command.
+    const buildGuidance = [guidance?.trim(), planText ? `Implementation plan (follow it; deviate only with reason):\n${planText}` : '']
+      .filter(Boolean)
+      .join('\n\n') || null;
+
     // Review/CI/reply spend this month counts against the monthly cap too, so a
     // fix run sees the full picture (best-effort; a query error never blocks).
     const activitySpentCents = subsidizedRun
@@ -674,7 +994,7 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
         actorId: 0n,
         actorLogin,
         source,
-        guidance,
+        guidance: buildGuidance,
         monthlyCapCents: subsidizedRun ? Number.MAX_SAFE_INTEGER : budget.monthlyCapCents,
         perRunCapCents: budget.perRunCapCents,
         activitySpentCents,
@@ -701,6 +1021,9 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
       { store, github, runner: runnerForRun, gatewayTokens, credential: runCredential, clock },
     );
     console.log(`[process] terminal: ${terminal.status}${terminal.prNumber ? ` (PR #${terminal.prNumber})` : ''}`);
+    if (terminal.prNumber) {
+      sendFirstResultEmail(accountLogin, `Opened pull request #${terminal.prNumber} for issue #${issueNumber}`, repoFullName, `https://github.com/${repoFullName}/pull/${terminal.prNumber}`);
+    }
     const abort = terminal.abortReason;
     const runId = decision.accepted.runId;
     if (abort === 'credential_invalid') await notify(accountLogin, 'credential_invalid', `A run on ${repoFullName}#${issueNumber} was stopped: the connected Claude token is no longer valid. Reconnect it in Connections.`, { repo: repoFullName, runId });
@@ -762,7 +1085,7 @@ function resolveFlyPromptRun(accountLogin: string, repoFullName: string, lane: L
   // missing/plain-http/trailing-slash URL would send it in cleartext or produce
   // an unreachable/mis-routed callback that hangs the run.
   if (!flyApiToken || !app || !image || !/^https:\/\//.test(PUBLIC_URL)) {
-    console.log(`[review] ${repoFullName} REVIEW_ON_RUNNER on but no Fly runner or non-https PUBLIC_URL; running in-process`);
+    console.log(`[review] ${repoFullName} has no Fly runner (or PUBLIC_URL is not https); compute features are off for it`);
     return null;
   }
   const base = PUBLIC_URL.replace(/\/+$/, '');
@@ -813,9 +1136,12 @@ async function reviewContext(github: RestGitHubClient, accountLogin: string, rep
     model = tenant.resolveLaneModel(accountLogin, repoFullName, 'claude', claudePlatformDefault());
   }
   const conventions = (await github.getFileText('CLAUDE.md', baseRef)) ?? (await github.getFileText('AGENTS.md', baseRef)) ?? undefined;
-  // Feature 008: prefer the user's own Fly runner; fall back to in-process only
-  // when the relocation is off or no runner resolves.
-  const base = resolveFlyPromptRun(accountLogin, repoFullName, lane) ?? laneRunner(lane);
+  // Invariant 8: with compute relocated, no runner means the feature is OFF for
+  // this account, not that we quietly run the model here. See computePlacement.
+  const onRunner = resolveFlyPromptRun(accountLogin, repoFullName, lane);
+  const placement = computePlacement(!!onRunner, REVIEW_ON_RUNNER);
+  if (placement === 'off') return null;
+  const base = placement === 'runner' ? onRunner! : laneRunner(lane);
   const run: EngineRun = (c, m, sys, usr, opts) => base(c, m, sys, usr, { ...opts, ...(effort ? { effort } : {}) });
   return { cred, model, run, lane, ...(conventions ? { conventions } : {}) };
 }
@@ -908,6 +1234,7 @@ async function processPrReview(payload: IssuesPayload, reReview = false): Promis
   const cfg = tenant.getPrReview(accountLogin);
   if (!cfg.on) return;
   if (!tenant.isRepoEnabled(repoFullName)) return;
+  if (planBlocked(accountLogin, repoFullName, payload.repository?.private, 'review')) return;
   // Never review our own fix PRs or other bots.
   if ((pr?.head?.ref ?? '').startsWith('quellbot/') || pr?.user?.type === 'Bot') return;
   // Budget cap: a metered (API-key) account over its monthly cap skips the
@@ -1092,6 +1419,7 @@ async function processPrReview(payload: IssuesPayload, reReview = false): Promis
     }
     await editOrComment(github, prNumber, progressId, renderSummaryComment(result, ctx.model, unplaced, { reReview, placedCount: placed.length, ...(large ? { largeAdds: adds, largeThreshold: cfg.maxAdds } : {}) }));
     console.log(`[review] ${repoFullName}#${prNumber} ${event} posted (${placed.length} inline, ${unplaced.length} summary${reReview ? `, ${fixed.length} fixed, ${remaining.length} still open` : ''})`);
+    sendFirstResultEmail(accountLogin, `Reviewed pull request #${prNumber}, ${placed.length + unplaced.length} comment${placed.length + unplaced.length === 1 ? '' : 's'}`, repoFullName, `https://github.com/${repoFullName}/pull/${prNumber}`);
 
     // On a re-review, post a fresh delta comment (so the author gets a
     // notification) listing what was fixed, what remains, and what these commits
@@ -1122,6 +1450,7 @@ async function processPrCommentReply(payload: IssuesPayload, questionOverride?: 
   const accountLogin = tenant.accountForInstallation(installationId) ?? owner;
   if (!tenant.getPrReview(accountLogin).on) return;
   if (!tenant.isRepoEnabled(repoFullName)) return;
+  if (planBlocked(accountLogin, repoFullName, payload.repository?.private, 'reply')) return;
   try {
     const jwt = mintAppJwt(APP_ID, PRIVATE_KEY, Math.floor(clock.now().getTime() / 1000));
     const { token } = await createInstallationToken(jwt, installationId);
@@ -1146,6 +1475,7 @@ async function processPrCommentReply(payload: IssuesPayload, questionOverride?: 
     if (!answer) return;
     await github.postIssueComment(prNumber, `${answer.text}\n\n<sub>quellbot · advisory · model \`${ctx.model}\`.</sub>`);
     console.log(`[review] replied to @mention on ${repoFullName}#${prNumber}`);
+    sendFirstResultEmail(accountLogin, `Answered a question on pull request #${prNumber}`, repoFullName, `https://github.com/${repoFullName}/pull/${prNumber}`);
     await recordActivity(accountLogin, repoFullName, 'reply', String(prNumber), { prNumber, ...(answer.usage ? { usage: answer.usage } : {}), ...(typeof answer.costUsd === "number" ? { costUsd: answer.costUsd } : {}), model: ctx.model, note: `Replied on PR #${prNumber}`, url: `https://github.com/${repoFullName}/pull/${prNumber}` });
   } catch (err) {
     console.error('[review] comment reply error:', (err as Error).message);
@@ -1167,6 +1497,7 @@ async function processReviewCommentReply(payload: IssuesPayload): Promise<void> 
   const accountLogin = tenant.accountForInstallation(installationId) ?? owner;
   if (!tenant.getPrReview(accountLogin).on) return;
   if (!tenant.isRepoEnabled(repoFullName)) return;
+  if (planBlocked(accountLogin, repoFullName, payload.repository?.private, 'reply')) return;
   try {
     const jwt = mintAppJwt(APP_ID, PRIVATE_KEY, Math.floor(clock.now().getTime() / 1000));
     const { token } = await createInstallationToken(jwt, installationId);
@@ -1217,6 +1548,7 @@ async function processRelease(payload: IssuesPayload): Promise<void> {
   const repoFullName = `${owner}/${repo}`;
   const accountLogin = tenant.accountForInstallation(installationId) ?? owner;
   if (!tenant.isRepoEnabled(repoFullName)) return;
+  if (planBlocked(accountLogin, repoFullName, payload.repository?.private, 'reply')) return;
   try {
     const jwt = mintAppJwt(APP_ID, PRIVATE_KEY, Math.floor(clock.now().getTime() / 1000));
     const { token } = await createInstallationToken(jwt, installationId);
@@ -1262,6 +1594,7 @@ async function processCiFailure(payload: IssuesPayload): Promise<void> {
   const accountLogin = tenant.accountForInstallation(installationId) ?? owner;
   if (!tenant.getCiTriage(accountLogin).on) return;
   if (!tenant.isRepoEnabled(repoFullName)) return;
+  if (planBlocked(accountLogin, repoFullName, payload.repository?.private, 'ci_triage')) return;
   // Budget cap: skip triage for a metered account over its monthly cap.
   if (await overMonthlyCap(accountLogin, installationId, repoFullName)) {
     console.log(`[ci] ${repoFullName} triage skipped: monthly budget cap reached for ${accountLogin}`);
@@ -1324,14 +1657,81 @@ async function processCiFailure(payload: IssuesPayload): Promise<void> {
     if (prNum) await github.createIssueComment(prNum, body);
     else if (run.head_sha) await github.createCommitComment(run.head_sha, body);
     console.log(`[ci] ${repoFullName} run ${run.id} triaged (${kind}) -> ${prNum ? `PR #${prNum}` : `commit ${(run.head_sha ?? '').slice(0, 7)}`}`);
+    sendFirstResultEmail(accountLogin, `Triaged a failed ${kind === 'ci' ? 'CI run' : 'deploy'}`, repoFullName, prNum ? `https://github.com/${repoFullName}/pull/${prNum}` : `https://github.com/${repoFullName}/commit/${run.head_sha ?? ''}`);
     await recordActivity(accountLogin, repoFullName, 'ci_triage', prNum ? String(prNum) : (run.head_sha ?? '').slice(0, 7), { ...(prNum ? { prNumber: prNum } : {}), ...(analysis.usage ? { usage: analysis.usage } : {}), ...(typeof analysis.costUsd === "number" ? { costUsd: analysis.costUsd } : {}), model: ctx.model, note: `Triaged failed ${run.name ?? 'CI'}`, ...(run.html_url ? { url: run.html_url } : {}) });
   } catch (err) {
     console.error('[ci] error:', (err as Error).message);
   }
 }
 
+/**
+ * Handle a Dodo billing webhook.
+ *
+ * The account is found via `metadata.github_login`, set when the checkout was
+ * created. Email is deliberately not used as the link: a GitHub account need
+ * not expose one, and people pay with a different address than they sign in
+ * with, so matching on it would silently attach a subscription to the wrong
+ * account or to none.
+ */
+async function handleDodoWebhook(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const cfg = dodo!;
+  const h = {
+    id: req.headers['webhook-id'] as string | undefined,
+    timestamp: req.headers['webhook-timestamp'] as string | undefined,
+    signature: req.headers['webhook-signature'] as string | undefined,
+  };
+  // The EXACT bytes: parsing and re-serialising changes them and the signature
+  // would never match again.
+  const raw = await readRawBody(req, 1_000_000);
+  if (!verifyDodoWebhook(cfg.webhookKey, raw, h)) {
+    console.log('[dodo] rejected a delivery with a bad or stale signature');
+    return json(res, 401, { error: 'bad_signature' });
+  }
+  let event: DodoEvent;
+  try { event = JSON.parse(raw) as DodoEvent; } catch { return json(res, 400, { error: 'bad_body' }); }
+  if (!event.type?.startsWith('subscription.')) return json(res, 200, { ok: true, ignored: event.type ?? '' });
+
+  const d = event.data ?? {};
+  const login = d.metadata?.['github_login'];
+  if (!login) {
+    // Loud: a subscription nobody can be credited for is a paying customer with
+    // no access, and it will arrive as a support ticket rather than a log line.
+    console.error(`[dodo] ${event.type} carried no github_login metadata; cannot attribute it (subscription ${d.subscription_id ?? '?'})`);
+    return json(res, 200, { ok: true, unattributed: true });
+  }
+  // `subscription.cancelled` and `.expired` don't restate a status, so derive
+  // it from the event name; otherwise trust the payload.
+  const status = d.status
+    ?? (event.type === 'subscription.cancelled' ? 'cancelled' : event.type === 'subscription.expired' ? 'expired' : 'active');
+  const eventAt = event.timestamp ? new Date(event.timestamp) : undefined;
+
+  // Apply FIRST, claim second. Claiming first meant a crash or a database error
+  // between the two lost the event permanently: Dodo's retry would see the id
+  // already claimed, report a duplicate, and return 200 without ever granting
+  // or revoking access. Applying first makes a retry re-apply instead, which is
+  // safe because setSubscription ignores an event older than the one already
+  // recorded, so re-delivery and out-of-order delivery both settle correctly.
+  const applied = tenant.setSubscription(login, {
+    status,
+    ...(d.subscription_id ? { subscriptionId: d.subscription_id } : {}),
+    ...(d.customer?.customer_id ? { customerId: d.customer.customer_id } : {}),
+    ...(d.next_billing_date ? { renewsAt: new Date(d.next_billing_date) } : {}),
+    ...(eventAt && !Number.isNaN(eventAt.getTime()) ? { eventAt } : {}),
+  });
+  if (!applied) {
+    console.log(`[dodo] ${event.type} for @${login} is older than the recorded state; ignored`);
+    return json(res, 200, { ok: true, stale: true });
+  }
+  // Best-effort bookkeeping only, now that the state is already durable.
+  const fresh = await store.claimDelivery(`dodo:${h.id}`).catch(() => true);
+  console.log(`[dodo] ${event.type} -> @${login} is now ${status}${fresh ? '' : ' (redelivery)'}`);
+  return json(res, 200, { ok: true });
+}
+
 async function handleWebhook(req: IncomingMessage, res: ServerResponse): Promise<void> {
-  const raw = await readRawBody(req);
+  // GitHub's own ceiling for a webhook payload is 25MB (a push with many
+  // commits gets close), so this one is deliberately looser than the default.
+  const raw = await readRawBody(req, 26_000_000);
   const headers = {
     signature256: req.headers['x-hub-signature-256'] as string | undefined,
     event: req.headers['x-github-event'] as string | undefined,
@@ -1436,13 +1836,19 @@ async function handleWebhook(req: IncomingMessage, res: ServerResponse): Promise
   // Per-repo trigger overrides (set in the dashboard) win over the defaults.
   const rOwner = payload.repository?.owner?.login;
   const rName = payload.repository?.name;
-  const dflt = { label: DEFAULT_CONFIG.trigger.label, slugs: DEFAULT_CONFIG.trigger.slugs, command: DEFAULT_CONFIG.trigger.command };
-  const triggers = rOwner && rName ? tenant.resolveTriggers(rOwner, `${rOwner}/${rName}`, dflt) : { ...dflt, slugs: [...dflt.slugs] };
-  const routed = routeIssueEvent(headers.event ?? '', payload, {
-    triggerLabel: triggers.label,
-    slugs: triggers.slugs,
-    command: triggers.command,
-  });
+  const dflt = { slugs: DEFAULT_CONFIG.trigger.slugs };
+  const triggers = rOwner && rName
+    ? tenant.resolveTriggers(rOwner, `${rOwner}/${rName}`, dflt)
+    : { slugs: [...dflt.slugs], slugTriggerEnabled: true };
+
+  // Triage labels on a newly opened issue. Independent of whether the issue
+  // also triggers a run: most issues are not work for quellbot, and labelling
+  // them is still useful.
+  if ((headers.event ?? '') === 'issues' && payload.action === 'opened' && payload.issue && !payload.issue.pull_request) {
+    void labelNewIssue(payload);
+  }
+
+  const routed = routeIssueEvent(headers.event ?? '', payload, triggers);
   if (!routed) return json(res, 202, { status: 'ignored', event: headers.event });
 
   // Acknowledge fast; run the pipeline in the background.
@@ -1493,11 +1899,61 @@ async function buildOpsState(): Promise<OpsState> {
   };
 }
 
+/**
+ * The billing gate: public repositories are free, private ones need an active
+ * plan. Returns true when the run must NOT proceed.
+ *
+ * Deliberately SILENT on GitHub. A "your plan expired" comment on someone's
+ * pull request is a bad way to learn about it, and on a private repo it would
+ * be visible to their whole team. The skip is recorded as activity instead, so
+ * it is legible in the console, where the fix also lives.
+ */
+function planBlocked(accountLogin: string, repoFullName: string, isPrivate: boolean | undefined, kind: ActivityKind): boolean {
+  const gate = checkPlanGate({
+    billingEnabled: !!dodo,
+    repoIsPrivate: isPrivate === true,
+    subscriptionStatus: tenant.subscriptionStatus(accountLogin),
+    isAdmin: adminLogins.has(accountLogin.toLowerCase()) || tenant.isAdmin(accountLogin),
+  });
+  if (gate.allowed) return false;
+  console.log(`[plan] ${repoFullName} ${kind} skipped: private repo with no active plan for @${accountLogin}`);
+  void activity
+    .record({ account: accountLogin.toLowerCase(), repo: repoFullName, kind, ref: '', costCents: 0, model: '', note: gateReasonLabel(gate.reason) })
+    .catch((e) => console.error('[plan] recording the skip failed:', (e as Error).message));
+  return true;
+}
+
+const limiter = new RateLimiter();
+
+/**
+ * Spend a token for this caller, answering 429 if the bucket is empty.
+ * Returns true when the request was refused and the response is already sent.
+ */
+function rateLimited(req: IncomingMessage, res: ServerResponse, bucket: keyof typeof LIMITS, scope = ''): boolean {
+  const { capacity, refillPerSec } = LIMITS[bucket];
+  const d = limiter.take(`${bucket}:${scope || clientIp(req)}`, capacity, refillPerSec);
+  if (d.ok) return false;
+  res.writeHead(429, { 'content-type': 'application/json', 'retry-after': String(d.retryAfterSec) });
+  res.end(JSON.stringify({ error: 'rate_limited', retryAfterSec: d.retryAfterSec }));
+  return true;
+}
+
+const HTTPS = /^https:\/\//.test(PUBLIC_URL);
+setSecureCookies(HTTPS);
+
 const server = createServer((req, res) => {
+  // Every response, before any routing, so a new endpoint cannot be added
+  // without them.
+  setSecurityHeaders(res, HTTPS);
   const url = req.url ?? '/';
   // Invitation-based SaaS dashboard (OAuth login + per-account/repo config).
   const path = url.split('?')[0] ?? '/';
   if (path === '/' || path.startsWith('/auth') || path === '/app' || path.startsWith('/app/')) {
+    // Sign-in is the expensive unauthenticated path (the callback makes two
+    // GitHub API calls per hit) and the one an abuser reaches first, so it is
+    // held far tighter than ordinary dashboard traffic.
+    const bucket = path.startsWith('/auth') ? 'auth' : path.startsWith('/app/api/test/') ? 'verify' : 'app';
+    if (rateLimited(req, res, bucket)) return;
     handleDashboard(req, res, dashboardDeps)
       .then((handled) => {
         if (!handled && !res.headersSent) json(res, 404, { error: 'not_found' });
@@ -1512,12 +1968,14 @@ const server = createServer((req, res) => {
     return json(res, 200, { ok: true, service: 'quellbot', appConfigured: Boolean(APP_ID && PRIVATE_KEY), credential: credential.isConfigured() });
   }
   if (req.method === 'GET' && (url === '/ops' || url.startsWith('/ops?'))) {
+    if (rateLimited(req, res, 'ops')) return;
     if (!opsAuthed(url)) return json(res, 401, { error: 'ops_token_required' });
     const html = opsPageHtml();
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-length': Buffer.byteLength(html) });
     return res.end(html);
   }
   if (req.method === 'GET' && url.startsWith('/ops/api/state')) {
+    if (rateLimited(req, res, 'ops')) return;
     if (!opsAuthed(url)) return json(res, 401, { error: 'ops_token_required' });
     buildOpsState().then((s) => json(res, 200, s)).catch((err) => json(res, 500, { error: String(err) }));
     return;
@@ -1530,7 +1988,20 @@ const server = createServer((req, res) => {
     });
     return;
   }
+  // Billing events from Dodo. This is the ONLY thing that grants or revokes a
+  // plan: the browser's return_url redirect proves nothing (anyone can visit
+  // it), so entitlement is never derived from it.
+  if (req.method === 'POST' && url === '/webhooks/dodo') {
+    if (rateLimited(req, res, 'webhook')) return;
+    if (!dodo) return json(res, 404, { error: 'billing_not_configured' });
+    handleDodoWebhook(req, res).catch((err) => {
+      console.error('[dodo] error', err);
+      if (!res.headersSent) json(res, 500, { error: 'internal' });
+    });
+    return;
+  }
   if (req.method === 'POST' && url === '/webhooks/github') {
+    if (rateLimited(req, res, 'webhook')) return;
     handleWebhook(req, res).catch((err) => {
       console.error('[webhook] error', err);
       json(res, 500, { error: 'internal' });
@@ -1541,6 +2012,7 @@ const server = createServer((req, res) => {
   // and posts back the result. Auth is the per-task token (unguessable, checked
   // in constant time); no session/cookie. The prompt carries no credential.
   if (req.method === 'GET' && path.startsWith('/runner/task/')) {
+    if (rateLimited(req, res, 'runner')) return;
     const id = path.slice('/runner/task/'.length);
     const token = new URL(url, 'http://x').searchParams.get('token') ?? '';
     const payload = runnerTasks.fetch(id, token);
@@ -1548,6 +2020,7 @@ const server = createServer((req, res) => {
     return json(res, 200, payload);
   }
   if (req.method === 'POST' && path.startsWith('/runner/result/')) {
+    if (rateLimited(req, res, 'runner')) return;
     const id = path.slice('/runner/result/'.length);
     const token = new URL(url, 'http://x').searchParams.get('token') ?? '';
     readRawBody(req)
@@ -1575,6 +2048,7 @@ const server = createServer((req, res) => {
   // per-run slot token; the write is a compare-and-swap against the chain the
   // run started from, so a late writeback cannot clobber a newer one.
   if (req.method === 'POST' && path.startsWith('/runner/codex-auth/')) {
+    if (rateLimited(req, res, 'runner')) return;
     const id = path.slice('/runner/codex-auth/'.length);
     const token = new URL(url, 'http://x').searchParams.get('token') ?? '';
     readRawBody(req)
@@ -1605,6 +2079,10 @@ const server = createServer((req, res) => {
   // code, no callback server, and no second login. The token is used once here
   // to learn the login and is never stored.
   if (req.method === 'POST' && path === '/api/connect') {
+    // Unauthenticated until the code is checked, and every attempt verifies the
+    // submitted credential upstream, so this is both the costliest anonymous
+    // endpoint and the one a connect code could be guessed at.
+    if (rateLimited(req, res, 'connect')) return;
     const auth = req.headers['authorization'];
     const code = typeof auth === 'string' && auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
     readRawBody(req)

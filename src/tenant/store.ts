@@ -11,6 +11,23 @@ import type { CredentialKind } from '../domain/types.ts';
 
 type Sql = ReturnType<typeof postgres>;
 
+/**
+ * Read a stored slug list. Persisted as JSON; anything unparseable or not a
+ * list of non-empty strings reads as "not set" so the caller falls back to a
+ * default rather than configuring a repo with garbage.
+ */
+function parseSlugs(raw: string | null | undefined): string[] | null {
+  if (!raw) return null;
+  try {
+    const v: unknown = JSON.parse(raw);
+    if (!Array.isArray(v)) return null;
+    const out = v.filter((s): s is string => typeof s === 'string' && s.trim().length > 0);
+    return out.length ? out : null;
+  } catch {
+    return null;
+  }
+}
+
 export interface StoredCredential {
   kind: CredentialKind;
   ciphertext: string;
@@ -27,25 +44,34 @@ export interface FlyConfig {
   lastFour: string;
 }
 
+/** Per-repo trigger overrides. Blank fields inherit the account default. */
 export interface TriggerOverride {
-  /** Issue label that starts a fix (default `fix-me`). */
-  label?: string;
-  /** Title/body opening slug (default `fix:`). */
-  slug?: string;
-  /** Issue-comment command (default `/fix`). */
-  command?: string;
+  /** Title/body openings that auto-start work on this repo. */
+  slugs?: string[];
 }
 
-/** Per-account trigger defaults: each mechanism has an on/off switch + a word. */
+/**
+ * Per-account issue defaults.
+ *
+ * Feature 005 collapsed three trigger mechanisms into one. A configured slug on
+ * a NEW issue is the only thing that starts work on its own. `/build` is the
+ * human's half of the loop, not a trigger, so it is not configurable.
+ */
 export interface AccountTriggers {
-  labelOn: boolean; label: string;
-  slugOn: boolean; slug: string;
-  commandOn: boolean; command: string;
+  /** Master switch for slug auto-triggering. */
+  slugOn: boolean;
+  /** The slugs that auto-start work. */
+  slugs: string[];
+  /** Implement the plan straight away. When false, the plan waits for a `/build` reply. */
+  autoBuild: boolean;
+  /** Apply triage labels when an issue opens. */
+  labelingOn: boolean;
 }
 export const DEFAULT_ACCOUNT_TRIGGERS: AccountTriggers = {
-  labelOn: true, label: 'fix-me',
-  slugOn: true, slug: 'fix:',
-  commandOn: true, command: '/fix',
+  slugOn: true,
+  slugs: ['quell:', 'build:', 'fix:'],
+  autoBuild: true,
+  labelingOn: true,
 };
 
 export interface RepoSettings {
@@ -73,6 +99,8 @@ export interface RepoSettings {
   accountLogin?: string;
   /** Master on/off for this repo. Undefined or true = enabled. */
   enabled?: boolean;
+  /** Repo-level auto-build override. Undefined inherits the account default. */
+  autoBuild?: boolean;
 }
 
 export interface Account {
@@ -99,6 +127,19 @@ export interface Account {
   monthlyCapCents?: number;
   perRunCapCents?: number;
   maxModelCallsPerRun?: number;
+  /** Terms/Privacy version this account accepted; undefined = never accepted. */
+  termsVersion?: string;
+  termsAcceptedAt?: Date;
+  /** Billing. Absent = never subscribed, which reads as the free plan. */
+  dodoCustomerId?: string;
+  dodoSubscriptionId?: string;
+  subscriptionStatus?: string;
+  subscriptionRenewsAt?: Date;
+  /** Provider timestamp of the event behind subscriptionStatus. */
+  subscriptionEventAt?: Date;
+  /** Lifecycle mail already sent. Undefined = never. */
+  welcomeEmailAt?: Date;
+  firstResultEmailAt?: Date;
 }
 
 export interface EmailInvite {
@@ -152,7 +193,7 @@ export class TenantStore {
         createdAt: new Date(r['created_at'] as string),
         ...(r['accepted_at'] ? { acceptedAt: new Date(r['accepted_at'] as string) } : {}),
       });
-    for (const r of await sql`select login, invited_by, created_at, role, email, default_model, default_lane, codex_model, codex_effort, pr_review_on, pr_review_max_adds, ci_triage_on, monthly_cap_cents, per_run_cap_cents, max_model_calls_per_run from accounts`)
+    for (const r of await sql`select login, invited_by, created_at, role, email, default_model, default_lane, codex_model, codex_effort, pr_review_on, pr_review_max_adds, ci_triage_on, monthly_cap_cents, per_run_cap_cents, max_model_calls_per_run, terms_accepted_at, terms_version, dodo_customer_id, dodo_subscription_id, subscription_status, subscription_renews_at, subscription_event_at, welcome_email_at, first_result_email_at from accounts`)
       this.accounts.set(String(r['login']).toLowerCase(), {
         login: r['login'] as string,
         invitedBy: r['invited_by'] as string,
@@ -169,6 +210,15 @@ export class TenantStore {
         ...(r['monthly_cap_cents'] != null ? { monthlyCapCents: r['monthly_cap_cents'] as number } : {}),
         ...(r['per_run_cap_cents'] != null ? { perRunCapCents: r['per_run_cap_cents'] as number } : {}),
         ...(r['max_model_calls_per_run'] != null ? { maxModelCallsPerRun: r['max_model_calls_per_run'] as number } : {}),
+        ...(r['terms_version'] ? { termsVersion: r['terms_version'] as string } : {}),
+        ...(r['terms_accepted_at'] ? { termsAcceptedAt: new Date(r['terms_accepted_at'] as string) } : {}),
+        ...(r['dodo_customer_id'] ? { dodoCustomerId: r['dodo_customer_id'] as string } : {}),
+        ...(r['dodo_subscription_id'] ? { dodoSubscriptionId: r['dodo_subscription_id'] as string } : {}),
+        ...(r['subscription_status'] ? { subscriptionStatus: r['subscription_status'] as string } : {}),
+        ...(r['subscription_renews_at'] ? { subscriptionRenewsAt: new Date(r['subscription_renews_at'] as string) } : {}),
+        ...(r['subscription_event_at'] ? { subscriptionEventAt: new Date(r['subscription_event_at'] as string) } : {}),
+        ...(r['welcome_email_at'] ? { welcomeEmailAt: new Date(r['welcome_email_at'] as string) } : {}),
+        ...(r['first_result_email_at'] ? { firstResultEmailAt: new Date(r['first_result_email_at'] as string) } : {}),
       });
     for (const r of await sql`select installation_id, account_login from installations_map`)
       this.installations.set(Number(r['installation_id']), String(r['account_login']).toLowerCase());
@@ -186,9 +236,12 @@ export class TenantStore {
       this.accountFly.set(String(r['account_login']).toLowerCase(), { apiTokenCiphertext: r['api_token_ciphertext'] as string, app: r['app'] as string, image: r['image'] as string, lastFour: r['last_four'] as string });
     for (const r of await sql`select * from account_triggers`)
       this.accountTriggers.set(String(r['account_login']).toLowerCase(), {
-        labelOn: r['label_on'] as boolean, label: r['label'] as string,
-        slugOn: r['slug_on'] as boolean, slug: r['slug'] as string,
-        commandOn: r['command_on'] as boolean, command: r['command'] as string,
+        slugOn: (r['slug_on'] as boolean) ?? true,
+        // Rows written before feature 005 carry a single `slug`; read it as a
+        // one-entry list so an existing account keeps the trigger it had configured.
+        slugs: parseSlugs(r['slugs'] as string | null) ?? (r['slug'] ? [r['slug'] as string] : [...DEFAULT_ACCOUNT_TRIGGERS.slugs]),
+        autoBuild: (r['auto_build'] as boolean) ?? true,
+        labelingOn: (r['labeling_on'] as boolean) ?? true,
       });
     for (const r of await sql`select * from repo_settings`) {
       const s: RepoSettings = {};
@@ -197,13 +250,12 @@ export class TenantStore {
       if (r['cred_ciphertext']) s.credential = { kind: r['cred_kind'] as CredentialKind, ciphertext: r['cred_ciphertext'] as string, lastFour: r['cred_last_four'] as string, updatedAt: new Date(0) };
       if (r['fly_api_token_ciphertext']) s.fly = { apiTokenCiphertext: r['fly_api_token_ciphertext'] as string, app: r['fly_app'] as string, image: r['fly_image'] as string, lastFour: r['fly_last_four'] as string };
       if (r['env']) s.env = r['env'] as Record<string, string>;
-      if (r['trigger_label'] || r['trigger_slug'] || r['trigger_command']) {
-        s.trigger = {
-          ...(r['trigger_label'] ? { label: r['trigger_label'] as string } : {}),
-          ...(r['trigger_slug'] ? { slug: r['trigger_slug'] as string } : {}),
-          ...(r['trigger_command'] ? { command: r['trigger_command'] as string } : {}),
-        };
-      }
+      // trigger_slugs is the feature-005 list; trigger_slug is the single-slug
+      // column it replaced, read so a repo configured before the upgrade keeps
+      // the trigger it had. trigger_label/trigger_command are dead columns.
+      const repoSlugs = parseSlugs(r['trigger_slugs'] as string | null) ?? (r['trigger_slug'] ? [r['trigger_slug'] as string] : null);
+      if (repoSlugs) s.trigger = { slugs: repoSlugs };
+      if (r['auto_build'] != null) s.autoBuild = r['auto_build'] as boolean;
       if (r['account_login']) s.accountLogin = r['account_login'] as string;
       if (r['model']) s.model = r['model'] as string;
       if (r['codex_model']) s.codexModel = r['codex_model'] as string;
@@ -289,6 +341,84 @@ export class TenantStore {
   }
   isAdmin(login: string): boolean {
     return this.accounts.get(login.toLowerCase())?.role === 'admin';
+  }
+  /**
+   * Record that an account accepted a Terms/Privacy version. Idempotent: two
+   * tabs both agreeing to the same version just rewrite the same row.
+   */
+  recordTermsAcceptance(login: string, version: string, at = new Date()): void {
+    const acct = this.ensureAccount(login);
+    acct.termsVersion = version;
+    acct.termsAcceptedAt = at;
+    this.p((sql) => sql`update accounts set terms_version = ${version}, terms_accepted_at = ${at.toISOString()} where login = ${login.toLowerCase()}`);
+  }
+  /** The Terms version this account accepted, or undefined if it never has. */
+  acceptedTermsVersion(login: string): string | undefined {
+    return this.accounts.get(login.toLowerCase())?.termsVersion;
+  }
+
+  // --- billing ---
+
+  /**
+   * Apply a subscription state learned from a Dodo webhook.
+   *
+   * Fields are only overwritten when the event actually carries them, because
+   * the events are not uniform: `subscription.renewed` moves the billing date
+   * without restating the customer, and clearing an id we already hold would
+   * lose the handle we need for the customer portal.
+   */
+  setSubscription(login: string, next: { status: string; subscriptionId?: string; customerId?: string; renewsAt?: Date; eventAt?: Date }): boolean {
+    const acct = this.ensureAccount(login);
+    // Webhook delivery order is NOT guaranteed and Dodo retries, so a delayed
+    // or replayed `subscription.active` can arrive after `expired`. Without
+    // this guard that older event would silently re-grant a plan the customer
+    // no longer has. Equal timestamps are allowed through so a retry of the
+    // SAME event stays idempotent rather than being dropped.
+    if (next.eventAt && acct.subscriptionEventAt && next.eventAt < acct.subscriptionEventAt) {
+      return false;
+    }
+    if (next.eventAt) acct.subscriptionEventAt = next.eventAt;
+    acct.subscriptionStatus = next.status;
+    if (next.subscriptionId) acct.dodoSubscriptionId = next.subscriptionId;
+    if (next.customerId) acct.dodoCustomerId = next.customerId;
+    if (next.renewsAt) acct.subscriptionRenewsAt = next.renewsAt;
+    this.p((sql) => sql`update accounts set
+      subscription_status = ${acct.subscriptionStatus ?? null},
+      dodo_subscription_id = ${acct.dodoSubscriptionId ?? null},
+      dodo_customer_id = ${acct.dodoCustomerId ?? null},
+      subscription_renews_at = ${acct.subscriptionRenewsAt?.toISOString() ?? null},
+      subscription_event_at = ${acct.subscriptionEventAt?.toISOString() ?? null}
+      where login = ${login.toLowerCase()}`);
+    return true;
+  }
+
+  /** The account's subscription state, or undefined if it never subscribed. */
+  subscriptionStatus(login: string): string | undefined {
+    return this.accounts.get(login.toLowerCase())?.subscriptionStatus;
+  }
+
+  /**
+   * Claim a one-time lifecycle email, atomically in memory.
+   *
+   * Returns true only for the caller that actually won the claim, and marks it
+   * spent immediately rather than after the send. Two concurrent triggers on a
+   * fresh account would otherwise both see "not sent yet" and mail the user
+   * twice; a send that then fails costs one missed email, which is much better
+   * than a duplicate.
+   */
+  claimLifecycleEmail(login: string, which: 'welcome' | 'firstResult', at = new Date()): boolean {
+    const acct = this.ensureAccount(login);
+    const field = which === 'welcome' ? 'welcomeEmailAt' : 'firstResultEmailAt';
+    if (acct[field]) return false;
+    acct[field] = at;
+    const col = which === 'welcome' ? 'welcome_email_at' : 'first_result_email_at';
+    this.p((sql) => sql`update accounts set ${sql(col)} = ${at.toISOString()} where login = ${login.toLowerCase()}`);
+    return true;
+  }
+
+  /** The Dodo customer id, needed to open the customer portal. */
+  dodoCustomerId(login: string): string | undefined {
+    return this.accounts.get(login.toLowerCase())?.dodoCustomerId;
   }
 
   // --- installation ownership ---
@@ -474,18 +604,18 @@ export class TenantStore {
     const next = { ...cur, ...patch };
     this.repoSettings.set(repoFullName.toLowerCase(), next);
     this.p((sql) => sql`
-      insert into repo_settings (repo_full_name, model_tier, budget_cents, cred_kind, cred_ciphertext, cred_last_four, fly_api_token_ciphertext, fly_app, fly_image, fly_last_four, env, trigger_label, trigger_slug, trigger_command, account_login, model, codex_model, lane, effort, enabled)
+      insert into repo_settings (repo_full_name, model_tier, budget_cents, cred_kind, cred_ciphertext, cred_last_four, fly_api_token_ciphertext, fly_app, fly_image, fly_last_four, env, trigger_slugs, auto_build, account_login, model, codex_model, lane, effort, enabled)
       values (${repoFullName.toLowerCase()}, ${next.modelTier ?? null}, ${next.budgetCents ?? null},
         ${next.credential?.kind ?? null}, ${next.credential?.ciphertext ?? null}, ${next.credential?.lastFour ?? null},
         ${next.fly?.apiTokenCiphertext ?? null}, ${next.fly?.app ?? null}, ${next.fly?.image ?? null}, ${next.fly?.lastFour ?? null},
         ${next.env ? sql.json(next.env as never) : null},
-        ${next.trigger?.label ?? null}, ${next.trigger?.slug ?? null}, ${next.trigger?.command ?? null}, ${next.accountLogin ?? null}, ${next.model ?? null}, ${next.codexModel ?? null}, ${next.lane ?? null}, ${next.effort ?? null}, ${next.enabled ?? true})
+        ${next.trigger?.slugs ? JSON.stringify(next.trigger.slugs) : null}, ${next.autoBuild ?? null}, ${next.accountLogin ?? null}, ${next.model ?? null}, ${next.codexModel ?? null}, ${next.lane ?? null}, ${next.effort ?? null}, ${next.enabled ?? true})
       on conflict (repo_full_name) do update set
         model_tier = excluded.model_tier, budget_cents = excluded.budget_cents,
         cred_kind = excluded.cred_kind, cred_ciphertext = excluded.cred_ciphertext, cred_last_four = excluded.cred_last_four,
         fly_api_token_ciphertext = excluded.fly_api_token_ciphertext, fly_app = excluded.fly_app, fly_image = excluded.fly_image, fly_last_four = excluded.fly_last_four,
         env = excluded.env,
-        trigger_label = excluded.trigger_label, trigger_slug = excluded.trigger_slug, trigger_command = excluded.trigger_command,
+        trigger_slugs = excluded.trigger_slugs, auto_build = excluded.auto_build,
         account_login = coalesce(excluded.account_login, repo_settings.account_login),
         model = excluded.model, codex_model = excluded.codex_model, lane = excluded.lane, effort = excluded.effort, enabled = excluded.enabled`);
   }
@@ -498,33 +628,52 @@ export class TenantStore {
     const key = login.toLowerCase();
     this.accountTriggers.set(key, t);
     this.p((sql) => sql`
-      insert into account_triggers (account_login, label_on, label, slug_on, slug, command_on, command)
-      values (${key}, ${t.labelOn}, ${t.label}, ${t.slugOn}, ${t.slug}, ${t.commandOn}, ${t.command})
+      insert into account_triggers (account_login, slug_on, slugs, auto_build, labeling_on)
+      values (${key}, ${t.slugOn}, ${JSON.stringify(t.slugs)}, ${t.autoBuild}, ${t.labelingOn})
       on conflict (account_login) do update set
-        label_on = excluded.label_on, label = excluded.label,
-        slug_on = excluded.slug_on, slug = excluded.slug,
-        command_on = excluded.command_on, command = excluded.command, updated_at = now()`);
+        slug_on = excluded.slug_on, slugs = excluded.slugs,
+        auto_build = excluded.auto_build,
+        labeling_on = excluded.labeling_on, updated_at = now()`);
   }
 
   /**
-   * Resolved trigger words for a repo. Resolution per mechanism:
-   * repo override -> account default (respecting its on/off switch) -> global.
-   * A disabled mechanism yields an empty value so the router never matches it.
+   * Resolved slug triggers for a repo: repo override -> account default ->
+   * deployment default. `slugTriggerEnabled` is the account's master switch;
+   * a repo can change WHICH slugs fire, not whether the account allows them.
    */
   resolveTriggers(
     accountLogin: string | undefined,
     repoFullName: string,
-    defaults: { label: string; slugs: readonly string[]; command: string },
-  ): { label: string; slugs: string[]; command: string } {
+    defaults: { slugs: readonly string[] },
+  ): { slugs: string[]; slugTriggerEnabled: boolean } {
     const at = accountLogin ? this.accountTriggers.get(accountLogin.toLowerCase()) : undefined;
-    const acctLabel = at ? (at.labelOn ? at.label : '') : defaults.label;
-    const acctSlug = at ? (at.slugOn ? at.slug : '') : (defaults.slugs[0] ?? '');
-    const acctCommand = at ? (at.commandOn ? at.command : '') : defaults.command;
     const repo = this.repoSettings.get(repoFullName.toLowerCase())?.trigger;
-    const label = repo?.label ?? acctLabel;
-    const slug = repo?.slug ?? acctSlug;
-    const command = repo?.command ?? acctCommand;
-    return { label, slugs: slug ? [slug] : [], command };
+    return {
+      slugs: repo?.slugs ?? at?.slugs ?? [...defaults.slugs],
+      slugTriggerEnabled: at?.slugOn ?? true,
+    };
+  }
+
+  /**
+   * Whether a posted plan is implemented straight away.
+   *
+   * When false, quellbot posts the plan and stops until someone replies
+   * `/build`. The repo override wins over the account default in BOTH
+   * directions, so a team can make every repo wait and exempt one, or the
+   * reverse. Defaults to true: the pull request is already the human gate, so
+   * a second one at the issue is opt-in rather than imposed.
+   */
+  autoBuildEnabled(accountLogin: string | undefined, repoFullName: string): boolean {
+    const repo = this.repoSettings.get(repoFullName.toLowerCase())?.autoBuild;
+    if (repo !== undefined) return repo;
+    const at = accountLogin ? this.accountTriggers.get(accountLogin.toLowerCase()) : undefined;
+    return at?.autoBuild ?? true;
+  }
+
+  /** Whether to apply triage labels when an issue opens. */
+  labelingEnabled(accountLogin: string | undefined): boolean {
+    const at = accountLogin ? this.accountTriggers.get(accountLogin.toLowerCase()) : undefined;
+    return at?.labelingOn ?? true;
   }
 
   // --- model selection ---

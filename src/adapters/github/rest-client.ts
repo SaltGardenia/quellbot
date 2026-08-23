@@ -165,6 +165,31 @@ export class RestGitHubClient implements GitHubClient {
   async listIssueComments(n: number): Promise<Array<{ id: number; body: string; user: { login: string } }>> {
     return this.api(`/repos/${this.slug}/issues/${n}/comments?per_page=100`);
   }
+
+  /**
+   * Add labels to an issue. Additive: GitHub's POST leaves existing labels
+   * alone, which is what triage needs. Never removes a maintainer's own label.
+   */
+  async addLabels(n: number, labels: string[]): Promise<void> {
+    if (!labels.length) return;
+    await this.api(`/repos/${this.slug}/issues/${n}/labels`, 'POST', { labels });
+    this.log(`  [github] labelled #${n}: ${labels.join(', ')}`);
+  }
+
+  /** The label names that already exist in this repository. */
+  async listRepoLabels(): Promise<string[]> {
+    const ls = await this.api<Array<{ name: string }>>(`/repos/${this.slug}/labels?per_page=100`);
+    return ls.map((l) => l.name);
+  }
+
+  /**
+   * Create a label if it is missing. Swallows the 422 that means "already
+   * there": two issues opening at once both try, and losing that race is not
+   * an error worth surfacing.
+   */
+  async ensureLabel(name: string, color: string, description: string): Promise<void> {
+    await this.api(`/repos/${this.slug}/labels`, 'POST', { name, color, description }).catch(() => {});
+  }
   /** A review with a summary body plus inline comments anchored to diff lines. */
   async createReviewWithComments(
     n: number,

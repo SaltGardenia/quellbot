@@ -14,10 +14,15 @@ defaults from [Configuration](/guide/configuration)).
 version: 1
 
 trigger:
-  label: fix-me            # the label that starts a run
-  slugs: ["fix:"]          # auto-trigger when a new issue's title/body starts with one of these
-  command: /fix            # the comment command (M4)
+  slugTriggerEnabled: true  # false turns auto-start off; /plan and /build still work
+  slugs: ["quell:", "build:", "fix:"]  # a NEW issue starting with one of these auto-starts
   allowAuthorTrigger: false # let non-write issue authors trigger via a slug
+
+issues:
+  autoBuild: true             # false: post the plan and wait for a /build reply
+  labeling:
+    enabled: true             # apply triage labels when an issue opens
+    instructions: ""          # extra guidance for the labeler
 
 run:
   modelTier: opus          # sonnet | opus — overrides the deployment default

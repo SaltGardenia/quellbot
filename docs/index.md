@@ -4,7 +4,7 @@ layout: home
 hero:
   name: quellbot
   text: Turn issues into pull requests.
-  tagline: "An open-source, self-hosted GitHub App. Put a fix: slug on an issue and a Claude agent opens a reviewable PR. You review and merge. It never merges for you, never touches your default branch, never edits CI."
+  tagline: "A GitHub App that plans and builds. Put a quell: slug on an issue and quellbot posts a plan, then opens a reviewable PR. You review and merge. It never merges for you, never touches your default branch, never edits CI."
   actions:
     - theme: brand
       text: Get started
@@ -48,7 +48,8 @@ pnpm demo        # watch the whole pipeline with no credentials
 Then wire your GitHub App + Claude credential and pick a runner — see
 [Get started](/guide/getting-started).
 
-::: tip Self-hosted, single-tenant
-You run quellbot. Your GitHub App, your Claude credential, your runner. Nobody
-else holds your secrets — there is no hosted service.
+::: tip Your credential, your cloud
+Every model run happens in an ephemeral machine in **your own** Fly account,
+with **your own** model credential, and is destroyed when the run ends. Our
+control plane runs no agent compute at all.
 :::

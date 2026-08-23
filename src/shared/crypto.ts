@@ -1,6 +1,6 @@
 /**
  * Cryptographic helpers, built on node:crypto only (zero external deps,
- * self-hostable anywhere).
+ * portable anywhere).
  *
  * Post-D7 quellbot stores no third-party credentials, so this module needs
  * only: SHA-256 hashing (gateway token lookup), timing-safe comparison

@@ -25,6 +25,21 @@ export function laneRunner(lane: LaneId): EngineRun {
   return lane === 'codex' ? runCodex : runClaude;
 }
 
+/**
+ * Invariant 8: where a generation task (review, CI triage, reply) may run.
+ *
+ * Once compute has been relocated to user runners, a missing runner means the
+ * feature is OFF for that account. It must NOT silently degrade to running the
+ * model here: that would put the user's credential and the agent loop back on
+ * the control plane, spend our CPU on their work, and make the promise in
+ * README/SECURITY.md false. `in-process` exists only for local development,
+ * which opts in by leaving the relocation off.
+ */
+export function computePlacement(hasRunner: boolean, relocationOn: boolean): 'runner' | 'in-process' | 'off' {
+  if (hasRunner) return 'runner';
+  return relocationOn ? 'off' : 'in-process';
+}
+
 /** Credential kinds a lane accepts, for the connect UI. First is the recommended default. */
 export function laneCredentialKinds(lane: LaneId): Array<{ value: string; label: string; hint: string }> {
   return lane === 'codex'

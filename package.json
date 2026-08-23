@@ -3,8 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "license": "MIT",
-  "description": "Open-source, self-hosted GitHub App: turn labeled/slugged issues into pull requests with a credential-free Claude agent.",
+  "license": "UNLICENSED",
+  "description": "A GitHub App that is an AI dev teammate: it plans and builds fixes as pull requests, reviews PRs, and triages CI, running on your own runner and your own model credential.",
   "engines": {
     "node": ">=22"
   },

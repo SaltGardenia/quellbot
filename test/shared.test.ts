@@ -97,7 +97,7 @@ test('cost: flyRunCostUsd scales with duration and disables at rate 0', () => {
   assert.equal(flyRunCostUsd(0), 0);
   assert.equal(flyRunCostUsd(-5), 0); // guards against clock skew
   assert.equal(flyRunCostUsd(100, 0.001), 0.1);
-  assert.equal(flyRunCostUsd(100, 0), 0); // self-hosted runners set the rate to 0
+  assert.equal(flyRunCostUsd(100, 0), 0); // SSH/local runners set the rate to 0
   assert.ok(flyRunCostUsd(60) > 0); // default rate is non-zero
 });
 

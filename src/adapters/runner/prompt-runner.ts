@@ -117,6 +117,16 @@ export interface FlyPromptConfig {
    * a reconnect). Returns null when the credential does not rotate.
    */
   codexWritebackUrl?: (cred: EngineCred) => string | null;
+  /**
+   * Feature 005: clone a repository into the machine before running the prompt,
+   * so a planning run can actually read the code.
+   *
+   * Without it a "plan" is written from the issue text alone, which produces
+   * exactly the plausible, non-specific plan the feature exists to avoid. The
+   * clone token is the installation token, already scoped to this repo and
+   * short-lived.
+   */
+  repo?: { fullName: string; baseBranch: string; cloneToken: string };
   log?: (m: string) => void;
 }
 
@@ -150,7 +160,10 @@ export function flyPromptEngineRun(registry: RunnerTaskRegistry, cfg: FlyPromptC
     const writeback = cfg.codexWritebackUrl?.(cred) ?? null;
     const env: Record<string, string> = {
       ...(cfg.extraEnv ?? {}),
-      MODE: 'prompt',
+      // 'plan' is 'prompt' plus a repo checkout: same task fetch, same result
+      // callback, same credential handling, with the agent given the code.
+      MODE: cfg.repo ? 'plan' : 'prompt',
+      ...(cfg.repo ? { REPO: cfg.repo.fullName, BASE_BRANCH: cfg.repo.baseBranch, CLONE_TOKEN: cfg.repo.cloneToken } : {}),
       TASK_URL: `${cfg.publicUrl}/runner/task/${id}?token=${token}`,
       RESULT_URL: `${cfg.publicUrl}/runner/result/${id}?token=${token}`,
       ...modelAuthEnv(lane, cred),

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildCodexEnv } from '../src/shared/codex-cli.ts';
-import { laneRunner, laneCredentialKinds, laneEfforts, credKindForLane, isLane } from '../src/shared/lane.ts';
+import { laneRunner, laneCredentialKinds, laneEfforts, credKindForLane, isLane, computePlacement } from '../src/shared/lane.ts';
 import { codexTimeoutMs, codexDisableFlags, CODEX_DISABLED_FEATURES } from '../src/shared/codex-cli.ts';
 import { readFileSync } from 'node:fs';
 import { runClaude } from '../src/shared/claude-cli.ts';
@@ -39,6 +39,15 @@ test('lane: credential kinds and effort options differ by lane', () => {
   assert.deepEqual(laneEfforts('codex'), ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
   assert.deepEqual(laneEfforts('claude'), []); // claude has no effort knob
   assert.ok(laneCredentialKinds('codex').length === 2);
+});
+
+test('invariant 8: a missing runner turns the feature off, it never falls back to the control plane', () => {
+  // Relocated: the runner is the only place compute may happen.
+  assert.equal(computePlacement(true, true), 'runner');
+  assert.equal(computePlacement(false, true), 'off');
+  // Not relocated (local dev): in-process is the deliberate opt-in.
+  assert.equal(computePlacement(false, false), 'in-process');
+  assert.equal(computePlacement(true, false), 'runner');
 });
 
 test('codex: the time budget follows the effort, so thorough runs are not cut off', () => {

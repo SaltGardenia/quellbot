@@ -61,8 +61,7 @@ export function renderPrBody(input: {
   lines.push(`## Cost & model`, `- Model: \`${model}\``, `- Cost: ${cost}`, `- Base: \`${baseSha.slice(0, 12)}\``, '');
   lines.push(
     '---',
-    '_Opened automatically by [quellbot](https://github.com/abdulmunimjemal/quellbot), ' +
-      'an open-source agent. Review before merging._',
+    '_Opened automatically by [quellbot](https://quellbot.dev). Review before merging._',
   );
   return lines.join('\n');
 }

@@ -1,7 +1,7 @@
 # What is quellbot?
 
-quellbot is an **open-source, self-hosted GitHub App**. When an issue gets a
-trigger (a `fix:` slug in its title or body, a `fix-me` label, or a `/fix`
+quellbot is a **GitHub App**. When an issue gets a
+trigger (a `quell:`, `build:` or `fix:` slug in its title or body, or a `/build`
 comment), quellbot runs the **real Claude Code agent** against your repository
 in an isolated sandbox, and opens a pull request that fixes the issue. A human
 reviews and merges.

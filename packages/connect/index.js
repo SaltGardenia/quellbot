@@ -61,7 +61,7 @@ function usage(code = 0) {
 
 Get your code (and the whole command, ready to paste) in the console under
 ${C.b}Connections${C.x}. It expires in 10 minutes.
-Self-hosted? ${C.b}--host https://your-instance${C.x} or QUELLBOT_HOST.`);
+Another host? ${C.b}--host <url>${C.x} or QUELLBOT_HOST.`);
   process.exit(code);
 }
 

@@ -63,17 +63,37 @@ codex_auth() { # $1 = CODEX_HOME (already created)
   printf '%s' "$CODEX_AUTH_SECRET" | codex login --with-api-key >/dev/null 2>&1
 }
 
-# --- Prompt mode (feature 008): review / CI triage / reply. Fetch a prompt from
-# the control plane, run the lane CLI on it (no clone, no push), and POST the
-# result (text + the CLI's self-reported cost) back. Always POST once so the
-# control plane resolves promptly instead of waiting for its timeout; empty text
-# is the failure signal it treats as null. ---
-if [ "${MODE:-fix}" = "prompt" ]; then
+# --- Prompt mode (feature 008) and plan mode (feature 005). Both fetch a prompt
+# from the control plane, run the lane CLI, and POST the result (text + the CLI's
+# self-reported cost) back; neither ever pushes. They differ in ONE thing: plan
+# mode clones the repository first and lets the agent READ it, because a plan
+# written from the issue text alone is exactly the plausible, non-specific plan
+# the feature exists to avoid.
+#
+# Always POST once so the control plane resolves promptly instead of waiting for
+# its timeout; empty text is the failure signal it treats as null. ---
+if [ "${MODE:-fix}" = "prompt" ] || [ "${MODE:-fix}" = "plan" ]; then
   : "${TASK_URL:?}" "${RESULT_URL:?}"
   post_result() { # $1=text $2=costUsd-or-null
     jq -n --arg t "$1" --argjson c "${2:-null}" '{text:$t, costUsd:$c}' \
       | curl -fsS --max-time 30 -X POST -H 'Content-Type: application/json' --data @- "$RESULT_URL" >/dev/null 2>&1 || true
   }
+
+  # Plan mode reads code, so it needs the repo and read-only tools. Prompt mode
+  # is self-contained (the diff or the log tail is IN the prompt), so it runs in
+  # an empty directory with every tool denied.
+  P_WORKDIR=/work/empty
+  mkdir -p /work/empty
+  if [ "$MODE" = "plan" ]; then
+    : "${REPO:?}" "${BASE_BRANCH:?}" "${CLONE_TOKEN:?}"
+    if git clone --depth 1 --branch "$BASE_BRANCH" \
+        "https://x-access-token:${CLONE_TOKEN}@github.com/${REPO}.git" /work/repo 2>/dev/null; then
+      P_WORKDIR=/work/repo
+    else
+      post_result "" null; exit 0
+    fi
+  fi
+
   task="$(curl -fsS --max-time 30 "$TASK_URL" 2>/dev/null)" || { post_result "" null; exit 0; }
   P_LANE="$(printf '%s' "$task" | jq -r '.lane // "claude"')"
   P_MODEL="$(printf '%s' "$task" | jq -r '.model // ""')"
@@ -89,15 +109,14 @@ if [ "${MODE:-fix}" = "prompt" ]; then
       mkdir -p "$CODEX_HOME"
       if codex_auth "$CODEX_HOME"; then
         unset CODEX_AUTH_SECRET
-        # Empty workdir: `codex exec` is an agent loop and read-only still lets
-        # it read, so an inherited cwd turns a self-contained prompt into a
-        # filesystem crawl. The prompt already carries everything it needs.
-        mkdir -p /work/empty
+        # `codex exec` is an agent loop and read-only still lets it READ, so the
+        # workdir decides what it can see: the clone when planning, an empty
+        # directory otherwise (a self-contained prompt in the app tree turns into
+        # a filesystem crawl). -s read-only keeps planning from editing anything.
         # Same feature lockdown as the control plane (src/shared/codex-cli.ts):
         # elicitation surfaces ask a human something and `codex exec` has nobody
-        # to answer, which hangs the run outright; the rest reach outside a
-        # prompt-only task. Self-contained prompt, so no tools either.
-        CX=(exec --ignore-user-config -s read-only --skip-git-repo-check -C /work/empty)
+        # to answer, which hangs the run outright; the rest reach outside the task.
+        CX=(exec --ignore-user-config -s read-only --skip-git-repo-check -C "$P_WORKDIR")
         for f in auth_elicitation tool_call_mcp_elicitation guardian_approval \
                  browser_use browser_use_external browser_use_full_cdp_access \
                  computer_use in_app_browser plugins remote_plugin plugin_sharing \
@@ -114,12 +133,21 @@ if [ "${MODE:-fix}" = "prompt" ]; then
       fi
     fi
   else
-    # A non-agentic prompt -> JSON call. The prompt is untrusted (PR diffs, issue
-    # text, CI logs) and this machine holds the raw credential with open egress,
-    # so we do NOT bypass permissions: any tool call (this task needs none) is
-    # denied rather than auto-approved, closing the exfiltration path.
-    RESP="$(printf '%s' "$P_USR" | claude -p --output-format json --model "$P_MODEL" --max-turns 12 \
-      --disallowedTools 'Bash,Read,Edit,Write,Glob,Grep,WebFetch,WebSearch,Task,TodoWrite,NotebookEdit' \
+    # The prompt is untrusted (issue text, PR diffs, CI logs) and this machine
+    # holds the raw credential, so tools are denied by default rather than
+    # bypassed. Planning re-allows only the READ tools it genuinely needs:
+    # Bash, Write, Edit and the web tools stay denied, so an injected
+    # instruction has nothing to write with and nowhere to send anything.
+    if [ "$MODE" = "plan" ]; then
+      DENY='Bash,Edit,Write,WebFetch,WebSearch,NotebookEdit'
+      TURNS=40
+    else
+      DENY='Bash,Read,Edit,Write,Glob,Grep,WebFetch,WebSearch,Task,TodoWrite,NotebookEdit'
+      TURNS=12
+    fi
+    cd "$P_WORKDIR"
+    RESP="$(printf '%s' "$P_USR" | claude -p --output-format json --model "$P_MODEL" --max-turns "$TURNS" \
+      --disallowedTools "$DENY" \
       --append-system-prompt "$P_SYS" 2>/dev/null)" || true
     if printf '%s' "$RESP" | jq -e '.subtype == "success" and (.result | type == "string")' >/dev/null 2>&1; then
       P_TEXT="$(printf '%s' "$RESP" | jq -r '.result')"

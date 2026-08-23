@@ -50,7 +50,7 @@ export interface ResolvedRunCredential {
 /**
  * Pick the credential for a run. Repo override wins, then the installation's
  * account credential, then the deployment default (the single MODEL_CREDENTIAL,
- * for solo/self-host deployments). Returns null only if none is configured.
+ * for single-operator deployments). Returns null only if none is configured.
  */
 export function resolveRunCredential(
   tenant: TenantStore,

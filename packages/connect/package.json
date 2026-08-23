@@ -30,5 +30,5 @@
     "url": "git+https://github.com/abdulmunimjemal/quellbot.git",
     "directory": "packages/connect"
   },
-  "homepage": "https://quellbot.vercel.app"
+  "homepage": "https://quellbot.dev"
 }

@@ -1,45 +1,83 @@
 # quellbot
 
-Open-source, self-hosted GitHub App platform: deployers run their own
-instance (own App registration, own Fly API token or Docker host, own
-Claude credential via env). A `fix:` slug on a new issue, a trigger label
-(`fix-me`), or `/fix` command starts a Claude agent in a credential-free
-sandbox that fixes the issue and opens a PR. Never merges, never touches
-default branches or workflows. No hosted service, no credential custody.
+An AI dev teammate that runs as a GitHub App. A trigger on an issue starts an
+agent that fixes it and opens a PR; PRs get reviewed, failed CI gets triaged,
+and @-mentions get answered. It never merges and never touches default branches
+or workflows.
+
+quellbot is a **hosted service** at console.quellbot.dev, and only that. The
+code is proprietary (see LICENSE) and there is no self-host distribution, so
+never write docs, UI copy, or comments that offer one.
+
+We run the control plane and hold the user's credential encrypted at rest. All
+model compute runs in ephemeral machines in the **user's own** Fly account,
+never ours.
 
 ## Ground rules
 
-- The **constitution** at `.devcycle/constitution.md` (v1.1.0) governs all
-  design and code decisions here. Security Invariants 1–7 are release gates;
-  Principle VIII (Self-Host First) governs packaging and secrets.
-- Planning artifacts live in `.devcycle/features/001-issue-to-pr-agent/`:
-  `spec.md` (what), `plan.md` (architecture), `research.md` (decisions
-  R1–R25), `data-model.md` (schema), `contracts/` (interfaces),
-  `implementation-guide.md` (gates), `tasks.md` (order). Read plan.md and
-  research.md before proposing structural changes; contracts are the source
-  of truth for interfaces.
+- The **constitution** at `.devcycle/constitution.md` (v1.2.0) governs all
+  design and code decisions. Security Invariants 1–9 are release gates.
+- Planning artifacts live in `.devcycle/features/NNN-name/`: `spec.md` (what),
+  `plan.md` (architecture), `research.md` (decisions), `data-model.md`,
+  `contracts/`, `tasks.md` (order). Read plan.md and research.md before
+  proposing structural changes; contracts are the source of truth for
+  interfaces.
 - No em dashes in prose. No AI/Claude attribution in commits.
+- Update the docs, landing page, and in-app help in the **same** change as any
+  user-facing behavior change.
 
-## Technology Context
+## Technology context
 
-- TypeScript / Node 22 LTS, ESM, pnpm — single-language rule (Constitution VI)
-- Hono — HTTP: webhook router, dashboard (SSR JSX), model gateway
-- @octokit/app + @octokit/webhooks — GitHub App auth, tokens, event routing
-- @anthropic-ai/claude-agent-sdk — agent loop inside the sandbox (pinned with CLI)
-- PostgreSQL 16 (Neon prod / Docker dev) — all state; numbered SQL migrations
-- Graphile Worker — job queue + cron, inside Postgres (no Redis)
-- Zod — env, repo-config, and report validation (JSON Schemas published from it)
-- libsodium — token hashing, constant-time compares, ops-cookie HMAC (no
-  credential storage: deployment env secrets only, D7)
-- pino — structured logs with secret redaction
-- Vitest — unit/contract/integration/red-team suites
-- Fly.io Machines + Tigris (S3 API) — prod sandbox runner + blob store, behind
-  RunnerBackend/S3 interfaces (local-docker + MinIO for dev)
+Dependencies are deliberately near-zero. Before reaching for a library, check
+whether the standard library or an existing helper already covers it.
+
+- **TypeScript / Node 22–24 LTS, ESM**, executed natively via
+  `--experimental-transform-types`. There is no build step.
+- **Runtime dependencies: `postgres` and `yaml`. That is the whole list.**
+- `node:http` — the control plane: webhook ingest, SSR dashboard, model gateway.
+  Not Hono, not Express.
+- `node:test` + `node:assert/strict` — the test suite. Not Vitest.
+- `node:crypto` — JWTs, HMAC cookies, credential encryption. Not libsodium.
+- Hand-written GitHub REST client (`RestGitHubClient`) and App JWT minting. Not
+  Octokit.
+- A dependency-free config schema (`src/config/schema.ts`), mirrored by hand
+  into `docs/schemas/quellbot-config.schema.json`. Not Zod.
+- Claude Code CLI and OpenAI Codex CLI are the two **lanes**, spawned as child
+  processes inside the runner machine. Not the Agent SDK.
+- PostgreSQL 16 (Neon) — all state. `src/db/schema.sql` is applied idempotently
+  at boot; migrations are additive.
+- Fly Machines API (`api.machines.dev/v1`) — ephemeral `auto_destroy` runners.
+
+## Layout
+
+- `src/server/` — HTTP entry (`main.ts`), dashboard, webhook, runner callbacks.
+- `src/orchestrator/` — the fix/build run flow.
+- `src/adapters/runner/` — Fly machine runners (fix + prompt), SSH, local.
+- `src/tenant/` — accounts, repo settings, credentials, codex token refresh.
+- `src/shared/` — lane runners, model lists, review prompts, crypto, redaction.
+- `packages/connect/` — the `quellbot-connect` npm CLI users run to connect.
 
 ## Invariants to never break in code
 
-1. No credential of any kind enters the sandbox (capability URLs + run token only).
-2. All budget enforcement happens in the gateway via atomic debit.
-3. All pushes go through the policy gate; hard-deny paths are not configurable.
-4. Webhook handlers ack fast and enqueue; no GitHub API calls before verify.
-5. Everything the agent produces is untrusted data until validated/gated.
+1. Webhook handlers verify the signature before any side effect or GitHub call.
+2. Only an actor with write/maintain/admin permission can trigger a run.
+3. A runner carries only the user's **own** credential, on the user's **own**
+   infra, plus a short-lived scoped clone token, with deny-by-default egress.
+4. All pushes go through the policy gate; hard-deny paths are not configurable.
+5. Budget: the per-run bound is a hard stop; the monthly cap is a soft stop that
+   holds new work of every kind (fix, build, review, CI triage, reply).
+6. Never push to a default branch, never merge, never edit `.github/workflows/**`.
+7. Replayed webhook deliveries produce exactly one run.
+8. **The control plane runs no model or CLI compute.** If no runner resolves,
+   the feature is off for that account. Never add an in-process fallback.
+9. Everything the agent produces is untrusted data until validated and gated.
+
+## Testing
+
+```bash
+pnpm test       # node --test, no external services
+pnpm check      # tsc --noEmit
+```
+
+Tests assert **behavior**, never internals. Prefer extracting a shared helper
+over repeating a block in two places.

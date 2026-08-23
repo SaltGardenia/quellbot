@@ -12,8 +12,20 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { handleDashboard, type DashboardDeps, type InstallStatus } from '../src/server/dashboard.ts';
 import { TenantStore } from '../src/tenant/store.ts';
 import { signCookie } from '../src/shared/crypto.ts';
+import { CURRENT_TERMS_VERSION } from '../src/shared/terms.ts';
 
 const SECRET = 'test-session-secret';
+
+/**
+ * A store whose signed-in user has already accepted the terms. Without this the
+ * consent gate answers 403 first and the ownership assertions below would pass
+ * for the wrong reason.
+ */
+function tenantWithConsent(login: string): TenantStore {
+  const tenant = new TenantStore(SECRET);
+  tenant.recordTermsAcceptance(login, CURRENT_TERMS_VERSION);
+  return tenant;
+}
 
 /** A minimal async-iterable IncomingMessage carrying a form body. */
 function fakeReq(method: string, path: string, opts: { login: string; body?: string }): IncomingMessage {
@@ -25,7 +37,9 @@ function fakeReq(method: string, path: string, opts: { login: string; body?: str
   const req = gen() as unknown as IncomingMessage & { url: string; method: string; headers: Record<string, string> };
   req.url = path;
   req.method = method;
-  req.headers = { cookie, 'x-requested-with': 'fetch', 'content-type': 'application/x-www-form-urlencoded' };
+  // Origin is required on /app POSTs now: every browser sends it on a POST, so
+  // its absence is not a real browser request and is refused.
+  req.headers = { cookie, origin: 'http://localhost', 'x-requested-with': 'fetch', 'content-type': 'application/x-www-form-urlencoded' };
   return req;
 }
 
@@ -66,7 +80,7 @@ function makeDeps(tenant: TenantStore, ownedRepos: string[]): DashboardDeps {
 }
 
 test('POST /app/api/repo/enabled: a non-owner is rejected 403 and nothing is stored', async () => {
-  const tenant = new TenantStore(SECRET);
+  const tenant = tenantWithConsent('alice');
   const deps = makeDeps(tenant, ['alice/ownedrepo']); // alice does NOT own someoneelse/repo
   const req = fakeReq('POST', '/app/api/repo/enabled', { login: 'alice', body: 'repo=someoneelse%2Frepo&enabled=false' });
   const res = fakeRes();
@@ -80,7 +94,7 @@ test('POST /app/api/repo/enabled: a non-owner is rejected 403 and nothing is sto
 });
 
 test('POST /app/api/repo/enabled: an owner can toggle their own repo', async () => {
-  const tenant = new TenantStore(SECRET);
+  const tenant = tenantWithConsent('alice');
   const deps = makeDeps(tenant, ['alice/ownedrepo']);
   const req = fakeReq('POST', '/app/api/repo/enabled', { login: 'alice', body: 'repo=alice%2Fownedrepo&enabled=false' });
   const res = fakeRes();
@@ -97,7 +111,7 @@ test('GET /app/repositories: the repo list stays scrollable past the .card.p0 ov
   // (0,1,0) regardless of source order, silently clipping the list to max-height
   // with no way to scroll to the rest. The scroll rule must outrank it (e.g. via
   // the #repolist id) or repos past the fold become unreachable.
-  const tenant = new TenantStore(SECRET);
+  const tenant = tenantWithConsent('alice');
   const deps = makeDeps(tenant, ['alice/ownedrepo']);
   deps.data = {
     snapshot: async () => ({

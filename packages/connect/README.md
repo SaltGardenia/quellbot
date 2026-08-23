@@ -1,6 +1,6 @@
 # quellbot-connect
 
-Attach a model or runner credential to your [quellbot](https://quellbot.vercel.app) account from the machine where you already use the tool.
+Attach a model or runner credential to your [quellbot](https://quellbot.dev) account from the machine where you already use the tool.
 
 Get the command from the console (**Connections → Get my connect command**) and run it:
 
@@ -36,11 +36,13 @@ That token is static for about a year, so unlike Codex there is no chain to rota
 
 It deliberately does not use `fly auth token`: that returns the CLI's own session macaroon, which expires and rotates, so it works the day you connect and then quietly starts refusing to launch machines. `$FLY_API_TOKEN` is used instead when set.
 
-## Self-hosting
+## Pointing at another host
+
+For local development against your own control plane:
 
 ```bash
-npx quellbot-connect codex ABCD-2345 --host https://your-instance
-# or: export QUELLBOT_HOST=https://your-instance
+npx quellbot-connect codex ABCD-2345 --host http://localhost:8788
+# or: export QUELLBOT_HOST=http://localhost:8788
 ```
 
 ## What it does not do

@@ -37,7 +37,7 @@ jobs:
       - name: Smoke check
         run: |
           for i in $(seq 1 10); do
-            if curl -fsS https://quellbot.fly.dev/healthz | grep -q '"ok":true'; then
+            if curl -fsS https://console.quellbot.dev/healthz | grep -q '"ok":true'; then
               echo "healthy"; exit 0
             fi
             sleep 6

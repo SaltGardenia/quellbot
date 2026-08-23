@@ -1,0 +1,87 @@
+/**
+ * Transactional email.
+ *
+ * The failure modes that matter are not "does it render": they are sending the
+ * same lifecycle mail twice, sending to an address nobody verified, and letting
+ * untrusted text into the HTML.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { welcomeEmail, firstResultEmail, alertEmail, inviteEmail, toText, shell, p as para } from '../src/shared/email-render.ts';
+import { TenantStore } from '../src/tenant/store.ts';
+
+test('lifecycle email is claimed exactly once, even under concurrent triggers', () => {
+  const tenant = new TenantStore('k');
+  tenant.ensureAccount('alice', 'oauth', { email: 'alice@example.com' });
+
+  assert.equal(tenant.claimLifecycleEmail('alice', 'welcome'), true, 'first caller wins');
+  assert.equal(tenant.claimLifecycleEmail('alice', 'welcome'), false, 'second caller must not also send');
+  assert.equal(tenant.claimLifecycleEmail('alice', 'welcome'), false);
+
+  // The two kinds are independent.
+  assert.equal(tenant.claimLifecycleEmail('alice', 'firstResult'), true);
+  assert.equal(tenant.claimLifecycleEmail('alice', 'firstResult'), false);
+
+  // And they are per account.
+  assert.equal(tenant.claimLifecycleEmail('bob', 'welcome'), true);
+});
+
+test('lifecycle claim records WHEN it was sent, not just that it was', () => {
+  const tenant = new TenantStore('k');
+  const at = new Date('2026-08-23T12:00:00Z');
+  tenant.claimLifecycleEmail('alice', 'welcome', at);
+  assert.equal(tenant.getAccount('alice')?.welcomeEmailAt?.toISOString(), at.toISOString());
+});
+
+test('every template carries a subject, a preheader, and a plain-text alternative', () => {
+  const templates = [
+    welcomeEmail({ login: 'alice', consoleUrl: 'https://c.example/app', docsUrl: 'https://d.example' }),
+    firstResultEmail({ login: 'alice', what: 'Reviewed pull request #4', repo: 'acme/api', url: 'https://github.com/acme/api/pull/4', consoleUrl: 'https://c.example/app' }),
+    alertEmail({ kind: 'credential_invalid', message: 'Your token expired.', consoleUrl: 'https://c.example/app' }),
+    inviteEmail({ inviteUrl: 'https://c.example/i/abc', invitedBy: 'bob' }),
+  ];
+  for (const t of templates) {
+    assert.ok(t.subject.length > 0 && t.subject.length < 90, `subject sane: ${t.subject}`);
+    // The hidden preheader is what an inbox shows next to the subject. Without
+    // it clients scrape the first body text, which is the word "quellbot".
+    assert.match(t.html, /max-height:0;overflow:hidden/, `${t.subject} has a preheader`);
+    const text = toText(t.html);
+    assert.ok(text.length > 40, `${t.subject} produces a usable text part`);
+    assert.ok(!text.includes('<'), 'text part carries no markup');
+  }
+});
+
+test('templates escape untrusted values instead of interpolating them raw', () => {
+  // repo names, invite senders and alert messages all originate outside.
+  const evil = '<script>alert(1)</script>';
+  const r = firstResultEmail({ login: evil, what: evil, repo: evil, url: 'https://x.example', consoleUrl: 'https://c.example' });
+  assert.ok(!r.html.includes('<script>'), 'no raw script tag survives into the body');
+  assert.ok(r.html.includes('&lt;script&gt;'), 'it is escaped, not stripped');
+
+  const a = alertEmail({ kind: 'budget_cap_reached', message: evil, consoleUrl: 'https://c.example' });
+  assert.ok(!a.html.includes('<script>'));
+
+  const i = inviteEmail({ inviteUrl: 'https://c.example', invitedBy: evil });
+  assert.ok(!i.html.includes('<script>'));
+});
+
+test('a url with a quote cannot break out of the href attribute', () => {
+  const out = shell({
+    heading: 'x', preheader: 'x', body: para('x'),
+    cta: { label: 'Go', url: 'https://x.example/"><script>alert(1)</script>' },
+    footnote: 'x',
+  });
+  assert.ok(!out.includes('<script>'), 'the injected tag is escaped');
+  assert.ok(out.includes('&quot;'), 'the quote is escaped rather than closing the attribute');
+});
+
+test('the alert template says what to DO, keyed on which credential failed', () => {
+  const dead = alertEmail({ kind: 'credential_invalid', message: 'm', consoleUrl: 'https://c.example' });
+  assert.match(dead.subject, /reconnect/i);
+  assert.match(toText(dead.html), /paused/i);
+
+  const cap = alertEmail({ kind: 'budget_cap_reached', message: 'm', consoleUrl: 'https://c.example' });
+  assert.match(cap.subject, /budget/i);
+  // The soft-cap caveat has to appear here too, not only in the console.
+  assert.match(toText(cap.html), /soft/i);
+});

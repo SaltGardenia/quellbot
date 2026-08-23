@@ -12,12 +12,22 @@ import type { CredentialKind } from '../domain/types.ts';
 export interface RepoConfig {
   version: 1;
   trigger: {
-    label: string;
-    command: string;
+    /** Title/body openings that auto-start work on a NEW issue. */
     slugs: string[];
+    /** Master switch: false means nothing auto-starts and only commands work. */
+    slugTriggerEnabled: boolean;
     allowAuthorTrigger: boolean;
-    removeLabelOnPr: boolean;
     strictLabelCheck: boolean;
+  };
+  issues: {
+    /** Implement the plan straight away. When false it waits for a `/build` reply. */
+    autoBuild: boolean;
+    labeling: {
+      /** Apply triage labels when an issue opens (never closes the issue). */
+      enabled: boolean;
+      /** Extra guidance for the labeler (untrusted; treated as data). */
+      instructions: string;
+    };
   };
   run: {
     baseBranch: string | null;
@@ -54,12 +64,14 @@ export interface RepoConfig {
 export const DEFAULT_CONFIG: RepoConfig = {
   version: 1,
   trigger: {
-    label: 'fix-me',
-    command: '/fix',
-    slugs: ['fix:'],
+    slugs: ['quell:', 'build:', 'fix:'],
+    slugTriggerEnabled: true,
     allowAuthorTrigger: false,
-    removeLabelOnPr: true,
     strictLabelCheck: false,
+  },
+  issues: {
+    autoBuild: true,
+    labeling: { enabled: true, instructions: '' },
   },
   run: {
     baseBranch: null,
@@ -74,8 +86,14 @@ export const DEFAULT_CONFIG: RepoConfig = {
   review: { instructions: '', profile: 'default', ignore: [], verdicts: true },
 };
 
+/** A key that parsed fine but no longer does anything. Never fatal. */
+export interface ConfigWarning {
+  path: string;
+  message: string;
+}
+
 export type ValidationResult =
-  | { ok: true; config: RepoConfig }
+  | { ok: true; config: RepoConfig; warnings: ConfigWarning[] }
   | { ok: false; error: ConfigError };
 
 type Raw = Record<string, unknown>;
@@ -127,30 +145,58 @@ export function validateConfig(input: unknown): ValidationResult {
   if (input['version'] !== 1) return fail('version', 'must be exactly 1');
 
   const cfg: RepoConfig = structuredClone(DEFAULT_CONFIG);
+  const warnings: ConfigWarning[] = [];
+  const warn = (path: string, message: string): void => { warnings.push({ path, message }); };
 
   // trigger
   if (input['trigger'] !== undefined) {
     const t = input['trigger'];
     if (!isObject(t)) return fail('trigger', 'must be a mapping');
-    if (t['label'] !== undefined) {
-      if (typeof t['label'] !== 'string' || t['label'].length < 1 || t['label'].length > 50) {
-        return fail('trigger.label', 'must be a string of 1-50 chars');
-      }
-      cfg.trigger.label = t['label'];
+    // `label`, `command` and `removeLabelOnPr` configured the two triggers
+    // feature 005 removed. They are IGNORED with a warning for one release
+    // rather than rejected: hard-failing here would take a repo's whole config
+    // down (budgets, path policy, review settings) over a key that no longer
+    // does anything, on an upgrade the maintainer did not ask for.
+    for (const retired of ['label', 'command', 'removeLabelOnPr'] as const) {
+      if (t[retired] !== undefined) warn(`trigger.${retired}`, 'no longer does anything and is ignored. The fix-me label and the /fix command were replaced by the slug list plus the /plan and /build commands. Remove this key: it will become an error in a future release.');
     }
-    if (t['command'] !== undefined) {
-      if (typeof t['command'] !== 'string' || !/^\/[a-z][a-z0-9-]{0,20}$/.test(t['command'])) {
-        return fail('trigger.command', 'must match /^\\/[a-z][a-z0-9-]{0,20}$/');
-      }
-      cfg.trigger.command = t['command'];
-    }
-    const slugs = stringArray(t, 'slugs', 'trigger', 5);
+    const slugs = stringArray(t, 'slugs', 'trigger', 10);
     if (slugs instanceof ConfigError) return { ok: false, error: slugs };
-    if (t['slugs'] !== undefined) cfg.trigger.slugs = slugs;
-    for (const b of ['allowAuthorTrigger', 'removeLabelOnPr', 'strictLabelCheck'] as const) {
+    if (t['slugs'] !== undefined) {
+      // An empty list would silently disable auto-triggering while looking
+      // configured; `slugTriggerEnabled: false` is how you say that on purpose.
+      if (slugs.length === 0) return fail('trigger.slugs', 'must have at least one entry; set trigger.slugTriggerEnabled: false to turn auto-triggering off');
+      if (slugs.some((s) => s.trim().length === 0)) return fail('trigger.slugs', 'entries must not be blank');
+      cfg.trigger.slugs = slugs;
+    }
+    for (const b of ['slugTriggerEnabled', 'allowAuthorTrigger', 'strictLabelCheck'] as const) {
       if (t[b] !== undefined) {
         if (typeof t[b] !== 'boolean') return fail(`trigger.${b}`, 'must be a boolean');
         cfg.trigger[b] = t[b];
+      }
+    }
+  }
+
+  // issues
+  if (input['issues'] !== undefined) {
+    const i = input['issues'];
+    if (!isObject(i)) return fail('issues', 'must be a mapping');
+    if (i['autoBuild'] !== undefined) {
+      if (typeof i['autoBuild'] !== 'boolean') return fail('issues.autoBuild', 'must be a boolean');
+      cfg.issues.autoBuild = i['autoBuild'];
+    }
+    if (i['labeling'] !== undefined) {
+      const l = i['labeling'];
+      if (!isObject(l)) return fail('issues.labeling', 'must be a mapping');
+      if (l['enabled'] !== undefined) {
+        if (typeof l['enabled'] !== 'boolean') return fail('issues.labeling.enabled', 'must be a boolean');
+        cfg.issues.labeling.enabled = l['enabled'];
+      }
+      if (l['instructions'] !== undefined) {
+        if (typeof l['instructions'] !== 'string' || l['instructions'].length > 2000) {
+          return fail('issues.labeling.instructions', 'must be a string of at most 2000 chars');
+        }
+        cfg.issues.labeling.instructions = l['instructions'];
       }
     }
   }
@@ -252,7 +298,7 @@ export function validateConfig(input: unknown): ValidationResult {
     }
   }
 
-  return { ok: true, config: cfg };
+  return { ok: true, config: cfg, warnings };
 }
 
 /** Map the config tier to the credential-independent model tier string. */

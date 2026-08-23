@@ -103,7 +103,7 @@ export class SshRunner implements RunnerBackend {
     ];
 
     this.log(`  [ssh] running agent on ${this.cfg.user}@${this.cfg.host} for ${task.repoFullName}#${task.issue.number}`);
-    this.log('  [ssh] note: self-hosted runs are NOT metered by the gateway; per-run and monthly budget caps do not apply to them.');
+    this.log('  [ssh] note: SSH runs are NOT metered by the gateway; per-run and monthly budget caps do not apply to them.');
     try {
       await sshExec(sshArgs, this.entrypoint, Math.max(60_000, timeoutMs));
     } catch (err) {
@@ -126,7 +126,7 @@ export class SshRunner implements RunnerBackend {
       outcome: 'fixed',
       report: {
         outcome: 'fixed',
-        summary: `Fixed issue #${task.issue.number} on a self-hosted runner.`,
+        summary: `Fixed issue #${task.issue.number} on an SSH runner.`,
         approach: 'Produced by the Claude agent running on your SSH host.',
         changedFiles: changes.map((c) => c.path),
         verification: { attempted: false, notVerified: ['verification runs on the host; not surfaced in this v1'] },

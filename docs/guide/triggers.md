@@ -1,12 +1,61 @@
 # Triggers & budgets
 
-## What starts a run
+## Plan, then build
 
-| Source | How | Actor |
+quellbot always writes a plan before it writes code. The plan is posted as a
+comment on the issue so you can read what is about to happen, and it is reused
+rather than regenerated.
+
+A **plan is always written first**. It is posted as a comment on the issue, so
+what is about to happen is readable before any code exists.
+
+| Source | How | Result |
 |---|---|---|
-| **Slug on a new issue** | title starts with, or a body line starts with, a configured slug (default `fix:`) | the issue author |
-| **Label** | the trigger label (default `fix-me`) is added | whoever labels it |
-| **Command** | a `/fix` comment (optionally with guidance) | the commenter |
+| **Slug on a new issue** | the title, or any body line, starts with a configured slug (`quell:`, `build:`, `fix:` by default) | plan, then a PR if auto-build is on |
+| **`/build`** | comment it on any issue, optionally with guidance | plan (if there isn't one), then a PR |
+
+A slug on a **new** issue is the only thing that starts work on its own.
+`/build` is not a second trigger, it is your half of the loop: it approves a
+plan that is waiting, and on an issue with no plan yet it means "plan this and
+build it". Both paths require write access.
+
+```
+slug on a new issue
+        │
+        ▼
+   plan posted  ────────────┐
+        │                   │
+ auto-build ON        auto-build OFF
+        │                   │
+        ▼                   ▼
+   build → PR         wait for /build ──▶ build → PR
+```
+
+Because `/build` is always an explicit act by someone with write access, it
+builds even on a repository that makes slug triggers wait.
+
+Edit or delete the plan comment and quellbot plans again on the next `/build`.
+
+::: tip Auto-build
+On by default: quellbot plans, builds, and opens a pull request, and
+**reviewing that pull request is your approval**. Turn **auto-build** off
+(Triggers, or per repository) to make it stop at the plan until someone replies
+`/build`.
+:::
+
+::: warning `fix-me` and `/fix` are gone
+The `fix-me` **label** no longer triggers anything: a label fires on an action
+maintainers use for their own triage, so it started runs nobody asked for. The
+`/fix` **command** is gone too. `fix:` remains a default slug.
+:::
+
+## Labels on new issues
+
+When an issue opens, quellbot applies up to three labels from a fixed set
+(`bug`, `enhancement`, `documentation`, `question`, `security`, `performance`,
+`needs-info`), creating any that are missing. The set is fixed on purpose: a
+model asked to invent labels fills a repository with near-duplicates. It only
+ever **adds** labels, and never closes an issue. Turn it off under Triggers.
 
 A trigger only becomes a run if all of these pass, each recorded for audit:
 
