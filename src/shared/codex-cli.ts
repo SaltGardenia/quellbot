@@ -31,6 +31,14 @@ export type CodexCred = EngineCred;
  * added in one place and never silently downgraded to medium below.
  */
 export const CODEX_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const;
+
+/**
+ * Codex gets longer than the claude lane (280s). `codex exec` runs a reasoning
+ * model, and with no model pinned it picks the flagship, which routinely needs
+ * several minutes on a real diff. Timing that out mid-thought wastes the whole
+ * call, so the budget matches how the tool actually behaves.
+ */
+export const CODEX_TIMEOUT_MS = 600_000;
 const EFFORTS: readonly string[] = CODEX_EFFORTS;
 
 /**
@@ -154,6 +162,7 @@ export async function runCodex(
     const env = buildCodexEnv(dir);
     const prompt = `${systemPrompt}\n\n${userPrompt}`;
 
+    let timedOut = false;
     const text = await new Promise<string | null>((resolve) => {
       let child;
       try {
@@ -168,9 +177,10 @@ export async function runCodex(
       const finish = (r: string | null): void => { if (done) return; done = true; clearTimeout(timer); resolve(r); };
       const timer = setTimeout(() => {
         try { child.kill('SIGKILL'); } catch { /* already gone */ }
-        console.error('[codex-cli] timed out');
+        console.error(`[codex-cli] timed out after ${Math.round((opts?.timeoutMs ?? CODEX_TIMEOUT_MS) / 1000)}s (model ${model || 'codex default'}, effort ${effort})`);
+        timedOut = true;
         finish(null);
-      }, opts?.timeoutMs ?? 280_000);
+      }, opts?.timeoutMs ?? CODEX_TIMEOUT_MS);
       child.stderr.on('data', (d) => (err += d));
       child.on('error', (e) => { console.error('[codex-cli] process error:', e.message); finish(null); });
       child.on('close', () => {
@@ -183,6 +193,7 @@ export async function runCodex(
       child.stdin.end();
     });
 
+    if (!text && timedOut) console.error('[codex-cli] tip: pin a faster codex model (gpt-5.6-luna) or lower the reasoning effort');
     return text ? { text: stripEmDash(text) } : null;
   } catch (e) {
     console.error('[codex-cli] failed:', (e as Error).message);

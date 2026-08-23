@@ -15,6 +15,7 @@
 import { generateToken, timingSafeEqualStr } from '../../shared/crypto.ts';
 import type { EngineRun, EngineCred, EngineResult } from '../../shared/engine-types.ts';
 import type { LaneId } from '../../shared/lane.ts';
+import { CODEX_TIMEOUT_MS } from '../../shared/codex-cli.ts';
 
 const MACHINES_API = 'https://api.machines.dev/v1';
 
@@ -140,7 +141,9 @@ async function flyApi<T>(cfg: FlyPromptConfig, path: string, method: string, bod
 export function flyPromptEngineRun(registry: RunnerTaskRegistry, cfg: FlyPromptConfig, lane: LaneId): EngineRun {
   const log = cfg.log ?? ((m: string) => console.log(m));
   return async (cred, model, systemPrompt, userPrompt, opts): Promise<EngineResult | null> => {
-    const modelTimeout = opts?.timeoutMs ?? 280_000;
+    // Match the lane's own budget: codex runs a reasoning model and needs
+    // longer than the claude lane, and a machine killed early wastes the call.
+    const modelTimeout = opts?.timeoutMs ?? (lane === 'codex' ? CODEX_TIMEOUT_MS : 280_000);
     const { id, token, wait } = registry.create(
       { lane, model, ...(opts?.effort ? { effort: opts.effort } : {}), systemPrompt, userPrompt },
       modelTimeout + 45_000, // room for machine boot + the callback beyond the model's own budget
