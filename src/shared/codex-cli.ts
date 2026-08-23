@@ -33,11 +33,27 @@ export type CodexCred = EngineCred;
 export const CODEX_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const;
 
 /**
- * Codex gets longer than the claude lane (280s). `codex exec` runs a reasoning
- * model, and with no model pinned it picks the flagship, which routinely needs
- * several minutes on a real diff. Timing that out mid-thought wastes the whole
- * call, so the budget matches how the tool actually behaves.
+ * Time budget per effort tier. A single cap is wrong for codex: the effort knob
+ * exists precisely to let a run think longer, so a fixed limit would kill the
+ * runs the user deliberately asked to be thorough, mid-thought, wasting the
+ * whole call.
+ *
+ * low/medium are bounded because they are meant to be quick. high and above are
+ * unbounded by effort; only the absolute backstop below applies, so a genuinely
+ * wedged process still cannot hang a slot forever.
  */
+export function codexTimeoutMs(effort?: string): number {
+  switch (effort) {
+    case 'low': return 3 * 60_000;
+    case 'medium': return 10 * 60_000;
+    default: return CODEX_MAX_TIMEOUT_MS; // high | xhigh | max | ultra
+  }
+}
+
+/** Backstop for the unbounded tiers: not a thinking limit, a hang guard. */
+export const CODEX_MAX_TIMEOUT_MS = 60 * 60_000;
+
+/** The default budget when no effort is known (medium's). */
 export const CODEX_TIMEOUT_MS = 600_000;
 const EFFORTS: readonly string[] = CODEX_EFFORTS;
 
@@ -177,10 +193,10 @@ export async function runCodex(
       const finish = (r: string | null): void => { if (done) return; done = true; clearTimeout(timer); resolve(r); };
       const timer = setTimeout(() => {
         try { child.kill('SIGKILL'); } catch { /* already gone */ }
-        console.error(`[codex-cli] timed out after ${Math.round((opts?.timeoutMs ?? CODEX_TIMEOUT_MS) / 1000)}s (model ${model || 'codex default'}, effort ${effort})`);
+        console.error(`[codex-cli] timed out after ${Math.round((opts?.timeoutMs ?? codexTimeoutMs(effort)) / 1000)}s (model ${model || 'codex default'}, effort ${effort})`);
         timedOut = true;
         finish(null);
-      }, opts?.timeoutMs ?? CODEX_TIMEOUT_MS);
+      }, opts?.timeoutMs ?? codexTimeoutMs(effort));
       child.stderr.on('data', (d) => (err += d));
       child.on('error', (e) => { console.error('[codex-cli] process error:', e.message); finish(null); });
       child.on('close', () => {

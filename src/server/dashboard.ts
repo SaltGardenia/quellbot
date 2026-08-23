@@ -1262,7 +1262,7 @@ async function viewConnections(deps: DashboardDeps, login: string, url: URL): Pr
 
     <div class="card">
       <div class="cardtitle-lg">Model lane</div>
-      <p class="dim sm mt4 mw62">Which engine quellbot runs by default. Any repository can override this under <b>Repositories → Configure</b>. Codex also takes a reasoning effort.</p>
+      <p class="dim sm mt4 mw62">Which engine quellbot runs by default. Any repository can override this under <b>Repositories → Configure</b>. Codex also takes a reasoning effort: <b>low</b> is quick (3 min), <b>medium</b> is the default (10 min), and <b>high</b> and above are left to think for as long as they need.</p>
       <form method="POST" action="/app/api/lane">
         <div class="row3 mt16">
           <div class="field"><label>Default lane</label><select name="defaultLane">${laneOpt('claude', 'Claude (Anthropic)')}${laneOpt('codex', 'Codex (OpenAI)')}</select></div>

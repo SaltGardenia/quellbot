@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildCodexEnv } from '../src/shared/codex-cli.ts';
 import { laneRunner, laneCredentialKinds, laneEfforts, credKindForLane, isLane } from '../src/shared/lane.ts';
+import { codexTimeoutMs } from '../src/shared/codex-cli.ts';
 import { runClaude } from '../src/shared/claude-cli.ts';
 import { runCodex } from '../src/shared/codex-cli.ts';
 
@@ -37,4 +38,14 @@ test('lane: credential kinds and effort options differ by lane', () => {
   assert.deepEqual(laneEfforts('codex'), ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
   assert.deepEqual(laneEfforts('claude'), []); // claude has no effort knob
   assert.ok(laneCredentialKinds('codex').length === 2);
+});
+
+test('codex: the time budget follows the effort, so thorough runs are not cut off', () => {
+  // Quick tiers stay bounded; the tiers you pick to think longer are not capped
+  // by effort, only by the hang backstop.
+  assert.ok(codexTimeoutMs('low') < codexTimeoutMs('medium'));
+  assert.ok(codexTimeoutMs('medium') < codexTimeoutMs('high'));
+  assert.equal(codexTimeoutMs('high'), codexTimeoutMs('ultra'));
+  // An unknown or absent effort must not produce a tiny budget.
+  assert.ok(codexTimeoutMs(undefined) >= codexTimeoutMs('medium'));
 });
