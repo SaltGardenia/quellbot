@@ -133,8 +133,8 @@ alter table accounts add column if not exists first_result_email_at timestamptz;
 -- status. Dodo retries and can deliver out of order, so without this a delayed
 -- 'active' arriving after 'expired' would silently re-grant a cancelled plan.
 alter table accounts add column if not exists subscription_event_at timestamptz;
--- Which plan the subscription bought ('pro' | 'team'). Nullable: rows from
--- before plans existed read as pro while entitled, per currentPlan().
+-- Billing-period bookkeeping: 'pro' (monthly) or 'pro-yearly'. Display only,
+-- never a gate. Nullable: rows from before this column read as monthly.
 alter table accounts add column if not exists plan_id text;
 alter table repo_settings add column if not exists lane text;
 alter table repo_settings add column if not exists effort text;

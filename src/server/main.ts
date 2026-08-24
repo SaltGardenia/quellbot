@@ -446,8 +446,8 @@ const dashboardDeps = {
   ...(dodo
     ? {
         billing: {
-          proLabel: process.env['DODO_PRO_PRICE_LABEL'] ?? '$19/mo',
-          yearlyLabel: process.env['DODO_PRO_YEARLY_PRICE_LABEL'] ?? '$190/yr',
+          proLabel: process.env['DODO_PRO_PRICE_LABEL'] ?? '$29/mo',
+          yearlyLabel: process.env['DODO_PRO_YEARLY_PRICE_LABEL'] ?? '$290/yr',
           startCheckout: async (login: string, period: BillingPeriod) => {
             const email = tenant.getAccount(login)?.email;
             const r = await createCheckout(dodo, {
@@ -1714,11 +1714,14 @@ async function handleDodoWebhook(req: IncomingMessage, res: ServerResponse): Pro
   // safe because setSubscription ignores an event older than the one already
   // recorded, so re-delivery and out-of-order delivery both settle correctly.
   // metadata.period was stamped at checkout. Bookkeeping only, never a gate:
-  // monthly and yearly are the same entitlement.
-  const period = isBillingPeriod(d.metadata?.['period']) ? d.metadata!['period'] : 'monthly';
+  // monthly and yearly are the same entitlement. When an event arrives WITHOUT
+  // a valid period (renewals need not restate it), the plan field is omitted so
+  // setSubscription keeps whatever is recorded, rather than a defaulted
+  // 'monthly' silently relabeling a yearly subscription.
+  const period = isBillingPeriod(d.metadata?.['period']) ? d.metadata!['period'] : null;
   const applied = tenant.setSubscription(login, {
     status,
-    plan: period === 'yearly' ? 'pro-yearly' : 'pro',
+    ...(period ? { plan: period === 'yearly' ? 'pro-yearly' : 'pro' } : {}),
     ...(d.subscription_id ? { subscriptionId: d.subscription_id } : {}),
     ...(d.customer?.customer_id ? { customerId: d.customer.customer_id } : {}),
     ...(d.next_billing_date ? { renewsAt: new Date(d.next_billing_date) } : {}),
