@@ -143,6 +143,8 @@ const COOKIE = 'qb_session';
 const STATE = 'qb_state';
 const INVITE = 'qb_invite';
 const THEME = 'qb_theme';
+/** Where to land after sign-in; set by /auth/github?next=, honored once. */
+const NEXT = 'qb_next';
 
 type View = 'overview' | 'runs' | 'run' | 'repos' | 'conn' | 'triggers' | 'usage' | 'billing' | 'alerts' | 'invites';
 
@@ -298,6 +300,17 @@ function themeCookie(req: IncomingMessage): 'dark' | 'light' {
   return cookies(req)[THEME] === 'light' ? 'light' : 'dark';
 }
 
+/**
+ * Validate a "where to go after sign-in" destination. Anything but a printable
+ * console-local path is dropped: an absolute URL or exotic characters would
+ * turn the sign-in flow into an open redirect or a header-injection vector.
+ */
+export function safeAppPath(v: string | null | undefined): string | null {
+  if (!v || v.length > 512 || !v.startsWith('/app')) return null;
+  if (/[^\x20-\x7e]/.test(v)) return null;
+  return v;
+}
+
 // ------------------------------- routing -------------------------------
 
 export async function handleDashboard(req: IncomingMessage, res: ServerResponse, deps: DashboardDeps): Promise<boolean> {
@@ -318,6 +331,12 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     const setCookies = [cookie(STATE, state, 600)];
     const invite = url.searchParams.get('invite');
     if (invite) setCookies.push(cookie(INVITE, invite, 600));
+    // Where to land after sign-in (e.g. checkout, from a pricing-page CTA).
+    // Only console-local paths are ever honored, or this is an open redirect.
+    // It rides a short-lived cookie because GitHub owns the query string for
+    // the whole OAuth round-trip.
+    const next = safeAppPath(url.searchParams.get('next'));
+    if (next) setCookies.push(cookie(NEXT, next, 600));
     const authorize = new URL('https://github.com/login/oauth/authorize');
     authorize.searchParams.set('client_id', deps.clientId);
     authorize.searchParams.set('redirect_uri', `${deps.publicUrl}/auth/github/callback`);
@@ -386,12 +405,17 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
         }
       }
       // The /app guard would redirect here anyway; going straight there saves a
-      // hop and makes the consent step the first thing a new account sees.
-      const landing = needsConsent(deps.tenant.acceptedTermsVersion(login)) ? '/app/consent' : '/app';
-      redirect(res, landing, [
+      // hop and makes the consent step the first thing a new account sees. A
+      // destination captured at /auth/github (checkout, from a pricing CTA)
+      // beats the overview; consent still interposes first and then forwards
+      // to the same place, so NEXT is only cleared when consent won't need it.
+      const needConsent = needsConsent(deps.tenant.acceptedTermsVersion(login));
+      const next = safeAppPath(jar[NEXT]);
+      redirect(res, needConsent ? '/app/consent' : next ?? '/app', [
         cookie(COOKIE, signCookie(login, deps.sessionSecret), 604800),
         `${STATE}=; Path=/; Max-Age=0`,
         `${INVITE}=; Path=/; Max-Age=0`,
+        ...(needConsent && next ? [] : [`${NEXT}=; Path=/; Max-Age=0`]),
       ]);
     } catch (err) {
       deps.log?.(`[oauth] ${(err as Error).message}`);
@@ -439,7 +463,11 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     }
     const login = sessionLogin(req, deps.sessionSecret);
     if (!login) {
-      html(res, 200, signinPage(deps, theme, url.searchParams.get('denied') ? 'denied' : 'signin', null));
+      // Remember where the visitor was headed (a pricing CTA deep-links to
+      // /app/billing/checkout) so the GitHub button resumes there instead of
+      // dumping a would-be buyer on the overview to hunt for the page again.
+      const wanted = req.method === 'GET' ? safeAppPath(url.pathname + url.search) : null;
+      html(res, 200, signinPage(deps, theme, url.searchParams.get('denied') ? 'denied' : 'signin', null, wanted));
       return true;
     }
 
@@ -448,6 +476,11 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     // bump cannot walk past it. /app/consent itself is exempt or it would
     // redirect to itself forever.
     const accepted = deps.tenant.acceptedTermsVersion(login);
+    // A destination captured before sign-in (a pricing CTA deep-links straight
+    // to checkout) survives the consent step, so a brand-new buyer agrees once
+    // and lands on the payment page, not back on the overview.
+    const consentNext = safeAppPath(cookies(req)[NEXT]);
+    const clearNext = `${NEXT}=; Path=/; Max-Age=0`;
     if (path === '/app/consent') {
       if (req.method === 'POST') {
         const body = postBody;
@@ -457,11 +490,11 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
         }
         deps.tenant.recordTermsAcceptance(login, CURRENT_TERMS_VERSION);
         deps.log?.(`[consent] ${login} accepted terms ${CURRENT_TERMS_VERSION}`);
-        redirect(res, '/app');
+        redirect(res, consentNext ?? '/app', clearNext);
         return true;
       }
       // Already up to date: nothing to consent to, so don't show a dead page.
-      if (!needsConsent(accepted)) { redirect(res, '/app'); return true; }
+      if (!needsConsent(accepted)) { redirect(res, consentNext ?? '/app', consentNext ? clearNext : undefined); return true; }
       html(res, 200, consentPage(theme, login, !!accepted));
       return true;
     }
@@ -672,18 +705,29 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     // details ever reach quellbot, and nothing here grants a plan. Entitlement
     // is only ever set by the verified webhook, never by the user coming back
     // from checkout, which anyone could do by visiting the return URL.
-    if (req.method === 'POST' && (path === '/app/api/billing/checkout' || path === '/app/api/billing/portal')) {
-      if (!deps.billing) { redirect(res, '/app'); return true; }
-      const wantsPortal = path.endsWith('/portal');
+    // They are GET navigations, not form POSTs, deliberately: our CSP's
+    // `form-action` makes Chrome check the redirect target of a form
+    // submission, so a POST answered with a 302 to Dodo was silently dropped
+    // and the Upgrade button read as dead. A GET link has no such rule, and
+    // nothing state-changing happens on our side, so a cross-site GET can at
+    // worst show someone their own payment page. The old POST endpoints stay
+    // routed for anything that still submits them.
+    const handoff =
+      path === '/app/billing/checkout' || path === '/app/api/billing/checkout' ? 'checkout'
+      : path === '/app/billing/portal' || path === '/app/api/billing/portal' ? 'portal'
+      : null;
+    if (handoff && (req.method === 'GET' || req.method === 'POST')) {
+      if (!deps.billing) { redirect(res, '/app/billing'); return true; }
       // Anything other than an explicit 'yearly' buys monthly, so a tampered
-      // form value cannot select a product that does not exist.
-      const period = postBody['period'] === 'yearly' ? 'yearly' as const : 'monthly' as const;
+      // value cannot select a product that does not exist.
+      const period = (url.searchParams.get('period') ?? postBody['period']) === 'yearly' ? 'yearly' as const : 'monthly' as const;
       try {
-        const to = wantsPortal ? await deps.billing.portalLink(login) : await deps.billing.startCheckout(login, period);
+        const to = handoff === 'portal' ? await deps.billing.portalLink(login) : await deps.billing.startCheckout(login, period);
         if (!to) { redirect(res, '/app/billing?err=no_subscription'); return true; }
+        deps.log?.(`[billing] @${login} -> ${handoff}${handoff === 'checkout' ? ` (${period})` : ''}`);
         redirect(res, to);
       } catch (e) {
-        deps.log?.(`[billing] ${wantsPortal ? 'portal' : 'checkout'} failed for @${login}: ${(e as Error).message}`);
+        deps.log?.(`[billing] ${handoff} failed for @${login}: ${(e as Error).message}`);
         redirect(res, '/app/billing?err=billing_unavailable');
       }
       return true;
@@ -1653,23 +1697,31 @@ function viewInvites(deps: DashboardDeps, url: URL): string {
 
 // ------------------------------- sign-in -------------------------------
 
-export function signinPage(deps: DashboardDeps, theme: 'dark' | 'light', state: 'signin' | 'invite' | 'denied', login: string | null): string {
+export function signinPage(deps: DashboardDeps, theme: 'dark' | 'light', state: 'signin' | 'invite' | 'denied', login: string | null, next: string | null = null): string {
   const misconfigured = !deps.clientId || !deps.clientSecret;
+  // A visitor headed for checkout gets told sign-in leads straight there, so
+  // the extra step reads as part of buying rather than as losing the thread.
+  const buying = !!next && next.startsWith('/app/billing');
+  const ghHref = `/auth/github${next ? `?next=${encodeURIComponent(next)}` : ''}`;
   const left = state === 'denied'
     ? `<div class="deny-ico">${ICON.warn}</div>
        <h1>${login ? '@' + escapeHtml(login) : 'This account'} isn't on the invite list</h1>
        <p class="lead">This is an invitation-only deployment. An admin has to add your GitHub account before you can sign in.</p>
        <div class="card bd"><div class="dim sm">Ask an admin to send an invite to your email, then return here. If you're the operator, add your login to <code>ADMIN_LOGINS</code>.</div></div>
        <a class="btn btns mt22" href="/auth/github">Try a different account</a>`
-    : `<h1>Sign in to quellbot</h1>
-       <p class="lead">Sign in with your GitHub account to get started. New here? Signing in creates your account, no invitation needed.</p>
+    : `<h1>${buying ? 'Sign in to continue to checkout' : 'Sign in to quellbot'}</h1>
+       <p class="lead">${buying
+        ? 'One GitHub sign-in and you go straight to secure checkout. New here? Signing in creates your account on the way.'
+        : 'Sign in with your GitHub account to get started. New here? Signing in creates your account, no invitation needed.'}</p>
        ${misconfigured
         ? `<div class="card bad-note">This deployment hasn't finished OAuth setup yet - an operator must set the GitHub App client secret.</div>`
-        : `<a class="ghbtn" href="/auth/github">${ICON.gh} Continue with GitHub</a>`}
+        : `<a class="ghbtn" href="${ghHref}">${ICON.gh} Continue with GitHub</a>`}
        <div class="hr-label"><span></span><span class="mono">What happens next</span><span></span></div>
        <div class="col gap12">
          <div class="wn"><span class="fnum sm">1</span><span class="dim sm">GitHub confirms who you are; quellbot never sees your password.</span></div>
-         <div class="wn"><span class="fnum sm">2</span><span class="dim sm">Your account is created, then the setup guide walks you through the three connections.</span></div>
+         <div class="wn"><span class="fnum sm">2</span><span class="dim sm">${buying
+          ? 'You land on checkout, handled by Dodo Payments, our merchant of record. Card details never touch quellbot.'
+          : 'Your account is created, then the setup guide walks you through the three connections.'}</span></div>
        </div>`;
   return `<!doctype html><html lang="en" data-theme="${theme}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in · quellbot</title>${HEAD}</head><body>
 <div class="signin">
@@ -1846,7 +1898,7 @@ function viewBilling(deps: DashboardDeps, login: string, url: URL): string {
           <div class="kick">Current plan</div>
           <div class="bignum mt10">Pro<span class="dim nrm sm"> ${yearly ? billing.yearlyLabel : billing.proLabel}${yearly ? ' · yearly' : ''}</span></div>
         </div>
-        <form method="POST" action="/app/api/billing/portal"><button class="btn btns" type="submit">Manage subscription</button></form>
+        <a class="btn btns" href="/app/billing/portal">Manage subscription</a>
       </div>
       ${renews ? `<div class="faint sm mt14">${status === 'cancelled' ? 'Access ends' : 'Renews'} ${escapeHtml(renews.toISOString().slice(0, 10))}</div>` : ''}
       <div class="hair mt16 mb14"></div>
@@ -1878,10 +1930,7 @@ function viewBilling(deps: DashboardDeps, login: string, url: URL): string {
           ${row('Unlimited runs, no metering, ever')}
           ${row('Priority support')}
         </div>
-        <form method="POST" action="/app/api/billing/checkout" class="mt18">
-          <input type="hidden" name="period" value="monthly">
-          <button class="btn btnp" type="submit">Upgrade to Pro</button>
-        </form>
+        <div class="mt18"><a class="btn btnp" href="/app/billing/checkout?period=monthly">Upgrade to Pro</a></div>
       </div>
       <div class="card">
         <div class="kick">Pro yearly</div>
@@ -1892,10 +1941,7 @@ function viewBilling(deps: DashboardDeps, login: string, url: URL): string {
           ${row('One charge, one receipt, easy to expense')}
           ${row('Launch price locked in while subscribed')}
         </div>
-        <form method="POST" action="/app/api/billing/checkout" class="mt18">
-          <input type="hidden" name="period" value="yearly">
-          <button class="btn btns" type="submit">Get 2 months free</button>
-        </form>
+        <div class="mt18"><a class="btn btns" href="/app/billing/checkout?period=yearly">Get 2 months free</a></div>
       </div>
     </div>
 
