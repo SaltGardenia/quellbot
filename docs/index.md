@@ -10,43 +10,40 @@ hero:
       text: Get started
       link: /guide/getting-started
     - theme: alt
-      text: Configuration & secrets
-      link: /guide/configuration
+      text: Open the console
+      link: https://console.quellbot.dev
     - theme: alt
-      text: View on GitHub
-      link: https://github.com/abdulmunimjemal/quellbot
+      text: Settings & configuration
+      link: /guide/configuration
 
 features:
   - icon: 🏷️
     title: Trigger from an issue
-    details: "A fix: slug in a new issue's title or body, a fix-me label, or a /fix comment. No workflow files, no repo changes."
+    details: "A quell: slug in a new issue's title or body, or a /build comment. No workflow files, no repo changes."
   - icon: 🔒
-    title: Credential-free by design
-    details: "The agent runs in an isolated sandbox and reaches the model only through a budget-capped gateway. Prompt injection has no exfiltration path."
+    title: No exfiltration path
+    details: "The agent runs in a throwaway machine with deny-by-default egress. A prompt-injected agent has nowhere to send anything."
   - icon: 🧱
     title: A real policy gate
     details: "Deterministic checks before any push. Workflow edits, secrets, oversized diffs, and symlinks are blocked. quellbot cannot modify your CI."
   - icon: 🤖
-    title: The real Claude Code agent
-    details: "Not a reimplementation. quellbot shells out to the actual claude CLI, so capability equals Claude Code, scoped to your repo."
+    title: The real agents
+    details: "Not a reimplementation. quellbot shells out to the actual Claude Code and Codex CLIs, so capability equals the tool you already use, scoped to your repo."
   - icon: ☁️
-    title: Two ways to run it
-    details: "Ephemeral Fly Machines (nothing to manage), or a host you already own over SSH. Same flow, your choice."
+    title: Your cloud, not ours
+    details: "Every run happens in an ephemeral machine in your own Fly.io account, destroyed when the run ends. Our control plane runs no agent compute."
   - icon: 💳
-    title: Bring your own Claude
-    details: "A subscription OAuth token (flat-rate, predictable) or an API key (metered with hard budgets). Your credential never leaves your control plane."
+    title: Bring your own credential
+    details: "Claude or Codex, subscription or API key. You pay your provider directly and quellbot never marks it up. Public repos are free forever."
 ---
 
 ## In one minute
 
-```bash
-git clone https://github.com/abdulmunimjemal/quellbot && cd quellbot
-pnpm install
-pnpm demo        # watch the whole pipeline with no credentials
-```
-
-Then wire your GitHub App + Claude credential and pick a runner — see
-[Get started](/guide/getting-started).
+1. Sign in at [console.quellbot.dev](https://console.quellbot.dev) with GitHub.
+2. The **Get started** page walks you through the three connections: the GitHub
+   App, a model credential, and your Fly.io account.
+3. Open an issue whose title starts with `quell:`, or comment `/build` on any
+   issue. quellbot posts a plan, then a pull request.
 
 ::: tip Your credential, your cloud
 Every model run happens in an ephemeral machine in **your own** Fly account,

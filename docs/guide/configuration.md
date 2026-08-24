@@ -1,151 +1,72 @@
-# Configuration & secrets
-
-This is the page you asked for: **where everything gets set.**
-
-## Where configuration lives
+# Settings & configuration
 
 quellbot has exactly two configuration surfaces:
 
 | Surface | Who sets it | Where | Controls |
 |---|---|---|---|
-| **Deployment env** | you, the operator | **on the host running the quellbot control plane** — real env vars or a local `.env` the process reads at boot | credentials, the GitHub App, the runner, default caps |
-| **Per-repo file** | each repo's maintainers | `.github/quellbot.yml` inside each repo you install the App on | triggers, model tier, budgets, path rules |
+| **The console** | the account owner | [console.quellbot.dev](https://console.quellbot.dev) | connections (model, Fly), default lane and model, triggers, budgets, alerts, your plan |
+| **Per-repo file** | each repo's maintainers | `.github/quellbot.yml` inside each repo the App is installed on | triggers, model tier, budgets, path rules, review behavior |
 
-::: warning This is NOT in a GitHub repo
-Deployment env belongs to **the machine where you run the quellbot server**
-(your VPS, a Fly app, your laptop while testing). It is **not** committed to
-any repository — not quellbot's, and definitely not the repos being fixed. The
-only thing that lives *inside* your repos is the optional
-`.github/quellbot.yml` (which holds no secrets).
-:::
+Nothing secret ever lives in a repository. Credentials are connected in the
+console, encrypted at rest, and decrypted only to start a run in your own
+cloud. The only thing inside your repos is the optional `.github/quellbot.yml`
+(which holds no secrets) — see [per-repo config](/guide/repo-config).
 
-Everything secret — your Claude token, the App private key, the webhook
-secret — is **deployment env**. It is read once at boot and never written
-anywhere else. See [per-repo config](/guide/repo-config) for the other surface.
+## Connections
 
-## Setting the deployment env
+All three connections live under **Console → Connections** (the Get started
+page walks new accounts through them in order).
 
-On a real server, prefer actual environment variables via your platform's
-secret store (below). For local development, the control plane also reads a
-`.env` file from the directory you launch it in. Either way, these values live
-on **your control-plane host**, not in a repo.
-
-To use a local `.env` for development, copy the template and fill it in:
-
-```bash
-cp .env.example .env
-$EDITOR .env
-```
-
-::: danger Never commit secrets
-`.env` and `*.pem` are git-ignored. Do not commit them. On a real host, prefer
-your platform's secret store (below) over a file on disk.
-:::
-
-### On a server / platform instead of a file
-
-The loader only sets a variable if it isn't already in the environment, so
-**real environment variables win over the file**. Use whatever your platform
-provides:
+### Claude
 
 ::: code-group
-```bash [Fly secrets]
-fly secrets set MODEL_CREDENTIAL=sk-ant-oat01-... GITHUB_WEBHOOK_SECRET=...
+```bash [Subscription token — recommended]
+# On a machine where you use Claude, mint a long-lived token
+# tied to your subscription, then connect it with one command:
+npx quellbot-connect claude <code-from-the-console>
 ```
-```ini [systemd]
-# /etc/quellbot.env  (EnvironmentFile=)
-MODEL_CREDENTIAL=sk-ant-oat01-...
-GITHUB_WEBHOOK_SECRET=...
-```
-```bash [Docker]
-docker run --env-file .env quellbot ...
-```
-:::
-
-## Your Claude credential (the important one)
-
-quellbot brings **your** Claude, one of two kinds:
-
-::: code-group
-```bash [Subscription OAuth token — recommended]
-# Generate a long-lived token tied to your Claude subscription:
-claude setup-token
-# copy the sk-ant-oat01-... value, then in .env:
-#   MODEL_CREDENTIAL=sk-ant-oat01-...
-#   MODEL_CREDENTIAL_KIND=claude_oauth_token
-```
-```bash [Anthropic API key]
-# From console.anthropic.com. In .env:
-#   MODEL_CREDENTIAL=sk-ant-api03-...
-#   MODEL_CREDENTIAL_KIND=anthropic_api_key
+```text [Anthropic API key]
+From console.anthropic.com. Paste it under Connections -> Claude.
+An API key is a plain secret with no session to expire, so pasting is fine.
 ```
 :::
 
 ::: tip Which should I use?
-**OAuth token** is flat-rate (covered by your subscription) — predictable cost,
-no per-token billing, so quellbot applies only a runaway guard. **API key** is
-billed per token, so quellbot enforces a hard cents budget per run. See
-[Triggers & budgets](/guide/triggers).
+A **subscription token** is flat-rate, covered by your Claude plan:
+predictable cost, no per-token billing, so quellbot applies only a runaway
+guard. An **API key** is billed per token, so quellbot enforces a hard cents
+budget per run. See [Triggers & budgets](/guide/triggers).
 :::
 
-## Full environment reference
+### Codex
 
-### Required
+A **ChatGPT subscription** connects through the same CLI
+(`npx quellbot-connect codex <code>`): it mints an independent credential via
+the device-code flow, so your local Codex login is never touched. An **OpenAI
+API key** can simply be pasted. The default lane, model, and reasoning effort
+are set under **Connections → Model lane**.
 
-| Variable | What it is | How to get it |
-|---|---|---|
-| `GITHUB_APP_ID` | Your GitHub App's numeric ID | shown on the App's settings page |
-| `GITHUB_APP_PRIVATE_KEY_PATH` | Path to the App's `.pem` private key | "Generate a private key" on the App page |
-| `GITHUB_WEBHOOK_SECRET` | Secret GitHub signs webhooks with | you choose it when registering the App |
-| `MODEL_CREDENTIAL` | Your Claude OAuth token or API key | `claude setup-token`, or console.anthropic.com |
-| `MODEL_CREDENTIAL_KIND` | `claude_oauth_token` or `anthropic_api_key` | matches the above |
+### Fly.io
 
-### Runner selection
+Runs happen in your own Fly account. Connect it either way:
 
-| Variable | Default | Notes |
-|---|---|---|
-| `RUNNER_BACKEND` | `local-claude` | `fly-machines`, `ssh`, or `local-claude` (dev only) |
-| `FLY_API_TOKEN` | — | Fly runner: `fly auth token` |
-| `FLY_SANDBOX_APP` | — | Fly runner: the app hosting sandbox machines |
-| `SANDBOX_IMAGE_DIGEST` | — | Fly runner: image ref from `scripts/fly-deploy.sh` |
-| `SSH_HOST` / `SSH_USER` / `SSH_KEY_PATH` | — | SSH runner: your host, user, private key |
-| `SSH_PORT` | `22` | SSH runner: optional |
+- **Browser**: create a token at Fly.io → Account → Access Tokens and paste it
+  under Connections (the sandbox app and image default automatically).
+- **CLI**: signed in to `flyctl`? `npx quellbot-connect fly <code>` reads a
+  token and connects it.
 
-### Behavior & caps
+## Budgets
 
-| Variable | Default | Notes |
-|---|---|---|
-| `DEFAULT_MODEL_TIER` | `sonnet` | `sonnet` or `opus`; per-repo config can override |
-| `DEFAULT_PER_RUN_CAP_CENTS` | `100` | Hard budget per run — **API keys only** |
-| `DEFAULT_MONTHLY_CAP_CENTS` | `2000` | Monthly spend cap per installation |
-| `DEFAULT_MAX_CONCURRENCY` | `1` | Max concurrent runs per installation |
-| `MAX_MODEL_CALLS_PER_RUN` | `100` | Runaway guard — **subscription tokens** |
-| `OPS_TOKEN` | — | Enables the ops page; unset = page disabled |
-| `PORT` | `8788` | Webhook + gateway listen port |
+Under **Console → Usage & budget**:
 
-## A minimal working `.env`
+- **Per-run cap** — a hard ceiling in cents for a single run (API keys).
+- **Monthly cap** — a soft stop: once metered spend crosses it, new work of
+  every kind holds until the month rolls over.
+- Subscription credentials are flat-rate, so runs carry a **runaway guard** on
+  model calls instead of a dollar cap.
 
-```bash
-# GitHub App (from `npx quellbot init`, or register by hand)
-GITHUB_APP_ID=123456
-GITHUB_APP_PRIVATE_KEY_PATH=./quellbot.private-key.pem
-GITHUB_WEBHOOK_SECRET=<random hex you set on the App>
+## Per-repo file
 
-# Your Claude subscription token
-MODEL_CREDENTIAL=sk-ant-oat01-...
-MODEL_CREDENTIAL_KIND=claude_oauth_token
-
-# Run the agent on Fly
-RUNNER_BACKEND=fly-machines
-FLY_API_TOKEN=fm2_...
-FLY_SANDBOX_APP=quellbot-sandbox
-SANDBOX_IMAGE_DIGEST=registry.fly.io/quellbot-sandbox:latest
-
-DEFAULT_MODEL_TIER=opus
-```
-
-Then start the control plane:
-
-```bash
-pnpm dev
-```
+Everything a repository can override lives in
+[`.github/quellbot.yml`](/guide/repo-config), validated on every run; an
+invalid file fails safe with a comment, never a silent ignore.

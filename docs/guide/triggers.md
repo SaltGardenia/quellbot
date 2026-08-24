@@ -83,13 +83,13 @@ This is the key design point:
 ::: code-group
 ```text [API key → metered]
 Real dollars per token. quellbot enforces a HARD cents ceiling per run
-(DEFAULT_PER_RUN_CAP_CENTS), debited atomically per model call. Exceed it →
+(set under Usage & budget), debited atomically per model call. Exceed it →
 the run stops with budget_exceeded and the cost is reported.
 ```
-```text [OAuth token → subscription]
-Flat-rate, covered by your Claude plan. There is NO dollar cap (a cents budget
-would be meaningless). Instead a runaway guard caps model calls per run
-(MAX_MODEL_CALLS_PER_RUN). Cost is still metered, shown as "subscription-covered".
+```text [Subscription → flat-rate]
+Covered by your Claude or ChatGPT plan. There is NO dollar cap (a cents budget
+would be meaningless). Instead a runaway guard caps model calls per run.
+Cost is still metered, shown as "subscription-covered".
 ```
 :::
 

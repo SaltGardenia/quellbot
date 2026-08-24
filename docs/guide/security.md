@@ -43,8 +43,8 @@ deleted.
 - **API key** — injected upstream by the gateway only; the sandbox sees a
   single-run gateway token, never the key.
 - **Subscription OAuth token** — passed to *your own* runner (a Fly Machine in
-  your account, or an SSH host you own) so the agent can authenticate. That
-  machine is your infrastructure, and it is destroyed when the run ends.
+  your own account) so the agent can authenticate. That machine is your
+  infrastructure, and it is destroyed when the run ends.
 
 Your model credential and Fly token **are** stored, encrypted at rest
 (AES-256-GCM), because a run has to start when a webhook arrives and nobody is

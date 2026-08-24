@@ -7,7 +7,7 @@ sequenceDiagram
   autonumber
   participant GH as GitHub
   participant CP as Control plane
-  participant R as Runner (Fly / SSH)
+  participant R as Runner (your Fly account)
   participant AN as Anthropic
 
   GH->>CP: webhook (issue opened / labeled)
@@ -64,7 +64,8 @@ stateDiagram-v2
 
 ## What is actually running the fix?
 
-The **real `claude` CLI** (Claude Code) — the same binary you use interactively.
-quellbot pins the model and runs it headless with repo-scoped context. Its
-capability is Claude Code's; what changes is only *where* it runs and *what*
-it can see (your repo, not your personal Claude setup).
+The **real `claude` CLI** (Claude Code) or the **real `codex` CLI** — the same
+binaries you use interactively. quellbot pins the model and runs them headless
+with repo-scoped context. Capability equals the tool you already use; what
+changes is only *where* it runs and *what* it can see (your repo, not your
+personal setup).

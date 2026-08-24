@@ -1,52 +1,50 @@
 # What is quellbot?
 
-quellbot is a **GitHub App**. When an issue gets a
+quellbot is a **GitHub App** and hosted service. When an issue gets a
 trigger (a `quell:`, `build:` or `fix:` slug in its title or body, or a `/build`
-comment), quellbot runs the **real Claude Code agent** against your repository
-in an isolated sandbox, and opens a pull request that fixes the issue. A human
-reviews and merges.
+comment), quellbot runs a real coding agent (Claude Code or Codex) against your
+repository in an isolated machine in **your own cloud**, and opens a pull
+request that fixes the issue. A human reviews and merges.
 
 It **never** merges PRs, pushes to your default branch, or modifies CI
 workflows. Those aren't settings you can flip — they're structural.
 
-## The 3 pieces you set up
+## The 3 things you connect
 
 ```mermaid
 flowchart LR
-  A[GitHub App<br/>you register] --> B[Control plane<br/>webhook + PR logic]
-  C[Claude credential<br/>OAuth token or API key] --> B
-  B --> D[Runner<br/>Fly Machine or your SSH host]
+  A[GitHub App<br/>installed on your repos] --> B[quellbot<br/>control plane]
+  C[Model credential<br/>Claude or Codex] --> B
+  B --> D[Runner<br/>ephemeral machine in YOUR Fly account]
 ```
 
-1. **A GitHub App** (yours) — installed on the repos you want fixed.
-2. **A control plane** — one small always-on process that receives webhooks and
-   opens PRs. Runs on a tiny box, a Fly app, or your laptop behind a tunnel
-   while testing.
-3. **A runner** — *where the agent actually runs*: an ephemeral **Fly** Machine,
-   or a host you own over **SSH**.
+1. **The GitHub App** — installed on the repositories quellbot should watch.
+2. **A model credential** — Claude (subscription token or API key) or Codex
+   (ChatGPT subscription or OpenAI API key). Your own account with the
+   provider; you pay them directly and quellbot never marks it up.
+3. **Your Fly.io account** — every run happens in a throwaway machine there,
+   destroyed when the run ends. Nothing executes on quellbot's servers.
 
-## Try it with zero setup
+## Get started in minutes
 
-The demo drives the entire pipeline with in-memory stores and a stand-in agent —
-no GitHub App, no credential, no network:
+1. Sign in at [console.quellbot.dev](https://console.quellbot.dev) with your
+   GitHub account. Signing in creates your account.
+2. The console's **Get started** page walks you through the three connections,
+   one step at a time, and tells you what is left.
+3. Open an issue whose title starts with `quell:`, or comment `/build` on any
+   issue. quellbot posts a plan, then a pull request appears in about a minute.
+   PR review and CI triage start working on their own.
 
-```bash
-pnpm install
-pnpm demo
-```
+Per-repo behavior is tuned in `.github/quellbot.yml` — see
+[Per-repo config](/guide/repo-config).
 
-You'll see the trigger decision, the live progress-comment states, and the
-pull-request body quellbot would open.
-
-## Then go live
-
-1. **Register your GitHub App** and **connect a Claude credential** — see
-   [Configuration & secrets](/guide/configuration). This is where the
-   environment variables and your OAuth token live.
-2. **Pick a runner** — [Fly or SSH](/guide/runners).
-3. **Install the App** on your repos and open a `fix:` issue.
-
-::: info Requirements
-Node 22+ and pnpm for the control plane. For the runner: a Fly account **or**
-an SSH host with `git` and the `claude` CLI installed.
+::: info What you need
+A GitHub account, a Claude or OpenAI credential, and a free
+[Fly.io](https://fly.io) account (Fly asks for a card before it will create
+machines; runs cost you their per-second machine pricing, typically about a
+minute each).
 :::
+
+**Public repositories are free, unlimited, forever.** Private repositories,
+personal and organization alike, are part of
+[quellbot Pro](https://quellbot.dev/pricing).

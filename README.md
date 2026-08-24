@@ -3,7 +3,7 @@
 **An AI teammate for your whole dev loop.** quellbot is a GitHub App that
 works alongside your team across the whole cycle:
 
-- a `fix:` bug issue becomes a **pull request** (built in an ephemeral machine in your own cloud),
+- a `quell:` bug issue becomes a **pull request** (built in an ephemeral machine in your own cloud),
 - every new PR gets an **inline review** against your repo's conventions, with
   committable suggestions, a per-file walkthrough, and an **Approve / Request
   changes** verdict,
@@ -17,29 +17,22 @@ Two model **lanes** are supported as peers: **Claude** (Anthropic) and
 **Codex** (OpenAI). You bring your own model credential and your own runner
 either way, and every model call runs on **your** infrastructure.
 
-quellbot runs as a hosted service at
-[console.quellbot.dev](https://console.quellbot.dev). We run the control plane
-and hold your credential encrypted at rest, so we can hand it to a machine in
-**your own** Fly account for the duration of a run. The control plane itself
-runs no agent compute.
+quellbot is a **hosted service**: sign in at
+[console.quellbot.dev](https://console.quellbot.dev), install the GitHub App,
+connect a model credential and your Fly.io account, and it works on its own.
+We run the control plane and hold your credential encrypted at rest, so we can
+hand it to a machine in **your own** Fly account for the duration of a run. The
+control plane itself runs no agent compute. Public repositories are free,
+unlimited, forever; private repositories are part of
+[quellbot Pro](https://quellbot.dev/pricing).
 
-> Published as the npm package **`quellbot`** (`npm i -g quellbot` gives you the
-> `quellbot` command). A reference instance runs at
-> [console.quellbot.dev](https://console.quellbot.dev); docs at
-> [quellbot.dev](https://quellbot.dev).
+This repository is the service's source code. It is **proprietary** (see
+[LICENSE](LICENSE)) and is not offered for self-hosting; there is no supported
+way to run your own instance.
 
 > Status: **v0.1, public beta.** The full pipeline (fix, review, CI triage,
 > replies, release notes) is implemented, deployed, and running against live
 > GitHub, Postgres, and Fly Machines, behind the swappable ports in `src/ports/`.
-
-## See it work in 10 seconds
-
-No credentials needed. This drives the whole pipeline with in-memory stores and
-a fake agent, and prints the progress comments and the final PR body:
-
-```bash
-pnpm demo
-```
 
 ## Why it is safe
 
@@ -66,7 +59,7 @@ The security model is the product. Eight invariants (see
   recommended credential, so your cost is predictable. An API key is supported
   too.
 
-## Local development
+## Development
 
 Requires Node 22+ (uses native TypeScript execution) and pnpm.
 
@@ -74,7 +67,7 @@ Requires Node 22+ (uses native TypeScript execution) and pnpm.
 pnpm install         # dev tooling only (typescript, @types/node)
 pnpm test            # run the full suite (zero external services)
 pnpm check           # typecheck
-pnpm demo            # watch the pipeline end to end
+pnpm demo            # watch the pipeline end to end with in-memory stores
 pnpm dev             # boot the HTTP edge on :8788
 ```
 
@@ -129,10 +122,10 @@ The model **lane** (Claude or Codex), model, and reasoning effort are set per
 account and can be overridden per repo from the dashboard (**Connections →
 Model lane**, **Repositories → Configure**).
 
-### Billing (hosted deployments only)
+### Billing
 
-Billing is **off unless configured**, so a local development instance has no
-plans, no upsell, and gates nothing. Setting all three of these turns it on:
+Billing is **off unless configured**, so a development instance has no plans,
+no upsell, and gates nothing. Setting all of these turns it on:
 
 ```bash
 DODO_PAYMENTS_API_KEY=dodo_test_...     # or dodo_live_...
@@ -148,7 +141,7 @@ DODO_PRO_YEARLY_PRICE_LABEL="$290/yr"   # optional, display only
 defaults to live: only the exact string `live_mode` charges real cards, so a
 missing or misspelled value can never do it by accident.
 
-Point a Dodo webhook at `https://<your-host>/webhooks/dodo` and subscribe it to
+Point a Dodo webhook at `https://<host>/webhooks/dodo` and subscribe it to
 the `subscription.*` events. That endpoint is the only thing that grants or
 revokes a plan; returning from checkout proves nothing, since anyone can visit
 the return URL.
@@ -180,59 +173,18 @@ Layout:
 - `src/config/` — repo-config schema, validation, and deployment caps.
 - `src/ports/` — the interfaces every external system is reached through.
 - `src/adapters/` — implementations of those ports: Postgres stores, the REST
-  GitHub client, and the Fly Machines / SSH sandbox runners (in-memory and
-  local-docker variants back the tests and dev).
+  GitHub client, and the Fly Machines sandbox runners (in-memory and
+  local variants back the tests and dev).
 - `src/shared/` — the review engine, the Claude/Codex CLI wrappers, cost, and
   credential verification.
 - `src/server/` — the control plane: webhook ingest, the SSR dashboard, and the
   model gateway.
+- `packages/connect/` — the `quellbot-connect` CLI users run to connect
+  credentials without pasting secrets.
 - `test/` — unit, contract, integration, and red-team suites.
 
 The full spec, plan, data model, and interface contracts live in
 [`.devcycle/features/001-issue-to-pr-agent/`](.devcycle/features/001-issue-to-pr-agent/).
-
-## Setting it up (real deployment)
-
-You run one small **control plane** (the webhook + PR logic) and pick **where
-the agent runs**. The control plane is stateless enough to sit on a tiny box,
-a Fly app, or your laptop behind a tunnel while testing.
-
-### 1. Register your GitHub App and connect a model credential
-`npx quellbot init` walks you through it: it registers a GitHub App under your
-account (permissions/events baked in), generates the webhook secret, and asks
-for your Claude credential — a subscription **OAuth token** (`claude
-setup-token`, recommended: flat-rate, predictable) or an **API key**. These
-land in your `.env`; quellbot never stores them anywhere else.
-
-### 2. Choose a runner (this is the main decision)
-
-| | **Fly** (`RUNNER_BACKEND=fly-machines`) | **SSH** (`RUNNER_BACKEND=ssh`) |
-|---|---|---|
-| Where the fix runs | A throwaway Fly Machine, created per issue and destroyed after (~1 min) | A host **you** already own (VPS, home server) |
-| You provide | A **Fly API token** | **host + user + SSH key**; `git` and `claude` installed on it |
-| Best when | You don't want to run a box | You already have one / want full control / no extra vendor |
-| Isolation | Fresh microVM every run | Your host (reused) |
-
-Both run the identical flow: clone with a short-lived installation token → run
-the **real Claude Code CLI** → push a bot branch → the control plane
-policy-gates it and opens the PR. The model credential is injected server-side
-via the gateway for API keys; a subscription token is passed to the runner,
-which is a machine in your own infrastructure.
-
-- **Fly**: `./scripts/fly-deploy.sh` builds and pushes the sandbox image and
-  creates the sandbox app; then set `FLY_API_TOKEN`, `FLY_SANDBOX_APP`,
-  `SANDBOX_IMAGE_DIGEST` in `.env`.
-- **SSH**: set `SSH_HOST`, `SSH_USER`, `SSH_KEY_PATH` (a deploy key). Make sure
-  `git` and `claude` are installed on the host (`npm i -g @anthropic-ai/claude-code`).
-
-### 3. Install the App on your repos and go
-Install the App on the repositories you want, then open an issue whose title
-starts with `fix:` (or comment `/build` on any issue). quellbot posts a plan,
-then a PR appears in about a
-minute. Per-repo behavior is tuned in `.github/quellbot.yml`.
-
-> `local-claude` is a dev-only backend that runs the agent on the control-plane
-> host itself. Use it for hacking on quellbot, not for real deployments.
 
 ## Roadmap
 
@@ -247,8 +199,9 @@ minute. Per-repo behavior is tuned in `.github/quellbot.yml`.
   branch.
 - **Org / team installs** reflected in the dashboard (today it binds to the
   account you sign in as).
-- **`quellbot init`** interactive CLI to automate GitHub App + credential setup.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+All rights reserved. See [LICENSE](LICENSE). quellbot is a hosted service at
+[console.quellbot.dev](https://console.quellbot.dev); this source is not
+licensed for reuse, redistribution, or self-hosting.

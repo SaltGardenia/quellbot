@@ -5,8 +5,8 @@ Each repository can tune quellbot's behavior with an optional
 invalid file **fails safe**: the run is refused with a comment pointing at the
 error, never silently ignored.
 
-If the file is absent, sensible defaults apply (merged with the deployment
-defaults from [Configuration](/guide/configuration)).
+If the file is absent, sensible defaults apply (merged with your account
+defaults from the [console](/guide/configuration)).
 
 ## Example
 
@@ -48,7 +48,7 @@ comments:
 
 For any setting: **repo config → deployment default → built-in default.**
 
-So `run.modelTier` here wins over `DEFAULT_MODEL_TIER` in the deployment env,
+So `run.modelTier` here wins over your account default from the console,
 which wins over the built-in `sonnet`.
 
 ## The hard-deny list is not configurable

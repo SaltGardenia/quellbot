@@ -6,7 +6,7 @@ export default withMermaid(
   defineConfig({
     title: 'quellbot',
     description:
-      'Turn issues into pull requests. An open-source, self-hosted GitHub App that fixes labeled or slugged issues with a Claude agent.',
+      'The AI dev teammate that turns issues into pull requests, reviews PRs, and triages CI. Hosted at console.quellbot.dev; every run happens on your own credential in your own cloud.',
     lang: 'en-US',
     lastUpdated: true,
     cleanUrls: true,
@@ -18,9 +18,8 @@ export default withMermaid(
       logo: '/logo.svg',
       nav: [
         { text: 'Guide', link: '/guide/getting-started' },
-        { text: 'Configuration', link: '/guide/configuration' },
-        { text: 'Runners', link: '/guide/runners' },
-        { text: 'GitHub', link: 'https://github.com/abdulmunimjemal/quellbot' },
+        { text: 'Settings', link: '/guide/configuration' },
+        { text: 'Console', link: 'https://console.quellbot.dev' },
       ],
 
       sidebar: [
@@ -34,8 +33,8 @@ export default withMermaid(
         {
           text: 'Setup',
           items: [
-            { text: 'Configuration & secrets', link: '/guide/configuration' },
-            { text: 'Choosing a runner', link: '/guide/runners' },
+            { text: 'Settings & configuration', link: '/guide/configuration' },
+            { text: 'Where runs happen', link: '/guide/runners' },
             { text: 'Per-repo config file', link: '/guide/repo-config' },
           ],
         },
@@ -48,12 +47,10 @@ export default withMermaid(
         },
       ],
 
-      socialLinks: [{ icon: 'github', link: 'https://github.com/abdulmunimjemal/quellbot' }],
-
       search: { provider: 'local' },
 
       footer: {
-        message: 'MIT Licensed. Self-hosted. Your keys, your repos.',
+        message: 'Your keys, your repos, your cloud.',
         copyright: 'quellbot',
       },
     },
