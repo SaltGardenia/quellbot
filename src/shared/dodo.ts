@@ -24,8 +24,10 @@ export type DodoEnv = 'live_mode' | 'test_mode';
 export interface DodoConfig {
   apiKey: string;
   webhookKey: string;
-  /** The subscription product to sell. */
-  productId: string;
+  /** Pro billed monthly. */
+  proProductId: string;
+  /** Pro billed yearly: the SAME entitlement on a different period. */
+  proYearlyProductId: string;
   env: DodoEnv;
 }
 
@@ -45,9 +47,12 @@ export interface DodoConfig {
 export function dodoConfigFromEnv(env: NodeJS.ProcessEnv = process.env): DodoConfig | null {
   const apiKey = env['DODO_PAYMENTS_API_KEY'] ?? '';
   const webhookKey = env['DODO_PAYMENTS_WEBHOOK_KEY'] ?? '';
-  const productId = env['DODO_PRO_PRODUCT_ID'] ?? '';
-  if (!apiKey || !webhookKey || !productId) return null;
-  return { apiKey, webhookKey, productId, env: env['DODO_PAYMENTS_ENVIRONMENT'] === 'live_mode' ? 'live_mode' : 'test_mode' };
+  const proProductId = env['DODO_PRO_PRODUCT_ID'] ?? '';
+  const proYearlyProductId = env['DODO_PRO_YEARLY_PRODUCT_ID'] ?? '';
+  // All four or nothing: a deployment selling only one period would render a
+  // pricing page with a dead button, which is worse than billing being off.
+  if (!apiKey || !webhookKey || !proProductId || !proYearlyProductId) return null;
+  return { apiKey, webhookKey, proProductId, proYearlyProductId, env: env['DODO_PAYMENTS_ENVIRONMENT'] === 'live_mode' ? 'live_mode' : 'test_mode' };
 }
 
 export function dodoBaseUrl(env: DodoEnv): string {
@@ -66,22 +71,24 @@ async function dodoApi<T>(cfg: DodoConfig, path: string, body?: unknown): Promis
 }
 
 /**
- * Start a hosted checkout for the Pro subscription.
+ * Start a hosted checkout for Pro on the chosen billing period.
  *
- * `metadata.github_login` is how the resulting webhook is tied back to an
- * account. Email is not reliable for that: a GitHub account need not have a
- * public email, and a customer may pay with a different address than the one
- * they signed in with.
+ * `metadata.github_login` ties the resulting webhook back to an account, and
+ * `metadata.period` records the billing period for the console's display, so
+ * the webhook never has to reverse-map a product id (which differs between
+ * test and live mode). Email is not reliable as the account link: a GitHub
+ * account need not have a public email, and a customer may pay with a
+ * different address than the one they signed in with.
  */
 export async function createCheckout(
   cfg: DodoConfig,
-  opts: { githubLogin: string; email?: string; returnUrl: string },
+  opts: { period: 'monthly' | 'yearly'; githubLogin: string; email?: string; returnUrl: string },
 ): Promise<{ checkoutUrl: string; sessionId: string }> {
   const r = await dodoApi<{ checkout_url?: string; session_id?: string }>(cfg, '/checkouts', {
-    product_cart: [{ product_id: cfg.productId, quantity: 1 }],
+    product_cart: [{ product_id: opts.period === 'yearly' ? cfg.proYearlyProductId : cfg.proProductId, quantity: 1 }],
     ...(opts.email ? { customer: { email: opts.email } } : {}),
     return_url: opts.returnUrl,
-    metadata: { github_login: opts.githubLogin.toLowerCase() },
+    metadata: { github_login: opts.githubLogin.toLowerCase(), period: opts.period },
   });
   if (!r.checkout_url) throw new Error('Dodo returned no checkout_url');
   return { checkoutUrl: r.checkout_url, sessionId: r.session_id ?? '' };

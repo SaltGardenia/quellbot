@@ -109,10 +109,11 @@ export interface DashboardDeps {
    */
   billing?: {
     /** Where a fresh checkout sends the user; the plan is granted by webhook. */
-    startCheckout: (login: string) => Promise<string>;
+    startCheckout: (login: string, period: 'monthly' | 'yearly') => Promise<string>;
     /** Hosted portal to change or cancel; null before anyone has ever paid. */
     portalLink: (login: string) => Promise<string | null>;
-    priceLabel: string;
+    proLabel: string;
+    yearlyLabel: string;
   };
   log?: (m: string) => void;
 }
@@ -674,8 +675,11 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     if (req.method === 'POST' && (path === '/app/api/billing/checkout' || path === '/app/api/billing/portal')) {
       if (!deps.billing) { redirect(res, '/app'); return true; }
       const wantsPortal = path.endsWith('/portal');
+      // Anything other than an explicit 'yearly' buys monthly, so a tampered
+      // form value cannot select a product that does not exist.
+      const period = postBody['period'] === 'yearly' ? 'yearly' as const : 'monthly' as const;
       try {
-        const to = wantsPortal ? await deps.billing.portalLink(login) : await deps.billing.startCheckout(login);
+        const to = wantsPortal ? await deps.billing.portalLink(login) : await deps.billing.startCheckout(login, period);
         if (!to) { redirect(res, '/app/billing?err=no_subscription'); return true; }
         redirect(res, to);
       } catch (e) {
@@ -1707,41 +1711,76 @@ function scStep(glyph: string, text: string, time: string, tone: string): string
  * seeing this instead of assuming something broke.
  */
 export function consentPage(theme: 'dark' | 'light', login: string, again: boolean, error = false): string {
-  return `<!doctype html><html lang="en" data-theme="${theme}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Before you start · quellbot</title>${HEAD}</head><body>
-<div class="signin">
-  <div class="signin-left">
-    <div class="signin-brand">${LOGO(24)}<span><b>quell</b><span class="q">bot</span></span></div>
-    <button class="iconbtn signin-theme" onclick="qbTheme()" title="Toggle theme"><span class="ic-sun">${ICON.sun}</span><span class="ic-moon">${ICON.moon}</span></button>
-    <div class="signin-card">
+  return `<!doctype html><html lang="en" data-theme="${theme}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Before you start · quellbot</title>${HEAD}
+<style>
+.consent-wrap{min-height:100vh;display:grid;place-items:center;padding:32px 20px;background:
+  radial-gradient(900px 480px at 50% -10%, var(--accent-soft), transparent 60%), var(--bg)}
+.consent{width:100%;max-width:560px}
+.consent-brand{display:flex;align-items:center;gap:9px;justify-content:center;margin-bottom:26px}
+.consent-card{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:34px 36px;box-shadow:0 30px 80px -40px rgba(0,0,0,.5)}
+.consent h1{margin:0 0 8px;font-size:24px;font-weight:750;letter-spacing:-.03em}
+.consent .lead{margin:0 0 22px;color:var(--dim);font-size:14.5px;line-height:1.65}
+.cterm{display:flex;gap:12px;padding:13px 0;border-top:1px solid var(--line)}
+.cterm:last-of-type{border-bottom:1px solid var(--line)}
+.cterm .ic{flex:none;width:30px;height:30px;border-radius:9px;display:grid;place-items:center;background:var(--accent-soft);border:1px solid var(--accent-line);color:var(--accent-ink)}
+.cterm .ic svg{width:15px;height:15px}
+.cterm p{margin:0;font-size:13.5px;line-height:1.6;color:var(--dim)}
+.cterm b{color:var(--ink);font-weight:600}
+.agree{display:flex;gap:12px;align-items:flex-start;margin:22px 0 0;padding:15px 16px;border:1px solid var(--line2);border-radius:13px;background:var(--panel2);cursor:pointer;transition:border-color .15s ease, background .15s ease}
+.agree:hover{border-color:var(--accent-line)}
+.agree input{position:absolute;opacity:0;width:1px;height:1px}
+.agree .box{flex:none;width:21px;height:21px;margin-top:1px;border-radius:7px;border:1.5px solid var(--line2);background:var(--bg);display:grid;place-items:center;transition:all .15s ease}
+.agree .box svg{width:12px;height:12px;color:#fff;opacity:0;transform:scale(.4);transition:all .16s cubic-bezier(.2,.8,.2,1)}
+.agree input:checked ~ .box{background:var(--accent);border-color:var(--accent)}
+.agree input:checked ~ .box svg{opacity:1;transform:scale(1)}
+.agree input:focus-visible ~ .box{outline:2px solid var(--accent-line);outline-offset:2px}
+.agree .txt{font-size:13.5px;line-height:1.6;color:var(--dim)}
+.agree .txt a{color:var(--accent-ink);text-decoration:none;border-bottom:1px solid var(--accent-line)}
+.consent .actions{display:flex;align-items:center;gap:16px;margin-top:22px}
+.consent .go{flex:1;text-align:center;padding:13px 20px;border:0;border-radius:12px;background:var(--accent);color:#fff;font:700 15px/1 "Geist";cursor:pointer;transition:filter .15s ease}
+.consent .go:hover{filter:brightness(1.08)}
+.consent .bail{color:var(--faint);font-size:13px;text-decoration:none}
+.consent .bail:hover{color:var(--dim)}
+.consent .vers{margin-top:18px;text-align:center;font:500 11px/1 var(--mono);color:var(--faint);letter-spacing:.04em}
+</style></head><body>
+<div class="consent-wrap">
+  <div class="consent">
+    <div class="consent-brand">${LOGO(26)}<span style="font-size:18px;letter-spacing:-.03em"><b style="font-weight:800">quell</b><span style="color:var(--accent)">bot</span></span></div>
+    <div class="consent-card">
       <h1>${again ? 'Our terms have changed' : 'One thing before you start'}</h1>
       <p class="lead">${again
-        ? `We have updated the Terms and Privacy Policy since you last agreed. Please review and accept them to keep using quellbot as <b>@${escapeHtml(login)}</b>.`
-        : `Signed in as <b>@${escapeHtml(login)}</b>. Please read and accept the Terms of Service and Privacy Policy to continue.`}</p>
-      <div class="card bd">
-        <div class="dim sm">The short version, which does not replace reading them:</div>
-        <div class="col gap12 mt10">
-          <div class="wn"><span class="fnum sm">1</span><span class="dim sm">You connect <b>your own</b> model credential and <b>your own</b> Fly account. We store those credentials encrypted and hand them to a machine in your cloud for the length of a run.</span></div>
-          <div class="wn"><span class="fnum sm">2</span><span class="dim sm">Model usage is billed by your provider, to you. quellbot's budget cap is a <b>soft</b> stop, so set a hard spend limit with your provider too.</span></div>
-          <div class="wn"><span class="fnum sm">3</span><span class="dim sm">quellbot opens pull requests and comments. It never merges and never pushes to your default branch. You approve everything.</span></div>
-        </div>
+        ? `We updated the Terms and Privacy Policy since you last agreed. Review and accept to keep using quellbot as <b style="color:var(--ink)">@${escapeHtml(login)}</b>.`
+        : `Signed in as <b style="color:var(--ink)">@${escapeHtml(login)}</b>. The short version of what you are agreeing to:`}</p>
+
+      <div class="cterm">
+        <span class="ic"><svg viewBox="0 0 24 24" fill="none"><path d="M12 3l7 3v5c0 4.4-3 8.4-7 10-4-1.6-7-5.6-7-10V6l7-3z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg></span>
+        <p><b>Your keys, your cloud.</b> You connect your own model credential and your own Fly.io account. We store them encrypted and hand them only to machines in your cloud, for the length of a run.</p>
       </div>
-      ${error ? `<div class="card bad-note mt14">Tick the box to confirm you accept the Terms and Privacy Policy.</div>` : ''}
-      <form method="POST" action="/app/consent" class="mt18">
-        <label class="row-c gap11" style="cursor:pointer">
+      <div class="cterm">
+        <span class="ic"><svg viewBox="0 0 24 24" fill="none"><path d="M12 6v6l4 2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/></svg></span>
+        <p><b>Their bill is yours.</b> Model usage is billed by Anthropic or OpenAI directly to you. quellbot&rsquo;s budget cap is a soft stop, so set a hard limit with your provider too.</p>
+      </div>
+      <div class="cterm">
+        <span class="ic"><svg viewBox="0 0 24 24" fill="none"><path d="M5 13l4 4L19 7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        <p><b>You approve everything.</b> quellbot opens pull requests and comments. It never merges and never touches your default branch.</p>
+      </div>
+
+      ${error ? `<div class="banner bad" style="margin-top:18px">Tick the box to confirm you accept the Terms and Privacy Policy.</div>` : ''}
+
+      <form method="POST" action="/app/consent">
+        <label class="agree">
           <input type="checkbox" name="agree" value="yes" required>
-          <span class="sm">I have read and accept the
-            <a href="${TERMS_URL}" target="_blank" rel="noopener noreferrer">Terms of Service</a> and the
-            <a href="${PRIVACY_URL}" target="_blank" rel="noopener noreferrer">Privacy Policy</a>.</span>
+          <span class="box"><svg viewBox="0 0 14 14" fill="none"><path d="M2.5 7.5l3 3 6-7" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+          <span class="txt">I have read and accept the <a href="${TERMS_URL}" target="_blank" rel="noopener noreferrer">Terms of Service</a> and the <a href="${PRIVACY_URL}" target="_blank" rel="noopener noreferrer">Privacy Policy</a>.</span>
         </label>
-        <div class="row-c gap11 mt18">
-          <button class="btn btns" type="submit">Agree and continue</button>
-          <a class="faint sm" href="/auth/logout">Cancel and sign out</a>
+        <div class="actions">
+          <button class="go" type="submit">Agree and continue</button>
+          <a class="bail" href="/auth/logout">Cancel &amp; sign out</a>
         </div>
       </form>
-      <div class="faint sm mt14">Version ${escapeHtml(CURRENT_TERMS_VERSION)}</div>
+      <div class="vers">TERMS ${escapeHtml(CURRENT_TERMS_VERSION)}</div>
     </div>
   </div>
-  <div class="signin-right"><div class="glow"></div></div>
 </div></body></html>`;
 }
 
@@ -1770,7 +1809,6 @@ function planGateBanner(deps: DashboardDeps, login: string, inst: InstallStatus)
   </div>`;
 }
 
-/** The plan name, for the page subtitle. */
 function planLabel(deps: DashboardDeps, login: string): string {
   return planForStatus(deps.tenant.subscriptionStatus(login)) === 'pro' ? 'Pro' : 'Free';
 }
@@ -1790,57 +1828,78 @@ function viewBilling(deps: DashboardDeps, login: string, url: URL): string {
   const plan = planForStatus(status);
   const acct = deps.tenant.getAccount(login);
   const renews = acct?.subscriptionRenewsAt;
+  const yearly = acct?.planId === 'pro-yearly';
   const attention = planNeedsAttention(status);
 
-  const row = (on: boolean, text: string) =>
-    `<div class="row-c gap11"><span class="checkg ${on ? 'ok' : 'dim'}">${on ? '✓' : '·'}</span><span class="sm ${on ? '' : 'faint'}">${text}</span></div>`;
+  const row = (text: string) =>
+    `<div class="row-c gap11"><span class="checkg ok">✓</span><span class="sm">${text}</span></div>`;
 
-  return `
+  if (plan === 'pro') {
+    return `
   ${flash(url)}
   <div class="col">
-    ${attention ? `<div class="banner bad">Your last payment did not go through, so the subscription is on hold. Private repositories keep working while the card is retried. Update your payment method below to clear it.</div>` : ''}
+    ${attention ? `<div class="banner bad">Your last payment did not go through, so the subscription is on hold. Private repositories keep working while the card is retried. Update your payment method to clear it.</div>` : ''}
     ${status === 'cancelled' ? `<div class="banner">Your subscription is cancelled and will not renew${renews ? ` on ${escapeHtml(renews.toISOString().slice(0, 10))}` : ''}. Private repositories keep working until then.</div>` : ''}
-
     <div class="card">
       <div class="row-end">
         <div>
           <div class="kick">Current plan</div>
-          <div class="bignum mt10">${plan === 'pro' ? 'Pro' : 'Free'}<span class="dim nrm sm"> ${plan === 'pro' ? billing.priceLabel : 'public repositories, unlimited'}</span></div>
+          <div class="bignum mt10">Pro<span class="dim nrm sm"> ${yearly ? billing.yearlyLabel : billing.proLabel}${yearly ? ' · yearly' : ''}</span></div>
         </div>
-        ${plan === 'pro'
-          ? `<form method="POST" action="/app/api/billing/portal"><button class="btn btns" type="submit">Manage subscription</button></form>`
-          : `<form method="POST" action="/app/api/billing/checkout"><button class="btn btnp" type="submit">Upgrade to Pro</button></form>`}
+        <form method="POST" action="/app/api/billing/portal"><button class="btn btns" type="submit">Manage subscription</button></form>
       </div>
-      ${plan === 'pro' && renews ? `<div class="faint sm mt14">${status === 'cancelled' ? 'Access ends' : 'Renews'} ${escapeHtml(renews.toISOString().slice(0, 10))}</div>` : ''}
+      ${renews ? `<div class="faint sm mt14">${status === 'cancelled' ? 'Access ends' : 'Renews'} ${escapeHtml(renews.toISOString().slice(0, 10))}</div>` : ''}
+      <div class="hair mt16 mb14"></div>
+      <div class="col" style="gap:9px">
+        ${row('<b>Private repositories</b>, personal and organization alike')}
+        ${row('Unlimited runs. No seats, no metering, no credits')}
+        ${row('Priority support: <a href="mailto:support@quellbot.dev">support@quellbot.dev</a>')}
+      </div>
+    </div>
+  </div>`;
+  }
+
+  return `
+  ${flash(url)}
+  <div class="col">
+    <div class="card">
+      <div class="kick">Current plan</div>
+      <div class="bignum mt10">Free<span class="dim nrm sm"> public repositories, unlimited, forever</span></div>
+      <p class="dim sm mt10 mw62">Everything quellbot does is included on public repos: plan-and-build from issues, PR review, CI triage, and @mention replies, on your own credential and your own Fly. Pro adds <b>private repositories</b>, for personal accounts and GitHub organizations alike, at one flat price.</p>
     </div>
 
-    <div class="card">
-      <div class="cardtitle mb16">What each plan includes</div>
-      <div class="row2">
-        <div>
-          <div class="kick mb10">Free</div>
-          <div class="col" style="gap:9px">
-            ${row(true, '<b>Public repositories</b>, unlimited')}
-            ${row(true, 'Fixes, reviews, CI triage, replies')}
-            ${row(true, 'Both model lanes (Claude and Codex)')}
-            ${row(false, 'Private repositories')}
-          </div>
+    <div class="row2" style="align-items:stretch">
+      <div class="card" style="border-color:var(--accent-line);box-shadow:0 0 0 1px var(--accent-soft)">
+        <div class="kick" style="color:var(--accent-ink)">Pro</div>
+        <div class="bignum mt10">${escapeHtml(billing.proLabel)}</div>
+        <p class="dim sm mt6 mb14">Flat. Your whole account, your whole org. No seats.</p>
+        <div class="col" style="gap:9px">
+          ${row('<b>Private repositories</b>, personal and organization')}
+          ${row('Unlimited runs, no metering, ever')}
+          ${row('Priority support')}
         </div>
-        <div>
-          <div class="kick mb10">Pro &middot; ${escapeHtml(billing.priceLabel)}</div>
-          <div class="col" style="gap:9px">
-            ${row(true, 'Everything in Free')}
-            ${row(true, '<b>Private repositories</b>')}
-            ${row(true, 'Unlimited runs, no per-seat pricing')}
-            ${row(true, 'Priority support')}
-          </div>
-        </div>
+        <form method="POST" action="/app/api/billing/checkout" class="mt18">
+          <input type="hidden" name="period" value="monthly">
+          <button class="btn btnp" type="submit">Upgrade to Pro</button>
+        </form>
       </div>
-      <div class="hair mt16 mb14"></div>
-      <p class="dim sm">There is no usage metering here, and that is not a promotion. You connect <b>your own</b> model credential and <b>your own</b> Fly account, so every run is already billed to you by Anthropic or OpenAI and by Fly. quellbot never sits between you and those bills, which means running more costs us essentially nothing and there is nothing for us to ration.</p>
-      <p class="faint sm mt10">Payments are handled by <b>Dodo Payments</b>, our merchant of record, who collect and remit any sales tax or VAT for your country. Card details never reach quellbot.</p>
-      <p class="faint sm mt6">Cancel any time from <b>Manage subscription</b>; access runs to the end of the period you paid for. Full refund within 14 days of your first payment, no reason needed. See the <a href="https://quellbot.dev/refunds" target="_blank" rel="noopener">refund policy</a> or email <a href="mailto:support@quellbot.dev">support@quellbot.dev</a>.</p>
+      <div class="card">
+        <div class="kick">Pro yearly</div>
+        <div class="bignum mt10">${escapeHtml(billing.yearlyLabel)}</div>
+        <p class="dim sm mt6 mb14">The same Pro, paid once a year. <b>Two months free.</b></p>
+        <div class="col" style="gap:9px">
+          ${row('Everything in Pro, identical product')}
+          ${row('One charge, one receipt, easy to expense')}
+          ${row('Launch price locked in while subscribed')}
+        </div>
+        <form method="POST" action="/app/api/billing/checkout" class="mt18">
+          <input type="hidden" name="period" value="yearly">
+          <button class="btn btns" type="submit">Get 2 months free</button>
+        </form>
+      </div>
     </div>
+
+    <p class="faint sm">There is no usage metering because there is nothing for us to meter: you connect <b>your own</b> model credential and <b>your own</b> Fly account, so every run is already billed to you by those providers at their prices. Payments are handled by <b>Dodo Payments</b>, our merchant of record; card details never reach quellbot. Cancel any time from Manage subscription; full refund within 14 days of your first payment. <a href="https://quellbot.dev/refunds" target="_blank" rel="noopener">Refund policy</a>.</p>
   </div>`;
 }
 

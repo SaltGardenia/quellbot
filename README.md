@@ -139,7 +139,9 @@ DODO_PAYMENTS_API_KEY=dodo_test_...     # or dodo_live_...
 DODO_PAYMENTS_WEBHOOK_KEY=whsec_...     # from Developer -> Webhooks
 DODO_PRO_PRODUCT_ID=pdt_...             # the Pro subscription product
 DODO_PAYMENTS_ENVIRONMENT=live_mode     # optional; ANY other value means test
-DODO_PRO_PRICE_LABEL="$19/mo"           # optional, display only
+DODO_PRO_YEARLY_PRODUCT_ID=pdt_...      # the yearly Pro product
+DODO_PRO_PRICE_LABEL="$29/mo"           # optional, display only
+DODO_PRO_YEARLY_PRICE_LABEL="$290/yr"   # optional, display only
 ```
 
 `DODO_PAYMENTS_ENVIRONMENT` defaults to **test**, unlike Dodo's own SDK, which

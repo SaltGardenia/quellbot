@@ -35,7 +35,7 @@ import { RateLimiter, clientIp, LIMITS } from './rate-limit.ts';
 import { readCappedBody } from './body.ts';
 import { setSecurityHeaders } from './headers.ts';
 import { dodoConfigFromEnv, verifyDodoWebhook, createCheckout, createPortalSession, type DodoEvent } from '../shared/dodo.ts';
-import { checkPlanGate, gateReasonLabel } from '../tenant/plan.ts';
+import { checkPlanGate, gateReasonLabel, isBillingPeriod, type BillingPeriod } from '../tenant/plan.ts';
 import { findPlan, isQuellbotComment, renderPlanComment, PLAN_SYSTEM_PROMPT, planUserPrompt } from '../shared/plan.ts';
 import { TRIAGE_LABELS, TRIAGE_SYSTEM_PROMPT, triageUserPrompt, parseTriageLabels } from '../shared/triage.ts';
 import type { EngineCred, EngineRun } from '../shared/engine-types.ts';
@@ -446,10 +446,12 @@ const dashboardDeps = {
   ...(dodo
     ? {
         billing: {
-          priceLabel: process.env['DODO_PRO_PRICE_LABEL'] ?? '',
-          startCheckout: async (login: string) => {
+          proLabel: process.env['DODO_PRO_PRICE_LABEL'] ?? '$19/mo',
+          yearlyLabel: process.env['DODO_PRO_YEARLY_PRICE_LABEL'] ?? '$190/yr',
+          startCheckout: async (login: string, period: BillingPeriod) => {
             const email = tenant.getAccount(login)?.email;
             const r = await createCheckout(dodo, {
+              period,
               githubLogin: login,
               ...(email ? { email } : {}),
               returnUrl: `${PUBLIC_URL.replace(/\/+$/, '')}/app/billing`,
@@ -503,7 +505,7 @@ interface IssuesPayload {
   issue?: { number?: number; title?: string; body?: string | null; state?: string; user?: { login?: string }; pull_request?: unknown };
   comment?: { body?: string; user?: { login?: string; type?: string }; id?: number; in_reply_to_id?: number; path?: string; diff_hunk?: string };
   sender?: { login?: string };
-  repository?: { name?: string; owner?: { login?: string }; id?: number; private?: boolean };
+  repository?: { name?: string; owner?: { login?: string; type?: string }; id?: number; private?: boolean };
   installation?: { id?: number };
   number?: number;
   workflow_run?: {
@@ -772,7 +774,7 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
   const repoFullName = `${owner}/${repo}`;
   const accountLogin = tenant.accountForInstallation(installationId) ?? owner;
   if (!tenant.isRepoEnabled(repoFullName)) { console.log(`[process] ${repoFullName} is disabled; skipping`); return; }
-  if (planBlocked(accountLogin, repoFullName, payload.repository?.private, 'hotfix')) return;
+  if (planBlocked(accountLogin, repoFullName, payload.repository, 'hotfix')) return;
   const budget = tenant.getBudget(accountLogin, defaults);
   const resolved = resolveRunCredential(tenant, credential, accountLogin, repoFullName);
   const runCredential: CredentialProvider = resolved ? resolved.provider : credential;
@@ -1234,7 +1236,7 @@ async function processPrReview(payload: IssuesPayload, reReview = false): Promis
   const cfg = tenant.getPrReview(accountLogin);
   if (!cfg.on) return;
   if (!tenant.isRepoEnabled(repoFullName)) return;
-  if (planBlocked(accountLogin, repoFullName, payload.repository?.private, 'review')) return;
+  if (planBlocked(accountLogin, repoFullName, payload.repository, 'review')) return;
   // Never review our own fix PRs or other bots.
   if ((pr?.head?.ref ?? '').startsWith('quellbot/') || pr?.user?.type === 'Bot') return;
   // Budget cap: a metered (API-key) account over its monthly cap skips the
@@ -1450,7 +1452,7 @@ async function processPrCommentReply(payload: IssuesPayload, questionOverride?: 
   const accountLogin = tenant.accountForInstallation(installationId) ?? owner;
   if (!tenant.getPrReview(accountLogin).on) return;
   if (!tenant.isRepoEnabled(repoFullName)) return;
-  if (planBlocked(accountLogin, repoFullName, payload.repository?.private, 'reply')) return;
+  if (planBlocked(accountLogin, repoFullName, payload.repository, 'reply')) return;
   try {
     const jwt = mintAppJwt(APP_ID, PRIVATE_KEY, Math.floor(clock.now().getTime() / 1000));
     const { token } = await createInstallationToken(jwt, installationId);
@@ -1497,7 +1499,7 @@ async function processReviewCommentReply(payload: IssuesPayload): Promise<void> 
   const accountLogin = tenant.accountForInstallation(installationId) ?? owner;
   if (!tenant.getPrReview(accountLogin).on) return;
   if (!tenant.isRepoEnabled(repoFullName)) return;
-  if (planBlocked(accountLogin, repoFullName, payload.repository?.private, 'reply')) return;
+  if (planBlocked(accountLogin, repoFullName, payload.repository, 'reply')) return;
   try {
     const jwt = mintAppJwt(APP_ID, PRIVATE_KEY, Math.floor(clock.now().getTime() / 1000));
     const { token } = await createInstallationToken(jwt, installationId);
@@ -1548,7 +1550,7 @@ async function processRelease(payload: IssuesPayload): Promise<void> {
   const repoFullName = `${owner}/${repo}`;
   const accountLogin = tenant.accountForInstallation(installationId) ?? owner;
   if (!tenant.isRepoEnabled(repoFullName)) return;
-  if (planBlocked(accountLogin, repoFullName, payload.repository?.private, 'reply')) return;
+  if (planBlocked(accountLogin, repoFullName, payload.repository, 'reply')) return;
   try {
     const jwt = mintAppJwt(APP_ID, PRIVATE_KEY, Math.floor(clock.now().getTime() / 1000));
     const { token } = await createInstallationToken(jwt, installationId);
@@ -1594,7 +1596,7 @@ async function processCiFailure(payload: IssuesPayload): Promise<void> {
   const accountLogin = tenant.accountForInstallation(installationId) ?? owner;
   if (!tenant.getCiTriage(accountLogin).on) return;
   if (!tenant.isRepoEnabled(repoFullName)) return;
-  if (planBlocked(accountLogin, repoFullName, payload.repository?.private, 'ci_triage')) return;
+  if (planBlocked(accountLogin, repoFullName, payload.repository, 'ci_triage')) return;
   // Budget cap: skip triage for a metered account over its monthly cap.
   if (await overMonthlyCap(accountLogin, installationId, repoFullName)) {
     console.log(`[ci] ${repoFullName} triage skipped: monthly budget cap reached for ${accountLogin}`);
@@ -1711,8 +1713,12 @@ async function handleDodoWebhook(req: IncomingMessage, res: ServerResponse): Pro
   // or revoking access. Applying first makes a retry re-apply instead, which is
   // safe because setSubscription ignores an event older than the one already
   // recorded, so re-delivery and out-of-order delivery both settle correctly.
+  // metadata.period was stamped at checkout. Bookkeeping only, never a gate:
+  // monthly and yearly are the same entitlement.
+  const period = isBillingPeriod(d.metadata?.['period']) ? d.metadata!['period'] : 'monthly';
   const applied = tenant.setSubscription(login, {
     status,
+    plan: period === 'yearly' ? 'pro-yearly' : 'pro',
     ...(d.subscription_id ? { subscriptionId: d.subscription_id } : {}),
     ...(d.customer?.customer_id ? { customerId: d.customer.customer_id } : {}),
     ...(d.next_billing_date ? { renewsAt: new Date(d.next_billing_date) } : {}),
@@ -1908,15 +1914,15 @@ async function buildOpsState(): Promise<OpsState> {
  * be visible to their whole team. The skip is recorded as activity instead, so
  * it is legible in the console, where the fix also lives.
  */
-function planBlocked(accountLogin: string, repoFullName: string, isPrivate: boolean | undefined, kind: ActivityKind): boolean {
+function planBlocked(accountLogin: string, repoFullName: string, repo: { private?: boolean; owner?: { type?: string } } | undefined, kind: ActivityKind): boolean {
   const gate = checkPlanGate({
     billingEnabled: !!dodo,
-    repoIsPrivate: isPrivate === true,
+    repoIsPrivate: repo?.private === true,
     subscriptionStatus: tenant.subscriptionStatus(accountLogin),
     isAdmin: adminLogins.has(accountLogin.toLowerCase()) || tenant.isAdmin(accountLogin),
   });
   if (gate.allowed) return false;
-  console.log(`[plan] ${repoFullName} ${kind} skipped: private repo with no active plan for @${accountLogin}`);
+  console.log(`[plan] ${repoFullName} ${kind} skipped: ${gate.reason} for @${accountLogin}`);
   void activity
     .record({ account: accountLogin.toLowerCase(), repo: repoFullName, kind, ref: '', costCents: 0, model: '', note: gateReasonLabel(gate.reason) })
     .catch((e) => console.error('[plan] recording the skip failed:', (e as Error).message));

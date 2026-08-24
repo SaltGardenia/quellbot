@@ -1,15 +1,31 @@
 /**
  * Billing plans and what they unlock.
  *
- * The shape follows from the economics: a user brings their own model
- * credential AND their own Fly account, so quellbot's marginal cost per run is
- * effectively zero. There is nothing to meter, so runs are never rationed.
- * Public repositories are free forever, which lets a team try quellbot on real
- * work before paying, and Pro unlocks private repositories.
+ * The shape follows from two things. The economics: a user brings their own
+ * model credential AND their own Fly account, so quellbot's marginal cost per
+ * run is effectively zero, there is nothing to meter, and runs are never
+ * rationed. And the philosophy: SIMPLICITY. One account, one person managing
+ * everything, whether the repositories are personal or belong to a GitHub
+ * organization. There is no team tier, no per-seat pricing, no org gating, no
+ * seat counting. Ever.
+ *
+ * So there are exactly two entitlement states:
+ *  - free: public repositories, everything included, forever.
+ *  - pro:  private repositories too, personal and organization alike.
+ *
+ * Monthly and yearly Pro are the SAME entitlement bought on different billing
+ * periods, not different plans; the period is bookkeeping, never a gate.
  */
 import type { DodoSubscriptionStatus } from '../shared/dodo.ts';
 
 export type PlanId = 'free' | 'pro';
+
+/** The billing periods Pro can be bought on. Identical entitlement. */
+export type BillingPeriod = 'monthly' | 'yearly';
+
+export function isBillingPeriod(v: unknown): v is BillingPeriod {
+  return v === 'monthly' || v === 'yearly';
+}
 
 /**
  * Whether a subscription in this state should still be serving Pro.
@@ -55,7 +71,8 @@ const ALLOW: GateResult = { allowed: true };
  * Order matters. Billing being switched off wins over everything, so an
  * instance with no billing configured never gates; then public repos, which
  * are free for everyone including accounts that have never paid; then admins;
- * and only a private repo on an unentitled account is refused.
+ * and only a private repo on an unentitled account is refused. Whether the
+ * repo belongs to a person or an organization never enters into it.
  */
 export function checkPlanGate(input: GateInput): GateResult {
   if (!input.billingEnabled) return ALLOW;

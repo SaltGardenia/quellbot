@@ -89,11 +89,13 @@ test('dodo webhook: missing or malformed headers are rejected, never treated as 
 
 test('dodo config: absent unless fully configured, and live mode is opt-in', () => {
   assert.equal(dodoConfigFromEnv({}), null);
-  // A partial configuration must not half-enable billing.
+  // A partial configuration must not half-enable billing: selling only one
+  // period would render a pricing page with a dead button.
   assert.equal(dodoConfigFromEnv({ DODO_PAYMENTS_API_KEY: 'k' }), null);
   assert.equal(dodoConfigFromEnv({ DODO_PAYMENTS_API_KEY: 'k', DODO_PAYMENTS_WEBHOOK_KEY: 'w' }), null);
+  assert.equal(dodoConfigFromEnv({ DODO_PAYMENTS_API_KEY: 'k', DODO_PAYMENTS_WEBHOOK_KEY: 'w', DODO_PRO_PRODUCT_ID: 'pdt_1' }), null);
 
-  const full = { DODO_PAYMENTS_API_KEY: 'k', DODO_PAYMENTS_WEBHOOK_KEY: 'w', DODO_PRO_PRODUCT_ID: 'pdt_1' };
+  const full = { DODO_PAYMENTS_API_KEY: 'k', DODO_PAYMENTS_WEBHOOK_KEY: 'w', DODO_PRO_PRODUCT_ID: 'pdt_1', DODO_PRO_YEARLY_PRODUCT_ID: 'pdt_2' };
   // Unset or misspelled must mean TEST: Dodo's own SDK defaults to live, which
   // would charge real cards on a typo.
   assert.equal(dodoConfigFromEnv(full)?.env, 'test_mode');
@@ -148,4 +150,14 @@ test('plan: the plan name and the attention flag follow the subscription state',
   // Still entitled, but the user needs to do something about it.
   assert.equal(planNeedsAttention('on_hold'), true);
   assert.equal(planNeedsAttention('active'), false);
+});
+
+test('billing period is bookkeeping, never a gate: yearly and monthly entitle identically', () => {
+  // The pricing philosophy in one assertion: there is exactly one paid
+  // entitlement. What differs between the two products is when the card is
+  // charged, and nothing in the gate may ever read the period.
+  for (const status of ['active', 'on_hold', 'cancelled']) {
+    assert.equal(checkPlanGate({ ...BASE, subscriptionStatus: status }).allowed, true, status);
+  }
+  assert.equal(statusEntitlesPro('active'), true);
 });
