@@ -146,7 +146,7 @@ const THEME = 'qb_theme';
 /** Where to land after sign-in; set by /auth/github?next=, honored once. */
 const NEXT = 'qb_next';
 
-type View = 'overview' | 'runs' | 'run' | 'repos' | 'conn' | 'triggers' | 'usage' | 'billing' | 'alerts' | 'invites';
+type View = 'overview' | 'setup' | 'runs' | 'run' | 'repos' | 'conn' | 'triggers' | 'usage' | 'billing' | 'alerts' | 'invites';
 
 // ------------------------------- plumbing -------------------------------
 
@@ -490,7 +490,10 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
         }
         deps.tenant.recordTermsAcceptance(login, CURRENT_TERMS_VERSION);
         deps.log?.(`[consent] ${login} accepted terms ${CURRENT_TERMS_VERSION}`);
-        redirect(res, consentNext ?? '/app', clearNext);
+        // A brand-new account (nothing connected yet) starts on the guided
+        // setup; anyone re-consenting after a terms bump goes back to work.
+        const fresh = !deps.tenant.accountCredentialInfo(login) && !deps.tenant.accountCodexCredentialInfo(login) && !deps.tenant.accountFlyInfo(login);
+        redirect(res, consentNext ?? (fresh ? '/app/setup' : '/app'), clearNext);
         return true;
       }
       // Already up to date: nothing to consent to, so don't show a dead page.
@@ -568,7 +571,9 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     }
     if (req.method === 'POST' && path === '/app/api/connect-code') {
       const { code } = deps.createConnectCode(login);
-      redirect(res, `/app/connections?code=${encodeURIComponent(code)}`);
+      // The Get started page mints codes too and needs the reply on itself.
+      const back = safeAppPath(postBody['to']) ?? '/app/connections';
+      redirect(res, `${back}${back.includes('?') ? '&' : '?'}code=${encodeURIComponent(code)}`);
       return true;
     }
     if (req.method === 'POST' && path === '/app/api/lane') {
@@ -581,10 +586,12 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     }
     if (req.method === 'POST' && path === '/app/api/fly') {
       const body = postBody;
+      // The Get started page pastes tokens too and needs the reply on itself.
+      const back = safeAppPath(body['to']) ?? '/app/connections';
       const apiToken = (body['apiToken'] ?? '').trim();
       if (!apiToken) {
         deps.tenant.clearAccountFly(login);
-        redirect(res, '/app/connections?fly=cleared');
+        redirect(res, `${back}?fly=cleared`);
         return true;
       }
       // Only the token is required; the sandbox app + image default (overridable).
@@ -593,11 +600,11 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       const v = await verifyFly(apiToken, app || undefined); // verify before saving
       if (v.ok && app && image) {
         deps.tenant.setAccountFly(login, apiToken, app, image);
-        redirect(res, `/app/connections?fly=ok&msg=${encodeURIComponent(v.detail)}`);
+        redirect(res, `${back}?fly=ok&msg=${encodeURIComponent(v.detail)}`);
       } else if (v.ok) {
-        redirect(res, `/app/connections?fly=partial&msg=${encodeURIComponent('Token valid, but this deployment has no default sandbox image. Add an image ref under Advanced.')}`);
+        redirect(res, `${back}?fly=partial&msg=${encodeURIComponent('Token valid, but this deployment has no default sandbox image. Add an image ref under Advanced.')}`);
       } else {
-        redirect(res, `/app/connections?fly=bad&msg=${encodeURIComponent(v.detail)}`);
+        redirect(res, `${back}?fly=bad&msg=${encodeURIComponent(v.detail)}`);
       }
       return true;
     }
@@ -700,6 +707,13 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       deps.tenant.setCiTriage(login, body['on'] === 'on');
       redirect(res, '/app/triggers?saved=1');
       return true;
+    }
+    // The activation pill on /app/setup polls this after checkout until the
+    // Dodo webhook lands, replacing "refresh and hope" with a visible flip.
+    // Read-only, session-gated; it reveals nothing the billing page doesn't.
+    if (req.method === 'GET' && path === '/app/api/plan-state') {
+      const status = deps.tenant.subscriptionStatus(login);
+      return json(res, 200, { plan: planForStatus(status), status: status ?? null }), true;
     }
     // Billing. Both of these hand the user off to a Dodo-hosted page: no card
     // details ever reach quellbot, and nothing here grants a plan. Entitlement
@@ -805,6 +819,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     else if (path === '/app/usage') view = 'usage';
     else if (path === '/app/billing') view = 'billing';
     else if (path === '/app/alerts') view = 'alerts';
+    else if (path === '/app/setup') view = 'setup';
     else if (path === '/app/invitations') view = 'invites';
     else if (path !== '/app') { redirect(res, '/app'); return true; }
     if (view === 'invites' && !isAdmin) { redirect(res, '/app'); return true; }
@@ -850,7 +865,10 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
   else if (view === 'billing') body = viewBilling(deps, login, ctx.url);
   else if (view === 'alerts') body = viewAlerts(await deps.alerts.list(login).catch(() => []), ctx.url);
   else if (view === 'invites') body = viewInvites(deps, ctx.url);
-  else {
+  else if (view === 'setup') {
+    const inst = await deps.verifyInstall(login).catch((): InstallStatus => ({ installed: false, repos: [], privateRepos: [], detail: '' }));
+    body = viewSetup(deps, login, snap, inst, ctx.url);
+  } else {
     const inst = await deps.verifyInstall(login).catch((): InstallStatus => ({ installed: false, repos: [], privateRepos: [], detail: '' }));
     body = viewOverview(deps, login, snap, inst);
   }
@@ -865,6 +883,7 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
     usage: ['Usage & budget', monthLabel()],
     billing: ['Plan & billing', planLabel(deps, login)],
     alerts: ['Alerts', ''],
+    setup: ['Get started', 'first run in minutes'],
     invites: ['Team & invites', humanCount(deps.tenant.listEmailInvites().length, 'invite')],
   };
   const [title, sub] = titles[view];
@@ -874,6 +893,12 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
 function shell(o: { view: View; title: string; sub: string; ctx: Ctx; activeCount: number; snap: Snapshot; body: string; unread: number }): string {
   const { ctx, snap } = o;
   const { login, isAdmin, theme } = ctx;
+  // "Get started" leads the nav until the account can actually run something:
+  // a model, a runner, and at least one run. Cheap tenant reads only; the live
+  // GitHub install check stays on the setup page itself.
+  const setupOpen =
+    (!ctx.deps.tenant.accountCredentialInfo(login) && !ctx.deps.tenant.accountCodexCredentialInfo(login)) ||
+    !ctx.deps.tenant.accountFlyInfo(login) || snap.runs.length === 0;
   const spendPct = o.snap.monthlyCapCents > 0 ? Math.min(100, Math.round((o.snap.spendCents / o.snap.monthlyCapCents) * 100)) : 0;
   const nav = (v: View | 'run', href: string, label: string, icon: string, extra = '') => {
     const on = o.view === v || (v === 'runs' && o.view === 'run');
@@ -885,6 +910,7 @@ function shell(o: { view: View; title: string; sub: string; ctx: Ctx; activeCoun
   <aside class="side">
     <div class="side-logo">${LOGO(26)}<span><b>quell</b><span class="q">bot</span></span><span class="verchip">v0.1</span></div>
     <nav class="nav">
+      ${setupOpen ? nav('setup', '/app/setup', 'Get started', NAV.setup) : ''}
       ${nav('overview', '/app', 'Overview', NAV.overview)}
       ${nav('runs', '/app/runs', 'Runs', NAV.runs, o.activeCount ? `<span class="navbadge">${o.activeCount}</span>` : '')}
       ${nav('repos', '/app/repositories', 'Repositories', NAV.repos)}
@@ -995,7 +1021,7 @@ function viewOverview(deps: DashboardDeps, login: string, snap: Snapshot, inst: 
     ? `<div class="setupbar">
         <div class="setup-ico">${ICON.spark}</div>
         <div class="grow"><div class="setup-t">Finish setting up quellbot</div><div class="dim sm">${missing.length} step${missing.length === 1 ? '' : 's'} left: ${missingText}.</div></div>
-        <a class="btn btnp" href="/app/connections">Open setup</a>
+        <a class="btn btnp" href="/app/setup">Open setup</a>
       </div>` : '';
 
   const statCard = (kick: string, num: string, sub: string, chart: string) =>
@@ -1866,6 +1892,103 @@ function planLabel(deps: DashboardDeps, login: string): string {
 }
 
 /**
+ * Get started: one guided path from a fresh account (or a fresh payment) to a
+ * first run. Every step is computed from live state rather than stored
+ * progress, so the page is always honest: connect Fly from your terminal and
+ * the step reads done on the next load, no matter where you did it.
+ */
+function viewSetup(deps: DashboardDeps, login: string, snap: Snapshot, inst: InstallStatus, url: URL): string {
+  const cred = deps.tenant.accountCredentialInfo(login);
+  const codex = deps.tenant.accountCodexCredentialInfo(login);
+  const fly = deps.tenant.accountFlyInfo(login);
+  const brain = Boolean(cred || codex);
+  const ran = snap.runs.length > 0;
+  const pro = planForStatus(deps.tenant.subscriptionStatus(login)) === 'pro';
+  const fromCheckout = url.searchParams.get('status') === 'success';
+  const connectCode = (url.searchParams.get('code') ?? '').replace(/[^A-Z0-9-]/gi, '').slice(0, 16);
+  const states = [inst.installed, brain, Boolean(fly), ran];
+  const done = states.filter(Boolean).length;
+  const current = states.indexOf(false); // -1 when everything is done
+
+  // One expanded step at a time: done steps collapse to a check and a fact,
+  // the current step carries the action, later steps wait their turn.
+  const step = (i: number, title: string, doneLine: string, body: string): string => {
+    const state = states[i] ? 'done' : i === current ? 'now' : 'todo';
+    return `<div class="step ${state}">
+      <span class="snum">${states[i] ? '&#10003;' : i + 1}</span>
+      <div class="grow min0">
+        <div class="stitle">${title}</div>
+        ${states[i] ? `<div class="dim sm mt3">${doneLine}</div>` : state === 'now' ? body : `<div class="faint sm mt3">Unlocks after the step above.</div>`}
+      </div>
+    </div>`;
+  };
+  const mint = (label: string) => `<form method="POST" action="/app/api/connect-code" class="mt10"><input type="hidden" name="to" value="/app/setup"><button class="btn btns" type="submit">${label}</button></form>`;
+
+  const privN = (inst.privateRepos ?? []).length;
+  const repoN = (inst.repos ?? []).length;
+  const install = step(0, 'Install the GitHub App',
+    `${repoN} ${repoN === 1 ? 'repository' : 'repositories'} connected${privN ? `, ${privN} private` : ''}.`,
+    `<p class="dim sm mt3 mw62">Pick the repositories quellbot should watch. ${pro ? 'Your plan covers <b>private repositories</b> too, personal and organization alike.' : 'Public repositories are free forever.'}</p>
+     <div class="mt12"><a class="btn btnp" href="${escapeAttr(deps.installUrl)}">Install on GitHub</a></div>`);
+
+  const brainStep = step(1, 'Connect a model',
+    cred && codex ? 'Claude and Codex connected.' : cred ? `Claude connected (${escapeHtml(cred.kind)}).` : codex ? `Codex connected (${escapeHtml(codex.kind)}).` : '',
+    `<p class="dim sm mt3 mw62">Connect Claude or Codex. It is your own credential: you pay your provider directly and quellbot never marks it up.</p>
+     ${connectCode
+      ? `<p class="mt10"><code id="su-claude">npx quellbot-connect claude ${escapeHtml(connectCode)}</code><button class="btn btns ml8" type="button" onclick="qbCopy('su-claude',this)">Copy</button></p>
+         <p class="faint sm mt6">Valid for 10 minutes. Using Codex or an API key instead? <a href="/app/connections">Open Connections</a>.</p>`
+      : `${mint('Get the connect command')}<p class="faint sm mt8">Or paste a key on <a href="/app/connections">Connections</a>.</p>`}`);
+
+  const flyStep = step(2, 'Connect your Fly.io runner',
+    fly ? `Connected, sandbox app <code>${escapeHtml(fly.app)}</code>.` : '',
+    `<p class="dim sm mt3 mw62">Every run happens in a throwaway machine in <b>your own</b> Fly.io account, never on our servers. Two ways to connect it:</p>
+    <div class="setuplanes">
+      <div class="lane"><div class="lt">In the browser</div>
+        <div class="col gap12">
+          <div class="wn"><span class="fnum sm">1</span><span class="dim sm"><a href="https://fly.io/app/sign-up" target="_blank" rel="noopener">Create a free Fly.io account</a> if you don't have one.</span></div>
+          <div class="wn"><span class="fnum sm">2</span><span class="dim sm">Open <a href="https://fly.io/user/personal_access_tokens" target="_blank" rel="noopener">Account &rarr; Access Tokens</a> and create one named <code>quellbot</code>.</span></div>
+          <div class="wn"><span class="fnum sm">3</span><span class="dim sm">Paste it here:</span></div>
+        </div>
+        <form method="POST" action="/app/api/fly" class="mt10 row-c gap8">
+          <input type="hidden" name="to" value="/app/setup">
+          <input class="grow" type="password" name="apiToken" placeholder="FlyV1 ..." autocomplete="off">
+          <button class="btn btnp" type="submit">Connect</button>
+        </form></div>
+      <div class="lane"><div class="lt">With the Fly CLI</div>
+        <p class="dim sm" style="margin:0 0 10px">Signed in to <code>flyctl</code> on your machine? One command connects it:</p>
+        ${connectCode
+          ? `<p><code id="su-fly">npx quellbot-connect fly ${escapeHtml(connectCode)}</code><button class="btn btns ml8" type="button" onclick="qbCopy('su-fly',this)">Copy</button></p><p class="faint sm mt6">Valid for 10 minutes.</p>`
+          : mint('Get the connect command')}</div>
+    </div>`);
+
+  const runStep = step(3, 'Fire your first run',
+    `${humanCount(snap.runs.length, 'run')} so far. <a href="/app/runs">See runs</a>.`,
+    `<p class="dim sm mt3 mw62">Open any issue on a connected repository and leave a comment that is exactly:</p>
+     <p class="mt8"><code id="su-build">/build</code><button class="btn btns ml8" type="button" onclick="qbCopy('su-build',this)">Copy</button></p>
+     <p class="faint sm mt8">quellbot posts a plan, then a pull request. It never merges; you review everything. PR review and CI triage start working on their own.</p>`);
+
+  const allDone = current === -1;
+  const pill = pro
+    ? `<span class="pill ok"><span class="dot"></span>Pro active</span>`
+    : `<span class="pill warn" id="plan-pill"><span class="dot"></span>Payment received &middot; activating&hellip;</span>`;
+  const hero = fromCheckout
+    ? `<div class="proclaim"><div class="grow min0"><h2>You're Pro. Let's put it to work.</h2><p class="dim sm" style="margin:6px 0 0">Private repositories are unlocked for your whole account, personal and organization alike.</p></div>${pill}</div>${pro ? '' : PLAN_POLL}`
+    : '';
+
+  return `${fromCheckout ? hero : flash(url)}
+  <div class="card" style="margin-bottom:14px">
+    <div class="kick">Setup</div>
+    <div class="bignum mt10">${allDone ? 'All set.' : `${done} of ${states.length} done`}</div>
+    <div class="track"><span style="width:${Math.round((done / states.length) * 100)}%" class="fill-accent"></span></div>
+    ${allDone ? `<p class="dim sm" style="margin:6px 0 0">Everything is connected and your first run is in. <a href="/app">Go to the overview</a>.</p>` : ''}
+  </div>
+  <div class="steps">${install}${brainStep}${flyStep}${runStep}</div>`;
+}
+
+/** Poll the plan state after checkout until the webhook flips it to Pro. */
+const PLAN_POLL = `<script>(function(){var p=document.getElementById('plan-pill');if(!p)return;var n=0,t=setInterval(function(){if(++n>45){clearInterval(t);return;}fetch('/app/api/plan-state',{headers:{'x-requested-with':'fetch'}}).then(function(r){return r.json()}).then(function(d){if(d&&d.plan==='pro'){clearInterval(t);p.className='pill ok';p.innerHTML='<span class=\\"dot\\"></span>Pro active';}}).catch(function(){});},2000);})();</script>`;
+
+/**
  * Plan & billing.
  *
  * The framing is deliberate: quellbot charges for the product, not for compute,
@@ -2093,6 +2216,7 @@ const NAV = {
   alerts: `<svg viewBox="0 0 24 24" fill="none"><path d="M18 15V10a6 6 0 10-12 0v5l-1.6 2.4A.6.6 0 004.9 19h14.2a.6.6 0 00.5-1.6L18 15zM10 21.5a2.4 2.4 0 004 0" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   invites: `<svg viewBox="0 0 24 24" fill="none"><rect x="3" y="5" width="18" height="14" rx="2" stroke="currentColor" stroke-width="1.6"/><path d="M4 7l8 6 8-6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`,
   billing: `<svg viewBox="0 0 24 24" fill="none"><rect x="2.5" y="5" width="19" height="14" rx="2.5" stroke="currentColor" stroke-width="1.6"/><path d="M2.5 10h19M6 15h4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`,
+  setup: `<svg viewBox="0 0 24 24" fill="none"><path d="M5 21V4a1 1 0 011-1h11.3a.6.6 0 01.5.9L15 9l2.8 4.1a.6.6 0 01-.5.9H6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
 };
 
 // ------------------------------- styles -------------------------------
@@ -2234,6 +2358,21 @@ main{padding:34px 40px 96px;width:100%}
 
 /* overview */
 .setupbar{display:flex;align-items:center;gap:16px;border:1px solid var(--accent-line);background:var(--accent-soft);border-radius:16px;padding:16px 18px;margin-bottom:22px}
+.proclaim{display:flex;align-items:center;gap:16px;flex-wrap:wrap;border:1px solid var(--accent-line);background:linear-gradient(135deg,var(--accent-soft),transparent 62%);border-radius:18px;padding:20px 22px;margin-bottom:20px}
+.proclaim h2{margin:0;font-size:19px;font-weight:750;letter-spacing:-.025em}
+.steps{display:flex;flex-direction:column;gap:12px}
+.step{display:flex;gap:14px;align-items:flex-start;border:1px solid var(--line);border-radius:16px;background:var(--panel);padding:16px 18px}
+.step .snum{flex:none;width:26px;height:26px;border-radius:50%;border:1.5px solid var(--line2);display:grid;place-items:center;font:600 12px/1 var(--mono);color:var(--dim);margin-top:1px}
+.step.done{opacity:.72}
+.step.done .snum{background:var(--ok-soft);border-color:var(--ok-line);color:var(--ok)}
+.step.now{border-color:var(--accent-line);box-shadow:0 0 0 1px var(--accent-soft)}
+.step.now .snum{background:var(--accent);border-color:var(--accent);color:#fff}
+.step.todo{opacity:.55}
+.step .stitle{font-weight:650;letter-spacing:-.01em}
+.setuplanes{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
+@media (max-width:900px){.setuplanes{grid-template-columns:1fr}}
+.lane{border:1px solid var(--line);border-radius:12px;padding:14px 15px;background:var(--panel2)}
+.lane .lt{font:600 11px/1 var(--mono);letter-spacing:.07em;text-transform:uppercase;color:var(--faint);margin-bottom:9px}
 .setup-ico{width:38px;height:38px;flex:none;border-radius:11px;display:grid;place-items:center;background:var(--panel);border:1px solid var(--accent-line);color:var(--accent)}
 .setup-ico svg{width:19px;height:19px}.setup-t{font-size:14.5px;font-weight:700}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin-bottom:16px}

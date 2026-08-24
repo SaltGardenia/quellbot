@@ -454,7 +454,9 @@ const dashboardDeps = {
               period,
               githubLogin: login,
               ...(email ? { email } : {}),
-              returnUrl: `${PUBLIC_URL.replace(/\/+$/, '')}/app/billing`,
+              // Land on the guided setup, which greets the payment and walks
+              // straight into putting Pro to work; Dodo appends ?status=success.
+              returnUrl: `${PUBLIC_URL.replace(/\/+$/, '')}/app/setup`,
             });
             return r.checkoutUrl;
           },
@@ -559,7 +561,7 @@ function sendWelcomeEmail(login: string): void {
   if (!email) return;
   if (!tenant.claimLifecycleEmail(login, 'welcome')) return;
   void mailer
-    .sendWelcome(email, login, `${PUBLIC_URL}/app`, DOCS_URL)
+    .sendWelcome(email, login, `${PUBLIC_URL}/app/setup`, DOCS_URL)
     .then((r) => console.log(`[email] welcome -> @${login}: ${r.ok ? 'sent' : r.error}`))
     .catch((e) => console.error('[email] welcome failed:', (e as Error).message));
 }
