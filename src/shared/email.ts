@@ -7,7 +7,7 @@
  * `configured: false`, so the dashboard can fall back to showing the raw
  * invite link instead of failing.
  */
-import { welcomeEmail, firstResultEmail, alertEmail, inviteEmail, toText } from './email-render.ts';
+import { welcomeEmail, firstResultEmail, alertEmail, inviteEmail, proReceiptEmail, toText } from './email-render.ts';
 
 const RESEND_API = 'https://api.resend.com';
 
@@ -29,6 +29,8 @@ export interface Mailer {
   sendWelcome(to: string, login: string, consoleUrl: string, docsUrl: string): Promise<{ ok: boolean; error?: string }>;
   /** Sent once, the first time quellbot does real work on a repo. */
   sendFirstResult(to: string, a: { login: string; what: string; repo: string; url: string; consoleUrl: string }): Promise<{ ok: boolean; error?: string }>;
+  /** Sent once, when a subscription first becomes active. */
+  sendProReceipt(to: string, a: Parameters<typeof proReceiptEmail>[0]): Promise<{ ok: boolean; error?: string }>;
 }
 
 export interface MailerOptions {
@@ -88,5 +90,9 @@ export function createMailer(opts: MailerOptions): Mailer {
     return sendTemplate(to, firstResultEmail(a));
   }
 
-  return { configured, from, send, sendInvite, sendAlertEmail, sendWelcome, sendFirstResult };
+  async function sendProReceipt(to: string, a: Parameters<typeof proReceiptEmail>[0]) {
+    return sendTemplate(to, proReceiptEmail(a));
+  }
+
+  return { configured, from, send, sendInvite, sendAlertEmail, sendWelcome, sendFirstResult, sendProReceipt };
 }

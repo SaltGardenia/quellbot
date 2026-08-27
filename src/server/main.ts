@@ -35,7 +35,7 @@ import { RateLimiter, clientIp, LIMITS } from './rate-limit.ts';
 import { readCappedBody } from './body.ts';
 import { setSecurityHeaders } from './headers.ts';
 import { dodoConfigFromEnv, verifyDodoWebhook, createCheckout, createPortalSession, type DodoEvent } from '../shared/dodo.ts';
-import { checkPlanGate, gateReasonLabel, isBillingPeriod, type BillingPeriod } from '../tenant/plan.ts';
+import { checkPlanGate, gateReasonLabel, isBillingPeriod, planForStatus, type BillingPeriod } from '../tenant/plan.ts';
 import { findPlan, isQuellbotComment, renderPlanComment, PLAN_SYSTEM_PROMPT, planUserPrompt } from '../shared/plan.ts';
 import { TRIAGE_LABELS, TRIAGE_SYSTEM_PROMPT, triageUserPrompt, parseTriageLabels } from '../shared/triage.ts';
 import type { EngineCred, EngineRun } from '../shared/engine-types.ts';
@@ -1721,6 +1721,7 @@ async function handleDodoWebhook(req: IncomingMessage, res: ServerResponse): Pro
   // setSubscription keeps whatever is recorded, rather than a defaulted
   // 'monthly' silently relabeling a yearly subscription.
   const period = isBillingPeriod(d.metadata?.['period']) ? d.metadata!['period'] : null;
+  const wasPro = planForStatus(tenant.subscriptionStatus(login)) === 'pro';
   const applied = tenant.setSubscription(login, {
     status,
     ...(period ? { plan: period === 'yearly' ? 'pro-yearly' : 'pro' } : {}),
@@ -1736,7 +1737,31 @@ async function handleDodoWebhook(req: IncomingMessage, res: ServerResponse): Pro
   // Best-effort bookkeeping only, now that the state is already durable.
   const fresh = await store.claimDelivery(`dodo:${h.id}`).catch(() => true);
   console.log(`[dodo] ${event.type} -> @${login} is now ${status}${fresh ? '' : ' (redelivery)'}`);
+  // The receipt goes out on the transition INTO Pro only: renewals and
+  // redeliveries of an already-active subscription stay quiet.
+  if (status === 'active' && !wasPro && fresh) sendProReceiptEmail(login, period ?? 'monthly');
   return json(res, 200, { ok: true });
+}
+
+/** Best-effort, after the entitlement is already durable. */
+function sendProReceiptEmail(login: string, period: 'monthly' | 'yearly'): void {
+  const acct = tenant.getAccount(login);
+  const email = acct?.email;
+  if (!email || !mailer.configured) return;
+  const priceLabel = period === 'yearly'
+    ? (process.env['DODO_PRO_YEARLY_PRICE_LABEL'] ?? '$290/yr')
+    : (process.env['DODO_PRO_PRICE_LABEL'] ?? '$29/mo');
+  mailer
+    .sendProReceipt(email, {
+      login,
+      plan: period,
+      priceLabel,
+      renewsAt: acct?.subscriptionRenewsAt ? acct.subscriptionRenewsAt.toISOString().slice(0, 10) : undefined,
+      consoleUrl: `${PUBLIC_URL}/app/setup?status=success`,
+      refundUrl: 'https://quellbot.dev/refunds',
+    })
+    .then((r) => { if (!r.ok) console.log(`[receipt] @${login}: ${r.error ?? 'send failed'}`); })
+    .catch((e: unknown) => console.log(`[receipt] @${login}: ${(e as Error).message}`));
 }
 
 async function handleWebhook(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -1951,6 +1976,8 @@ function rateLimited(req: IncomingMessage, res: ServerResponse, bucket: keyof ty
 
 const HTTPS = /^https:\/\//.test(PUBLIC_URL);
 setSecureCookies(HTTPS);
+/** The host the console answers as. Every other hostname redirects to it. */
+const CANONICAL_HOST = (() => { try { return new URL(PUBLIC_URL).host; } catch { return ''; } })();
 
 const server = createServer((req, res) => {
   // Every response, before any routing, so a new endpoint cannot be added
@@ -1959,6 +1986,18 @@ const server = createServer((req, res) => {
   const url = req.url ?? '/';
   // Invitation-based SaaS dashboard (OAuth login + per-account/repo config).
   const path = url.split('?')[0] ?? '/';
+  // A stray hostname (the raw fly.dev one, an old bookmark) is not the console:
+  // send browsers to the canonical host. Machine callers are untouched: only
+  // GET and HEAD redirect, and webhooks, runner callbacks, the gateway and the
+  // health check are exempt so nothing configured against another hostname
+  // breaks.
+  const host = req.headers.host ?? '';
+  if (HTTPS && CANONICAL_HOST && host && host !== CANONICAL_HOST && (req.method === 'GET' || req.method === 'HEAD')
+      && path !== '/healthz' && !path.startsWith('/webhooks') && !path.startsWith('/runner') && !path.startsWith('/gateway')) {
+    res.writeHead(301, { location: `${PUBLIC_URL.replace(/\/+$/, '')}${url}` });
+    res.end();
+    return;
+  }
   if (path === '/' || path.startsWith('/auth') || path === '/app' || path.startsWith('/app/')) {
     // Sign-in is the expensive unauthenticated path (the callback makes two
     // GitHub API calls per hit) and the one an abuser reaches first, so it is

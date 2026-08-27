@@ -7,7 +7,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { welcomeEmail, firstResultEmail, alertEmail, inviteEmail, toText, shell, p as para } from '../src/shared/email-render.ts';
+import { welcomeEmail, firstResultEmail, alertEmail, inviteEmail, proReceiptEmail, toText, shell, p as para } from '../src/shared/email-render.ts';
 import { TenantStore } from '../src/tenant/store.ts';
 
 test('lifecycle email is claimed exactly once, even under concurrent triggers', () => {
@@ -39,6 +39,7 @@ test('every template carries a subject, a preheader, and a plain-text alternativ
     firstResultEmail({ login: 'alice', what: 'Reviewed pull request #4', repo: 'acme/api', url: 'https://github.com/acme/api/pull/4', consoleUrl: 'https://c.example/app' }),
     alertEmail({ kind: 'credential_invalid', message: 'Your token expired.', consoleUrl: 'https://c.example/app' }),
     inviteEmail({ inviteUrl: 'https://c.example/i/abc', invitedBy: 'bob' }),
+    proReceiptEmail({ login: 'alice', plan: 'monthly', priceLabel: '$29/mo', renewsAt: '2026-09-27', consoleUrl: 'https://c.example/app', refundUrl: 'https://q.example/refunds' }),
   ];
   for (const t of templates) {
     assert.ok(t.subject.length > 0 && t.subject.length < 90, `subject sane: ${t.subject}`);
