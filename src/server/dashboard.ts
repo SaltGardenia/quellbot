@@ -878,12 +878,12 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
     body = viewSetup(deps, login, snap, inst, ctx.url);
   } else {
     const inst = await deps.verifyInstall(login).catch((): InstallStatus => ({ installed: false, repos: [], privateRepos: [], detail: '' }));
-    body = viewOverview(deps, login, snap, inst);
+    body = viewOverview(deps, login, snap, inst, ctx.url);
   }
 
   const titles: Record<View, [string, string]> = {
-    overview: ['Overview', humanCount(snap.runs.length, 'run')],
-    runs: ['Runs', `${activeCount} active`],
+    overview: ['Overview', `${activeCount} active · ${humanCount(snap.runs.length, 'run')}`],
+    runs: ['Runs', `${activeCount} active · ${humanCount(snap.runs.length, 'run')}`],
     run: ['Run detail', ''],
     repos: ['Repositories', humanCount(deps.tenant.listRepoSettingsForAccount(login).length, 'override')],
     conn: ['Connections', 'verified live'],
@@ -991,217 +991,171 @@ window.addEventListener('DOMContentLoaded',function(){ if(document.getElementByI
 
 // ------------------------------- views -------------------------------
 
-function viewOverview(deps: DashboardDeps, login: string, snap: Snapshot, inst: InstallStatus): string {
-  const now = Date.now();
-  const in30 = snap.runs.filter((r) => now - Date.parse(r.createdAt) < 30 * 864e5);
-  const fixes = in30.filter((r) => !r.kind);
-  const acts = in30.filter((r) => r.kind);
-  const prs = fixes.filter((r) => r.prNumber);
-  const noFix = fixes.filter((r) => r.status === 'no_fix').length;
-  const blocked = fixes.filter((r) => r.status === 'policy_blocked' || r.status === 'budget_exceeded').length;
-  const reviewsN = acts.filter((r) => r.kind === 'review').length;
-  const ciN = acts.filter((r) => r.kind === 'ci_triage').length;
-  const spendPct = snap.monthlyCapCents > 0 ? Math.min(100, Math.round((snap.spendCents / snap.monthlyCapCents) * 100)) : 0;
-  const cred = deps.tenant.accountCredentialInfo(login);
-  const codex = deps.tenant.accountCodexCredentialInfo(login);
+function viewOverview(deps: DashboardDeps, login: string, snap: Snapshot, inst: InstallStatus, url: URL): string {
+  const cred = deps.tenant.accountCredentialInfo(login) ?? deps.tenant.accountCodexCredentialInfo(login);
   const fly = deps.tenant.accountFlyInfo(login);
   const missing: string[] = [];
   // Installing the App is a separate GitHub flow from OAuth sign-in; without it
   // no repos are connected and nothing ever runs, so surface it first.
   if (!inst.installed) missing.push('install the GitHub App');
-  if (!cred) missing.push('connect a Claude credential');
+  if (!cred) missing.push('connect a model credential');
   if (!fly) missing.push('connect a Fly.io runner');
   const missingText = missing.length === 2 ? missing.join(' and ') : missing.join(', ');
-  const recent = snap.runs.slice(0, 6);
-
-  // Real 14-day sparkline from run timestamps.
-  const days = 14;
-  const buckets = new Array(days).fill(0) as number[];
-  for (const r of in30) {
-    const d = Math.floor((now - Date.parse(r.createdAt)) / 864e5);
-    if (d >= 0 && d < days) buckets[days - 1 - d]! += 1;
-  }
-  const maxB = Math.max(1, ...buckets);
-  const spark = `<div class="spark">${buckets.map((b, i) => `<span style="height:${Math.max(8, Math.round((b / maxB) * 100))}%${i >= days - 3 ? ';background:var(--accent)' : ''}"></span>`).join('')}</div>`;
-  const last7 = in30.filter((r) => now - Date.parse(r.createdAt) < 7 * 864e5).length;
-
   const setup = missing.length
     ? `<div class="setupbar">
         <div class="setup-ico">${ICON.spark}</div>
         <div class="grow"><div class="setup-t">Finish setting up quellbot</div><div class="dim sm">${missing.length} step${missing.length === 1 ? '' : 's'} left: ${missingText}.</div></div>
         <a class="btn btnp" href="/app/setup">Open setup</a>
       </div>` : '';
-
-  const statCard = (kick: string, num: string, sub: string, chart: string) =>
-    `<div class="card stat"><div class="kick">${kick}</div><div class="statrow"><span class="statnum">${num}</span>${sub}</div>${chart}</div>`;
-
-  return `${planGateBanner(deps, login, inst)}${setup}
-  <div class="stats">
-    ${statCard('Activity · 30d', String(in30.length), last7 ? `<span class="delta ok">+${last7} · 7d</span>` : `<span class="delta dim">no activity</span>`, spark)}
-    ${statCard('PRs opened', String(prs.length), `<span class="dim sm">of ${fixes.length} fix${fixes.length === 1 ? '' : 'es'}</span>`, `<div class="dim sm statnote">${noFix} no-fix · ${blocked} blocked</div>`)}
-    ${statCard('Reviews · 30d', String(reviewsN + ciN), `<span class="dim sm">${reviewsN} PR · ${ciN} CI</span>`, `<div class="dim sm statnote">advisory, a human decides</div>`)}
-    ${statCard('Spend · 30d',
-      snap.subsidized ? money(snap.subsidizedCents) : money(snap.spendCents),
-      snap.subsidized ? `<span class="dim sm">subscription</span>` : `<span class="dim sm">of ${money(snap.monthlyCapCents)}</span>`,
-      snap.subsidized
-        ? `<div class="dim sm statnote">${usd(snap.infraUsd)} Fly infra · not billed</div>`
-        : `<div class="track mt15"><span class="fill-accent" style="width:${spendPct}%"></span></div>`)}
-  </div>
-  <div class="grid2 ov2">
-    <div class="card p0">
-      <div class="cardrow"><div><div class="cardtitle">Live activity</div><div class="dim sm">Runs across your installed repositories</div></div><a href="/app/runs" class="dim sm">All runs →</a></div>
-      ${recent.length ? recent.map(activityRow).join('') : emptyState('No activity yet', 'Fixes, PR reviews, and CI triage will show up here as quellbot works.')}
-    </div>
-    <div class="col">
-      <div class="card">
-        <div class="cardtitle mb14">System status</div>
-        ${inst.installed
-          ? sysRow('GitHub App', 'Verified live', 'var(--ok)')
-          : sysRow('GitHub App', 'Not installed', 'var(--warn)')}
-        ${sysRow('Claude', cred ? `${cred.kind} · ${cred.lastFour}` : 'Not connected', cred ? 'var(--ok)' : 'var(--faint)')}
-        ${codex ? sysRow('Codex', `${codex.kind} · ${codex.lastFour}`, 'var(--ok)') : ''}
-        ${sysRow('Fly.io runner', fly ? `app ${fly.app}` : 'Not connected - required', fly ? 'var(--ok)' : 'var(--warn)')}
-        <a href="/app/connections" class="dim sm mt14 ib">Manage connections →</a>
-      </div>
-      <div class="card">
-        <div class="cardtitle">How a fix happens</div>
-        <div class="flow mt14">
-          ${flowStep('1', 'Issue is triggered', 'A <code>fix:</code> slug, the <code>fix-me</code> label, or a <code>/fix</code> comment.', true)}
-          ${flowStep('2', 'Agent works, credential-free', 'Claude Code runs in an isolated sandbox with deny-by-default egress.', true)}
-          ${flowStep('3', 'Policy gate, then a PR', 'Never merges, never touches your default branch or CI.', false)}
-        </div>
-      </div>
-    </div>
-  </div>`;
-}
-
-function activityRow(r: RunRow): string {
-  const href = r.url ? escapeAttr(r.url) : `/app/run/${encodeURIComponent(r.id)}`;
-  const ext = r.url ? ' target="_blank" rel="noopener"' : '';
-  const meta = r.issue ? `${escapeHtml(r.repo)}#${r.issue}` : escapeHtml(r.repo);
-  return `<a href="${href}"${ext} class="actrow">
-    ${pill(r.status)}
-    <div class="grow min0"><div class="actrow-t">${escapeHtml(r.title || 'Run ' + r.id.slice(0, 8))}</div><div class="faint sm mono mt3">${meta} · ${escapeHtml(r.model)}</div></div>
-    <div class="tar"><div class="mono b">${money(r.costCents)}</div><div class="faint sm mt4">${rel(r.createdAt)}</div></div>
-  </a>`;
-}
-function sysRow(name: string, detail: string, color: string): string {
-  return `<div class="sysrow"><span class="dot" style="background:${color}"></span><span class="grow b sm2">${escapeHtml(name)}</span><span class="dim sm tar">${escapeHtml(detail)}</span></div>`;
-}
-function flowStep(n: string, title: string, detail: string, stem: boolean): string {
-  return `<div class="fstep"><div class="fstep-rail"><span class="fnum">${n}</span>${stem ? '<span class="fstem"></span>' : ''}</div><div class="fbody"><div class="b sm2">${title}</div><div class="dim sm mt2">${detail}</div></div></div>`;
+  return `${planGateBanner(deps, login, inst)}${setup}${viewStream(snap, url)}`;
 }
 
 function viewRuns(snap: Snapshot, url: URL): string {
-  const filter = url.searchParams.get('filter') ?? 'all';
-  const active = ['queued', 'preparing', 'running', 'policy_check', 'publishing'];
-  const rows = snap.runs.filter((r) => {
-    if (filter === 'active') return active.includes(r.status);
-    if (filter === 'pr') return r.status === 'pr_opened';
-    if (filter === 'blocked') return r.status === 'policy_blocked' || r.status === 'budget_exceeded';
-    if (filter === 'nofix') return r.status === 'no_fix';
-    return true;
-  });
-  const chip = (id: string, label: string, count: number) =>
-    `<a href="/app/runs${id === 'all' ? '' : '?filter=' + id}" class="chip${filter === id ? ' on' : ''}">${label} <span class="mono sm">${count}</span></a>`;
-  const cAll = snap.runs.length;
-  const cActive = snap.runs.filter((r) => active.includes(r.status)).length;
-  const cPr = snap.runs.filter((r) => r.status === 'pr_opened').length;
-  const cBlocked = snap.runs.filter((r) => r.status === 'policy_blocked' || r.status === 'budget_exceeded').length;
-  const cNoFix = snap.runs.filter((r) => r.status === 'no_fix').length;
-  return `
-  <div class="chips">${chip('all', 'All', cAll)}${chip('active', 'Active', cActive)}${chip('pr', 'PR opened', cPr)}${chip('blocked', 'Blocked', cBlocked)}${chip('nofix', 'No fix', cNoFix)}</div>
-  <div class="card p0 scrollx">
-    <div class="runhead"><span>Status</span><span>Issue</span><span>Model</span><span>Cost</span><span>Duration</span><span>Result</span></div>
-    ${rows.length ? rows.map(runRow).join('') : emptyState('No runs', 'Runs will show up here as issues get triggered.')}
-  </div>`;
+  return viewStream(snap, url);
 }
-function runRow(r: RunRow): string {
-  const result = r.prNumber ? `PR #${r.prNumber}` : statusMeta(r.status).label;
-  const resClass = r.prNumber ? 'ok' : statusTone(r.status) === 'bad' ? 'bad' : 'dim';
-  // Activity rows (review/CI/reply) carry an external URL and have no run page.
+
+/** The run stream: every card is one thing quellbot produced. */
+function viewStream(snap: Snapshot, url: URL): string {
+  const filter = url.searchParams.get('filter') ?? 'all';
+  const isFix = (r: RunRow) => !r.kind || r.kind === 'hotfix';
+  const blocked = (r: RunRow) => r.status === 'policy_blocked' || r.status === 'budget_exceeded' || r.status === 'crashed' || r.status === 'credential_invalid' || r.status === 'rate_limited';
+  const FILTERS: Array<[string, string, (r: RunRow) => boolean]> = [
+    ['all', 'All', () => true],
+    ['active', 'Active', (r) => isLive(r.status)],
+    ['fixes', 'Fixes', isFix],
+    ['reviews', 'Reviews', (r) => r.kind === 'review'],
+    ['ci', 'CI triage', (r) => r.kind === 'ci_triage'],
+    ['replies', 'Replies', (r) => r.kind === 'reply'],
+    ['blocked', 'Blocked', blocked],
+  ];
+  const pick = FILTERS.find(([id]) => id === filter) ?? FILTERS[0]!;
+  const rows = snap.runs.filter(pick[2]);
+  const chips = FILTERS.map(([id, label, fn]) => {
+    const n = snap.runs.filter(fn).length;
+    if (id !== 'all' && n === 0 && filter !== id) return '';
+    return `<a href="/app/runs${id === 'all' ? '' : '?filter=' + id}" class="chip${filter === id ? ' on' : ''}">${label}${n ? ` <span class="mono sm faint">${n}</span>` : ''}</a>`;
+  }).join('');
+
+  // Group by day so the stream reads as a log, not a table.
+  const now = Date.now();
+  const dayKey = (iso: string) => {
+    const d = Math.floor((now - Date.parse(iso)) / 864e5);
+    if (d <= 0) return 'Today';
+    if (d === 1) return 'Yesterday';
+    return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  };
+  const groups: Array<[string, RunRow[]]> = [];
+  for (const r of rows) {
+    const k = dayKey(r.createdAt);
+    const g = groups[groups.length - 1];
+    if (g && g[0] === k) g[1].push(r); else groups.push([k, [r]]);
+  }
+  const body = rows.length
+    ? groups.map(([day, list]) => `<div class="dayk kick">${day}</div>${list.map((r) => streamCard(r, snap)).join('')}`).join('')
+    : `<div class="card"><div class="empty"><div class="b sm2">${snap.runs.length ? 'Nothing matches this filter' : 'Nothing yet'}</div><div class="dim sm mt4">${snap.runs.length ? 'Try another filter.' : 'Trigger an issue in an installed repository, or mention quellbot on a pull request. Every run lands here as it happens.'}</div></div></div>`;
+  return `<div class="chips">${chips}</div><div class="stream">${body}</div>`;
+}
+
+function streamCard(r: RunRow, snap: Snapshot): string {
+  const fix = !r.kind || r.kind === 'hotfix';
   const href = r.url ? escapeAttr(r.url) : `/app/run/${encodeURIComponent(r.id)}`;
   const ext = r.url ? ' target="_blank" rel="noopener"' : '';
-  return `<a href="${href}"${ext} class="runrow">
-    ${pill(r.status)}
-    <span class="min0"><span class="runrow-t">${escapeHtml(r.title || 'Run ' + r.id.slice(0, 8))}</span><span class="faint sm mono block mt3">${escapeHtml(r.repo)}${r.issue ? '#' + r.issue : ''} · ${rel(r.createdAt)}</span></span>
-    <span class="mono sm dim">${escapeHtml(r.model.replace('claude-', ''))}</span>
-    <span class="mono sm b">${money(r.costCents)}</span>
-    <span class="mono sm dim">${dur(r.createdAt, r.finishedAt)}</span>
-    <span class="sm ${resClass}">${escapeHtml(result)}</span>
+  const kind = ({ review: 'Review', ci_triage: 'CI triage', reply: 'Reply', hotfix: 'Hotfix' } as Record<string, string>)[r.kind ?? ''] ?? 'Fix';
+  const ref = r.issue ? `${escapeHtml(r.repo)}#${r.issue}` : escapeHtml(r.repo);
+  const title = escapeHtml(r.title || 'Run ' + r.id.slice(0, 8));
+  const live = isLive(r.status);
+  let mid = '';
+  let foot = '';
+  if (fix) {
+    mid = stageStrip(r.status);
+    const cap = snap.perRunCapCents > 0 && !snap.subsidized ? ` <span class="faint">of ${money(snap.perRunCapCents)}</span>` : '';
+    const tail = r.prNumber
+      ? `<span class="acc">Pull request #${r.prNumber} ↗</span>`
+      : live ? `<span class="faint">${r.subPhase ? escapeHtml(r.subPhase) : 'alive'} ${dur(r.createdAt, null)}</span>`
+      : statusTone(r.status) === 'bad' ? `<span class="bad">${escapeHtml(statusMeta(r.status).label)}</span>` : '';
+    foot = `<span class="dim">${escapeHtml(r.model.replace('claude-', ''))}</span><span class="dim">${money(r.costCents)}${cap}</span>${r.finishedAt ? `<span class="dim">${dur(r.createdAt, r.finishedAt)}</span>` : ''}<span class="grow"></span>${tail}`;
+  } else {
+    const where = r.kind === 'review' ? 'posted as a PR review · advisory' : r.kind === 'ci_triage' ? 'comment on the failing check' : r.kind === 'reply' ? 'reply on the thread' : '';
+    foot = `<span class="dim">${where}</span>${r.costCents ? `<span class="dim">${money(r.costCents)}</span>` : ''}<span class="grow"></span>${r.url ? '<span class="acc">Open on GitHub ↗</span>' : ''}`;
+  }
+  return `<a href="${href}"${ext} class="card scard${live ? ' live' : ''}">
+    <div class="scard-h"><span class="kick${fix ? ' accent' : ''}">${kind}</span><span class="mono xs faint">${ref}</span><span class="grow"></span><span class="mono xs faint">${rel(r.createdAt)}</span>${pill(r.status)}</div>
+    <div class="scard-t">${title}</div>
+    ${mid}
+    <div class="scard-f mono xs">${foot}</div>
   </a>`;
 }
 
-const STAGE: Record<string, number> = { queued: 0, preparing: 1, running: 2, policy_check: 3, publishing: 4, pr_opened: 5 };
-function pipelineCard(status: string): string {
-  const steps: Array<[string, string]> = [
-    ['Triggered', 'Issue matched a trigger word'],
-    ['Workspace staged', 'Cloned with a short-lived installation token'],
-    ['Agent working', 'Claude Code in a credential-free sandbox'],
-    ['Policy gate', 'Deterministic checks on the diff'],
-    ['Branch pushed', 'The control plane pushes; the sandbox never can'],
-    ['Pull request opened', 'For your review - quellbot never merges'],
-  ];
+/** Where a fix run is in its five visible stages, as a horizontal strip. */
+const STAGE: Record<string, number> = { queued: 0, preparing: 0, running: 1, policy_check: 2, publishing: 3, pr_opened: 5 };
+function stageStrip(status: string): string {
+  const names = ['Sandbox', 'Agent', 'Policy gate', 'Push', 'PR'];
   const live = isLive(status);
   const tone = statusTone(status);
   let stage = STAGE[status];
-  if (stage === undefined) stage = status === 'policy_blocked' ? 3 : 2; // terminal failures stop mid-pipeline
-  const rows = steps.map(([name, detail], i) => {
-    let glyph = '', cls = 'dim';
-    if (i < stage) { glyph = '✓'; cls = 'ok'; }
-    else if (i === stage) { if (live) { glyph = '•'; cls = 'accent'; } else if (tone === 'bad') { glyph = '!'; cls = 'bad'; } else { glyph = '✓'; cls = 'ok'; } }
-    const stem = i < steps.length - 1 ? '<span class="pstem"></span>' : '';
-    return `<div class="phase"><div class="prail"><span class="pnode ${cls}">${glyph}</span>${stem}</div><div class="pbody"><div class="b sm2">${name}</div><div class="dim sm mt2">${detail}</div></div></div>`;
-  }).join('');
-  return `<div class="cardtitle mb18">Pipeline</div><div class="pipeline">${rows}</div>`;
+  if (stage === undefined) stage = status === 'policy_blocked' ? 2 : 1; // terminal failures stop mid-pipeline
+  return `<div class="stages">${names.map((n, i) => {
+    let cls = '', glyph = '';
+    if (i < stage) { cls = 'done'; glyph = '✓'; }
+    else if (i === stage) { if (live) cls = 'now'; else if (tone === 'bad') { cls = 'stop'; glyph = '!'; } else if (status === 'no_fix') { cls = 'done'; glyph = '✓'; } }
+    const sep = i < names.length - 1 ? `<span class="stg-sep${i < stage ? ' done' : ''}"></span>` : '';
+    return `<span class="stg ${cls}"><i>${glyph}</i>${n}</span>${sep}`;
+  }).join('')}</div>`;
 }
 
 function viewRunDetail(r: RunDetail): string {
-  const events = r.events.slice(-8);
+  const events = r.events.slice(-40);
   const pct = r.budgetCents > 0 ? Math.min(100, Math.round((r.costCents / r.budgetCents) * 100)) : 0;
   const report = (r.report ?? {}) as { changedFiles?: string[]; summary?: string };
   const files = Array.isArray(report.changedFiles) ? report.changedFiles : [];
   const pv = (r.policyVerdict ?? {}) as { pass?: boolean; allowed?: boolean; reasons?: string[] };
   const gateOk = pv.pass ?? pv.allowed ?? (r.status === 'pr_opened' || r.status === 'publishing' ? true : undefined);
+  const gatePill = gateOk === undefined ? '<span class="pill dim">Pending</span>' : gateOk ? '<span class="pill ok">Passed</span>' : '<span class="pill bad">Blocked</span>';
+  const kind = ({ review: 'Review', ci_triage: 'CI triage', reply: 'Reply', hotfix: 'Hotfix' } as Record<string, string>)[r.kind ?? ''] ?? 'Fix';
+  const when = r.finishedAt ? `finished in ${dur(r.createdAt, r.finishedAt)}` : `alive ${dur(r.createdAt, null)}`;
+  const logline = (t: string, kindCls: string, k: string, rest: string) =>
+    `<div class="logline"><span class="faint">${t}</span>  <span class="${kindCls}">${k.padEnd(14)}</span>${rest}</div>`;
+  const log = events.length ? events.map((e) => {
+    const d = e.detail as { from?: string; to?: string; message?: string };
+    const t = new Date(e.ts).toISOString().slice(11, 19);
+    if (e.kind === 'state_change' && d.to) return logline(t, d.to === 'pr_opened' ? 'ok' : statusTone(d.to) === 'bad' ? 'bad' : 'ink', statusMeta(d.to).label.toLowerCase(), d.from ? `<span class="faint">from ${escapeHtml(d.from)}</span>` : '');
+    return logline(t, 'ink', e.kind, d.message ? escapeHtml(String(d.message)) : '');
+  }).join('') : '<div class="logline faint">No events recorded yet. Agent output stays inside the sandbox and is never sent to us.</div>';
   return `
-  <a href="/app/runs" class="backlink">← All runs</a>
+  <a href="/app/runs" class="backlink">← Runs</a>
   <div class="detailhead">
     <div class="grow min0">
-      <div class="row-c gap10">${pill(r.status)}<span class="mono sm faint">${escapeHtml(r.id.slice(0, 14))}</span></div>
+      <div class="row-c gap10">${pill(r.status)}<span class="kick accent">${kind}</span><span class="mono sm faint">${escapeHtml(r.id.slice(0, 14))}</span></div>
       <h2 class="detail-title">${escapeHtml(r.title || 'Run ' + r.id.slice(0, 8))}</h2>
-      <div class="mono sm dim">${escapeHtml(r.repo)}#${r.issue} · started ${rel(r.createdAt)}</div>
+      <div class="mono sm dim">${escapeHtml(r.repo)}${r.issue ? '#' + r.issue : ''} · started ${rel(r.createdAt)} · ${when} · ${escapeHtml(r.model.replace('claude-', ''))}</div>
     </div>
-    ${r.prNumber ? `<a class="btn btnp" href="https://github.com/${escapeAttr(r.repo)}/pull/${r.prNumber}" target="_blank" rel="noopener">${ICON.gh} View pull request</a>` : ''}
+    ${r.prNumber ? `<a class="btn btnp" href="https://github.com/${escapeAttr(r.repo)}/pull/${r.prNumber}" target="_blank" rel="noopener">${ICON.gh} Pull request #${r.prNumber}</a>` : ''}
   </div>
   <div class="detailgrid">
     <div class="detailcol">
-      <div class="card">${pipelineCard(r.status)}</div>
+      <div class="card">${stageStrip(r.status)}</div>
       <div class="card fill">
-        <div class="cardtitle mb18">Run timeline</div>
-        <div class="log">${events.length ? events.map((e) => {
-          const d = e.detail as { from?: string; to?: string };
-          const text = e.kind === 'state_change' && d.to ? `${d.from ?? ''} → ${d.to}` : e.kind;
-          return `<div class="logline"><span class="faint">${rel(e.ts)}</span>  <span>${escapeHtml(text)}</span></div>`;
-        }).join('') : '<div class="logline faint">No events recorded yet. Detailed agent logs stay inside the sandbox and are not shown here.</div>'}</div>
+        <div class="row-c mb14"><span class="cardtitle">Timeline</span><span class="grow"></span><span class="mono xs faint">what left the sandbox, nothing else</span></div>
+        <div class="log">${log}</div>
       </div>
+      ${report.summary ? `<div class="card"><div class="cardtitle mb10">What quellbot wrote in the PR</div><div class="dim sm lh">${escapeHtml(report.summary)}</div></div>` : ''}
     </div>
     <div class="detailcol">
       <div class="card">
-        <div class="cardtitle">Cost</div>
-        <div class="bignum mt12">${money(r.costCents)}<span class="dim sm nrm"> of ${money(r.budgetCents)} run cap</span></div>
-        <div class="track mt10"><span style="width:${pct}%" class="fill-accent"></span></div>
-        <div class="kv mt13"><span class="dim">Model cost</span><span class="mono">${money(r.costCents)}${r.subsidized ? ' <span class="faint">subscription</span>' : ''}</span></div>
+        <div class="kick">Cost</div>
+        <div class="bignum mt8">${money(r.costCents)}<span class="dim sm nrm"> ${r.subsidized ? 'subscription' : `of ${money(r.budgetCents)} run cap`}</span></div>
+        ${r.subsidized ? '' : `<div class="track mt10"><span style="width:${pct}%" class="fill-accent"></span></div>`}
+        <div class="kv mt13"><span class="dim">Model</span><span class="mono">${escapeHtml(r.model.replace('claude-', ''))}</span></div>
         ${r.infraUsd ? `<div class="kv mt7"><span class="dim">Fly infra</span><span class="mono">${usd(r.infraUsd)} <span class="faint">est</span></span></div>` : ''}
-        <div class="kv mt7"><span class="dim">Model</span><span class="mono">${escapeHtml(r.model.replace('claude-', ''))}</span></div>
         <div class="kv mt7"><span class="dim">Branch</span><span class="mono">${escapeHtml(r.branchName || '-')}</span></div>
+        <div class="kv mt7"><span class="dim">Base</span><span class="mono">${escapeHtml(r.baseBranch || '-')}</span></div>
       </div>
-      <div class="card fill">
-        <div class="cardtitle">Policy gate</div>
-        <div class="dim sm mb12">Deterministic checks, run before any push.</div>
-        ${checkRow('Verdict', gateOk === undefined ? 'pending' : gateOk ? 'passed' : 'blocked', gateOk === false ? 'bad' : gateOk ? 'ok' : 'dim')}
-        ${(pv.reasons ?? []).slice(0, 5).map((x) => checkRow(x, '', 'bad')).join('')}
-        ${files.length ? `<div class="hair mt14 mb14"></div><div class="dim sm mb12">Changed files</div><div class="filelist">${files.map((f) => `<span class="mono sm">${escapeHtml(f)}</span>`).join('')}</div>` : ''}
+      <div class="card">
+        <div class="row-c mb8"><span class="cardtitle">Policy gate</span><span class="grow"></span>${gatePill}</div>
+        <div class="dim sm mb8">Deterministic checks on the diff, before any push.</div>
+        ${(pv.reasons ?? []).length ? (pv.reasons ?? []).slice(0, 6).map((x) => checkRow(x, '', 'bad')).join('') : gateOk ? checkRow('No default-branch, workflow, or hard-denied path edits', '', 'ok') + checkRow('Diff within the configured limits', '', 'ok') : checkRow('Runs once the agent returns a diff', '', 'dim')}
       </div>
+      ${files.length ? `<div class="card fill"><div class="row-c mb12"><span class="cardtitle">Changed files</span><span class="grow"></span><span class="mono xs faint">${files.length}</span></div><div class="filelist">${files.map((f) => `<span class="mono sm">${escapeHtml(f)}</span>`).join('')}</div></div>` : ''}
     </div>
   </div>`;
 }
@@ -2250,7 +2204,6 @@ main{animation:qbrise .28s cubic-bezier(.2,.8,.2,1) both}
 .card{transition:border-color .16s ease}
 .tile{transition:border-color .16s ease,transform .16s cubic-bezier(.2,.8,.2,1),box-shadow .18s ease}
 .tile:hover{transform:translateY(-2px)}
-.notifpop{transform-origin:top right}
 @media (prefers-reduced-motion: reduce){*,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important;scroll-behavior:auto!important}}
 
 /* shell */
@@ -2273,7 +2226,7 @@ main{animation:qbrise .28s cubic-bezier(.2,.8,.2,1) both}
 .track{height:6px;border-radius:999px;background:var(--panel3);overflow:hidden;margin:9px 0 7px}
 .track.lg{height:10px}
 .track>span{display:block;height:100%;border-radius:999px}
-.fill-accent{background:linear-gradient(90deg,var(--accent),#ff7a4d)}
+.fill-accent{background:var(--accent)}
 .fill-ok{background:var(--ok)}
 .acct{display:flex;align-items:center;gap:9px;padding-top:11px;border-top:1px solid var(--line)}
 .avatar{width:26px;height:26px;flex:none;border-radius:8px;background:var(--accent-soft);border:1px solid var(--accent-line);display:grid;place-items:center;font:700 11px/1 var(--mono);color:var(--accent)}
@@ -2297,7 +2250,27 @@ main{animation:qbrise .28s cubic-bezier(.2,.8,.2,1) both}
 .iconbtn .ic-moon{display:none}
 [data-theme="light"] .iconbtn .ic-sun{display:none}
 [data-theme="light"] .iconbtn .ic-moon{display:inline-flex}
-.belldot{position:absolute;top:7px;right:8px;width:7px;height:7px;border-radius:50%;background:var(--accent);border:2px solid var(--panel)}
+
+/* pills */
+.pill{display:inline-flex;align-items:center;gap:6px;flex:none;white-space:nowrap;font:600 11.5px/1 var(--sans);padding:6px 10px;border-radius:999px;color:var(--faint);background:var(--panel2);border:1px solid var(--line2)}
+.pill .dot{width:6px;height:6px;border-radius:50%;background:currentColor}
+.pill.ok{color:var(--ok);background:var(--ok-soft);border-color:var(--ok-line)}
+.pill.warn{color:var(--warn);background:var(--warn-soft);border-color:var(--warn-line)}
+.pill.bad{color:var(--bad);background:var(--bad-soft);border-color:var(--bad-line)}
+.pill.dim{color:var(--faint);background:var(--panel2);border-color:var(--line2)}
+.pill.testing{color:var(--accent);background:var(--accent-soft);border-color:var(--accent-line)}
+.pill.live .dot,.pill.testing .dot{animation:qbpulse 1.1s infinite}
+.dot{width:8px;height:8px;border-radius:50%;flex:none}
+
+/* cards + generic */
+.card{border:1px solid var(--line);background:var(--panel);border-radius:16px;padding:20px 22px;box-shadow:var(--shadow)}
+.card.p0{padding:0;overflow:hidden}
+.card.bd{padding:16px 18px}
+.cardpad{padding:16px 20px}.bt{border-top:1px solid var(--line)}.bb{border-bottom:1px solid var(--line)}
+.cardtitle{font-size:15px;font-weight:700;letter-spacing:-.015em}
+.cardtitle-lg{font-size:16px;font-weight:700;letter-spacing:-.02em}
+.cardrow{display:flex;align-items:center;justify-content:space-between;padding:16px 20px;border-bottom:1px solid var(--line)}
+.col{display:flex;flex-direction:column;gap:16px}
 .topdoc{font-size:13px;color:var(--dim);white-space:nowrap}.topdoc:hover{color:var(--ink)}
 main{padding:34px 40px 96px;width:100%}
 .notifpop{position:absolute;top:64px;right:34px;z-index:30;width:360px;border:1px solid var(--line2);border-radius:14px;background:var(--panel);box-shadow:var(--shadow);overflow:hidden;animation:qbrise .18s ease both}
@@ -2390,15 +2363,31 @@ main{padding:34px 40px 96px;width:100%}
 .runrow{padding:14px 20px;border-bottom:1px solid var(--line);color:inherit}
 .runrow:last-child{border-bottom:none}.runrow:hover{background:var(--panel2)}
 .runrow-t{font-size:13.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+.stream{display:flex;flex-direction:column;gap:12px}
+.dayk{padding:10px 0 2px}.dayk:first-child{padding-top:0}
+.scard{padding:18px 22px;gap:12px;color:inherit;transition:border-color .16s,transform .16s var(--ease-out)}
+.scard:hover{border-color:var(--line2);transform:translateY(-1px)}
+.scard.live{border-color:var(--accent-line)}
+.scard-h{display:flex;align-items:center;gap:12px}.scard-h>span{white-space:nowrap}
+.scard-t{font-size:16px;font-weight:600;letter-spacing:-.02em;line-height:1.35}
+.scard-f{display:flex;align-items:center;gap:16px;padding-top:2px}
+.acc{color:var(--accent-ink)}.xs{font-size:12px}.lh{line-height:1.6}
+.stages{display:flex;align-items:center;flex-wrap:wrap;row-gap:8px}
+.stg{display:flex;align-items:center;gap:7px;font:500 12px/1 var(--mono);color:var(--faint);white-space:nowrap}
+.stg i{width:14px;height:14px;border-radius:50%;border:1.5px solid var(--line2);display:inline-flex;align-items:center;justify-content:center;font:700 9px/1 var(--mono);font-style:normal}
+.stg.done{color:var(--dim)}.stg.done i{border-color:var(--ok-line);background:var(--ok-soft);color:var(--ok)}
+.stg.now{color:var(--ink)}.stg.now i{border-color:var(--accent);background:var(--accent);color:var(--on-accent);box-shadow:0 0 0 4px var(--accent-soft);animation:qbpulse 1.1s infinite}
+.stg.stop{color:var(--bad)}.stg.stop i{border-color:var(--bad-line);background:var(--bad-soft);color:var(--bad)}
+.stg-sep{width:28px;height:1px;background:var(--line2);margin:0 10px}.stg-sep.done{background:var(--ok-line)}
 
 /* run detail */
 .backlink{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--dim);margin-bottom:16px}
 .backlink:hover{color:var(--ink)}
 .detailhead{display:flex;align-items:flex-start;gap:16px;margin-bottom:22px}
-.detail-title{margin:12px 0 6px;font-size:23px;font-weight:700;letter-spacing:-.028em}
-.detailgrid{display:grid;grid-template-columns:1.5fr 1fr;gap:16px;align-items:stretch}
+.detail-title{margin:12px 0 6px;font-size:28px;font-weight:700;letter-spacing:-.035em}
+.detailgrid{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:20px;align-items:start}
 @media(max-width:820px){.detailgrid{grid-template-columns:1fr}}
-.detailcol{display:flex;flex-direction:column;gap:16px;min-width:0}
+.detailcol{display:flex;flex-direction:column;gap:20px;min-width:0}
 .detailcol>.fill{flex:1;display:flex;flex-direction:column}
 .detailcol>.fill .log{flex:1}
 .pipeline{display:flex;flex-direction:column}
@@ -2410,7 +2399,7 @@ main{padding:34px 40px 96px;width:100%}
 .pnode.bad{background:var(--bad-soft);border-color:var(--bad-line);color:var(--bad)}
 .pstem{flex:1;width:1px;background:var(--line);min-height:14px}
 .pbody{padding-bottom:16px}
-.log{padding:2px 0;font:400 12.5px/1.85 var(--mono);color:var(--dim);background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.log{padding:2px 0;font:400 12.5px/1.85 var(--mono);tab-size:2;color:var(--dim);background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
 .logline{white-space:pre-wrap}
 .filelist{display:flex;flex-direction:column;gap:7px;color:var(--dim)}
 .kv{display:flex;justify-content:space-between;font-size:12.5px;color:var(--dim)}
@@ -2531,6 +2520,8 @@ details>summary::-webkit-details-marker{display:none}
   .side-logo{padding:0 6px 0 2px}.verchip,.side-foot{display:none}
   .nav{flex-direction:row;gap:4px}.navlink span,.navsect{display:none}.navdiv{display:none}.navlink{padding:9px}
   main{padding:22px 18px 70px}.topbar{padding:14px 18px}.search{display:none}.notifpop{right:18px;left:18px;width:auto}
+}
+@media(max-width:860px){.scard{padding:16px 16px}.scard-f{flex-wrap:wrap;row-gap:6px}.stg-sep{width:14px;margin:0 6px}.detailhead,.setupbar{flex-direction:column;align-items:flex-start}}
 }
 `;
 }
