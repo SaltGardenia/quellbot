@@ -9,6 +9,14 @@
  * APIs ("test on connect"). Invitation-gated GitHub OAuth sign-in.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { readFileSync } from 'node:fs';
+
+/**
+ * The design tokens, shared with the marketing site. One file is the source of
+ * truth for both surfaces (web/assets/tokens.css; the Docker image copies it),
+ * so the accent is changed in exactly one place.
+ */
+const TOKENS_CSS = readFileSync(new URL('../../web/assets/tokens.css', import.meta.url), 'utf8');
 import { signCookie, verifyCookie, generateToken, timingSafeEqualStr } from '../shared/crypto.ts';
 import { verifyClaudeCredential, verifyCodexCredential, verifyFly } from '../shared/verify.ts';
 import { connectCredential, type ConnectKind } from '../tenant/connect-credential.ts';
@@ -1738,21 +1746,22 @@ export function signinPage(deps: DashboardDeps, theme: 'dark' | 'light', state: 
     : `<h1>${buying ? 'Sign in to continue to checkout' : 'Sign in to quellbot'}</h1>
        <p class="lead">${buying
         ? 'One GitHub sign-in and you go straight to secure checkout. New here? Signing in creates your account on the way.'
-        : 'Sign in with your GitHub account to get started. New here? Signing in creates your account, no invitation needed.'}</p>
+        : 'Signing in with GitHub creates your account. No password, no invitation to wait for.'}</p>
        ${misconfigured
         ? `<div class="card bad-note">This deployment hasn't finished OAuth setup yet - an operator must set the GitHub App client secret.</div>`
         : `<a class="ghbtn" href="${ghHref}">${ICON.gh} Continue with GitHub</a>`}
        <div class="hr-label"><span></span><span class="mono">What happens next</span><span></span></div>
        <div class="col gap12">
-         <div class="wn"><span class="fnum sm">1</span><span class="dim sm">GitHub confirms who you are; quellbot never sees your password.</span></div>
-         <div class="wn"><span class="fnum sm">2</span><span class="dim sm">${buying
-          ? 'You land on checkout, handled by Dodo Payments, our merchant of record. Card details never touch quellbot.'
-          : 'Your account is created, then the setup guide walks you through the three connections.'}</span></div>
+         <div class="wn"><span class="fnum sm">1</span><span class="dim sm"><b class="ink">Install the GitHub App</b> and pick the repositories quellbot may work on.</span></div>
+         <div class="wn"><span class="fnum sm">2</span><span class="dim sm"><b class="ink">Connect a model credential</b>: Claude or Codex, your own account, verified live.</span></div>
+         <div class="wn"><span class="fnum sm">3</span><span class="dim sm">${buying
+          ? '<b class="ink">Checkout</b>, handled by Dodo Payments, our merchant of record. Card details never touch quellbot.'
+          : '<b class="ink">Connect your Fly.io account</b>. Runs happen in an ephemeral machine you own.'}</span></div>
        </div>`;
   return `<!doctype html><html lang="en" data-theme="${theme}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in · quellbot</title>${HEAD}</head><body>
 <div class="signin">
   <div class="signin-left">
-    <div class="signin-brand">${LOGO(24)}<span><b>quell</b><span class="q">bot</span></span></div>
+    <div class="signin-brand">${LOGO(24).replace('class="mark"', 'class="mark draw"')}<span><b>quell</b><span class="q">bot</span></span></div>
     <button class="iconbtn signin-theme" onclick="qbTheme()" title="Toggle theme"><span class="ic-sun">${ICON.sun}</span><span class="ic-moon">${ICON.moon}</span></button>
     <div class="signin-card">${left}</div>
   </div>
@@ -1760,26 +1769,20 @@ export function signinPage(deps: DashboardDeps, theme: 'dark' | 'light', state: 
     <div class="glow"></div>
     <div class="showcase">
       <div class="kick">Issue → pull request</div>
-      <h2>The agent writes the fix. You still hold the merge button.</h2>
-      <p class="lead">Every run happens in a throwaway machine in your own cloud, budget-capped, and passes a deterministic policy gate before a single line reaches your remote.</p>
+      <h2>The whole loop, on your own infrastructure.</h2>
+      <p class="lead">Every model run happens in an ephemeral machine in your own cloud, with your own credential, and is destroyed when the run ends.</p>
       <div class="card sc-card p0">
         <div class="sc-bar"><span class="d"></span><span class="d"></span><span class="d"></span><span class="mono sm faint ml6">acme/api · issue #412</span></div>
-        <div class="sc-body">
-          <div class="row-c gap11"><span class="avatar sm">MK</span><div><div class="b sm2">fix: budget debit races when two runs start together</div><div class="faint sm mt3">opened 2 minutes ago</div></div></div>
-          <div class="hair"></div>
-          ${scStep('✓', 'Workspace cloned and staged', '0:08', 'ok')}
-          ${scStep('•', 'Agent working in the sandbox', '1:12', 'accent')}
-          ${scStep('', 'Policy gate', '-', 'dim')}
-          ${scStep('', 'Pull request opened for review', '-', 'dim')}
-        </div>
+        <div class="sc-body"><div class="pipe">
+          <div class="pipe-s ok"><div class="pipe-rail"><span class="pipe-n">✓</span><span class="pipe-stem"></span></div><div class="pipe-b"><div class="pipe-t">Triggered</div><div class="pipe-d">quell: budget debit races</div></div></div>
+          <div class="pipe-s active"><div class="pipe-rail"><span class="pipe-n">•</span><span class="pipe-stem"></span></div><div class="pipe-b"><div class="pipe-t">Agent working</div><div class="pipe-d">in your Fly account</div></div></div>
+          <div class="pipe-s pending"><div class="pipe-rail"><span class="pipe-n"></span></div><div class="pipe-b"><div class="pipe-t">Pull request opened</div><div class="pipe-d">you review and merge</div></div></div>
+        </div></div>
       </div>
-      <div class="sc-stats"><div><div class="scn">8</div><div class="dim sm mt5">security invariants</div></div><div><div class="scn">0</div><div class="dim sm mt5">model runs on our servers</div></div><div><div class="scn">$0</div><div class="dim sm mt5">on public repos, forever</div></div></div>
+      <div class="sc-stats"><div><div class="scn">~60s</div><div class="dim sm mt5">per run</div></div><div><div class="scn">0</div><div class="dim sm mt5">merges by quellbot</div></div><div><div class="scn">$0</div><div class="dim sm mt5">for public repos</div></div></div>
     </div>
   </div>
 </div></body></html>`;
-}
-function scStep(glyph: string, text: string, time: string, tone: string): string {
-  return `<div class="sc-step"><span class="checkg ${tone}">${glyph}</span><span class="grow sm ${tone === 'dim' ? 'faint' : ''}">${text}</span><span class="mono sm faint">${time}</span></div>`;
 }
 
 /**
@@ -1815,7 +1818,7 @@ export function consentPage(theme: 'dark' | 'light', login: string, again: boole
 .agree .txt{font-size:13.5px;line-height:1.6;color:var(--dim)}
 .agree .txt a{color:var(--accent-ink);text-decoration:none;border-bottom:1px solid var(--accent-line)}
 .consent .actions{display:flex;align-items:center;gap:16px;margin-top:22px}
-.consent .go{flex:1;text-align:center;padding:13px 20px;border:0;border-radius:12px;background:var(--accent);color:#fff;font:700 15px/1 "Geist";cursor:pointer;transition:filter .15s ease}
+.consent .go{flex:1;text-align:center;padding:13px 20px;border:0;border-radius:12px;background:var(--accent);color:var(--on-accent);font:700 15px/1 var(--sans);cursor:pointer;transition:filter .15s ease}
 .consent .go:hover{filter:brightness(1.08)}
 .consent .bail{color:var(--faint);font-size:13px;text-decoration:none}
 .consent .bail:hover{color:var(--dim)}
@@ -2074,7 +2077,7 @@ function viewBilling(deps: DashboardDeps, login: string, url: URL): string {
 
 function minimalPage(title: string, body: string, theme: 'dark' | 'light'): string {
   return `<!doctype html><html lang="en" data-theme="${theme}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)} · quellbot</title>${HEAD}</head><body>
-<div class="signin"><div class="signin-left"><div class="signin-brand">${LOGO(24)}<span><b>quell</b><span class="q">bot</span></span></div><div class="signin-card"><h1>${escapeHtml(title)}</h1><p class="lead">${body}</p></div></div><div class="signin-right"><div class="glow"></div></div></div></body></html>`;
+<div class="signin"><div class="signin-left"><div class="signin-brand">${LOGO(24).replace('class="mark"', 'class="mark draw"')}<span><b>quell</b><span class="q">bot</span></span></div><div class="signin-card"><h1>${escapeHtml(title)}</h1><p class="lead">${body}</p></div></div><div class="signin-right"><div class="glow"></div></div></div></body></html>`;
 }
 
 // ------------------------------- shared bits -------------------------------
@@ -2193,7 +2196,7 @@ function escapeAttr(s: string): string {
 // ------------------------------- brand + icons -------------------------------
 
 function LOGO(size: number): string {
-  return `<svg class="mark" width="${size}" height="${size}" viewBox="0 0 64 64" aria-hidden="true"><path d="M7 32 14 19 21 45 28 24 34 36Q38 32 44 32H57" fill="none" stroke="#E0531F" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  return `<svg class="mark" width="${size}" height="${size}" viewBox="0 0 64 64" aria-hidden="true"><path d="M6 32H15L22 15 30 49 36 25 40 32H46" fill="none" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><rect x="50" y="25.5" width="7.5" height="13" rx="1.5"/></svg>`;
 }
 const ICON = {
   gh: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.58 2 12.25c0 4.53 2.87 8.37 6.84 9.73.5.09.68-.22.68-.49l-.01-1.9c-2.78.62-3.37-1.2-3.37-1.2-.46-1.18-1.11-1.5-1.11-1.5-.9-.63.07-.62.07-.62 1 .07 1.53 1.05 1.53 1.05.89 1.56 2.34 1.11 2.91.85.09-.66.35-1.11.63-1.36-2.22-.26-4.56-1.14-4.56-5.07 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05a9.3 9.3 0 0 1 5 0c1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.94-2.34 4.8-4.57 5.06.36.32.68.94.68 1.9l-.01 2.82c0 .27.18.59.69.49A10.02 10.02 0 0 0 22 12.25C22 6.58 17.52 2 12 2Z"/></svg>`,
@@ -2221,31 +2224,13 @@ const NAV = {
 
 // ------------------------------- styles -------------------------------
 
-const HEAD = `<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M7 32 14 19 21 45 28 24 34 36Q38 32 44 32H57' fill='none' stroke='%23E0531F' stroke-width='6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Geist:wght@300..800&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet"><style>${STYLE()}</style><script>function qbTheme(){var e=document.documentElement,n=e.getAttribute('data-theme')==='light'?'dark':'light';e.setAttribute('data-theme',n);try{localStorage.setItem('qb_theme',n);}catch(x){}document.cookie='qb_theme='+n+'; Path=/; Max-Age=31536000; SameSite=Lax';}</script>`;
+const HEAD = `<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M6 32H15L22 15 30 49 36 25 40 32H46' fill='none' stroke='%23C6F232' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/%3E%3Crect x='50' y='25.5' width='7.5' height='13' rx='1.5' fill='%23C6F232'/%3E%3C/svg%3E"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Geist:wght@300..800&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet"><style>${STYLE()}</style><script>function qbTheme(){var e=document.documentElement,n=e.getAttribute('data-theme')==='light'?'dark':'light';e.setAttribute('data-theme',n);try{localStorage.setItem('qb_theme',n);}catch(x){}document.cookie='qb_theme='+n+'; Path=/; Max-Age=31536000; SameSite=Lax';}</script>`;
+
 
 function STYLE(): string {
   return `
 *{box-sizing:border-box}
-:root{
-  --bg:#0a0a0b;--bg2:#0e0e10;--panel:#141416;--panel2:#1a1b1e;--panel3:#212227;
-  --line:#252529;--line2:#33333a;--ink:#f5f4f2;--dim:#a2a19b;--faint:#6d6c67;
-  --accent:#e0531f;--accent-ink:#ff7a4d;--accent-soft:rgba(224,83,31,.14);--accent-line:rgba(224,83,31,.42);
-  --ok:#4bb36b;--ok-soft:rgba(75,179,107,.13);--ok-line:rgba(75,179,107,.35);
-  --warn:#e0a94b;--warn-soft:rgba(224,169,75,.13);--warn-line:rgba(224,169,75,.35);
-  --bad:#ef5b46;--bad-soft:rgba(239,91,70,.13);--bad-line:rgba(239,91,70,.35);
-  --shadow:0 1px 0 rgba(255,255,255,.02) inset,0 18px 40px -28px rgba(0,0,0,.9);
-  --mono:"Geist Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
-  --sans:"Geist",ui-sans-serif,-apple-system,system-ui,sans-serif;
-}
-[data-theme="light"]{
-  --bg:#f7f6f3;--bg2:#fbfaf8;--panel:#ffffff;--panel2:#f4f2ee;--panel3:#ebe8e2;
-  --line:#e5e1d9;--line2:#d6d1c7;--ink:#171614;--dim:#6b6862;--faint:#96928a;
-  --accent:#c9451a;--accent-ink:#b83e15;--accent-soft:rgba(201,69,26,.10);--accent-line:rgba(201,69,26,.30);
-  --ok:#2f8f52;--ok-soft:rgba(47,143,82,.10);--ok-line:rgba(47,143,82,.28);
-  --warn:#a3760f;--warn-soft:rgba(163,118,15,.10);--warn-line:rgba(163,118,15,.28);
-  --bad:#c9392a;--bad-soft:rgba(201,57,42,.09);--bad-line:rgba(201,57,42,.26);
-  --shadow:0 1px 2px rgba(23,22,20,.04),0 14px 32px -26px rgba(23,22,20,.5);
-}
+${TOKENS_CSS}
 body{margin:0;background:var(--bg);color:var(--ink);font:400 15px/1.6 var(--sans);letter-spacing:-.006em;-webkit-font-smoothing:antialiased}
 a{color:inherit;text-decoration:none}
 ::selection{background:var(--accent-soft)}
@@ -2256,7 +2241,7 @@ a{color:inherit;text-decoration:none}
 .mt6{margin-top:6px}
 .ml8{margin-left:8px}.mb7{margin-bottom:7px}.mb12{margin-bottom:12px}.mb14{margin-bottom:14px}.mb15{margin-bottom:15px}.mb16{margin-bottom:16px}.mb18{margin-bottom:18px}
 .mw62{max-width:62ch}.mw820{max-width:820px}.mw880{max-width:880px}.w60{width:60px}.ml6{margin-left:6px}
-.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}.accent{color:var(--accent)}
+.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}.accent{color:var(--accent)}.ink{color:var(--ink)}
 code{font-family:var(--mono);font-size:12px;background:var(--panel2);border:1px solid var(--line);padding:2px 6px;border-radius:6px;color:var(--accent-ink)}
 @keyframes qbpulse{0%,100%{opacity:1}50%{opacity:.2}}
 @keyframes qbrise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
@@ -2366,7 +2351,7 @@ main{padding:34px 40px 96px;width:100%}
 .step.done{opacity:.72}
 .step.done .snum{background:var(--ok-soft);border-color:var(--ok-line);color:var(--ok)}
 .step.now{border-color:var(--accent-line);box-shadow:0 0 0 1px var(--accent-soft)}
-.step.now .snum{background:var(--accent);border-color:var(--accent);color:#fff}
+.step.now .snum{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
 .step.todo{opacity:.55}
 .step .stitle{font-weight:650;letter-spacing:-.01em}
 .setuplanes{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
@@ -2455,7 +2440,7 @@ input:disabled{color:var(--dim);opacity:1}
 @media(max-width:620px){.row2,.row3,.row-cred{grid-template-columns:1fr}}
 .btn{display:inline-flex;align-items:center;gap:8px;border-radius:10px;padding:10px 16px;white-space:nowrap;font:600 13.5px/1 var(--sans);cursor:pointer;border:1px solid transparent}
 .btn svg{width:16px;height:16px}
-.btnp{background:var(--accent);color:#fff}.btnp:hover{filter:brightness(1.08);color:#fff}
+.btnp{background:var(--accent);color:var(--on-accent)}.btnp:hover{filter:brightness(1.08);color:var(--on-accent)}
 .btns{background:var(--panel2);color:var(--ink);border-color:var(--line2)}.btns:hover{background:var(--panel3)}
 .btnd{background:transparent;color:var(--bad);border-color:var(--bad-line)}.btnd:hover{background:var(--bad-soft)}
 details>summary{cursor:pointer;color:var(--faint);font-size:13px;list-style:none}
@@ -2498,6 +2483,14 @@ details>summary::-webkit-details-marker{display:none}
 .linkbad:hover{color:var(--bad)}
 
 /* sign-in */
+.mark path{stroke:var(--accent)}.mark rect{fill:var(--accent);animation:qbblink 1.2s steps(1) infinite}
+.mark.draw path{stroke-dasharray:120;animation:qbdraw 1.1s var(--ease-out) both}
+.pipe{display:flex;flex-direction:column}.pipe-s{display:flex;gap:13px}.pipe-rail{display:flex;flex-direction:column;align-items:center;flex:none}
+.pipe-n{width:18px;height:18px;border-radius:50%;display:grid;place-items:center;font:700 10px/1 var(--mono);background:var(--panel2);color:var(--faint);border:1px solid var(--line2)}
+.pipe-s.ok .pipe-n{background:var(--ok-soft);color:var(--ok);border-color:var(--ok-line)}
+.pipe-s.active .pipe-n{background:var(--accent-soft);color:var(--accent);border-color:var(--accent-line);animation:qbpulse 1.1s infinite}
+.pipe-stem{flex:1;width:1px;background:var(--line);min-height:14px}.pipe-b{padding-bottom:16px;min-width:0}.pipe-s:last-child .pipe-b{padding-bottom:0}
+.pipe-t{font-size:14px;font-weight:600;letter-spacing:-.015em}.pipe-s.pending .pipe-t{color:var(--dim)}.pipe-d{margin-top:3px;font-size:13px;line-height:1.55;color:var(--dim)}
 .signin{min-height:100vh;display:grid;grid-template-columns:1fr 1fr}
 .signin-left{display:flex;flex-direction:column;justify-content:center;padding:48px 6vw;position:relative}
 .signin-brand{position:absolute;top:34px;left:6vw;display:flex;align-items:center;gap:10px;font-size:17px;letter-spacing:-.03em}
