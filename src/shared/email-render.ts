@@ -10,7 +10,7 @@
  * branding, and so a new template cannot forget the footer or the preheader.
  */
 
-const ACCENT = '#e0531f';
+const ACCENT = '#5c7d08'; // the light-theme accent: readable on white mail
 const INK = '#111210';
 const DIM = '#625f58';
 const FAINT = '#9a968c';

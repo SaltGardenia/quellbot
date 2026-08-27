@@ -46,7 +46,7 @@ export function opsPageHtml(): string {
 <style>
   :root{
     --bg:#0d1117; --panel:#161b22; --line:#26303c; --ink:#e6edf3; --dim:#8b98a6;
-    --accent:#e0531f; --ok:#3fb950; --warn:#d29922; --bad:#f85149; --chip:#21262d;
+    --accent:#c6f232; --ok:#3fb950; --warn:#d29922; --bad:#f85149; --chip:#21262d;
   }
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--ink);

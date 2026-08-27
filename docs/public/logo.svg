@@ -1,10 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="quellbot">
-  <path
-    d="M7 32 14 19 21 45 28 24 34 36Q38 32 44 32H57"
-    fill="none"
-    stroke="#E0531F"
-    stroke-width="5"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-  />
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="quellbot"><path d="M6 32H15L22 15 30 49 36 25 40 32H46" fill="none" stroke="#C6F232" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><rect x="50" y="25.5" width="7.5" height="13" rx="1.5" fill="#C6F232"/></svg>
