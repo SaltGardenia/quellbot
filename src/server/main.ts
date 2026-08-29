@@ -31,7 +31,7 @@ import { listModels, listCodexModels } from '../shared/models.ts';
 import { reviewDiff, renderProgress, renderSummaryComment, renderReReviewDelta, renderReviewStub, inlineBody, answerComment, decideResolvedThreads, parseLinkedIssues, verdictFor, verdictEvent, REVIEW_MARKER, type Finding, type OpenThread, type ReviewExtras, type ReviewVerdict } from '../shared/review.ts';
 import { analyzeCiFailure, renderCiComment } from '../shared/ci.ts';
 import { laneRunner, computePlacement, type LaneId } from '../shared/lane.ts';
-import { RateLimiter, clientIp, LIMITS } from './rate-limit.ts';
+import { RateLimiter, clientIp, LIMITS, fromCloudflare, CF_ORIGIN_SECRET, CF_ORIGIN_REQUIRED } from './rate-limit.ts';
 import { readCappedBody } from './body.ts';
 import { redactString } from '../shared/redact.ts';
 import { setSecurityHeaders } from './headers.ts';
@@ -2026,6 +2026,12 @@ const server = createServer((req, res) => {
   const url = req.url ?? '/';
   // Invitation-based SaaS dashboard (OAuth login + per-account/repo config).
   const path = url.split('?')[0] ?? '/';
+  // With Cloudflare in front and enforcement on, anything that bypasses it and
+  // hits Fly directly is refused, so the edge's DDoS protection cannot be
+  // side-stepped by resolving the origin. Fly's own health check stays open.
+  if (CF_ORIGIN_REQUIRED && CF_ORIGIN_SECRET && path !== '/healthz' && !fromCloudflare(req)) {
+    res.writeHead(403, { 'content-type': 'text/plain' }); res.end('direct origin access is not allowed'); return;
+  }
   // A stray hostname (the raw fly.dev one, an old bookmark) is not the console:
   // send browsers to the canonical host. Machine callers are untouched: only
   // GET and HEAD redirect, and webhooks, runner callbacks, the gateway and the

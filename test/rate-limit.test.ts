@@ -7,7 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { IncomingMessage } from 'node:http';
-import { RateLimiter, clientIp, LIMITS } from '../src/server/rate-limit.ts';
+import { RateLimiter, clientIp, LIMITS, fromCloudflare } from '../src/server/rate-limit.ts';
 import { readCappedBody, BodyTooLarge } from '../src/server/body.ts';
 
 /** A limiter on a clock the test moves by hand, so no test ever sleeps. */
@@ -147,4 +147,15 @@ test('body cap: an oversized body is refused mid-stream, not after buffering it 
   const req = bodyReq(Array.from({ length: 10 }, () => 'x'.repeat(1024)));
   await assert.rejects(() => readCappedBody(req, 2048), (e: Error) => e instanceof BodyTooLarge);
   assert.equal((req as unknown as { destroyed: boolean }).destroyed, true, 'the socket is torn down, not left to keep receiving');
+});
+
+test('clientIp: CF-Connecting-IP counts only with the origin secret, otherwise Fly wins', () => {
+  const req = (h: Record<string, string>) => ({ headers: h, socket: { remoteAddress: '10.0.0.1' } } as unknown as IncomingMessage);
+  const cf = { 'fly-client-ip': '172.64.0.9', 'cf-connecting-ip': '203.0.113.7' };
+  assert.equal(clientIp(req({ ...cf, 'x-origin-secret': 's3cret' }), true, 's3cret'), '203.0.113.7');
+  assert.equal(clientIp(req(cf), true, 's3cret'), '172.64.0.9', 'no secret: the edge address, never the forgeable header');
+  assert.equal(clientIp(req({ ...cf, 'x-origin-secret': 'wrong!' }), true, 's3cret'), '172.64.0.9');
+  assert.equal(clientIp(req({ ...cf, 'x-origin-secret': 's3cret' }), true, ''), '172.64.0.9', 'no Cloudflare configured: header ignored');
+  assert.equal(fromCloudflare(req({ 'x-origin-secret': 's3cret' }), 's3cret'), true);
+  assert.equal(fromCloudflare(req({}), 's3cret'), false);
 });

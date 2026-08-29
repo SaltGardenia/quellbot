@@ -11,6 +11,7 @@
  * punished arbitrarily depending on where the clock happens to be.
  */
 import type { IncomingMessage } from 'node:http';
+import { timingSafeEqual } from 'node:crypto';
 
 export interface RateDecision {
   ok: boolean;
@@ -110,7 +111,15 @@ export class RateLimiter {
  * present a fresh identity per request and bypass the limiter entirely. The
  * socket address is the fallback for local development.
  */
-export function clientIp(req: IncomingMessage, trustProxy = TRUST_PROXY): string {
+export function clientIp(req: IncomingMessage, trustProxy = TRUST_PROXY, originSecret = CF_ORIGIN_SECRET): string {
+  // Behind Cloudflare, Fly's header carries a Cloudflare edge address and the
+  // visitor is in CF-Connecting-IP. That header is only honoured when the
+  // request also carries the origin secret a Cloudflare rule attaches, so a
+  // client that reaches Fly directly cannot forge it.
+  if (originSecret && fromCloudflare(req, originSecret)) {
+    const cf = req.headers['cf-connecting-ip'];
+    if (typeof cf === 'string' && cf) return cf;
+  }
   // Only when we KNOW a proxy sets it. Off the proxy the header is just another
   // client-supplied string, and honouring it would let one attacker present a
   // fresh identity per request and bypass every limit, including the
@@ -121,6 +130,22 @@ export function clientIp(req: IncomingMessage, trustProxy = TRUST_PROXY): string
   }
   return req.socket?.remoteAddress ?? 'unknown';
 }
+
+/** Whether the request arrived through Cloudflare, proven by the shared origin secret. */
+export function fromCloudflare(req: IncomingMessage, originSecret = CF_ORIGIN_SECRET): boolean {
+  if (!originSecret) return false;
+  const h = req.headers['x-origin-secret'];
+  if (typeof h !== 'string' || h.length !== originSecret.length) return false;
+  return timingSafeEqual(Buffer.from(h), Buffer.from(originSecret));
+}
+
+/**
+ * Shared secret that a Cloudflare request-header rule adds as X-Origin-Secret.
+ * Unset means no Cloudflare in front: CF-Connecting-IP is ignored entirely.
+ */
+export const CF_ORIGIN_SECRET = process.env['CF_ORIGIN_SECRET']?.trim() || '';
+/** When true, requests that did not come through Cloudflare are refused (except the health check). */
+export const CF_ORIGIN_REQUIRED = process.env['CF_ORIGIN_REQUIRED'] === 'true';
 
 /**
  * Whether a trusted proxy sits in front of us and sets Fly-Client-IP.
