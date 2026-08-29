@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.4.1 (2026-08-29)
+
+### CI and tooling
+- remove invitations ([#70](https://github.com/abdulmunimjemal/quellbot/pull/70))
+
 ## v0.4.0 (2026-08-29)
 
 ### Features
