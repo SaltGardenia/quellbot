@@ -67,7 +67,7 @@ export async function listInstallations(jwt: string): Promise<Installation[]> {
   // GitHub pages this at 30 by default; past that an account would look
   // uninstalled to every console page, so walk every page.
   const all: Installation[] = [];
-  for (let page = 1; page <= 50; page++) {
+  for (let page = 1; page <= 500; page++) { // bound only against a misbehaving API, 50k installs
     const batch = await ghApi<Installation[]>(`/app/installations?per_page=100&page=${page}`, jwt);
     all.push(...batch);
     if (batch.length < 100) break;

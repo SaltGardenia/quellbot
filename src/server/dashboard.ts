@@ -1036,11 +1036,14 @@ function viewStream(snap: Snapshot, url: URL): string {
 
   // Group by day so the stream reads as a log, not a table.
   const now = Date.now();
+  // Calendar days (UTC), not elapsed 24h windows: a run at 23:30 yesterday is
+  // "Yesterday" at 00:30 today.
+  const utcDay = (ms: number) => { const x = new Date(ms); return Date.UTC(x.getUTCFullYear(), x.getUTCMonth(), x.getUTCDate()); };
   const dayKey = (iso: string) => {
-    const d = Math.floor((now - Date.parse(iso)) / 864e5);
+    const d = Math.round((utcDay(now) - utcDay(Date.parse(iso))) / 864e5);
     if (d <= 0) return 'Today';
     if (d === 1) return 'Yesterday';
-    return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
   };
   const groups: Array<[string, RunRow[]]> = [];
   for (const r of rows) {
@@ -1104,15 +1107,16 @@ function stageStrip(status: string): string {
 function viewRunDetail(r: RunDetail): string {
   const events = r.events.slice(-40);
   const pct = r.budgetCents > 0 ? Math.min(100, Math.round((r.costCents / r.budgetCents) * 100)) : 0;
-  const report = (r.report ?? {}) as { changedFiles?: string[]; summary?: string };
-  const files = Array.isArray(report.changedFiles) ? report.changedFiles : [];
+  const report = (r.report ?? {}) as { changedFiles?: unknown; summary?: unknown };
+  const files = Array.isArray(report.changedFiles) ? report.changedFiles.filter((f): f is string => typeof f === 'string') : [];
+  const summary = typeof report.summary === 'string' ? report.summary : '';
   const pv = (r.policyVerdict ?? {}) as { pass?: boolean; allowed?: boolean; reasons?: string[] };
   const gateOk = pv.pass ?? pv.allowed ?? (r.status === 'pr_opened' || r.status === 'publishing' ? true : undefined);
   const gatePill = gateOk === undefined ? '<span class="pill dim">Pending</span>' : gateOk ? '<span class="pill ok">Passed</span>' : '<span class="pill bad">Blocked</span>';
   const kind = ({ review: 'Review', ci_triage: 'CI triage', reply: 'Reply', hotfix: 'Hotfix' } as Record<string, string>)[r.kind ?? ''] ?? 'Fix';
   const when = r.finishedAt ? `finished in ${dur(r.createdAt, r.finishedAt)}` : `alive ${dur(r.createdAt, null)}`;
   const logline = (t: string, kindCls: string, k: string, rest: string) =>
-    `<div class="logline"><span class="faint">${t}</span>  <span class="${kindCls}">${k.padEnd(14)}</span>${rest}</div>`;
+    `<div class="logline"><span class="faint">${t}</span>  <span class="${kindCls}">${escapeHtml(k.padEnd(14))}</span>${rest}</div>`;
   const log = events.length ? events.map((e) => {
     const d = e.detail as { from?: string; to?: string; message?: string };
     const t = new Date(e.ts).toISOString().slice(11, 19);
@@ -1136,7 +1140,7 @@ function viewRunDetail(r: RunDetail): string {
         <div class="row-c mb14"><span class="cardtitle">Timeline</span><span class="grow"></span><span class="mono xs faint">what left the sandbox, nothing else</span></div>
         <div class="log">${log}</div>
       </div>
-      ${report.summary ? `<div class="card"><div class="cardtitle mb10">What quellbot wrote in the PR</div><div class="dim sm lh">${escapeHtml(report.summary)}</div></div>` : ''}
+      ${summary ? `<div class="card"><div class="cardtitle mb10">What quellbot wrote in the PR</div><div class="dim sm lh">${escapeHtml(summary)}</div></div>` : ''}
     </div>
     <div class="detailcol">
       <div class="card">
