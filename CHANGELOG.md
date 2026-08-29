@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.3.0 (2026-08-29)
+
+### Features
+- design-system primitives, shell, and icons from the Claude Design console ([#63](https://github.com/abdulmunimjemal/quellbot/pull/63))
+
+### CI and tooling
+- grant actions:write so the release job can dispatch CI ([#62](https://github.com/abdulmunimjemal/quellbot/pull/62))
+
 ## v0.2.0 (2026-08-29)
 
 ### Features
