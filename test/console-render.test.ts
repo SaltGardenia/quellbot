@@ -11,7 +11,7 @@ function ctx(lanes: { claude: boolean; codex: boolean }, urlStr = 'http://x/app/
     url: new URL(urlStr),
     deps: {
       tenant, sessionSecret: 's', publicUrl: 'http://x', installUrl: 'http://i',
-      adminLogins: new Set<string>(), openSignup: true, clientId: '', clientSecret: '',
+      adminLogins: new Set<string>(), clientId: '', clientSecret: '',
       verifyInstall: async () => ({ installed: true, repos: [] }) as never,
       listModels: async () => [], listCodexModels: async () => [],
       createConnectCode: () => ({ code: 'ABCD-2345', expiresInSec: 600 }),

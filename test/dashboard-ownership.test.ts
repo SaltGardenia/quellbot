@@ -63,7 +63,6 @@ function makeDeps(tenant: TenantStore, ownedRepos: string[]): DashboardDeps {
     publicUrl: 'http://localhost',
     installUrl: 'http://localhost/install',
     adminLogins: new Set<string>(),
-    openSignup: true,
     clientId: 'cid',
     clientSecret: 'csecret',
     flyDefaults: { app: 'app', image: 'img' },
@@ -73,7 +72,6 @@ function makeDeps(tenant: TenantStore, ownedRepos: string[]): DashboardDeps {
     createConnectCode: () => ({ code: 'TEST-CODE', expiresInSec: 600 }),
     laneStatus: () => ({ claude: true, codex: false }),
     // Unused on this code path; present to satisfy the type.
-    mailer: { configured: false } as unknown as DashboardDeps['mailer'],
     data: {} as unknown as DashboardDeps['data'],
     alerts: {} as unknown as DashboardDeps['alerts'],
   };

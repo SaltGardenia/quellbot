@@ -89,6 +89,8 @@ create table if not exists repo_names (
 );
 
 -- ---------- multi-tenant ----------
+-- Unused: invitations were removed and nothing reads or writes this table.
+-- Kept because this file only ever adds; drop it in a deliberate cleanup.
 create table if not exists invites (
   login text primary key,
   invited_by text,
@@ -184,8 +186,8 @@ create table if not exists activity (
 );
 create index if not exists activity_account_created_idx on activity (account, created_at desc);
 
--- Admin invites by email; the invite is bound to whatever GitHub login the
--- recipient signs in with, so a link can be sent before their login is known.
+-- Unused: invitations were removed and nothing reads or writes this table.
+-- Kept because this file only ever adds; drop it in a deliberate cleanup.
 create table if not exists email_invites (
   email        text primary key,
   invited_by   text,

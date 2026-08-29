@@ -160,16 +160,12 @@ for (const [id, name] of Object.entries(await store.repoNameMap())) repoNames.se
 // progress comment honestly.
 await reconcileInterruptedRuns();
 
-// Multi-tenant SaaS: invitations seeded from env (merged with persisted ones).
-for (const login of (process.env['INVITE_LOGINS'] ?? '').split(',').map((s) => s.trim()).filter(Boolean)) {
-  tenant.invite(login, 'env');
-}
-// Admins (can invite others) come from ADMIN_LOGINS; seed them as invited admins.
+// Admins come from ADMIN_LOGINS; seed an account for each so the admin role
+// exists before they ever sign in.
 const adminLogins = new Set(
   (process.env['ADMIN_LOGINS'] ?? 'abdulmunimjemal').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
 );
 for (const login of adminLogins) {
-  tenant.invite(login, 'admin-seed');
   tenant.ensureAccount(login, 'admin-seed', { role: 'admin' });
 }
 
@@ -457,7 +453,6 @@ const dodo = dodoConfigFromEnv();
 
 const dashboardDeps = {
   tenant,
-  mailer,
   alerts,
   data: dashboardData,
   clientId: process.env['GITHUB_OAUTH_CLIENT_ID'] ?? process.env['GITHUB_APP_CLIENT_ID'] ?? '',
@@ -471,8 +466,6 @@ const dashboardDeps = {
     app: process.env['DEFAULT_SANDBOX_APP'] ?? process.env['FLY_SANDBOX_APP'] ?? 'quellbot-sandbox',
     image: process.env['DEFAULT_SANDBOX_IMAGE'] ?? process.env['SANDBOX_IMAGE_DIGEST'] ?? '',
   },
-  // Open GitHub sign-up by default; set REQUIRE_INVITE=true to gate on invites.
-  openSignup: process.env['REQUIRE_INVITE'] !== 'true',
   onAccountCreated: (login: string) => sendWelcomeEmail(login),
   // Omitted entirely when Dodo is not configured, so a local instance shows no
   // plan, no upsell, and gates nothing.
@@ -2027,7 +2020,7 @@ const server = createServer((req, res) => {
   // without them.
   setSecurityHeaders(res, HTTPS);
   const url = req.url ?? '/';
-  // Invitation-based SaaS dashboard (OAuth login + per-account/repo config).
+  // The SaaS dashboard (OAuth login + per-account/repo config).
   const path = url.split('?')[0] ?? '/';
   // A stray hostname (the raw fly.dev one, an old bookmark) is not the console:
   // send browsers to the canonical host. Machine callers are untouched: only

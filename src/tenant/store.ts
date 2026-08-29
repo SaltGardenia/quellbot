@@ -1,6 +1,6 @@
 /**
- * Multi-tenant state for the internal SaaS: invitations, accounts, sessions,
- * per-account Claude credentials, and per-repo overrides. In-memory for v1
+ * Multi-tenant state for the internal SaaS: accounts, sessions, per-account
+ * Claude credentials, and per-repo overrides. In-memory for v1
  * (the shape maps cleanly onto Postgres tables later). Credentials are stored
  * encrypted (AES-256-GCM); the plaintext exists only transiently in the
  * gateway/runner at run time.
@@ -105,6 +105,12 @@ export interface RepoSettings {
 
 export interface Account {
   login: string;
+  /**
+   * How the account came into being ('oauth', 'admin-seed', 'system'). Named
+   * for the `accounts.invited_by` column it maps onto, which predates the
+   * removal of invitations; migrations here are additive, so the column and
+   * this field stay.
+   */
   invitedBy: string;
   createdAt: Date;
   role?: 'admin' | 'user';
@@ -146,18 +152,7 @@ export interface Account {
   firstResultEmailAt?: Date;
 }
 
-export interface EmailInvite {
-  email: string;
-  invitedBy: string;
-  status: 'pending' | 'accepted' | 'revoked';
-  githubLogin?: string;
-  createdAt: Date;
-  acceptedAt?: Date;
-}
-
 export class TenantStore {
-  private readonly invites = new Set<string>();
-  private readonly emailInvites = new Map<string, EmailInvite>(); // key: lowercased email
   private readonly accounts = new Map<string, Account>();
   private readonly accountCred = new Map<string, StoredCredential>();
   // Codex-lane credential, stored separately so the existing claude-lane table is untouched.
@@ -187,16 +182,6 @@ export class TenantStore {
   async load(): Promise<void> {
     if (!this.sql) return;
     const sql = this.sql;
-    for (const r of await sql`select login from invites`) this.invites.add(String(r['login']).toLowerCase());
-    for (const r of await sql`select email, invited_by, status, github_login, created_at, accepted_at from email_invites`)
-      this.emailInvites.set(String(r['email']).toLowerCase(), {
-        email: r['email'] as string,
-        invitedBy: (r['invited_by'] as string) ?? 'admin',
-        status: (r['status'] as EmailInvite['status']) ?? 'pending',
-        ...(r['github_login'] ? { githubLogin: r['github_login'] as string } : {}),
-        createdAt: new Date(r['created_at'] as string),
-        ...(r['accepted_at'] ? { acceptedAt: new Date(r['accepted_at'] as string) } : {}),
-      });
     for (const r of await sql`select login, invited_by, created_at, role, email, default_model, default_lane, codex_model, codex_effort, pr_review_on, pr_review_max_adds, ci_triage_on, monthly_cap_cents, per_run_cap_cents, max_model_calls_per_run, terms_accepted_at, terms_version, dodo_customer_id, dodo_subscription_id, subscription_status, subscription_renews_at, subscription_event_at, plan_id, welcome_email_at, first_result_email_at, deleted_at from accounts`)
       this.accounts.set(String(r['login']).toLowerCase(), {
         login: r['login'] as string,
@@ -272,59 +257,8 @@ export class TenantStore {
     }
   }
 
-  // --- invitations ---
-  invite(login: string, by = 'system'): void {
-    this.invites.add(login.toLowerCase());
-    this.p((sql) => sql`insert into invites (login, invited_by) values (${login.toLowerCase()}, ${by}) on conflict do nothing`);
-  }
-  isInvited(login: string): boolean {
-    return this.invites.has(login.toLowerCase());
-  }
-  listInvites(): string[] {
-    return [...this.invites];
-  }
-
-  // --- email invitations (admin sends a link before the login is known) ---
-  createEmailInvite(email: string, invitedBy = 'admin'): EmailInvite {
-    const key = email.toLowerCase();
-    const existing = this.emailInvites.get(key);
-    const inv: EmailInvite = existing
-      ? { ...existing, status: 'pending', invitedBy }
-      : { email, invitedBy, status: 'pending', createdAt: new Date(0) };
-    this.emailInvites.set(key, inv);
-    this.p((sql) => sql`
-      insert into email_invites (email, invited_by, status) values (${key}, ${invitedBy}, 'pending')
-      on conflict (email) do update set invited_by = excluded.invited_by, status = 'pending'`);
-    return inv;
-  }
-  isEmailInvitePending(email: string): boolean {
-    return this.emailInvites.get(email.toLowerCase())?.status === 'pending';
-  }
-  listEmailInvites(): EmailInvite[] {
-    return [...this.emailInvites.values()].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
-  }
-  acceptEmailInvite(email: string, githubLogin: string): void {
-    const key = email.toLowerCase();
-    const inv = this.emailInvites.get(key);
-    if (inv) {
-      inv.status = 'accepted';
-      inv.githubLogin = githubLogin;
-      inv.acceptedAt = new Date(0);
-      this.p((sql) => sql`update email_invites set status = 'accepted', github_login = ${githubLogin.toLowerCase()}, accepted_at = now() where email = ${key}`);
-    }
-    // Bind the login so future logins pass the gate without the invite link.
-    this.invite(githubLogin, `email:${key}`);
-    this.ensureAccount(githubLogin, `email:${key}`, { email });
-  }
-  revokeEmailInvite(email: string): void {
-    const key = email.toLowerCase();
-    const inv = this.emailInvites.get(key);
-    if (inv) inv.status = 'revoked';
-    this.p((sql) => sql`update email_invites set status = 'revoked' where email = ${key}`);
-  }
-
-  // --- accounts (created on first successful invited login) ---
-  ensureAccount(login: string, invitedBy = 'invite', opts: { role?: 'admin' | 'user'; email?: string } = {}): Account {
+  // --- accounts (created on first successful sign-in) ---
+  ensureAccount(login: string, invitedBy = 'system', opts: { role?: 'admin' | 'user'; email?: string } = {}): Account {
     const key = login.toLowerCase();
     const existing = this.accounts.get(key);
     if (existing) {

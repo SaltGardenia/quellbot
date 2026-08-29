@@ -297,22 +297,3 @@ export function proReceiptEmail(opts: {
     }),
   };
 }
-
-/** Admin invitation. */
-export function inviteEmail(opts: { inviteUrl: string; invitedBy: string }): { subject: string; html: string } {
-  return {
-    subject: "You're invited to quellbot",
-    html: shell({
-      kicker: 'Invitation',
-      heading: "You're invited.",
-      preheader: `${opts.invitedBy} invited you to quellbot.`,
-      body: p(`${strong(opts.invitedBy)} invited you to quellbot, an AI teammate that reviews every pull request, explains red CI, and turns assigned issues into pull requests. Sign in with GitHub to set it up on your repositories.`),
-      data: [
-        ['From', mono(opts.invitedBy)],
-        ['Link', link(opts.inviteUrl, opts.inviteUrl.replace(/^https?:\/\//, '').slice(0, 48))],
-      ],
-      cta: { label: 'Accept invitation', url: opts.inviteUrl },
-      footnote: 'You received this because someone invited you to quellbot. If you were not expecting it, ignore this email.',
-    }),
-  };
-}

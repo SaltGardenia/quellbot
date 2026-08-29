@@ -1,13 +1,12 @@
 /**
  * Transactional email via Resend's REST API (no SDK, keeps the zero-dep core).
- * Used for admin invitations. The sending domain must be verified in Resend;
- * quellbot sends from MAIL_FROM (e.g. "quellbot <quellbot@example.com>").
+ * The sending domain must be verified in Resend; quellbot sends from MAIL_FROM
+ * (e.g. "quellbot <quellbot@example.com>").
  *
  * When RESEND_API_KEY is unset the mailer is a no-op that reports
- * `configured: false`, so the dashboard can fall back to showing the raw
- * invite link instead of failing.
+ * `configured: false`, so callers can skip the send instead of failing.
  */
-import { welcomeEmail, firstResultEmail, alertEmail, inviteEmail, proReceiptEmail, toText } from './email-render.ts';
+import { welcomeEmail, firstResultEmail, alertEmail, proReceiptEmail, toText } from './email-render.ts';
 
 const RESEND_API = 'https://api.resend.com';
 
@@ -23,7 +22,6 @@ export interface Mailer {
   readonly configured: boolean;
   readonly from: string;
   send(a: SendArgs): Promise<{ ok: boolean; id?: string; error?: string }>;
-  sendInvite(to: string, inviteUrl: string, invitedBy: string): Promise<{ ok: boolean; error?: string }>;
   sendAlertEmail(to: string, kind: 'credential_invalid' | 'budget_cap_reached', message: string, consoleUrl: string): Promise<{ ok: boolean; error?: string }>;
   /** Sent once when an account is created. */
   sendWelcome(to: string, login: string, consoleUrl: string, docsUrl: string): Promise<{ ok: boolean; error?: string }>;
@@ -75,10 +73,6 @@ export function createMailer(opts: MailerOptions): Mailer {
     return { ok: r.ok, ...(r.error ? { error: r.error } : {}) };
   }
 
-  async function sendInvite(to: string, inviteUrl: string, invitedBy: string) {
-    return sendTemplate(to, inviteEmail({ inviteUrl, invitedBy }));
-  }
-
   async function sendAlertEmail(to: string, kind: 'credential_invalid' | 'budget_cap_reached', message: string, consoleUrl: string) {
     return sendTemplate(to, alertEmail({ kind, message, consoleUrl }));
   }
@@ -95,5 +89,5 @@ export function createMailer(opts: MailerOptions): Mailer {
     return sendTemplate(to, proReceiptEmail(a));
   }
 
-  return { configured, from, send, sendInvite, sendAlertEmail, sendWelcome, sendFirstResult, sendProReceipt };
+  return { configured, from, send, sendAlertEmail, sendWelcome, sendFirstResult, sendProReceipt };
 }

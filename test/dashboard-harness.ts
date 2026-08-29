@@ -73,7 +73,6 @@ export function makeDeps(tenant: TenantStore, o: DepsOverrides = {}): DashboardD
     publicUrl: 'http://localhost',
     installUrl: 'http://localhost/install',
     adminLogins: new Set<string>(),
-    openSignup: true,
     clientId: 'cid',
     clientSecret: 'csecret',
     flyDefaults: { app: 'app', image: 'img' },
@@ -83,7 +82,6 @@ export function makeDeps(tenant: TenantStore, o: DepsOverrides = {}): DashboardD
     createConnectCode: () => ({ code: 'TEST-CODE', expiresInSec: 600 }),
     laneStatus: () => ({ claude: true, codex: false }),
     // Only what the exercised code paths touch; the rest satisfies the type.
-    mailer: { configured: false } as unknown as DashboardDeps['mailer'],
     data: { snapshot: async () => snap } as unknown as DashboardDeps['data'],
     alerts: { unreadCount: async () => 0, list: async () => [] } as unknown as DashboardDeps['alerts'],
     ...(o.billing ? { billing: o.billing } : {}),

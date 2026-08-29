@@ -155,13 +155,6 @@ test('crypto: encryptSecret round-trips and rejects tampering', () => {
   assert.equal(decryptSecret(enc.slice(0, -4) + 'AAAA', key), null);
 });
 
-test('tenant: invitation gate', () => {
-  const t = new TenantStore('k');
-  assert.ok(!t.isInvited('alice'));
-  t.invite('Alice');
-  assert.ok(t.isInvited('alice')); // case-insensitive
-});
-
 test('tenant: credential resolution order (repo > account > deployment)', () => {
   const t = new TenantStore('k');
   const deployment = credentialFromSecret('DEPLOY', 'anthropic_api_key');

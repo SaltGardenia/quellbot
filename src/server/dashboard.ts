@@ -1,12 +1,12 @@
 /**
  * The quellbot console. A faithful implementation of the Claude Design system
  * in `design/DESIGN.md` (source of truth): a 262px sidebar + blurred header
- * shell with Overview, Runs, Run detail, Repositories, Connections, Usage,
- * Alerts, and Team & invites views, dark + light themes, Geist type.
+ * shell with Overview, Runs, Run detail, Repositories, Connections, Usage
+ * and Alerts views, dark + light themes, Geist type.
  *
  * Server-rendered (raw node:http, zero deps). Real data comes from `deps.data`
  * (runs, spend, counters); connections are verified live against the provider
- * APIs ("test on connect"). Invitation-gated GitHub OAuth sign-in.
+ * APIs ("test on connect"). GitHub OAuth sign-in, open to everyone.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { readFileSync } from 'node:fs';
@@ -27,7 +27,6 @@ import { planForStatus, planNeedsAttention } from '../tenant/plan.ts';
 import type { TenantStore, RepoSettings } from '../tenant/store.ts';
 import { DEFAULT_ACCOUNT_TRIGGERS } from '../tenant/store.ts';
 import type { Alert, AlertStore } from '../ports/index.ts';
-import type { Mailer } from '../shared/email.ts';
 import type { ModelInfo } from '../shared/models.ts';
 import type { CredentialKind } from '../domain/types.ts';
 
@@ -87,7 +86,6 @@ export interface DashboardData {
 
 export interface DashboardDeps {
   tenant: TenantStore;
-  mailer: Mailer;
   data: DashboardData;
   alerts: AlertStore;
   clientId: string;
@@ -107,7 +105,6 @@ export interface DashboardDeps {
   /** Live OpenAI model list for an account's codex lane (empty for ChatGPT tokens). */
   listCodexModels: (login: string) => Promise<ModelInfo[]>;
   flyDefaults: { app: string; image: string };
-  openSignup: boolean;
   /** Called once when sign-in creates a brand-new account (welcome mail). */
   onAccountCreated?: (login: string) => void;
   /**
@@ -149,12 +146,11 @@ const CREDENTIAL_FORMS: Array<{
 
 const COOKIE = 'qb_session';
 const STATE = 'qb_state';
-const INVITE = 'qb_invite';
 const THEME = 'qb_theme';
 /** Where to land after sign-in; set by /auth/github?next=, honored once. */
 const NEXT = 'qb_next';
 
-type View = 'overview' | 'setup' | 'runs' | 'run' | 'repos' | 'conn' | 'triggers' | 'usage' | 'billing' | 'alerts' | 'invites';
+type View = 'overview' | 'setup' | 'runs' | 'run' | 'repos' | 'conn' | 'triggers' | 'usage' | 'billing' | 'alerts';
 
 // ------------------------------- plumbing -------------------------------
 
@@ -348,8 +344,6 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     }
     const state = generateToken().slice(0, 24);
     const setCookies = [cookie(STATE, state, 600)];
-    const invite = url.searchParams.get('invite');
-    if (invite) setCookies.push(cookie(INVITE, invite, 600));
     // Where to land after sign-in (e.g. checkout, from a pricing-page CTA).
     // Only console-local paths are ever honored, or this is an open redirect.
     // It rides a short-lived cookie because GitHub owns the query string for
@@ -375,7 +369,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     const jar = cookies(req);
     const jarState = jar[STATE];
     if (!code || !state || !jarState || !timingSafeEqualStr(state, jarState)) {
-      html(res, 400, signinPage(deps, themeCookie(req), 'signin', null));
+      html(res, 400, signinPage(deps, themeCookie(req)));
       return true;
     }
     try {
@@ -394,18 +388,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       const login = user.login;
       const email = await primaryVerifiedEmail(tok.access_token, user.email ?? null);
 
-      let inviteEmail: string | null = null;
-      const inviteTok = jar[INVITE];
-      if (inviteTok) {
-        const email = verifyCookie(inviteTok, deps.sessionSecret + ':invite');
-        if (email && deps.tenant.isEmailInvitePending(email)) inviteEmail = email;
-      }
       const isAdmin = deps.adminLogins.has(login.toLowerCase());
-      if (!isAdmin && !deps.openSignup && !deps.tenant.isInvited(login) && !inviteEmail) {
-        html(res, 403, signinPage(deps, themeCookie(req), 'denied', login));
-        return true;
-      }
-      if (inviteEmail) deps.tenant.acceptEmailInvite(inviteEmail, login);
       const isNewAccount = !deps.tenant.getAccount(login);
       // A soft-deleted account that signs in before the purge is reactivated;
       // its secrets are gone, so setup starts over.
@@ -436,7 +419,6 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       redirect(res, needConsent ? '/app/consent' : next ?? '/app', [
         cookie(COOKIE, sessionCookieValue(login, deps.sessionSecret), 604800),
         `${STATE}=; Path=/; Max-Age=0`,
-        `${INVITE}=; Path=/; Max-Age=0`,
         ...(needConsent && next ? [] : [`${NEXT}=; Path=/; Max-Age=0`]),
       ]);
     } catch (err) {
@@ -493,7 +475,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       // /app/billing/checkout) so the GitHub button resumes there instead of
       // dumping a would-be buyer on the overview to hunt for the page again.
       const wanted = req.method === 'GET' ? safeAppPath(url.pathname + url.search) : null;
-      html(res, 200, signinPage(deps, theme, url.searchParams.get('denied') ? 'denied' : 'signin', null, wanted));
+      html(res, 200, signinPage(deps, theme, wanted));
       return true;
     }
 
@@ -824,31 +806,6 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       redirect(res, '/app/triggers?saved=1');
       return true;
     }
-    if (req.method === 'POST' && path === '/app/api/invite') {
-      if (!isAdmin) return json(res, 403, { error: 'admin_only' }), true;
-      const body = postBody;
-      const email = (body['email'] ?? '').trim().toLowerCase();
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
-        redirect(res, '/app/invitations?invite=bad&msg=' + encodeURIComponent('Enter a valid email.'));
-        return true;
-      }
-      deps.tenant.createEmailInvite(email, login);
-      const token = signCookie(email, deps.sessionSecret + ':invite');
-      const inviteUrl = `${deps.publicUrl}/auth/github?invite=${encodeURIComponent(token)}`;
-      const sent = deps.mailer.configured ? await deps.mailer.sendInvite(email, inviteUrl, login) : { ok: false, error: 'email_not_configured' };
-      if (sent.ok) redirect(res, '/app/invitations?invite=sent&msg=' + encodeURIComponent(email));
-      else redirect(res, '/app/invitations?invite=link&msg=' + encodeURIComponent(inviteUrl));
-      return true;
-    }
-    if (req.method === 'POST' && path === '/app/api/invite/revoke') {
-      if (!isAdmin) return json(res, 403, { error: 'admin_only' }), true;
-      const body = postBody;
-      const em = body['email'];
-      if (em) deps.tenant.revokeEmailInvite(em);
-      redirect(res, '/app/invitations');
-      return true;
-    }
-
     // views
     let view: View = 'overview';
     let runId: string | null = null;
@@ -861,9 +818,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     else if (path === '/app/billing') view = 'billing';
     else if (path === '/app/alerts') view = 'alerts';
     else if (path === '/app/setup') view = 'setup';
-    else if (path === '/app/invitations') view = 'invites';
     else if (path !== '/app') { redirect(res, '/app'); return true; }
-    if (view === 'invites' && !isAdmin) { redirect(res, '/app'); return true; }
 
     html(res, 200, await renderConsole(view, { login, isAdmin, theme, deps, url, runId }));
     return true;
@@ -908,7 +863,6 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
   else if (view === 'usage') body = viewUsage(snap, ctx.url);
   else if (view === 'billing') body = viewBilling(deps, login, isAdmin, ctx.url);
   else if (view === 'alerts') body = viewAlerts(await deps.alerts.list(login).catch(() => []), ctx.url);
-  else if (view === 'invites') body = viewInvites(deps, ctx.url);
   else if (view === 'setup') {
     const inst = await deps.verifyInstall(login).catch((): InstallStatus => ({ installed: false, repos: [], privateRepos: [], detail: '' }));
     body = viewSetup(deps, login, snap, inst, ctx.url);
@@ -928,7 +882,6 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
     billing: ['Profile & billing', planLabel(deps, login)],
     alerts: ['Alerts', ''],
     setup: ['Get started', 'first run in minutes'],
-    invites: ['Invitations', humanCount(deps.tenant.listEmailInvites().length, 'invite')],
   };
   const [title, sub] = titles[view];
   return shell({ view, title, sub, ctx, activeCount, snap, body, unread, alerts });
@@ -963,7 +916,6 @@ function shell(o: { view: View; title: string; sub: string; ctx: Ctx; activeCoun
       ${nav('triggers', '/app/triggers', 'Triggers', icon('zap'))}
       ${nav('alerts', '/app/alerts', 'Alerts', icon('bell'), o.unread ? `<span class="navbadge">${o.unread}</span>` : '')}
       ${ctx.deps.billing ? nav('billing', '/app/billing', 'Profile & billing', icon('circle-dollar-sign')) : ''}
-      ${isAdmin ? nav('invites', '/app/invitations', 'Invitations', icon('mail')) : ''}
     </nav>
     <div class="side-foot">
       <div class="spendcard">
@@ -2003,29 +1955,6 @@ function viewAlerts(list: Alert[], url: URL): string {
   </div>`;
 }
 
-function viewInvites(deps: DashboardDeps, url: URL): string {
-  const invites = deps.tenant.listEmailInvites();
-  const rows = invites.map((i) => {
-    const tone = i.status === 'accepted' ? 'ok' : i.status === 'pending' ? 'warn' : 'dim';
-    return `<div class="person"><div class="avatar lg neutral">${escapeHtml(initials(i.email))}</div><div class="nmcol"><div class="person-name">${escapeHtml(i.email)}</div><div class="person-meta">${i.githubLogin ? '@' + escapeHtml(i.githubLogin) : 'invited ' + rel(i.createdAt.toISOString())}</div></div><span class="person-act"><span class="pill ${tone}">${i.status}</span>${i.status === 'pending' ? `<form method="POST" action="/app/api/invite/revoke" class="inl"><input type="hidden" name="email" value="${escapeAttr(i.email)}"><button class="btn btnd sm" type="submit">Revoke</button></form>` : ''}</span></div>`;
-  }).join('');
-  return `${flash(url)}
-  <div class="col">
-    <div class="card">
-      <div class="cardtitle-lg">Invite a teammate</div>
-      <p class="dim sm mt4 mb18">quellbot is invitation-only. They accept by signing in with GitHub${deps.mailer.configured ? '.' : ' <span class="warn">(email not configured - you\'ll get a link to share).</span>'}</p>
-      <form method="POST" action="/app/api/invite" class="inviteform">
-        <div class="field grow"><label>Email address</label><input name="email" type="email" placeholder="teammate@company.com" required></div>
-        <button class="btn btnp" type="submit">Send invitation</button>
-      </form>
-    </div>
-    <div class="card p0">
-      <div class="cardhead"><span class="cardtitle">People &amp; invitations</span></div>
-      ${invites.length ? rows : `<div class="cardpad">${emptyState('No invitations yet', 'Invite a teammate by email above.')}</div>`}
-    </div>
-  </div>`;
-}
-
 // ------------------------------- sign-in -------------------------------
 
 /** One row of a NumberedSteps list; `last` drops the connecting stem. */
@@ -2033,33 +1962,27 @@ function numStep(n: number, title: string, detail: string, last = false): string
   return `<div class="s"><div class="rail"><span class="n">${n}</span>${last ? '' : '<span class="stem"></span>'}</div><div class="b"><div class="t">${title}</div><div class="d">${detail}</div></div></div>`;
 }
 
-export function signinPage(deps: DashboardDeps, theme: 'dark' | 'light', state: 'signin' | 'invite' | 'denied', login: string | null, next: string | null = null): string {
+export function signinPage(deps: DashboardDeps, theme: 'dark' | 'light', next: string | null = null): string {
   const misconfigured = !deps.clientId || !deps.clientSecret;
   // A visitor headed for checkout gets told sign-in leads straight there, so
   // the extra step reads as part of buying rather than as losing the thread.
   const buying = !!next && next.startsWith('/app/billing');
   const ghHref = `/auth/github${next ? `?next=${encodeURIComponent(next)}` : ''}`;
-  const left = state === 'denied'
-    ? `<div class="deny-ico">${icon('circle-alert', 21)}</div>
-       <h1>${login ? '@' + escapeHtml(login) : 'This account'} isn't on the invite list</h1>
-       <p class="lead">This is an invitation-only deployment. An admin has to add your GitHub account before you can sign in.</p>
-       <div class="card bd"><div class="dim sm">Ask for an invite at <a href="mailto:support@quellbot.dev">support@quellbot.dev</a>, then return here.</div></div>
-       <a class="btn btns mt22" href="https://github.com/logout" rel="noopener">Sign out of GitHub and try another account</a>`
-    : `<h1>${buying ? 'Sign in to continue to checkout' : 'Sign in to quellbot'}</h1>
-       <p class="lead">${buying
-        ? 'One GitHub sign-in and you go straight to secure checkout. New here? Signing in creates your account on the way.'
-        : 'Signing in with GitHub creates your account. No password, no invitation to wait for.'}</p>
-       ${misconfigured
-        ? `<div class="card bad-note">This deployment hasn't finished OAuth setup yet - an operator must set the GitHub App client secret.</div>`
-        : `<a class="ghbtn" href="${ghHref}">${icon('github', 20)} Continue with GitHub</a>`}
-       <div class="hr-label"><span></span><span class="mono">What happens next</span><span></span></div>
-       <div class="numsteps">
-         ${numStep(1, 'Install the GitHub App', 'Pick the repositories quellbot may work on.')}
-         ${numStep(2, 'Connect a model credential', 'Claude or Codex, your own account, verified live.')}
-         ${buying
-          ? numStep(3, 'Checkout', 'Handled by Dodo Payments, our merchant of record. Card details never touch quellbot.', true)
-          : numStep(3, 'Connect your Fly.io account', 'Runs happen in an ephemeral machine you own.', true)}
-       </div>`;
+  const left = `<h1>${buying ? 'Sign in to continue to checkout' : 'Sign in to quellbot'}</h1>
+    <p class="lead">${buying
+      ? 'One GitHub sign-in and you go straight to secure checkout. New here? Signing in creates your account on the way.'
+      : 'Signing in with GitHub creates your account. No password, no invitation to wait for.'}</p>
+    ${misconfigured
+      ? `<div class="card bad-note">This deployment hasn't finished OAuth setup yet - an operator must set the GitHub App client secret.</div>`
+      : `<a class="ghbtn" href="${ghHref}">${icon('github', 20)} Continue with GitHub</a>`}
+    <div class="hr-label"><span></span><span class="mono">What happens next</span><span></span></div>
+    <div class="numsteps">
+      ${numStep(1, 'Install the GitHub App', 'Pick the repositories quellbot may work on.')}
+      ${numStep(2, 'Connect a model credential', 'Claude or Codex, your own account, verified live.')}
+      ${buying
+        ? numStep(3, 'Checkout', 'Handled by Dodo Payments, our merchant of record. Card details never touch quellbot.', true)
+        : numStep(3, 'Connect your Fly.io account', 'Runs happen in an ephemeral machine you own.', true)}
+    </div>`;
   return `<!doctype html><html lang="en" data-theme="${theme}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in · quellbot</title>${HEAD}</head><body>
 <div class="signin">
   <div class="signin-left">
@@ -2484,9 +2407,6 @@ function flash(url: URL): string {
   if (q.get('repo') === 'ok') return banner('ok', 'Repository settings saved.');
   if (q.get('model') === 'ok') return banner('ok', 'Default model saved.');
   if (q.get('repo') === 'bad') return banner('bad', m);
-  if (q.get('invite') === 'sent') return banner('ok', `Invitation emailed to ${m}.`);
-  if (q.get('invite') === 'link') return banner('warn', `Invite created. Email isn't configured, so share this link:<br><code>${m}</code>`);
-  if (q.get('invite') === 'bad') return banner('bad', m);
   // Dodo appends status=success to the return URL. It is acknowledged, never
   // acted on: the plan is granted by the verified webhook, which may land a
   // moment after the redirect.
@@ -2760,8 +2680,6 @@ main{padding:34px 40px 96px;width:100%;max-width:calc(var(--content-max) + 80px)
 
 /* avatar */
 .avatar{width:26px;height:26px;flex:none;display:grid;place-items:center;border-radius:var(--r-md);background:var(--accent-soft);border:1px solid var(--accent-line);color:var(--accent);font:700 11px/1 var(--mono);text-transform:uppercase}
-.avatar.lg{width:32px;height:32px;border-radius:var(--r-lg);font:700 13px/1 var(--mono)}
-.avatar.neutral{background:var(--panel2);border-color:var(--line);color:var(--dim)}
 
 /* empty state */
 .empty{padding:var(--sp-10) var(--sp-5);text-align:center}
@@ -3127,16 +3045,6 @@ details>summary::-webkit-details-marker{display:none}
 .alertrow .t{font-size:13.5px;font-weight:600}
 .alertrow .m{margin-top:4px;font:400 12px/1 var(--mono);color:var(--faint)}
 
-/* team */
-.person{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;padding:12px 18px;border-bottom:1px solid var(--line);transition:background var(--dur-1) var(--ease-out)}
-.person:last-child{border-bottom:none}
-.person:hover{background:var(--panel2)}
-.person .nmcol{flex:1 1 260px;min-width:0}
-.person-name{font:600 13.5px/1.3 var(--mono);letter-spacing:-.01em;min-width:0;overflow-wrap:anywhere}
-.person-meta{margin-top:4px;font:400 12px/1 var(--mono);color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.person-act{margin-left:auto;flex:none;display:flex;align-items:center;gap:14px}
-.inviteform{display:flex;gap:12px;align-items:flex-end}
-
 /* sign-in */
 .mark path{stroke:var(--accent)}.mark rect{fill:var(--accent);animation:qbblink 1.2s steps(1) infinite}
 .mark.draw path{stroke-dasharray:120;animation:qbdraw 1.1s var(--ease-out) both}
@@ -3153,8 +3061,6 @@ details>summary::-webkit-details-marker{display:none}
 .hr-label.tight{margin:16px 0 12px}
 .hr-label>span:first-child,.hr-label>span:last-child{flex:1;height:1px;background:var(--line)}
 .hr-label .mono{font:500 11px/1 var(--mono);letter-spacing:.09em;text-transform:uppercase;color:var(--faint)}
-.deny-ico{width:42px;height:42px;border-radius:var(--r-3xl);display:grid;place-items:center;background:var(--bad-soft);border:1px solid var(--bad-line);color:var(--bad);margin-bottom:18px}
-.deny-ico svg{width:21px;height:21px}
 .bad-note{border-color:var(--bad-line);background:var(--bad-soft);color:var(--bad);padding:14px 16px}
 .signin-right{position:relative;overflow:hidden;border-left:1px solid var(--line);background:var(--bg2);display:flex;flex-direction:column;justify-content:center;padding:48px 5vw}
 .glow{position:absolute;inset:0;background:radial-gradient(900px 480px at 70% 8%,var(--accent-soft),transparent 62%);pointer-events:none}

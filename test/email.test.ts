@@ -7,7 +7,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { welcomeEmail, firstResultEmail, alertEmail, inviteEmail, proReceiptEmail, toText, shell, p as para } from '../src/shared/email-render.ts';
+import { welcomeEmail, firstResultEmail, alertEmail, proReceiptEmail, toText, shell, p as para } from '../src/shared/email-render.ts';
 import { TenantStore } from '../src/tenant/store.ts';
 
 test('lifecycle email is claimed exactly once, even under concurrent triggers', () => {
@@ -38,7 +38,6 @@ test('every template carries a subject, a preheader, and a plain-text alternativ
     welcomeEmail({ login: 'alice', consoleUrl: 'https://c.example/app', docsUrl: 'https://d.example' }),
     firstResultEmail({ login: 'alice', what: 'Reviewed pull request #4', repo: 'acme/api', url: 'https://github.com/acme/api/pull/4', consoleUrl: 'https://c.example/app' }),
     alertEmail({ kind: 'credential_invalid', message: 'Your token expired.', consoleUrl: 'https://c.example/app' }),
-    inviteEmail({ inviteUrl: 'https://c.example/i/abc', invitedBy: 'bob' }),
     proReceiptEmail({ login: 'alice', plan: 'monthly', priceLabel: '$29/mo', renewsAt: '2026-09-27', consoleUrl: 'https://c.example/app', refundUrl: 'https://q.example/refunds' }),
   ];
   for (const t of templates) {
@@ -53,7 +52,7 @@ test('every template carries a subject, a preheader, and a plain-text alternativ
 });
 
 test('templates escape untrusted values instead of interpolating them raw', () => {
-  // repo names, invite senders and alert messages all originate outside.
+  // repo names and alert messages all originate outside.
   const evil = '<script>alert(1)</script>';
   const r = firstResultEmail({ login: evil, what: evil, repo: evil, url: 'https://x.example', consoleUrl: 'https://c.example' });
   assert.ok(!r.html.includes('<script>'), 'no raw script tag survives into the body');
@@ -61,9 +60,6 @@ test('templates escape untrusted values instead of interpolating them raw', () =
 
   const a = alertEmail({ kind: 'budget_cap_reached', message: evil, consoleUrl: 'https://c.example' });
   assert.ok(!a.html.includes('<script>'));
-
-  const i = inviteEmail({ inviteUrl: 'https://c.example', invitedBy: evil });
-  assert.ok(!i.html.includes('<script>'));
 });
 
 test('a url with a quote cannot break out of the href attribute', () => {
