@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.4.0 (2026-08-29)
+
+### Features
+- screens from the Claude Design console (overview, run detail, repositories, connections, triggers, usage, billing, setup) ([#65](https://github.com/abdulmunimjemal/quellbot/pull/65))
+
 ## v0.3.0 (2026-08-29)
 
 ### Features
