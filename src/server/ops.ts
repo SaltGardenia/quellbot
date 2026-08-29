@@ -7,6 +7,8 @@ import type { RunRecord } from '../ports/index.ts';
 
 export interface OpsState {
   service: string;
+  /** Release tag baked into the running image ('dev' outside a release build). */
+  version?: string;
   config: {
     runnerBackend: string;
     modelTier: string;

@@ -94,7 +94,7 @@ jobs:
           ref: ${{ needs.gate.outputs.sha }}
       - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1
       - name: Deploy to Fly.io
-        run: flyctl deploy --remote-only --image-label "$TAG"
+        run: flyctl deploy --remote-only --image-label "$TAG" --build-arg APP_VERSION="$TAG"
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
       # Belt and suspenders: Fly already gates the deploy on machine health,
@@ -102,12 +102,12 @@ jobs:
       - name: Smoke check
         run: |
           for i in $(seq 1 10); do
-            if curl -fsS https://console.quellbot.dev/healthz | grep -q '"ok":true'; then
+            if curl -fsS https://console.quellbot.dev/healthz | grep -q "\"ok\":true.*\"version\":\"$TAG\""; then
               echo "healthy: $TAG"; exit 0
             fi
             sleep 6
           done
-          echo "healthz did not report ok after deploy"; exit 1
+          echo "healthz did not report ok with version $TAG after deploy"; exit 1
       - name: Close the approval issue
         if: github.event_name == 'issue_comment' && success()
         env:

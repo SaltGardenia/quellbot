@@ -36,6 +36,9 @@ COPY scripts ./scripts
 # degraded, so each run's CODEX_HOME is created under here instead.
 RUN mkdir -p /var/lib/quellbot/codex
 
+# Stamped by the deploy workflow with the release tag; 'dev' for local builds.
+ARG APP_VERSION=dev
+ENV APP_VERSION=$APP_VERSION
 ENV NODE_ENV=production
 ENV PORT=8080
 EXPOSE 8080

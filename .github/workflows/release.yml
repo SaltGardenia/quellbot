@@ -1,0 +1,170 @@
+name: Release
+
+# Versioning in two halves, so main's branch protection is respected:
+#
+#  1. "Run workflow" (bump: auto|patch|minor|major) computes the next version
+#     from the conventional-commit subjects since the last tag, bumps
+#     package.json, prepends a CHANGELOG section, and opens a release PR.
+#     That PR gets CI and quellbot's review like any other change.
+#  2. When the release PR lands on main (squash title `chore(release): vX.Y.Z`),
+#     the tag job creates the tag and the GitHub Release, and opens the
+#     deploy-approval issue that `Deploy (Fly.io)` listens on. It opens the
+#     issue itself because releases made with GITHUB_TOKEN do not trigger
+#     other workflows.
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Version bump (auto reads the commits since the last tag)
+        type: choice
+        default: auto
+        options: [auto, patch, minor, major]
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  propose:
+    name: Open release PR
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          ref: main
+      - name: Compute the next version and the changelog section
+        id: ver
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          set -euo pipefail
+          last=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
+          range=${last:+$last..HEAD}
+          subjects=$(git log --no-merges --format='%s' $range)
+          if [ -z "$subjects" ]; then echo "::error::no commits since ${last:-the beginning}"; exit 1; fi
+          cur=${last#v}; cur=${cur:-0.0.0}
+          IFS=. read -r MA MI PA <<<"$cur"
+          kind=$BUMP
+          if [ "$kind" = auto ]; then
+            kind=patch
+            if printf '%s\n' "$subjects" | grep -Eq '^[a-z]+(\([^)]*\))?!:' || git log --no-merges --format='%B' $range | grep -Eq '^BREAKING([ -])CHANGE:'; then kind=major; fi
+            if [ "$kind" = patch ] && printf '%s\n' "$subjects" | grep -Eq '^feat(\([^)]*\))?:'; then kind=minor; fi
+            # Pre-1.0: a breaking change bumps the minor, as semver allows.
+            if [ "$kind" = major ] && [ "$MA" = 0 ]; then kind=minor; fi
+          fi
+          case "$kind" in
+            major) MA=$((MA+1)); MI=0; PA=0 ;;
+            minor) MI=$((MI+1)); PA=0 ;;
+            patch) PA=$((PA+1)) ;;
+          esac
+          new="$MA.$MI.$PA"
+          if git rev-parse -q --verify "refs/tags/v$new" >/dev/null; then echo "::error::tag v$new already exists"; exit 1; fi
+          echo "version=$new" >> "$GITHUB_OUTPUT"
+          echo "last=${last:-none}" >> "$GITHUB_OUTPUT"
+
+          # Changelog section from the subjects, grouped by conventional type.
+          section=$(mktemp)
+          {
+            echo "## v$new ($(date -u +%Y-%m-%d))"
+            echo
+            emit() { # title, regex
+              local lines; lines=$(printf '%s\n' "$subjects" | grep -E "$2" || true)
+              [ -z "$lines" ] && return 0
+              echo "### $1"
+              printf '%s\n' "$lines" | sed -E 's/^[a-z]+(\([^)]*\))?!?: *//; s/\(#([0-9]+)\)$/([#\1](https:\/\/github.com\/'"${GITHUB_REPOSITORY//\//\\/}"'\/pull\/\1))/; s/^/- /'
+              echo
+            }
+            emit "Features" '^feat(\([^)]*\))?!?:'
+            emit "Fixes" '^fix(\([^)]*\))?!?:'
+            emit "Site and docs" '^(docs|site)(\([^)]*\))?!?:|^(feat|fix)\((web|docs|site)\)'
+            emit "CI and tooling" '^(ci|build|chore)(\([^)]*\))?!?:'
+            emit "Other changes" '^(refactor|perf|test|style)(\([^)]*\))?!?:|^[^a-z]|^[a-z]+ [^:(]'
+          } > "$section"
+          # Drop "Site and docs" duplicates from Features/Fixes is not attempted; a
+          # web-scoped feat lists under both, which is acceptable for now.
+          echo "section=$section" >> "$GITHUB_OUTPUT"
+      - name: Bump package.json and prepend the changelog
+        env:
+          NEW: ${{ steps.ver.outputs.version }}
+          SECTION: ${{ steps.ver.outputs.section }}
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("fs"); const p = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            p.version = process.env.NEW; fs.writeFileSync("package.json", JSON.stringify(p, null, 2) + "\n");'
+          { echo "# Changelog"; echo; cat "$SECTION"; [ -f CHANGELOG.md ] && sed '1{/^# Changelog$/d}' CHANGELOG.md | sed '/./,$!d'; } > CHANGELOG.new
+          mv CHANGELOG.new CHANGELOG.md
+      - name: Open the release PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NEW: ${{ steps.ver.outputs.version }}
+          LAST: ${{ steps.ver.outputs.last }}
+          SECTION: ${{ steps.ver.outputs.section }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "release/v$NEW"
+          git add package.json CHANGELOG.md
+          git commit -m "chore(release): v$NEW"
+          git push -u origin "release/v$NEW"
+          gh pr create --base main --head "release/v$NEW" --label release \
+            --title "chore(release): v$NEW" \
+            --body "$(printf 'Release **v%s** (previous: %s). Merging this PR tags the release, publishes the notes below, and opens the deploy-approval issue.\n\n%s' "$NEW" "$LAST" "$(tail -n +3 "$SECTION")")"
+          # A PR opened with GITHUB_TOKEN gets no pull_request CI run; dispatch it
+          # on the branch so the required check lands on the same commit.
+          gh workflow run ci.yml --ref "release/v$NEW"
+
+  tag:
+    name: Tag and publish
+    if: >-
+      github.event_name == 'push' && startsWith(github.event.head_commit.message, 'chore(release): v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - name: Tag, release, and request the deploy
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          MSG: ${{ github.event.head_commit.message }}
+        run: |
+          set -euo pipefail
+          ver=$(printf '%s' "$MSG" | sed -nE '1s/^chore\(release\): v([0-9]+\.[0-9]+\.[0-9]+).*/\1/p')
+          [ -n "$ver" ] || { echo "::error::could not parse a version from the commit subject"; exit 1; }
+          pkg=$(node -p 'require("./package.json").version')
+          [ "$pkg" = "$ver" ] || { echo "::error::package.json is $pkg but the commit says $ver"; exit 1; }
+          # Each stage is idempotent so a rerun after a transient failure completes
+          # whatever is missing instead of stopping at the first thing that exists.
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$ver" >/dev/null 2>&1; then
+            echo "tag v$ver exists"
+          else
+            git tag -a "v$ver" -m "v$ver" && git push origin "v$ver"
+          fi
+          sha=$(git rev-list -n1 "v$ver" 2>/dev/null || git rev-parse HEAD)
+          # The section for this version, from CHANGELOG.md.
+          awk -v v="## v$ver" 'index($0, v)==1 {p=1; next} p && /^## v/ {exit} p' CHANGELOG.md > notes.md
+          if gh release view "v$ver" --repo "$REPO" >/dev/null 2>&1; then
+            echo "release v$ver exists"
+          else
+            gh release create "v$ver" --repo "$REPO" --title "v$ver" --notes-file notes.md
+          fi
+          url="https://github.com/$REPO/releases/tag/v$ver"
+          if [ "$(gh issue list --repo "$REPO" --label deploy-approval --state all --search "\"Deploy v$ver to production?\" in:title" --json number --jq length)" != "0" ]; then
+            echo "deploy-approval issue for v$ver already open"
+          else
+            gh issue create --repo "$REPO" \
+              --title "Deploy v$ver to production?" \
+              --label deploy-approval \
+              --body "$(printf 'Release: %s\n\ntag: v%s\nsha: %s\n\nComment **approve** to deploy this commit to Fly (console.quellbot.dev), or **reject** to close. Only the repository owner can approve.' "$url" "$ver" "$sha")"
+          fi

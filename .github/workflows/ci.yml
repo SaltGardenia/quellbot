@@ -8,6 +8,10 @@ on:
   pull_request:
   push:
     branches: [main]
+  # The Release workflow dispatches CI on the release branch: a PR opened with
+  # GITHUB_TOKEN gets no pull_request run, but a dispatch is not suppressed and
+  # its check lands on the same commit, which is what branch protection reads.
+  workflow_dispatch:
 
 permissions:
   contents: read

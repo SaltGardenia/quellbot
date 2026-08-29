@@ -80,6 +80,8 @@ const PRIVATE_KEY = process.env['GITHUB_APP_PRIVATE_KEY']?.trim()
     ? loadPrivateKey(KEY_PATH)
     : '';
 const OPS_TOKEN = process.env['OPS_TOKEN'];
+/** Release tag baked into the image by the deploy workflow; 'dev' outside a release build. */
+const APP_VERSION = process.env['APP_VERSION']?.trim() || 'dev';
 const RUNNER_BACKEND = process.env['RUNNER_BACKEND'] ?? 'local-claude';
 const REQUIRE_OWN_FLY = process.env['REQUIRE_OWN_FLY'] !== 'false'; // SaaS: each account brings its own Fly runner
 // Feature 008: run review/CI/reply model calls on the user's Fly runner instead
@@ -1953,6 +1955,7 @@ async function buildOpsState(): Promise<OpsState> {
       maxConcurrency: defaults.maxConcurrency,
       maxModelCallsPerRun: defaults.maxModelCallsPerRun,
     },
+    version: APP_VERSION,
     counters,
     runs: runs.map((r) => {
       const repo = repoNames.get(String(r.repoId)) ?? String(r.repoId);
@@ -2026,12 +2029,6 @@ const server = createServer((req, res) => {
   const url = req.url ?? '/';
   // Invitation-based SaaS dashboard (OAuth login + per-account/repo config).
   const path = url.split('?')[0] ?? '/';
-  // With Cloudflare in front and enforcement on, anything that bypasses it and
-  // hits Fly directly is refused, so the edge's DDoS protection cannot be
-  // side-stepped by resolving the origin. Fly's own health check stays open.
-  if (CF_ORIGIN_REQUIRED && CF_ORIGIN_SECRET && path !== '/healthz' && !fromCloudflare(req)) {
-    res.writeHead(403, { 'content-type': 'text/plain' }); res.end('direct origin access is not allowed'); return;
-  }
   // A stray hostname (the raw fly.dev one, an old bookmark) is not the console:
   // send browsers to the canonical host. Machine callers are untouched: only
   // GET and HEAD redirect, and webhooks, runner callbacks, the gateway and the
@@ -2043,6 +2040,14 @@ const server = createServer((req, res) => {
     res.writeHead(301, { location: `${PUBLIC_URL.replace(/\/+$/, '')}${url}` });
     res.end();
     return;
+  }
+  // With Cloudflare in front and enforcement on, anything that bypasses it and
+  // hits Fly directly is refused, so the edge's DDoS protection cannot be
+  // side-stepped by resolving the origin. This runs after the canonical-host
+  // redirect so quellbot.fly.dev still sends browsers to the console, and
+  // Fly's own health check stays open.
+  if (CF_ORIGIN_REQUIRED && CF_ORIGIN_SECRET && path !== '/healthz' && !fromCloudflare(req)) {
+    res.writeHead(403, { 'content-type': 'text/plain' }); res.end('direct origin access is not allowed'); return;
   }
   if (path === '/' || path.startsWith('/auth') || path === '/app' || path.startsWith('/app/')) {
     // Sign-in is the expensive unauthenticated path (the callback makes two
@@ -2063,7 +2068,7 @@ const server = createServer((req, res) => {
   if (req.method === 'GET' && url === '/healthz') {
     // A machine that cannot reach Postgres must not pass the deploy smoke check.
     void Promise.race([dbPing(), new Promise<boolean>((r) => setTimeout(() => r(false), 2000))])
-      .then((db) => json(res, db ? 200 : 503, { ok: db, service: 'quellbot', db, appConfigured: Boolean(APP_ID && PRIVATE_KEY), credential: credential.isConfigured() }));
+      .then((db) => json(res, db ? 200 : 503, { ok: db, service: 'quellbot', version: APP_VERSION, db, appConfigured: Boolean(APP_ID && PRIVATE_KEY), credential: credential.isConfigured() }));
     return;
   }
   if (req.method === 'GET' && (url === '/ops' || url.startsWith('/ops?'))) {
@@ -2245,7 +2250,7 @@ server.keepAliveTimeout = 5_000;
 server.maxHeadersCount = 100;
 
 server.listen(PORT, () => {
-  console.log(`quellbot listening on :${PORT}  (app=${APP_ID ?? 'unset'}, runner=${RUNNER_BACKEND})`);
+  console.log(`quellbot ${APP_VERSION} listening on :${PORT}  (app=${APP_ID ?? 'unset'}, runner=${RUNNER_BACKEND})`);
   console.log(`  POST /webhooks/github   <- point your smee tunnel here`);
   console.log(`  GET  /ops               <- control panel${OPS_TOKEN ? ' (append ?token=…)' : ' (open; set OPS_TOKEN to lock)'}`);
 });

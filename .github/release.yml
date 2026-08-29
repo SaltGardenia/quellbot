@@ -1,13 +1,9 @@
-# Groups auto-generated release notes (gh release create --generate-notes) by PR label.
+# Release notes are written by the Release workflow into CHANGELOG.md and used as
+# the release body. This file only shapes notes for a release created by hand in
+# the GitHub UI.
 changelog:
   exclude:
-    labels: [skip-changelog]
+    labels: [skip-changelog, release]
   categories:
-    - title: Features
-      labels: [feature, enhancement]
-    - title: Fixes
-      labels: [bug, fix]
-    - title: Site and docs
-      labels: [site, docs]
-    - title: Other changes
+    - title: Changes
       labels: ["*"]
