@@ -26,6 +26,7 @@ permissions:
   contents: write
   pull-requests: write
   issues: write
+  actions: write   # to dispatch CI on the release branch
 
 jobs:
   propose:
