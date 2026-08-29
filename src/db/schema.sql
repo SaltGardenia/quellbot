@@ -101,6 +101,7 @@ create table if not exists accounts (
   created_at timestamptz not null default now()
 );
 alter table accounts add column if not exists role text;
+alter table accounts add column if not exists deleted_at timestamptz;
 alter table accounts add column if not exists email text;
 alter table accounts add column if not exists default_model text;
 alter table accounts add column if not exists pr_review_on boolean not null default true;

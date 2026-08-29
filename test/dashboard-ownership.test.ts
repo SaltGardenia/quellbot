@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { handleDashboard, type DashboardDeps, type InstallStatus } from '../src/server/dashboard.ts';
 import { TenantStore } from '../src/tenant/store.ts';
-import { signCookie } from '../src/shared/crypto.ts';
+import { sessionCookieValue } from '../src/server/dashboard.ts';
 import { CURRENT_TERMS_VERSION } from '../src/shared/terms.ts';
 
 const SECRET = 'test-session-secret';
@@ -29,7 +29,7 @@ function tenantWithConsent(login: string): TenantStore {
 
 /** A minimal async-iterable IncomingMessage carrying a form body. */
 function fakeReq(method: string, path: string, opts: { login: string; body?: string }): IncomingMessage {
-  const cookie = `qb_session=${signCookie(opts.login, SECRET)}`;
+  const cookie = `qb_session=${sessionCookieValue(opts.login, SECRET)}`;
   const body = opts.body ?? '';
   async function* gen(): AsyncGenerator<Buffer> {
     if (body) yield Buffer.from(body, 'utf8');

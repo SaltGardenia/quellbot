@@ -191,9 +191,20 @@ async function primaryVerifiedEmail(accessToken: string, publicEmail: string | n
   return publicEmail;
 }
 
-export function sessionLogin(req: IncomingMessage, sessionSecret: string): string | null {
+const SESSION_TTL_MS = 7 * 864e5;
+/** The signed session value carries its issue time, so a captured cookie stops working after the TTL even though the secret never rotates. */
+export function sessionCookieValue(login: string, sessionSecret: string, now = Date.now()): string {
+  return signCookie(`${login}|${now}`, sessionSecret);
+}
+export function sessionLogin(req: IncomingMessage, sessionSecret: string, now = Date.now()): string | null {
   const c = cookies(req)[COOKIE];
-  return c ? verifyCookie(c, sessionSecret) : null;
+  const v = c ? verifyCookie(c, sessionSecret) : null;
+  if (!v) return null;
+  const bar = v.lastIndexOf('|');
+  if (bar <= 0) return null; // legacy cookie without an issue time: sign in again
+  const issued = Number(v.slice(bar + 1));
+  if (!Number.isFinite(issued) || issued > now || now - issued > SESSION_TTL_MS) return null;
+  return v.slice(0, bar);
 }
 
 /**
@@ -396,6 +407,9 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       }
       if (inviteEmail) deps.tenant.acceptEmailInvite(inviteEmail, login);
       const isNewAccount = !deps.tenant.getAccount(login);
+      // A soft-deleted account that signs in before the purge is reactivated;
+      // its secrets are gone, so setup starts over.
+      const reactivated = deps.tenant.reactivateAccount(login);
       deps.tenant.ensureAccount(login, isAdmin ? 'admin-seed' : 'oauth', {
         ...(isAdmin ? { role: 'admin' as const } : {}),
         ...(email ? { email } : {}),
@@ -420,7 +434,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       const needConsent = needsConsent(deps.tenant.acceptedTermsVersion(login));
       const next = safeAppPath(jar[NEXT]);
       redirect(res, needConsent ? '/app/consent' : next ?? '/app', [
-        cookie(COOKIE, signCookie(login, deps.sessionSecret), 604800),
+        cookie(COOKIE, sessionCookieValue(login, deps.sessionSecret), 604800),
         `${STATE}=; Path=/; Max-Age=0`,
         `${INVITE}=; Path=/; Max-Age=0`,
         ...(needConsent && next ? [] : [`${NEXT}=; Path=/; Max-Age=0`]),
@@ -435,7 +449,8 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
   if (path === '/auth/logout') {
     // Attributes must match the cookie that was set, Secure included, or the
     // browser treats this as a different cookie and the session survives logout.
-    redirect(res, '/app', `${COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${secureCookies ? '; Secure' : ''}`);
+    const deleted = url.searchParams.get('deleted') === '1';
+    redirect(res, deleted ? '/app?deleted=1' : '/app', `${COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${secureCookies ? '; Secure' : ''}`);
     return true;
   }
 
@@ -469,7 +484,10 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       redirect(res, to.startsWith('/app') ? to : '/app', `${THEME}=${next}; SameSite=Lax; Path=/; Max-Age=31536000`);
       return true;
     }
-    const login = sessionLogin(req, deps.sessionSecret);
+    // A soft-deleted account is signed out everywhere at once: any session it
+    // still holds on another browser stops here, not only the one that deleted.
+    const sessionUser = sessionLogin(req, deps.sessionSecret);
+    const login = sessionUser && !deps.tenant.isDeleted(sessionUser) ? sessionUser : null;
     if (!login) {
       // Remember where the visitor was headed (a pricing CTA deep-links to
       // /app/billing/checkout) so the GitHub button resumes there instead of
@@ -590,6 +608,17 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       deps.tenant.setDefaultLane(login, lane);
       deps.tenant.setCodexDefaults(login, (body['codexModel'] ?? '').trim() || null, (body['codexEffort'] ?? '').trim() || null);
       redirect(res, '/app/connections?lane=ok');
+      return true;
+    }
+    if (path === '/app/api/account/delete' && req.method === 'POST') {
+      const body = postBody;
+      if ((body['confirm'] ?? '').trim().toLowerCase() !== login.toLowerCase()) {
+        redirect(res, '/app/connections?err=confirm_login');
+        return true;
+      }
+      deps.tenant.softDeleteAccount(login);
+      deps.log?.(`[account] @${login} requested deletion; secrets cleared, purge scheduled`);
+      redirect(res, '/auth/logout?deleted=1', `${COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${secureCookies ? '; Secure' : ''}`);
       return true;
     }
     if (req.method === 'POST' && path === '/app/api/fly') {
@@ -1523,6 +1552,14 @@ async function viewConnections(deps: DashboardDeps, login: string, url: URL): Pr
       ${defaultLane === 'codex' && !codex ? '<p class="testline mt10 warn">Codex is your default lane but no Codex account is connected. Connect one above, or switch the default back to Claude.</p>' : ''}
     </div>
     ${flyCard}
+    <div class="card" id="delete-account">
+      <div class="cardtitle">Delete account</div>
+      <p class="dim sm mt6">Disconnects every credential and runner immediately and schedules the account, its run history, and activity for removal. Uninstall the GitHub App separately to revoke repository access. Signing in again before the purge cancels it. A Pro subscription is not cancelled by this; cancel it from Plan &amp; billing first.</p>
+      <form method="POST" action="/app/api/account/delete" class="mt12" onsubmit="return confirm(&quot;Delete this account? Credentials are removed now and the account is purged later.&quot;)">
+        <div class="field"><label for="del-confirm">Type <span class="mono">${escapeHtml(login)}</span> to confirm</label><input id="del-confirm" name="confirm" autocomplete="off" class="mono" required></div>
+        <div class="formactions mt12"><button class="btn btnd" type="submit">Delete my account</button></div>
+      </form>
+    </div>
   </div>`;
 }
 
@@ -2105,6 +2142,7 @@ function flash(url: URL): string {
   // moment after the redirect.
   if (q.get('status') === 'success') return banner('ok', 'Payment received. Your plan activates within a few seconds, refresh if it still says Free.');
   if (q.get('err') === 'billing_unavailable') return banner('bad', "Couldn't reach the payment provider. Try again in a moment.");
+  if (q.get('err') === 'confirm_login') return banner('bad', 'Type your GitHub login exactly to confirm account deletion.');
   if (q.get('err') === 'no_subscription') return banner('warn', 'We could not find a billing record for this account. To cancel or change your plan, email <a href="mailto:support@quellbot.dev">support@quellbot.dev</a> and we will do it the same day.');
   return '';
 }

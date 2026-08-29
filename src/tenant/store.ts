@@ -130,6 +130,8 @@ export interface Account {
   /** Terms/Privacy version this account accepted; undefined = never accepted. */
   termsVersion?: string;
   termsAcceptedAt?: Date;
+  /** Soft delete: the account asked to be removed; a scheduled purge follows. */
+  deletedAt?: Date;
   /** Billing. Absent = never subscribed, which reads as the free plan. */
   dodoCustomerId?: string;
   dodoSubscriptionId?: string;
@@ -195,7 +197,7 @@ export class TenantStore {
         createdAt: new Date(r['created_at'] as string),
         ...(r['accepted_at'] ? { acceptedAt: new Date(r['accepted_at'] as string) } : {}),
       });
-    for (const r of await sql`select login, invited_by, created_at, role, email, default_model, default_lane, codex_model, codex_effort, pr_review_on, pr_review_max_adds, ci_triage_on, monthly_cap_cents, per_run_cap_cents, max_model_calls_per_run, terms_accepted_at, terms_version, dodo_customer_id, dodo_subscription_id, subscription_status, subscription_renews_at, subscription_event_at, plan_id, welcome_email_at, first_result_email_at from accounts`)
+    for (const r of await sql`select login, invited_by, created_at, role, email, default_model, default_lane, codex_model, codex_effort, pr_review_on, pr_review_max_adds, ci_triage_on, monthly_cap_cents, per_run_cap_cents, max_model_calls_per_run, terms_accepted_at, terms_version, dodo_customer_id, dodo_subscription_id, subscription_status, subscription_renews_at, subscription_event_at, plan_id, welcome_email_at, first_result_email_at, deleted_at from accounts`)
       this.accounts.set(String(r['login']).toLowerCase(), {
         login: r['login'] as string,
         invitedBy: r['invited_by'] as string,
@@ -214,6 +216,7 @@ export class TenantStore {
         ...(r['max_model_calls_per_run'] != null ? { maxModelCallsPerRun: r['max_model_calls_per_run'] as number } : {}),
         ...(r['terms_version'] ? { termsVersion: r['terms_version'] as string } : {}),
         ...(r['terms_accepted_at'] ? { termsAcceptedAt: new Date(r['terms_accepted_at'] as string) } : {}),
+        ...(r['deleted_at'] ? { deletedAt: new Date(r['deleted_at'] as string) } : {}),
         ...(r['dodo_customer_id'] ? { dodoCustomerId: r['dodo_customer_id'] as string } : {}),
         ...(r['dodo_subscription_id'] ? { dodoSubscriptionId: r['dodo_subscription_id'] as string } : {}),
         ...(r['subscription_status'] ? { subscriptionStatus: r['subscription_status'] as string } : {}),
@@ -338,6 +341,36 @@ export class TenantStore {
   }
   getAccount(login: string): Account | undefined {
     return this.accounts.get(login.toLowerCase());
+  }
+  /**
+   * Soft delete: mark the account and drop every secret it holds right away, so
+   * nothing can run on its behalf while the scheduled purge is pending. Signing
+   * in again before the purge reactivates the account.
+   */
+  softDeleteAccount(login: string, at = new Date()): void {
+    const key = login.toLowerCase();
+    const acct = this.accounts.get(key);
+    if (!acct) return;
+    acct.deletedAt = at;
+    delete acct.email;
+    this.clearAccountCredential(key);
+    this.clearCodexCredential(key);
+    this.clearAccountFly(key);
+    // Legacy repo-scoped overrides can hold their own credential, runner, and env.
+    for (const { repo } of this.listRepoSettingsForAccount(key)) {
+      this.setRepoSettings(repo, { credential: undefined, fly: undefined, env: undefined } as unknown as Partial<RepoSettings>);
+    }
+    this.p((sql) => sql`update accounts set deleted_at = ${at.toISOString()}, email = null where login = ${key}`);
+  }
+  reactivateAccount(login: string): boolean {
+    const acct = this.accounts.get(login.toLowerCase());
+    if (!acct?.deletedAt) return false;
+    delete acct.deletedAt;
+    this.p((sql) => sql`update accounts set deleted_at = null where login = ${login.toLowerCase()}`);
+    return true;
+  }
+  isDeleted(login: string): boolean {
+    return Boolean(this.accounts.get(login.toLowerCase())?.deletedAt);
   }
   setRole(login: string, role: 'admin' | 'user'): void {
     this.ensureAccount(login, 'role', { role });

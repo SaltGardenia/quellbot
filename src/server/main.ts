@@ -85,7 +85,9 @@ const REQUIRE_OWN_FLY = process.env['REQUIRE_OWN_FLY'] !== 'false'; // SaaS: eac
 // Feature 008: run review/CI/reply model calls on the user's Fly runner instead
 // of in-process on the control plane. Rollout flag so the cutover is a secret
 // flip (and an instant off-switch), not an all-or-nothing deploy.
-const REVIEW_ON_RUNNER = process.env['REVIEW_ON_RUNNER'] === 'true';
+// Invariant 8: on Fly this is unconditionally on; the in-process lane exists
+// for local development only and cannot be selected in production.
+const REVIEW_ON_RUNNER = process.env['FLY_APP_NAME'] ? true : process.env['REVIEW_ON_RUNNER'] !== 'false';
 // In-flight review/CI/reply tasks awaiting their Fly machine's callback.
 const runnerTasks = new RunnerTaskRegistry();
 // Slots a run uses to return a rotated ChatGPT OAuth chain (feature 009).
@@ -1173,6 +1175,13 @@ async function reviewContext(github: RestGitHubClient, accountLogin: string, rep
   // this account, not that we quietly run the model here. See computePlacement.
   const onRunner = resolveFlyPromptRun(accountLogin, repoFullName, lane);
   const placement = computePlacement(!!onRunner, REVIEW_ON_RUNNER);
+  if (placement !== 'runner') {
+    // Loud on purpose: either the feature is silently off for this account, or
+    // (only with REVIEW_ON_RUNNER=false) model compute is about to run on the
+    // control plane. Both need to be visible in the logs to be fixed.
+    const why = RUNNER_BACKEND !== 'fly-machines' ? `runner backend is ${RUNNER_BACKEND}` : tenant.resolveFly(accountLogin, repoFullName) ? 'runner config incomplete (image or public url)' : 'no Fly runner connected';
+    console.error(`[placement] ${placement === 'off' ? 'OFF' : 'IN-PROCESS ON THE CONTROL PLANE'} account=@${accountLogin} repo=${repoFullName} lane=${lane} reason=${why} review_on_runner=${REVIEW_ON_RUNNER}`);
+  }
   if (placement === 'off') return null;
   const base = placement === 'runner' ? onRunner! : laneRunner(lane);
   const run: EngineRun = (c, m, sys, usr, opts) => base(c, m, sys, usr, { ...opts, ...(effort ? { effort } : {}) });

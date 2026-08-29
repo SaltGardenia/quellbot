@@ -6,14 +6,14 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { DashboardDeps, InstallStatus } from '../src/server/dashboard.ts';
 import { TenantStore } from '../src/tenant/store.ts';
-import { signCookie } from '../src/shared/crypto.ts';
+import { sessionCookieValue } from '../src/server/dashboard.ts';
 import { CURRENT_TERMS_VERSION } from '../src/shared/terms.ts';
 
 export const SECRET = 'test-session-secret';
 
 export function fakeReq(method: string, path: string, opts: { login?: string; body?: string; extraCookies?: string } = {}): IncomingMessage {
   const jar: string[] = [];
-  if (opts.login) jar.push(`qb_session=${signCookie(opts.login, SECRET)}`);
+  if (opts.login) jar.push(`qb_session=${sessionCookieValue(opts.login, SECRET)}`);
   if (opts.extraCookies) jar.push(opts.extraCookies);
   const body = opts.body ?? '';
   async function* gen(): AsyncGenerator<Buffer> {
