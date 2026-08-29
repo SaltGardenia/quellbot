@@ -1,17 +1,24 @@
 name: Deploy (Fly.io)
 
-# Continuous deployment of the control plane. Runs on every push to main
-# (i.e. every merged PR), or on demand. This is a CD workflow: quellbot
-# classifies runs on merge commits with no open PR as deploys, so it will
-# not offer a code fix if this one fails, it will only report.
+# Production deployment of the control plane. It runs when a repository owner
+# comments "approve" on a deploy-approval issue (opened by the Deploy request
+# workflow when a release is published), or on demand for a rollback or
+# redeploy of an existing tag. Merging to main no longer deploys anything.
+# This is a CD workflow: quellbot classifies it as a deploy, so it will not
+# offer a code fix if this fails, it will only report.
 on:
-  push:
-    branches: [main]
-  workflow_dispatch: {}   # manual redeploy / rollback of the current commit
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to deploy (for a rollback or redeploy)
+        required: true
+        type: string
 
-# Least privilege: deploying only needs to read the repo.
 permissions:
   contents: read
+  issues: write
 
 # Serialize deploys so two never overlap (also a CD signal, not just hygiene).
 concurrency:
@@ -19,17 +26,75 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  gate:
+    name: Check approval
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Only comments on deploy-approval issues by the repository owner count.
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner) ||
+      (contains(github.event.issue.labels.*.name, 'deploy-approval') &&
+       github.event.issue.state == 'open' &&
+       github.event.comment.author_association == 'OWNER')
+    outputs:
+      tag: ${{ steps.decide.outputs.tag }}
+      sha: ${{ steps.decide.outputs.sha }}
+      go: ${{ steps.decide.outputs.go }}
+    steps:
+      - name: Read the verdict
+        id: decide
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          BODY: ${{ github.event.comment.body }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          ISSUE: ${{ github.event.issue.number }}
+        run: |
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            # Only a published (non-draft) release tag may be redeployed, and only
+            # by the owner (enforced by the job condition above).
+            if [ "$(gh release view "$INPUT_TAG" --repo "$REPO" --json isDraft --jq .isDraft 2>/dev/null)" != "false" ]; then
+              echo "::error::$INPUT_TAG is not a published release"; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+            sha=$(gh api "repos/$REPO/commits/$INPUT_TAG" --jq .sha)
+            echo "tag=$INPUT_TAG" >> "$GITHUB_OUTPUT"; echo "sha=$sha" >> "$GITHUB_OUTPUT"; echo "go=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          tag=$(printf '%s' "$ISSUE_BODY" | sed -n 's/^tag: *\([^ ]*\).*/\1/p' | head -1)
+          sha=$(printf '%s' "$ISSUE_BODY" | sed -n 's/^sha: *\([0-9a-f]*\).*/\1/p' | head -1)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          word=$(printf '%s' "$BODY" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]' | cut -c1-8)
+          case "$word" in
+            approve*) echo "tag=$tag" >> "$GITHUB_OUTPUT"; echo "go=true" >> "$GITHUB_OUTPUT"
+                      gh issue comment "$ISSUE" --repo "$REPO" --body "Approved. Deploying \`$tag\` (\`$sha\`): $GITHUB_SERVER_URL/$REPO/actions/runs/$GITHUB_RUN_ID" ;;
+            reject*)  gh issue close "$ISSUE" --repo "$REPO" --comment "Rejected; not deployed."
+                      echo "go=false" >> "$GITHUB_OUTPUT" ;;
+            *)        echo "go=false" >> "$GITHUB_OUTPUT" ;;
+          esac
+
   deploy:
     name: Deploy control plane
+    needs: gate
+    if: needs.gate.outputs.go == 'true' && needs.gate.outputs.tag != '' && needs.gate.outputs.sha != ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    environment:
+      name: fly-production
+      url: https://console.quellbot.dev
+    env:
+      TAG: ${{ needs.gate.outputs.tag }}
     steps:
       # Both third-party actions are pinned to a commit SHA (not a floating
       # tag) for supply-chain safety.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          # Deploy exactly the commit that was approved, by SHA, not a tag
+          # that could have moved since.
+          ref: ${{ needs.gate.outputs.sha }}
       - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1
       - name: Deploy to Fly.io
-        run: flyctl deploy --remote-only
+        run: flyctl deploy --remote-only --image-label "$TAG"
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
       # Belt and suspenders: Fly already gates the deploy on machine health,
@@ -38,8 +103,18 @@ jobs:
         run: |
           for i in $(seq 1 10); do
             if curl -fsS https://console.quellbot.dev/healthz | grep -q '"ok":true'; then
-              echo "healthy"; exit 0
+              echo "healthy: $TAG"; exit 0
             fi
             sleep 6
           done
           echo "healthz did not report ok after deploy"; exit 1
+      - name: Close the approval issue
+        if: github.event_name == 'issue_comment' && success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh issue close "${{ github.event.issue.number }}" --repo "${{ github.repository }}" --comment "Deployed \`$TAG\` to production."
+      - name: Report a failed deploy on the issue
+        if: github.event_name == 'issue_comment' && failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh issue comment "${{ github.event.issue.number }}" --repo "${{ github.repository }}" --body "Deploy of \`$TAG\` failed: $GITHUB_SERVER_URL/${{ github.repository }}/actions/runs/$GITHUB_RUN_ID"

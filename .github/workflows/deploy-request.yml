@@ -1,0 +1,33 @@
+name: Deploy request
+
+# Publishing a release does not deploy by itself. It opens an approval issue;
+# a repository owner approves by commenting "approve" on it, which runs the
+# Deploy (Fly.io) workflow for that tag. Commenting "reject" closes it.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  request:
+    name: Open approval issue
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Create the approval issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.release.tag_name }}
+          URL: ${{ github.event.release.html_url }}
+          REPO: ${{ github.repository }}
+        run: |
+          # Pin the commit now: what gets approved is this SHA, not a tag that
+          # could be moved between the request and the approval.
+          sha=$(gh api "repos/$REPO/commits/$TAG" --jq .sha)
+          gh issue create --repo "$REPO" \
+            --title "Deploy $TAG to production?" \
+            --label deploy-approval \
+            --body "$(printf 'Release: %s\n\ntag: %s\nsha: %s\n\nComment **approve** to deploy this commit to Fly (console.quellbot.dev), or **reject** to close. Only the repository owner can approve.' "$URL" "$TAG" "$sha")"
