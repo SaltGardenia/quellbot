@@ -30,7 +30,7 @@ test('run detail escapes untrusted event kinds and tolerates a malformed report'
 test('run stream groups by calendar day, not elapsed 24 hours', async () => {
   const now = new Date();
   const lateYesterday = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) - 30 * 60_000).toISOString();
-  const body = await render('/app', [baseRun({ createdAt: lateYesterday, finishedAt: lateYesterday })], null);
+  const body = await render('/app/runs', [baseRun({ createdAt: lateYesterday, finishedAt: lateYesterday })], null);
   assert.ok(body.includes('>Yesterday<'), 'a run 30 minutes before the UTC day boundary is Yesterday');
   assert.ok(!body.includes('>Today<'));
 });
