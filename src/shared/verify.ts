@@ -127,6 +127,7 @@ export async function verifyFly(apiToken: string, app?: string): Promise<VerifyR
       method: 'POST',
       headers: { Authorization: `Bearer ${apiToken}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ query: '{ viewer { email } }' }),
+      signal: AbortSignal.timeout(10_000),
     });
     if (gql.status === 401) return { ok: false, detail: 'Fly rejected this token (401).' };
     const data = (await gql.json().catch(() => ({}))) as { data?: { viewer?: { email?: string } }; errors?: unknown };
@@ -135,10 +136,11 @@ export async function verifyFly(apiToken: string, app?: string): Promise<VerifyR
     if (app) {
       const res = await fetch(`${FLY_MACHINES}/apps/${encodeURIComponent(app)}`, {
         headers: { Authorization: `Bearer ${apiToken}` },
+        signal: AbortSignal.timeout(10_000),
       });
       if (res.status === 401 || res.status === 403) return { ok: false, detail: `Fly rejected this token for app "${app}" (${res.status}).` };
       if (res.status === 404) {
-        return { ok: true, detail: `Token valid${email ? ` (${email})` : ''}, but app "${app}" doesn't exist yet - build the sandbox image into it.`, meta: { appExists: false } };
+        return { ok: true, detail: `Token valid${email ? ` (${email})` : ''}, the sandbox app "${app}" will be created on your first run.`, meta: { appExists: false } };
       }
       if (res.ok) return { ok: true, detail: `Connected to Fly app "${app}"${email ? ` (${email})` : ''}.`, meta: { appExists: true } };
       return { ok: true, detail: `Token valid; app check returned ${res.status}.`, meta: { appExists: false } };

@@ -51,6 +51,7 @@ export function createMailer(opts: MailerOptions): Mailer {
       const res = await fetch(`${RESEND_API}/emails`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(15_000),
         body: JSON.stringify({
           from,
           to: a.to,

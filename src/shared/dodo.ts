@@ -64,6 +64,7 @@ async function dodoApi<T>(cfg: DodoConfig, path: string, body?: unknown): Promis
     method: 'POST',
     headers: { authorization: `Bearer ${cfg.apiKey}`, 'content-type': 'application/json' },
     ...(body ? { body: JSON.stringify(body) } : {}),
+    signal: AbortSignal.timeout(15_000),
   });
   const text = await res.text();
   if (!res.ok) throw new Error(`Dodo POST ${path} -> ${res.status}: ${text.slice(0, 200)}`);

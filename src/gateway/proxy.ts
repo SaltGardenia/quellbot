@@ -14,6 +14,7 @@
  *
  * `extractUsage` is pure and unit-tested; the HTTP handler wires it up.
  */
+import { readCappedBody } from '../server/body.ts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { CredentialProvider, GatewayTokenStore, RunStore, TokenUsage } from '../ports/index.ts';
 import { sha256 } from '../shared/crypto.ts';
@@ -85,10 +86,8 @@ function mapUsage(u: RawUsage): TokenUsage {
   };
 }
 
-async function readBody(req: IncomingMessage): Promise<Buffer> {
-  const chunks: Buffer[] = [];
-  for await (const c of req) chunks.push(c as Buffer);
-  return Buffer.concat(chunks);
+function readBody(req: IncomingMessage): Promise<Buffer> {
+  return readCappedBody(req, 4_000_000);
 }
 
 function errorJson(res: ServerResponse, status: number, type: string, message: string): void {

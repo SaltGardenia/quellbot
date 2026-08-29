@@ -29,6 +29,7 @@ async function ghApi<T>(path: string, bearer: string, method = 'GET'): Promise<T
       'User-Agent': 'quellbot',
       'X-GitHub-Api-Version': '2022-11-28',
     },
+    signal: AbortSignal.timeout(15_000),
   });
   const text = await res.text();
   if (!res.ok) throw new Error(`GitHub ${method} ${path} -> ${res.status}: ${text.slice(0, 300)}`);
@@ -62,8 +63,16 @@ export function getApp(jwt: string): Promise<AppInfo> {
   return ghApi<AppInfo>('/app', jwt);
 }
 
-export function listInstallations(jwt: string): Promise<Installation[]> {
-  return ghApi<Installation[]>('/app/installations', jwt);
+export async function listInstallations(jwt: string): Promise<Installation[]> {
+  // GitHub pages this at 30 by default; past that an account would look
+  // uninstalled to every console page, so walk every page.
+  const all: Installation[] = [];
+  for (let page = 1; page <= 50; page++) {
+    const batch = await ghApi<Installation[]>(`/app/installations?per_page=100&page=${page}`, jwt);
+    all.push(...batch);
+    if (batch.length < 100) break;
+  }
+  return all;
 }
 
 export function createInstallationToken(jwt: string, installationId: number): Promise<InstallationToken> {

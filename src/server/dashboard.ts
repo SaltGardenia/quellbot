@@ -332,7 +332,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
 
   if (path === '/auth/github') {
     if (!deps.clientId || !deps.clientSecret) {
-      html(res, 500, minimalPage('Not configured', 'This deployment is missing its GitHub OAuth credentials. An operator must set <code>GITHUB_APP_CLIENT_ID</code> and <code>GITHUB_OAUTH_CLIENT_SECRET</code>.', themeCookie(req)));
+      html(res, 500, minimalPage('Sign-in is unavailable', 'Sign-in is not set up on this deployment yet. This is on our side, not yours; write to support and we will sort it out.', themeCookie(req)));
       return true;
     }
     const state = generateToken().slice(0, 24);
@@ -427,7 +427,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       ]);
     } catch (err) {
       deps.log?.(`[oauth] ${(err as Error).message}`);
-      html(res, 502, minimalPage('Sign-in failed', 'Could not complete GitHub sign-in. Check the App OAuth config (client secret + callback URL).', themeCookie(req)));
+      html(res, 502, minimalPage('Sign-in failed', 'GitHub did not complete the sign-in. Try again; if it keeps happening, write to support.', themeCookie(req)));
     }
     return true;
   }
@@ -602,18 +602,14 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
         redirect(res, `${back}?fly=cleared`);
         return true;
       }
-      // Only the token is required; the sandbox app + image default (overridable).
-      const app = (body['app'] ?? '').trim() || deps.flyDefaults.app;
-      const image = (body['image'] ?? '').trim() || deps.flyDefaults.image;
-      const v = await verifyFly(apiToken, app || undefined); // verify before saving
-      if (v.ok && app && image) {
-        deps.tenant.setAccountFly(login, apiToken, app, image);
-        redirect(res, `${back}?fly=ok&msg=${encodeURIComponent(v.detail)}`);
-      } else if (v.ok) {
-        redirect(res, `${back}?fly=partial&msg=${encodeURIComponent('Token valid, but this deployment has no default sandbox image. Add an image ref under Advanced.')}`);
-      } else {
-        redirect(res, `${back}?fly=bad&msg=${encodeURIComponent(v.detail)}`);
-      }
+      // Same verify-then-store path as the CLI, so the browser and the terminal
+      // agree on the per-account sandbox app name (Fly app names are global).
+      const v = await connectCredential(deps.tenant, login, 'fly', apiToken, {
+        app: (body['app'] ?? '').trim(), image: (body['image'] ?? '').trim(), defaultImage: deps.flyDefaults.image,
+      });
+      const detail = v.ok || !v.detail.includes('no sandbox image') ? v.detail
+        : 'This deployment is not finished: no sandbox image is configured. Email support@quellbot.dev.';
+      redirect(res, `${back}?fly=${v.ok ? 'ok' : 'bad'}&msg=${encodeURIComponent(detail)}`);
       return true;
     }
     if (req.method === 'POST' && path === '/app/api/repo') {
@@ -859,7 +855,7 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
   let body = '';
   if (view === 'run' && ctx.runId) {
     const detail = await deps.data.run(login, isAdmin, ctx.runId);
-    body = detail ? viewRunDetail(detail) : `<div class="card"><p class="dim">Run not found.</p></div>`;
+    body = detail ? viewRunDetail(detail) : `<a href="/app/runs" class="backlink">← Runs</a><div class="card"><div class="b">Run not found</div><p class="dim sm mt6">It may belong to another account, or it was a review, CI triage, or reply, which live on GitHub rather than here.</p></div>`;
   } else if (view === 'runs') body = viewRuns(snap, ctx.url);
   else if (view === 'repos') {
     const [inst, models] = await Promise.all([
@@ -892,7 +888,7 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
     billing: ['Plan & billing', planLabel(deps, login)],
     alerts: ['Alerts', ''],
     setup: ['Get started', 'first run in minutes'],
-    invites: ['Team & invites', humanCount(deps.tenant.listEmailInvites().length, 'invite')],
+    invites: ['Invitations', humanCount(deps.tenant.listEmailInvites().length, 'invite')],
   };
   const [title, sub] = titles[view];
   return shell({ view, title, sub, ctx, activeCount, snap, body, unread });
@@ -910,13 +906,13 @@ function shell(o: { view: View; title: string; sub: string; ctx: Ctx; activeCoun
   const spendPct = o.snap.monthlyCapCents > 0 ? Math.min(100, Math.round((o.snap.spendCents / o.snap.monthlyCapCents) * 100)) : 0;
   const nav = (v: View | 'run', href: string, label: string, icon: string, extra = '') => {
     const on = o.view === v || (v === 'runs' && o.view === 'run');
-    return `<a href="${href}" class="navlink${on ? ' on' : ''}">${icon}<span>${label}</span>${extra}</a>`;
+    return `<a href="${href}" class="navlink${on ? ' on' : ''}" aria-label="${label}"${on ? ' aria-current="page"' : ''}>${icon}<span>${label}</span>${extra}</a>`;
   };
   const recent = snap.runs.slice(0, 3);
   return `<!doctype html><html lang="en" data-theme="${theme}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>quellbot · ${escapeHtml(o.title)}</title>${HEAD}</head><body>
 <div class="app">
   <aside class="side">
-    <div class="side-logo">${LOGO(26)}<span><b>quell</b><span class="q">bot</span></span><span class="verchip">v0.1</span></div>
+    <div class="side-logo">${LOGO(26)}<span><b>quell</b><span class="q">bot</span></span></div>
     <nav class="nav">
       ${setupOpen ? nav('setup', '/app/setup', 'Get started', NAV.setup) : ''}
       ${nav('overview', '/app', 'Overview', NAV.overview)}
@@ -929,7 +925,7 @@ function shell(o: { view: View; title: string; sub: string; ctx: Ctx; activeCoun
       ${nav('conn', '/app/connections', 'Connections', NAV.conn)}
       ${nav('triggers', '/app/triggers', 'Triggers', NAV.triggers)}
       ${nav('alerts', '/app/alerts', 'Alerts', NAV.alerts, o.unread ? `<span class="navbadge">${o.unread}</span>` : '')}
-      ${isAdmin ? nav('invites', '/app/invitations', 'Team & invites', NAV.invites) : ''}
+      ${isAdmin ? nav('invites', '/app/invitations', 'Invitations', NAV.invites) : ''}
     </nav>
     <div class="side-foot">
       <div class="spendcard">
@@ -979,9 +975,11 @@ async function qbTest(kind){
     else if(kind==='fly'){var t=document.getElementById('fly-token'),a=document.getElementById('fly-app');if(t){var b2=new URLSearchParams();b2.set('apiToken',(t.value||'').trim());b2.set('app',a?(a.value||'').trim():'');opts={method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:b2.toString()};}}
     else if(kind==='codex'){var cs=document.getElementById('codex-secret'),ck=document.getElementById('codex-kind');if(cs){var b3=new URLSearchParams();b3.set('secret',(cs.value||'').trim());b3.set('kind',ck?ck.value:'openai_api_key');opts={method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:b3.toString()};}}
     var r=await fetch('/app/api/test/'+kind,opts),d=await r.json();
+    var unk=!d.ok&&/^Could not (reach|check)/.test(d.detail||'');
     if(pill){if(d.ok){pill.className='pill ok';pill.innerHTML='<span class="dot"></span>'+(kind==='github'?('Installed'+(d.repoCount?' · '+d.repoCount+' repos':'')):'Connected');}
+      else if(unk){pill.className=prev;}
       else{pill.className='pill '+(kind==='fly'?'warn':'bad');pill.innerHTML='<span class="dot"></span>'+(kind==='github'?'Not installed':(kind==='fly'?'Required':'Not connected'));}}
-    if(line){line.className='testline '+(d.ok?'ok':(kind==='fly'?'':'bad'));line.textContent=d.detail||'';}
+    if(line){line.className='testline '+(d.ok?'ok':(unk||kind==='fly'?'':'bad'));line.textContent=unk?'Could not reach the provider to test right now. Your saved credential is unchanged; try again in a moment.':(d.detail||'');}
   }catch(e){if(pill)pill.className=prev;if(line)line.textContent='Test failed: '+e.message;}
 }
 window.addEventListener('DOMContentLoaded',function(){ if(document.getElementById('github-pill')) qbTest('github'); });
@@ -1120,7 +1118,7 @@ function viewRunDetail(r: RunDetail): string {
     const t = new Date(e.ts).toISOString().slice(11, 19);
     if (e.kind === 'state_change' && d.to) return logline(t, d.to === 'pr_opened' ? 'ok' : statusTone(d.to) === 'bad' ? 'bad' : 'ink', statusMeta(d.to).label.toLowerCase(), d.from ? `<span class="faint">from ${escapeHtml(d.from)}</span>` : '');
     return logline(t, 'ink', e.kind, d.message ? escapeHtml(String(d.message)) : '');
-  }).join('') : '<div class="logline faint">No events recorded yet. Agent output stays inside the sandbox and is never sent to us.</div>';
+  }).join('') : '<div class="logline faint">No events recorded yet. Agent output stays inside the sandbox; only what it writes in the PR reaches you.</div>';
   return `
   <a href="/app/runs" class="backlink">← Runs</a>
   <div class="detailhead">
@@ -1327,7 +1325,7 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
   document.addEventListener('keydown',function(e){if(e.key==='Escape'&&modal&&!modal.hidden)closeModal();});
   if(ar)ar.addEventListener('click',function(){openModal('');});
   var form=document.getElementById('repoform');
-  if(form)form.addEventListener('submit',function(e){e.preventDefault();var d={};['repo','model','lane','effort','budgetCents','env','triggerLabel','triggerSlug','triggerCommand'].forEach(function(k){var el=form.querySelector('[name='+k+']');if(el)d[k]=el.value;});if((d.repo||'').indexOf('/')<0){document.getElementById('f_repo').focus();return;}var sv=document.getElementById('modalsave');sv.disabled=true;sv.textContent='Saving\\u2026';post('/app/api/repo',d).then(function(r){if(r.ok)location.reload();else{sv.disabled=false;sv.textContent='Save';}}).catch(function(){sv.disabled=false;sv.textContent='Save';});});
+  if(form)form.addEventListener('submit',function(e){e.preventDefault();var d={};['repo','model','codexModel','lane','effort','budgetCents','env','triggerSlugs','autoBuild'].forEach(function(k){var el=form.querySelector('[name='+k+']');if(el)d[k]=el.value;});if((d.repo||'').indexOf('/')<0){document.getElementById('f_repo').focus();return;}var sv=document.getElementById('modalsave');sv.disabled=true;sv.textContent='Saving\\u2026';post('/app/api/repo',d).then(function(r){if(r.ok)location.reload();else{sv.disabled=false;sv.textContent='Save';}}).catch(function(){sv.disabled=false;sv.textContent='Save';});});
   applyFilter();
 })();
 </script>`;
@@ -1434,7 +1432,7 @@ async function viewConnections(deps: DashboardDeps, login: string, url: URL): Pr
             </div>
             <p class="faint sm mt6">Leave blank to use the deployment defaults.</p>
           </details>
-          <div class="formactions mt18"><button class="btn btnp" type="submit">Verify &amp; save</button><button class="btn btns" type="button" onclick="qbTest('fly')">Test connection</button>${fly ? '<button class="btn btnd ml-a" type="submit" name="apiToken" value="">Disconnect</button>' : ''}</div>
+          <div class="formactions mt18"><button class="btn btnp" type="submit">Verify &amp; save</button><button class="btn btns" type="button" onclick="qbTest('fly')">Test connection</button>${fly ? '<button class="btn btnd ml-a" type="submit" name="apiToken" value="" onclick="return confirm(&quot;Disconnect the Fly runner? Runs stop until you connect one again.&quot;)">Disconnect</button>' : ''}</div>
         </form>
         </details>
         <p class="testline mt10" id="fly-line">${fly ? `Connected - app ${escapeHtml(fly.app)}, token ${escapeHtml(fly.lastFour)}` : ''}</p>
@@ -1464,7 +1462,7 @@ async function viewConnections(deps: DashboardDeps, login: string, url: URL): Pr
         <p class="testline mt10" id="claude-line"></p>
 
         <details class="mt18"><summary>Paste a token or API key instead</summary>
-          <p class="faint sm mt10">Run <code>claude setup-token</code> and paste the <code>sk-ant-oat01-…</code> value, or paste an Anthropic API key. Stored encrypted; never enters a sandbox.</p>
+          <p class="faint sm mt10">Run <code>claude setup-token</code> and paste the <code>sk-ant-oat01-…</code> value, or paste an Anthropic API key. Stored encrypted; handed only to the ephemeral machine in your own Fly account, for the length of a run.</p>
           <form method="POST" action="/app/api/credential" class="mt10">
             <div class="row-cred">
               <div class="field"><label>Credential type</label><select name="kind" id="claude-kind"><option value="claude_oauth_token">Claude subscription token</option><option value="anthropic_api_key">Anthropic API key</option></select></div>
@@ -1473,7 +1471,7 @@ async function viewConnections(deps: DashboardDeps, login: string, url: URL): Pr
             <div class="formactions mt14">
               <button class="btn btnp" type="submit">Verify &amp; save</button>
               <button class="btn btns" type="button" onclick="qbTest('claude')">Test connection</button>
-              ${cred ? '<button class="btn btnd ml-a" type="submit" name="secret" value="">Disconnect</button>' : ''}
+              ${cred ? '<button class="btn btnd ml-a" type="submit" name="secret" value="" onclick="return confirm(&quot;Disconnect this credential? Runs on this lane stop until you connect one again.&quot;)">Disconnect</button>' : ''}
             </div>
           </form>
         </details>
@@ -1501,7 +1499,7 @@ async function viewConnections(deps: DashboardDeps, login: string, url: URL): Pr
           <form method="POST" action="/app/api/codex" class="mt10">
             <input type="hidden" name="kind" value="openai_api_key">
             <div class="field"><label>${codex ? 'Replace with an API key' : 'OpenAI API key'}</label><input name="secret" id="codex-secret" type="password" placeholder="sk-..." autocomplete="off" class="mono"></div>
-            <div class="formactions mt14"><button class="btn btnp" type="submit">Verify &amp; save</button><button class="btn btns" type="button" onclick="qbTest('codex')">Test connection</button>${codex ? '<button class="btn btnd ml-a" type="submit" name="secret" value="">Disconnect</button>' : ''}</div>
+            <div class="formactions mt14"><button class="btn btnp" type="submit">Verify &amp; save</button><button class="btn btns" type="button" onclick="qbTest('codex')">Test connection</button>${codex ? '<button class="btn btnd ml-a" type="submit" name="secret" value="" onclick="return confirm(&quot;Disconnect this credential? Runs on this lane stop until you connect one again.&quot;)">Disconnect</button>' : ''}</div>
           </form>
         </details>
       </div>
@@ -1695,8 +1693,8 @@ export function signinPage(deps: DashboardDeps, theme: 'dark' | 'light', state: 
     ? `<div class="deny-ico">${ICON.warn}</div>
        <h1>${login ? '@' + escapeHtml(login) : 'This account'} isn't on the invite list</h1>
        <p class="lead">This is an invitation-only deployment. An admin has to add your GitHub account before you can sign in.</p>
-       <div class="card bd"><div class="dim sm">Ask an admin to send an invite to your email, then return here. If you're the operator, add your login to <code>ADMIN_LOGINS</code>.</div></div>
-       <a class="btn btns mt22" href="/auth/github">Try a different account</a>`
+       <div class="card bd"><div class="dim sm">Ask for an invite at <a href="mailto:support@quellbot.dev">support@quellbot.dev</a>, then return here.</div></div>
+       <a class="btn btns mt22" href="https://github.com/logout" rel="noopener">Sign out of GitHub and try another account</a>`
     : `<h1>${buying ? 'Sign in to continue to checkout' : 'Sign in to quellbot'}</h1>
        <p class="lead">${buying
         ? 'One GitHub sign-in and you go straight to secure checkout. New here? Signing in creates your account on the way.'
@@ -1929,10 +1927,10 @@ function viewSetup(deps: DashboardDeps, login: string, snap: Snapshot, inst: Ins
     ? `<span class="pill ok"><span class="dot"></span>Pro active</span>`
     : `<span class="pill warn" id="plan-pill"><span class="dot"></span>Payment received &middot; activating&hellip;</span>`;
   const hero = fromCheckout
-    ? `<div class="proclaim"><div class="grow min0"><h2>You're Pro. Let's put it to work.</h2><p class="dim sm" style="margin:6px 0 0">Private repositories are unlocked for your whole account, personal and organization alike.</p></div>${pill}</div>${pro ? '' : PLAN_POLL}`
+    ? `<div class="proclaim"><div class="grow min0"><h2>${pro ? "You're Pro. Let's put it to work." : 'Payment received. Activating Pro.'}</h2><p class="dim sm" style="margin:6px 0 0">Private repositories are unlocked for your whole account, personal and organization alike.</p></div>${pill}</div>${pro ? '' : PLAN_POLL}`
     : '';
 
-  return `${fromCheckout ? hero : flash(url)}
+  return `${planGateBanner(deps, login, inst)}${fromCheckout ? hero : flash(url)}
   <div class="card" style="margin-bottom:14px">
     <div class="kick">Setup</div>
     <div class="bignum mt10">${allDone ? 'All set.' : `${done} of ${states.length} done`}</div>
@@ -1943,7 +1941,7 @@ function viewSetup(deps: DashboardDeps, login: string, snap: Snapshot, inst: Ins
 }
 
 /** Poll the plan state after checkout until the webhook flips it to Pro. */
-const PLAN_POLL = `<script>(function(){var p=document.getElementById('plan-pill');if(!p)return;var n=0,t=setInterval(function(){if(++n>45){clearInterval(t);return;}fetch('/app/api/plan-state',{headers:{'x-requested-with':'fetch'}}).then(function(r){return r.json()}).then(function(d){if(d&&d.plan==='pro'){clearInterval(t);p.className='pill ok';p.innerHTML='<span class=\\"dot\\"></span>Pro active';}}).catch(function(){});},2000);})();</script>`;
+const PLAN_POLL = `<script>(function(){var p=document.getElementById('plan-pill');if(!p)return;var n=0,t=setInterval(function(){if(++n>45){clearInterval(t);p.className='pill warn';p.innerHTML='<span class=\\"dot\\"></span>Not active yet. Email support@quellbot.dev';return;}fetch('/app/api/plan-state',{headers:{'x-requested-with':'fetch'}}).then(function(r){return r.json()}).then(function(d){if(d&&d.plan==='pro'){clearInterval(t);p.className='pill ok';p.innerHTML='<span class=\\"dot\\"></span>Pro active';}}).catch(function(){});},2000);})();</script>`;
 
 /**
  * Plan & billing.
@@ -1971,7 +1969,7 @@ function viewBilling(deps: DashboardDeps, login: string, url: URL): string {
   ${flash(url)}
   <div class="col">
     ${attention ? `<div class="banner bad">Your last payment did not go through, so the subscription is on hold. Private repositories keep working while the card is retried. Update your payment method to clear it.</div>` : ''}
-    ${status === 'cancelled' ? `<div class="banner">Your subscription is cancelled and will not renew${renews ? ` on ${escapeHtml(renews.toISOString().slice(0, 10))}` : ''}. Private repositories keep working until then.</div>` : ''}
+    ${status === 'cancelled' ? `<div class="banner">Cancelled. Private repositories keep working until ${renews ? escapeHtml(renews.toISOString().slice(0, 10)) : 'the end of the paid period'}, then the account drops to Free. Nothing is deleted.</div>` : ''}
     <div class="card">
       <div class="row-end">
         <div>
@@ -1985,7 +1983,7 @@ function viewBilling(deps: DashboardDeps, login: string, url: URL): string {
       <div class="col" style="gap:9px">
         ${row('<b>Private repositories</b>, personal and organization alike')}
         ${row('Unlimited runs. No seats, no metering, no credits')}
-        ${row('Priority support: <a href="mailto:support@quellbot.dev">support@quellbot.dev</a>')}
+        ${row('Support: <a href="mailto:support@quellbot.dev">support@quellbot.dev</a>')}
       </div>
     </div>
   </div>`;
@@ -2008,9 +2006,10 @@ function viewBilling(deps: DashboardDeps, login: string, url: URL): string {
         <div class="col" style="gap:9px">
           ${row('<b>Private repositories</b>, personal and organization')}
           ${row('Unlimited runs, no metering, ever')}
-          ${row('Priority support')}
+          ${row('Cancel any time; access runs to the end of the period')}
         </div>
         <div class="mt18"><a class="btn btnp" href="/app/billing/checkout?period=monthly">Upgrade to Pro</a></div>
+        <p class="faint sm mt10">USD. Renews automatically at ${escapeHtml(billing.proLabel)} until you cancel.</p>
       </div>
       <div class="card">
         <div class="kick">Pro yearly</div>
@@ -2019,9 +2018,10 @@ function viewBilling(deps: DashboardDeps, login: string, url: URL): string {
         <div class="col" style="gap:9px">
           ${row('Everything in Pro, identical product')}
           ${row('One charge, one receipt, easy to expense')}
-          ${row('Launch price locked in while subscribed')}
+          ${row('Cancel any time; access runs to the end of the year')}
         </div>
         <div class="mt18"><a class="btn btns" href="/app/billing/checkout?period=yearly">Get 2 months free</a></div>
+        <p class="faint sm mt10">USD. Renews automatically at ${escapeHtml(billing.yearlyLabel)} until you cancel.</p>
       </div>
     </div>
 
@@ -2031,7 +2031,7 @@ function viewBilling(deps: DashboardDeps, login: string, url: URL): string {
 
 function minimalPage(title: string, body: string, theme: 'dark' | 'light'): string {
   return `<!doctype html><html lang="en" data-theme="${theme}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)} · quellbot</title>${HEAD}</head><body>
-<div class="signin"><div class="signin-left"><div class="signin-brand">${LOGO(24).replace('class="mark"', 'class="mark draw"')}<span><b>quell</b><span class="q">bot</span></span></div><div class="signin-card"><h1>${escapeHtml(title)}</h1><p class="lead">${body}</p></div></div><div class="signin-right"><div class="glow"></div></div></div></body></html>`;
+<div class="signin"><div class="signin-left"><div class="signin-brand">${LOGO(24).replace('class="mark"', 'class="mark draw"')}<span><b>quell</b><span class="q">bot</span></span></div><div class="signin-card"><h1>${escapeHtml(title)}</h1><p class="lead">${body}</p><p class="dim sm mt14"><a href="/app">Back to the console</a> &middot; <a href="mailto:support@quellbot.dev">support@quellbot.dev</a></p></div></div><div class="signin-right"><div class="glow"></div></div></div></body></html>`;
 }
 
 // ------------------------------- shared bits -------------------------------
@@ -2101,7 +2101,7 @@ function flash(url: URL): string {
   // moment after the redirect.
   if (q.get('status') === 'success') return banner('ok', 'Payment received. Your plan activates within a few seconds, refresh if it still says Free.');
   if (q.get('err') === 'billing_unavailable') return banner('bad', "Couldn't reach the payment provider. Try again in a moment.");
-  if (q.get('err') === 'no_subscription') return banner('warn', 'No subscription to manage yet.');
+  if (q.get('err') === 'no_subscription') return banner('warn', 'We could not find a billing record for this account. To cancel or change your plan, email <a href="mailto:support@quellbot.dev">support@quellbot.dev</a> and we will do it the same day.');
   return '';
 }
 function banner(tone: string, msg: string): string {
@@ -2517,7 +2517,7 @@ details>summary::-webkit-details-marker{display:none}
 @media(max-width:860px){
   .app{flex-direction:column}
   .side{position:static;height:auto;width:auto;flex-direction:row;align-items:center;gap:8px;overflow-x:auto;border-right:none;border-bottom:1px solid var(--line);padding:12px 14px}
-  .side-logo{padding:0 6px 0 2px}.verchip,.side-foot{display:none}
+  .side-logo{padding:0 6px 0 2px}.verchip,.spendcard,.legalrow,.acct-id{display:none}.side-foot{margin-left:auto;flex:none}.acct{border-top:none;padding-top:0;gap:10px}
   .nav{flex-direction:row;gap:4px}.navlink span,.navsect{display:none}.navdiv{display:none}.navlink{padding:9px}
   main{padding:22px 18px 70px}.topbar{padding:14px 18px}.search{display:none}.notifpop{right:18px;left:18px;width:auto}
 }

@@ -33,6 +33,7 @@ import { analyzeCiFailure, renderCiComment } from '../shared/ci.ts';
 import { laneRunner, computePlacement, type LaneId } from '../shared/lane.ts';
 import { RateLimiter, clientIp, LIMITS } from './rate-limit.ts';
 import { readCappedBody } from './body.ts';
+import { redactString } from '../shared/redact.ts';
 import { setSecurityHeaders } from './headers.ts';
 import { dodoConfigFromEnv, verifyDodoWebhook, createCheckout, createPortalSession, type DodoEvent } from '../shared/dodo.ts';
 import { checkPlanGate, gateReasonLabel, isBillingPeriod, planForStatus, type BillingPeriod } from '../tenant/plan.ts';
@@ -92,6 +93,18 @@ const codexWriteback = new CodexWritebackSlots();
 // Short-lived codes that let `npx quellbot-connect <CODE>` link a credential.
 const connectTokens = new ConnectTokenStore();
 const SECRET_KEY = process.env['SECRET_KEY'] ?? WEBHOOK_SECRET; // encrypts tenant credentials
+// On Fly (production) refuse to boot on a defaulted or shared key: that one key
+// encrypts every tenant credential and signs every session, so a missing secret
+// must be loud, never a silent fallback to a constant.
+if (process.env['FLY_APP_NAME'] && (!process.env['SECRET_KEY'] || !process.env['GITHUB_WEBHOOK_SECRET'])) {
+  console.error('[fatal] SECRET_KEY and GITHUB_WEBHOOK_SECRET must both be set in production');
+  process.exit(1);
+}
+if (process.env['FLY_APP_NAME'] && SECRET_KEY === WEBHOOK_SECRET) {
+  // Not fatal, because rotating SECRET_KEY would orphan every stored credential;
+  // rotate GITHUB_WEBHOOK_SECRET (and the App's webhook setting) instead.
+  console.error('[warn] SECRET_KEY equals GITHUB_WEBHOOK_SECRET; rotate the webhook secret so one leak cannot expose both');
+}
 const PUBLIC_URL = process.env['PUBLIC_URL'] ?? `http://localhost:${PORT}`;
 const defaults = deploymentDefaults();
 const DATABASE_URL = process.env['DATABASE_URL'];
@@ -105,6 +118,8 @@ const repoNames = new Map<string, string>();
 
 // Persistence: Postgres (Supabase or any) when DATABASE_URL is set - durable
 // and safe across instances; otherwise in-memory for dev/tests.
+// Liveness probe for /healthz; the in-memory store is always reachable.
+let dbPing: () => Promise<boolean> = async () => true;
 let store: RunStore;
 let gatewayTokens: GatewayTokenStore;
 let tenant: TenantStore;
@@ -112,6 +127,7 @@ let alerts: AlertStore;
 let activity: ActivityStore;
 if (DATABASE_URL) {
   const sql = postgres(DATABASE_URL);
+  dbPing = () => sql`select 1`.then(() => true, () => false);
   await applyMigrations(sql);
   store = new PgRunStore(sql);
   gatewayTokens = new PgGatewayTokenStore(sql);
@@ -182,7 +198,20 @@ async function applyMigrations(sql: ReturnType<typeof postgres>): Promise<void> 
   }
 }
 
-async function verifyInstall(login: string): Promise<InstallStatus> {
+// Every console page that needs the install state asks for it, and each check
+// costs three GitHub calls; a short memo keeps a page-refresh storm from
+// burning the App's rate limit for every tenant at once.
+const installMemo = new Map<string, { at: number; p: Promise<InstallStatus> }>();
+function verifyInstall(login: string): Promise<InstallStatus> {
+  const key = login.toLowerCase();
+  const hit = installMemo.get(key);
+  if (hit && clock.now().getTime() - hit.at < 60_000) return hit.p;
+  const p = verifyInstallUncached(login);
+  installMemo.set(key, { at: clock.now().getTime(), p });
+  p.catch(() => installMemo.delete(key));
+  return p;
+}
+async function verifyInstallUncached(login: string): Promise<InstallStatus> {
   if (!APP_ID || !PRIVATE_KEY) return { installed: false, detail: 'This deployment has no GitHub App configured.' };
   try {
     const jwt = mintAppJwt(APP_ID, PRIVATE_KEY, Math.floor(clock.now().getTime() / 1000));
@@ -1739,14 +1768,16 @@ async function handleDodoWebhook(req: IncomingMessage, res: ServerResponse): Pro
   console.log(`[dodo] ${event.type} -> @${login} is now ${status}${fresh ? '' : ' (redelivery)'}`);
   // The receipt goes out on the transition INTO Pro only: renewals and
   // redeliveries of an already-active subscription stay quiet.
-  if (status === 'active' && !wasPro && fresh) sendProReceiptEmail(login, period ?? 'monthly');
+  if (status === 'active' && !wasPro && fresh) sendProReceiptEmail(login, period ?? 'monthly', d.customer?.email);
   return json(res, 200, { ok: true });
 }
 
 /** Best-effort, after the entitlement is already durable. */
-function sendProReceiptEmail(login: string, period: 'monthly' | 'yearly'): void {
+function sendProReceiptEmail(login: string, period: 'monthly' | 'yearly', checkoutEmail?: string): void {
   const acct = tenant.getAccount(login);
-  const email = acct?.email;
+  // Most accounts never set an email in the console; the one they paid with is
+  // the next best address for the confirmation.
+  const email = acct?.email || checkoutEmail?.trim();
   if (!email || !mailer.configured) return;
   const priceLabel = period === 'yearly'
     ? (process.env['DODO_PRO_YEARLY_PRICE_LABEL'] ?? '$290/yr')
@@ -1893,7 +1924,7 @@ async function handleWebhook(req: IncomingMessage, res: ServerResponse): Promise
 }
 
 function opsAuthed(url: string): boolean {
-  if (!OPS_TOKEN) return true; // no token set = open (dev)
+  if (!OPS_TOKEN) return !process.env['FLY_APP_NAME']; // no token: open only off-platform (dev), closed in production
   const token = new URL(url, 'http://x').searchParams.get('token');
   return token !== null && timingSafeEqualStr(token, OPS_TOKEN);
 }
@@ -2015,7 +2046,10 @@ const server = createServer((req, res) => {
     return;
   }
   if (req.method === 'GET' && url === '/healthz') {
-    return json(res, 200, { ok: true, service: 'quellbot', appConfigured: Boolean(APP_ID && PRIVATE_KEY), credential: credential.isConfigured() });
+    // A machine that cannot reach Postgres must not pass the deploy smoke check.
+    void Promise.race([dbPing(), new Promise<boolean>((r) => setTimeout(() => r(false), 2000))])
+      .then((db) => json(res, db ? 200 : 503, { ok: db, service: 'quellbot', db, appConfigured: Boolean(APP_ID && PRIVATE_KEY), credential: credential.isConfigured() }));
+    return;
   }
   if (req.method === 'GET' && (url === '/ops' || url.startsWith('/ops?'))) {
     if (rateLimited(req, res, 'ops')) return;
@@ -2031,6 +2065,7 @@ const server = createServer((req, res) => {
     return;
   }
   if (url.startsWith('/gateway/')) {
+    if (rateLimited(req, res, 'runner')) return;
     const subpath = url.slice('/gateway'.length); // e.g. /v1/messages
     handleGatewayProxy(req, res, subpath, { gatewayTokens, store, credential, maxCalls: defaults.maxModelCallsPerRun, log: (m) => console.log(m) }).catch((err) => {
       console.error('[gateway] error', err);
@@ -2172,7 +2207,7 @@ const server = createServer((req, res) => {
 
 // Redact token-shaped strings so an error message can never carry a credential into logs.
 function redactErr(s: string): string {
-  return s.replace(/sk-ant-[A-Za-z0-9_-]+/g, 'sk-ant-[redacted]').replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [redacted]');
+  return redactString(s).replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [redacted]');
 }
 // Background work is dispatched with `void ...`; an unhandled rejection there should
 // be logged, not silently swallowed, and must never take the whole server down.
