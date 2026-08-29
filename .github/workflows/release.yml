@@ -48,7 +48,8 @@ jobs:
           range=${last:+$last..HEAD}
           subjects=$(git log --no-merges --format='%s' $range)
           if [ -z "$subjects" ]; then echo "::error::no commits since ${last:-the beginning}"; exit 1; fi
-          cur=${last#v}; cur=${cur:-0.0.0}
+          # Baseline: the last tag, or package.json before the first tag exists.
+          cur=${last#v}; cur=${cur:-$(node -p 'require("./package.json").version')}
           IFS=. read -r MA MI PA <<<"$cur"
           kind=$BUMP
           if [ "$kind" = auto ]; then
