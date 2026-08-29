@@ -112,9 +112,11 @@ jobs:
         if: github.event_name == 'issue_comment' && success()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh issue close "${{ github.event.issue.number }}" --repo "${{ github.repository }}" --comment "Deployed \`$TAG\` to production."
+        run: |
+          gh issue close "${{ github.event.issue.number }}" --repo "${{ github.repository }}" --comment "Deployed \`$TAG\` to production."
       - name: Report a failed deploy on the issue
         if: github.event_name == 'issue_comment' && failure()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh issue comment "${{ github.event.issue.number }}" --repo "${{ github.repository }}" --body "Deploy of \`$TAG\` failed: $GITHUB_SERVER_URL/${{ github.repository }}/actions/runs/$GITHUB_RUN_ID"
+        run: |
+          gh issue comment "${{ github.event.issue.number }}" --repo "${{ github.repository }}" --body "Deploy of \`$TAG\` failed: $GITHUB_SERVER_URL/${{ github.repository }}/actions/runs/$GITHUB_RUN_ID"
