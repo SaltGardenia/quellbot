@@ -2230,6 +2230,14 @@ process.on('uncaughtException', (err) => {
   process.exit(1);
 });
 
+// Slow-client protection (slowloris and friends): a connection that dribbles
+// headers or a body, or idles on keep-alive, is closed rather than held open
+// against Fly's per-machine connection ceiling.
+server.headersTimeout = 15_000;
+server.requestTimeout = 60_000;
+server.keepAliveTimeout = 5_000;
+server.maxHeadersCount = 100;
+
 server.listen(PORT, () => {
   console.log(`quellbot listening on :${PORT}  (app=${APP_ID ?? 'unset'}, runner=${RUNNER_BACKEND})`);
   console.log(`  POST /webhooks/github   <- point your smee tunnel here`);
