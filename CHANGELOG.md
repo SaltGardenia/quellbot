@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.5.0 (2026-08-30)
+
+### Features
+- paginated, searchable runs feed backed by account-scoped queries ([#73](https://github.com/abdulmunimjemal/quellbot/pull/73))
+
 ## v0.4.1 (2026-08-29)
 
 ### CI and tooling
