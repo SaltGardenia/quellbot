@@ -24,6 +24,26 @@ import type {
 } from '../../ports/index.ts';
 import type { CounterName, RunStatus } from '../../domain/types.ts';
 import { isActive } from '../../domain/types.ts';
+import type {
+  FeedCounts,
+  FeedCountQuery,
+  FeedCursor,
+  FeedPage,
+  FeedPageQuery,
+  FeedScope,
+  FeedUsage,
+  FeedUsageQuery,
+} from '../../ports/index.ts';
+import {
+  BLOCKED_STATUSES,
+  LIVE_STATUSES,
+  ZERO_COUNTS,
+  ZERO_USAGE,
+  activityKindsFor,
+  fillDailyBuckets,
+  pageStatuses,
+  windowStartUtc,
+} from '../../domain/feed.ts';
 import { assertTransition } from '../../domain/state-machine.ts';
 import { applyDebit } from '../../domain/budget.ts';
 import { generateToken, sha256 } from '../../shared/crypto.ts';
@@ -102,6 +122,11 @@ export class PgRunStore implements RunStore {
   }
 
   async getRun(runId: string): Promise<RunRecord | null> {
+    // The store knows its own key format. An id that is not a uuid (an activity
+    // id, a mangled URL) is simply not a run, and saying so here means callers
+    // no longer have to swallow EVERY error to cope with a bad cast - so a real
+    // outage stays a real error instead of becoming a 404.
+    if (!UUID.test(runId)) return null;
     const rows = await this.sql`select * from runs where id = ${runId}`;
     return rows[0] ? mapRun(rows[0]) : null;
   }
@@ -167,6 +192,153 @@ export class PgRunStore implements RunStore {
   async listRuns(limit = 100): Promise<RunRecord[]> {
     const rows = await this.sql`select * from runs order by created_at desc limit ${limit}`;
     return rows.map(mapRun);
+  }
+
+  /**
+   * One account-scoped page of runs, newest first, by keyset.
+   *
+   * The ownership predicate is `installation_id in (...)`: a fix run belongs to
+   * the installation that produced it, and the tenant store is what maps an
+   * installation to an account, so the scope's id list IS the isolation
+   * boundary. It is a WHERE clause, never a post-filter, and an empty list
+   * returns nothing rather than everything.
+   *
+   * `(created_at, id) < (cursor)` is a row comparison, which the
+   * `(installation_id, created_at desc, id desc)` index serves directly: page
+   * 400 costs what page 1 costs, unlike OFFSET.
+   */
+  async listRunsPage(scope: FeedScope, query: FeedPageQuery): Promise<FeedPage<RunRecord>> {
+    const statuses = pageStatuses(query.filter ?? 'all', query.statuses);
+    if (!scope.installationIds.length || (statuses && !statuses.length)) return { rows: [], nextCursor: null };
+    // A cursor whose id cannot be a key in THIS ledger names a position that
+    // does not exist here, so the honest answer is no rows. Dropping the
+    // predicate instead would answer with the NEWEST rows, which is how a
+    // pager starts repeating itself and stops making progress.
+    if (query.before && !UUID.test(query.before.id)) return { rows: [], nextCursor: null };
+    const limit = Math.max(0, query.limit);
+    const rows = await this.sql`
+      select r.* from runs r
+      left join repo_names n on n.repo_id = r.repo_id
+      where ${this.runWhere(scope, { ...query, statuses })}
+      order by r.created_at desc, r.id desc
+      limit ${limit + 1}`;
+    const page = rows.slice(0, limit).map(mapRun);
+    const last = page[page.length - 1];
+    return { rows: page, nextCursor: rows.length > limit && last ? { createdAt: last.createdAt, id: last.id } : null };
+  }
+
+  async countRuns(scope: FeedScope, query: FeedCountQuery = {}): Promise<FeedCounts> {
+    if (!scope.installationIds.length) return { ...ZERO_COUNTS };
+    const rows = await this.sql`
+      select
+        count(*)::int as total,
+        count(*) filter (where r.status in ${this.sql(LIVE_STATUSES as string[])})::int as active,
+        count(*) filter (where r.status in ${this.sql(BLOCKED_STATUSES as string[])})::int as blocked
+      from runs r
+      left join repo_names n on n.repo_id = r.repo_id
+      where ${this.runWhere(scope, query)}`;
+    const r = rows[0] ?? {};
+    const total = Number(r['total'] ?? 0);
+    // Every run row IS a fix; the hotfix activity rows that also count as fixes
+    // are added by the activity store's half of the same counts.
+    return { ...ZERO_COUNTS, all: total, fixes: total, active: Number(r['active'] ?? 0), blocked: Number(r['blocked'] ?? 0) };
+  }
+
+  /**
+   * Window + month aggregates for one account, computed in the database. Three
+   * grouped queries replace what used to be a full-list scan in the server
+   * process, and none of them returns a run row.
+   */
+  async runUsage(scope: FeedScope, query: FeedUsageQuery): Promise<FeedUsage> {
+    if (!scope.installationIds.length) return { ...ZERO_USAGE, daily: new Array<number>(query.days).fill(0), byRepo: [] };
+    const now = new Date();
+    const win = windowStartUtc(now, query.days);
+    const { start, end } = monthRangeUtc(query.month);
+    const ids = this.sql(scope.installationIds.map(String));
+    const [totals, month, days, repos] = await Promise.all([
+      // The trailing window, bounded by when a run STARTED: these are activity
+      // counts, and the sparkline beside them is drawn on the same axis.
+      this.sql`
+        select
+          count(*)::int as w_runs,
+          count(*) filter (where pr_number is not null)::int as w_prs,
+          count(*) filter (where status = 'no_fix')::int as w_nofix,
+          count(*) filter (where status in ${this.sql(BLOCKED_STATUSES as string[])})::int as w_blocked,
+          count(*) filter (where model not like 'claude%')::int as w_codex,
+          coalesce(sum(cost_cents), 0)::int as w_cost
+        from runs
+        where installation_id in ${ids} and created_at >= ${win}`,
+      // The calendar month, bounded by when a run FINISHED, because that is
+      // when its final cost is known and is exactly what RunStore.monthlySpend
+      // charges the budget cap against. Attributing by created_at would show a
+      // run that spanned midnight on the 1st in a different month from the one
+      // the cap counted it in. A separate query on purpose: it must be free to
+      // reach a run created long before the window it finished in.
+      this.sql`
+        select
+          coalesce(sum(cost_cents), 0)::int as m_cost,
+          coalesce(sum(greatest(0, extract(epoch from (finished_at - created_at)))), 0)::float8 as m_seconds
+        from runs
+        where installation_id in ${ids}
+          and finished_at is not null and finished_at >= ${start} and finished_at < ${end}`,
+      this.sql`
+        select to_char(created_at at time zone 'UTC', 'YYYY-MM-DD') as day, count(*)::int as n
+        from runs where installation_id in ${ids} and created_at >= ${win}
+        group by 1`,
+      this.sql`
+        select coalesce(n.full_name, 'repo:' || r.repo_id) as repo,
+               count(*)::int as runs,
+               count(*) filter (where r.pr_number is not null)::int as prs,
+               coalesce(sum(r.cost_cents), 0)::int as cost_cents
+        from runs r
+        left join repo_names n on n.repo_id = r.repo_id
+        where r.installation_id in ${ids} and r.created_at >= ${win}
+        group by 1`,
+    ]);
+    const t = totals[0] ?? {};
+    return {
+      runs: Number(t['w_runs'] ?? 0),
+      prs: Number(t['w_prs'] ?? 0),
+      noFix: Number(t['w_nofix'] ?? 0),
+      blocked: Number(t['w_blocked'] ?? 0),
+      codex: Number(t['w_codex'] ?? 0),
+      // `to_char`, not `::date`: the driver maps a date column to a JS Date at
+      // LOCAL midnight, which shifts every bucket a day west of UTC.
+      daily: fillDailyBuckets(days.map((d: any) => ({ day: new Date(`${d.day}T00:00:00Z`), n: Number(d.n) })), query.days, now),
+      costCents: Number(t['w_cost'] ?? 0),
+      monthCostCents: Number(month[0]?.['m_cost'] ?? 0),
+      monthInfraSeconds: Number(month[0]?.['m_seconds'] ?? 0),
+      byRepo: repos
+        .map((r: any) => ({ repo: String(r.repo), runs: Number(r.runs), prs: Number(r.prs), costCents: Number(r.cost_cents) }))
+        .sort((a, b) => b.costCents - a.costCents),
+    };
+  }
+
+  /**
+   * The shared WHERE for every account-scoped run read: ownership first, then
+   * the console's narrowing. One builder so a page and the counts beside it can
+   * never disagree about what the account is looking at.
+   */
+  private runWhere(
+    scope: FeedScope,
+    o: { statuses?: readonly string[] | null; before?: FeedCursor; repo?: string; q?: string; sinceDays?: number },
+  ) {
+    let w = this.sql`r.installation_id in ${this.sql(scope.installationIds.map(String))}`;
+    if (o.statuses?.length) w = this.sql`${w} and r.status in ${this.sql(o.statuses as string[])}`;
+    // Callers reject a non-uuid cursor before reaching here (see listRunsPage),
+    // so the guard is about never emitting a cast that would 500 on one.
+    if (o.before && UUID.test(o.before.id)) {
+      w = this.sql`${w} and (r.created_at, r.id) < (${o.before.createdAt}, ${o.before.id}::uuid)`;
+    }
+    if (o.sinceDays !== undefined) w = this.sql`${w} and r.created_at >= ${windowStartUtc(new Date(), o.sinceDays)}`;
+    if (o.repo) w = this.sql`${w} and lower(coalesce(n.full_name, 'repo:' || r.repo_id)) = ${o.repo.toLowerCase()}`;
+    if (o.q) {
+      const pat = `%${likeEscape(o.q)}%`;
+      w = this.sql`${w} and (
+        coalesce(r.report->>'summary', 'Issue #' || r.issue_number) ilike ${pat} escape '\\'
+        or coalesce(n.full_name, 'repo:' || r.repo_id) ilike ${pat} escape '\\')`;
+    }
+    return w;
   }
 
   async counterSnapshot(): Promise<Record<string, number>> {
@@ -293,6 +465,124 @@ export class PgActivityStore implements ActivityStore {
       and created_at >= ${start} and created_at < ${end}`;
     return Number(rows[0]?.['total'] ?? 0);
   }
+
+  /**
+   * The activity half of one feed page. `account` in the WHERE clause is the
+   * isolation boundary, exactly as it is for every other method on this store,
+   * and the keyset is the same (created_at, id) row comparison the run ledger
+   * uses so the two halves merge into one ordered stream.
+   */
+  async listActivityPage(scope: FeedScope, query: FeedPageQuery): Promise<FeedPage<Activity>> {
+    // A run status cannot describe an activity row, so a query carrying one
+    // matches nothing here rather than silently ignoring the predicate.
+    if (query.statuses) return { rows: [], nextCursor: null };
+    const kinds = activityKindsFor(query.filter ?? 'all');
+    if (kinds && !kinds.length) return { rows: [], nextCursor: null };
+    // Same rule as the run ledger: a cursor that is not one of this table's
+    // bigserial ids names no position here, and answers with no rows.
+    if (query.before && !BIGSERIAL.test(query.before.id)) return { rows: [], nextCursor: null };
+    const limit = Math.max(0, query.limit);
+    const rows = await this.sql`
+      select * from activity
+      where ${this.activityWhere(scope, { ...query, kinds })}
+      order by created_at desc, id desc
+      limit ${limit + 1}`;
+    const page = rows.slice(0, limit).map(rowToActivity);
+    const last = page[page.length - 1];
+    return { rows: page, nextCursor: rows.length > limit && last ? { createdAt: last.createdAt, id: last.id } : null };
+  }
+
+  async countActivity(scope: FeedScope, query: FeedCountQuery = {}): Promise<FeedCounts> {
+    if (query.statuses) return { ...ZERO_COUNTS }; // a run status describes no activity row
+    const rows = await this.sql`
+      select
+        count(*)::int as total,
+        count(*) filter (where kind = 'hotfix')::int as fixes,
+        count(*) filter (where kind = 'review')::int as reviews,
+        count(*) filter (where kind = 'ci_triage')::int as ci,
+        count(*) filter (where kind = 'reply')::int as replies
+      from activity where ${this.activityWhere(scope, query)}`;
+    const r = rows[0] ?? {};
+    return {
+      ...ZERO_COUNTS,
+      all: Number(r['total'] ?? 0),
+      fixes: Number(r['fixes'] ?? 0),
+      reviews: Number(r['reviews'] ?? 0),
+      ci: Number(r['ci'] ?? 0),
+      replies: Number(r['replies'] ?? 0),
+    };
+  }
+
+  async activityUsage(scope: FeedScope, query: FeedUsageQuery): Promise<FeedUsage> {
+    const now = new Date();
+    const win = windowStartUtc(now, query.days);
+    const { start, end } = monthRangeUtc(query.month);
+    const account = scope.account.toLowerCase();
+    const floor = new Date(Math.min(win.getTime(), Date.parse(start)));
+    const [totals, days, repos] = await Promise.all([
+      this.sql`
+        select
+          count(*) filter (where created_at >= ${win})::int as w_runs,
+          count(*) filter (where created_at >= ${win} and model not like 'claude%')::int as w_codex,
+          coalesce(sum(cost_cents) filter (where created_at >= ${win}), 0)::int as w_cost,
+          coalesce(sum(cost_cents) filter (where created_at >= ${start} and created_at < ${end}), 0)::int as m_cost
+        from activity where account = ${account} and created_at >= ${floor}`,
+      this.sql`
+        select to_char(created_at at time zone 'UTC', 'YYYY-MM-DD') as day, count(*)::int as n
+        from activity where account = ${account} and created_at >= ${win} group by 1`,
+      this.sql`
+        select repo, count(*)::int as runs, coalesce(sum(cost_cents), 0)::int as cost_cents
+        from activity where account = ${account} and created_at >= ${win} group by 1`,
+    ]);
+    const t = totals[0] ?? {};
+    return {
+      ...ZERO_USAGE,
+      runs: Number(t['w_runs'] ?? 0),
+      codex: Number(t['w_codex'] ?? 0),
+      // `to_char`, not `::date`: the driver maps a date column to a JS Date at
+      // LOCAL midnight, which shifts every bucket a day west of UTC.
+      daily: fillDailyBuckets(days.map((d: any) => ({ day: new Date(`${d.day}T00:00:00Z`), n: Number(d.n) })), query.days, now),
+      costCents: Number(t['w_cost'] ?? 0),
+      monthCostCents: Number(t['m_cost'] ?? 0),
+      byRepo: repos
+        .map((r: any) => ({ repo: String(r.repo), runs: Number(r.runs), prs: 0, costCents: Number(r.cost_cents) }))
+        .sort((a, b) => b.costCents - a.costCents),
+    };
+  }
+
+  /** The shared WHERE for every account-scoped activity read. */
+  private activityWhere(
+    scope: FeedScope,
+    o: { kinds?: readonly string[] | null; before?: FeedCursor; repo?: string; q?: string; sinceDays?: number },
+  ) {
+    let w = this.sql`account = ${scope.account.toLowerCase()}`;
+    if (o.kinds?.length) w = this.sql`${w} and kind in ${this.sql(o.kinds as string[])}`;
+    // Callers reject a non-bigserial cursor before reaching here (see
+    // listActivityPage); the guard keeps a bad cast out of the SQL.
+    if (o.before && BIGSERIAL.test(o.before.id)) {
+      w = this.sql`${w} and (created_at, id) < (${o.before.createdAt}, ${o.before.id}::bigint)`;
+    }
+    if (o.sinceDays !== undefined) w = this.sql`${w} and created_at >= ${windowStartUtc(new Date(), o.sinceDays)}`;
+    if (o.repo) w = this.sql`${w} and lower(repo) = ${o.repo.toLowerCase()}`;
+    if (o.q) {
+      const pat = `%${likeEscape(o.q)}%`;
+      w = this.sql`${w} and (note ilike ${pat} escape '\\' or repo ilike ${pat} escape '\\')`;
+    }
+    return w;
+  }
+}
+
+/** The key formats each ledger uses, so a cursor meant for the other one (or a
+ *  hand-edited URL) is recognised rather than silently ignored. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const BIGSERIAL = /^\d+$/;
+
+/**
+ * Neutralise LIKE wildcards in user-typed search text, so a query of `%` means
+ * a literal percent sign rather than "every row this account owns".
+ */
+export function likeEscape(raw: string): string {
+  return raw.replace(/[\\%_]/g, (c) => `\\${c}`);
 }
 
 /** UTC half-open [start, next-month) range for a 'YYYY-MM' key. Sargable (an

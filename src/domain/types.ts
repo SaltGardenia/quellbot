@@ -53,6 +53,13 @@ export function isTerminal(status: RunStatus): boolean {
   return TERMINAL_STATUSES.includes(status);
 }
 
+/**
+ * A non-fix action quellbot took. Lives here rather than in the ports layer so
+ * the pure feed vocabulary (domain/feed.ts) can name the kinds without
+ * depending on an adapter interface.
+ */
+export type ActivityKind = 'review' | 'ci_triage' | 'reply' | 'hotfix';
+
 /** Agent-reported fine-grained phase, surfaced in the progress comment. */
 export type SubPhase = 'analyzing' | 'fixing' | 'verifying';
 

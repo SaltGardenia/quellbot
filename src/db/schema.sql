@@ -57,6 +57,17 @@ create unique index if not exists runs_one_active
 
 create index if not exists runs_by_installation on runs (installation_id, created_at desc);
 
+-- Console feed. Every per-account run read is keyset-paginated by
+-- (created_at desc, id desc) within the installations an account owns, so the
+-- id has to be in the index or the sort spills to a scan on a busy tenant.
+create index if not exists runs_feed_idx on runs (installation_id, created_at desc, id desc);
+-- The Active / Blocked chips narrow by status before the same keyset.
+create index if not exists runs_feed_status_idx on runs (installation_id, status, created_at desc, id desc);
+-- Month-to-date spend is attributed by when a run FINISHED (monthlySpend and
+-- the console's spend aggregate both read it this way), which the created_at
+-- indexes above cannot serve.
+create index if not exists runs_finished_idx on runs (installation_id, finished_at desc);
+
 create table if not exists run_events (
   id      bigserial primary key,
   run_id  uuid not null references runs(id) on delete cascade,
@@ -185,6 +196,9 @@ create table if not exists activity (
   created_at timestamptz not null default now()
 );
 create index if not exists activity_account_created_idx on activity (account, created_at desc);
+-- The activity half of the console feed, keyset-paginated the same way.
+create index if not exists activity_feed_idx on activity (account, created_at desc, id desc);
+create index if not exists activity_feed_kind_idx on activity (account, kind, created_at desc, id desc);
 
 -- Unused: invitations were removed and nothing reads or writes this table.
 -- Kept because this file only ever adds; drop it in a deliberate cleanup.

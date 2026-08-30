@@ -13,6 +13,7 @@ import { handleDashboard, type DashboardDeps, type InstallStatus } from '../src/
 import { TenantStore } from '../src/tenant/store.ts';
 import { sessionCookieValue } from '../src/server/dashboard.ts';
 import { CURRENT_TERMS_VERSION } from '../src/shared/terms.ts';
+import { fakeData } from './dashboard-harness.ts';
 
 const SECRET = 'test-session-secret';
 
@@ -72,7 +73,7 @@ function makeDeps(tenant: TenantStore, ownedRepos: string[]): DashboardDeps {
     createConnectCode: () => ({ code: 'TEST-CODE', expiresInSec: 600 }),
     laneStatus: () => ({ claude: true, codex: false }),
     // Unused on this code path; present to satisfy the type.
-    data: {} as unknown as DashboardDeps['data'],
+    data: fakeData(),
     alerts: {} as unknown as DashboardDeps['alerts'],
   };
 }
@@ -111,13 +112,6 @@ test('GET /app/repositories: the repo list stays scrollable past the .card.p0 ov
   // the #repolist id) or repos past the fold become unreachable.
   const tenant = tenantWithConsent('alice');
   const deps = makeDeps(tenant, ['alice/ownedrepo']);
-  deps.data = {
-    snapshot: async () => ({
-      runs: [], spendCents: 0, monthlyCapCents: 0, perRunCapCents: 0, maxCalls: 0,
-      subsidized: false, subsidizedCents: 0, infraUsd: 0,
-    }),
-    run: async () => null,
-  } as unknown as DashboardDeps['data'];
   deps.alerts = {
     unreadCount: async () => 0,
     list: async () => [],

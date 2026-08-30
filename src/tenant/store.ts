@@ -406,6 +406,22 @@ export class TenantStore {
   accountForInstallation(installationId: number): string | undefined {
     return this.installations.get(installationId);
   }
+  /**
+   * Every installation an account owns. The inverse of accountForInstallation,
+   * and the only way a console query learns which rows of the run ledger belong
+   * to the signed-in account: it turns "does this run belong to me" into a
+   * WHERE clause the database can answer, without changing who owns what.
+   */
+  installationsForAccount(accountLogin: string): number[] {
+    const key = accountLogin.toLowerCase();
+    const out: number[] = [];
+    // Both sides are lowercased: linkInstallation normalises on the way in, but
+    // a row hydrated from an older write may not be, and ownedBy compared both
+    // sides case-insensitively. Losing that would empty an account's whole
+    // scope rather than fail loudly.
+    for (const [id, login] of this.installations) if (login.toLowerCase() === key) out.push(id);
+    return out;
+  }
 
   // --- account credential ---
   setAccountCredential(login: string, kind: CredentialKind, plaintext: string): void {

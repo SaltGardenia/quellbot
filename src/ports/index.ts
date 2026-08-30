@@ -6,6 +6,7 @@
  * VI). Signatures track contracts/interfaces.md.
  */
 import type {
+  ActivityKind,
   CounterName,
   CredentialKind,
   RepoPermission,
@@ -15,6 +16,7 @@ import type {
   TriggerSource,
   TriggerVerdict,
 } from '../domain/types.ts';
+import type { FeedCounts, FeedFilter, FeedCursor, FeedPage, FeedUsage } from '../domain/feed.ts';
 import type { RepoConfig } from '../config/schema.ts';
 import type { FileChange } from '../domain/policy.ts';
 
@@ -80,6 +82,65 @@ export type InsertRunResult =
   | { kind: 'created'; run: RunRecord }
   | { kind: 'coalesced'; activeRunId: string };
 
+/**
+ * The account whose rows a console query may read, resolved to the key each
+ * ledger is written against: fix runs carry the installation that produced
+ * them, activity carries the account login. Building a scope is the ONE place
+ * ownership is decided, and every paged/aggregate read below takes one, so
+ * tenant isolation is a parameter of the query rather than a filter applied
+ * afterwards (Invariant: an account only ever sees its own rows).
+ */
+export interface FeedScope {
+  /** Lowercased account login. */
+  account: string;
+  /** Every installation this account owns. Empty means the account owns none,
+   *  which must read as "no runs", never as "no predicate". */
+  installationIds: readonly bigint[];
+}
+
+/** One page of an account's feed, newest first, by keyset (never OFFSET). */
+export interface FeedPageQuery {
+  /** Maximum rows to return. */
+  limit: number;
+  /** Resume strictly after this position; absent means the newest page. */
+  before?: FeedCursor;
+  /** Chip bucket; absent means 'all'. */
+  filter?: FeedFilter;
+  /**
+   * An explicit run-status set, intersected with the bucket's. For the one
+   * console list the chips do not name (pull requests waiting on a human).
+   * A status is a property of a fix run, so the activity ledger answers a query
+   * carrying one with no rows rather than pretending to match.
+   */
+  statuses?: readonly string[];
+  /** Exact "owner/repo", case-insensitive. */
+  repo?: string;
+  /** Free text matched against the row's title and its repository name. */
+  q?: string;
+}
+
+/** The narrowing a count or aggregate applies, minus the bucket itself. */
+export interface FeedCountQuery {
+  repo?: string;
+  q?: string;
+  /** Only rows created in the last N days; absent means the whole history. */
+  sinceDays?: number;
+  /**
+   * An explicit run-status set, for a total the chips do not name (how many
+   * pull requests are waiting on a human, of which the Overview lists five).
+   * As on FeedPageQuery, the activity ledger counts none of these.
+   */
+  statuses?: readonly string[];
+}
+
+/** The reporting periods the console's tiles and spend cards are written against. */
+export interface FeedUsageQuery {
+  /** Calendar month 'YYYY-MM' (UTC) for the month-to-date figures. */
+  month: string;
+  /** Trailing days for the window figures and the sparkline. */
+  days: number;
+}
+
 /** Persistence for trigger events and runs (Postgres in prod, memory in tests). */
 export interface RunStore {
   /**
@@ -114,8 +175,19 @@ export interface RunStore {
    * terminal state + comment (credential_invalid, rate_limited, budget_exceeded,
    * runaway_stopped). */
   recordAbort(runId: string, reason: string): Promise<void>;
-  /** Most-recent runs first (for the ops page). */
+  /** Most-recent runs first, SYSTEM-WIDE (the ops page and boot reconciliation
+   *  only). Every per-account read goes through listRunsPage instead. */
   listRuns(limit?: number): Promise<RunRecord[]>;
+  /**
+   * One account-scoped page of runs, newest first, by keyset on
+   * (created_at, id). No OFFSET, so page 400 costs what page 1 costs.
+   */
+  listRunsPage(scope: FeedScope, query: FeedPageQuery): Promise<FeedPage<RunRecord>>;
+  /** Run counts per chip bucket for an account (the numbers on the chips). */
+  countRuns(scope: FeedScope, query?: FeedCountQuery): Promise<FeedCounts>;
+  /** Window + month aggregates for an account: spend, infra seconds, daily
+   *  buckets and per-repository totals, computed without returning a row. */
+  runUsage(scope: FeedScope, query: FeedUsageQuery): Promise<FeedUsage>;
   /** Snapshot of the operational counters. */
   counterSnapshot(): Promise<Record<string, number>>;
   /** A run's events, oldest first (for the run-detail timeline). */
@@ -169,8 +241,6 @@ export interface Alert {
   emailSentAt?: Date;
 }
 
-export type ActivityKind = 'review' | 'ci_triage' | 'reply' | 'hotfix';
-
 /** A non-fix action quellbot took (PR review, CI triage, mention reply). Fixes
  * are RunRecords; these are the lighter-weight actions that also cost money and
  * count as activity in the dashboard. */
@@ -191,6 +261,13 @@ export interface Activity {
 export interface ActivityStore {
   record(a: Omit<Activity, 'id' | 'createdAt'>): Promise<void>;
   list(account: string, limit?: number): Promise<Activity[]>; // newest first, account-scoped
+  /** The activity half of one feed page, with the same keyset contract as
+   *  RunStore.listRunsPage so the two merge into a single stream. */
+  listActivityPage(scope: FeedScope, query: FeedPageQuery): Promise<FeedPage<Activity>>;
+  /** Activity counts per chip bucket (review / CI triage / reply / hotfix). */
+  countActivity(scope: FeedScope, query?: FeedCountQuery): Promise<FeedCounts>;
+  /** The activity half of the console's aggregates. */
+  activityUsage(scope: FeedScope, query: FeedUsageQuery): Promise<FeedUsage>;
   /** Total review/CI/reply spend (cents) for an account in a calendar month
    * 'YYYY-MM' (UTC). Un-truncated aggregate: the budget gate must see every
    * row this month, not just a recent window. */
@@ -300,4 +377,5 @@ export interface RunnerBackend {
 }
 
 export type { RepoConfig, FileChange };
-export type { RepoPermission, CredentialKind, RunStatus, SubPhase, TriggerSource, TriggerVerdict, CounterName, TokenUsage };
+export type { RepoPermission, CredentialKind, RunStatus, SubPhase, TriggerSource, TriggerVerdict, CounterName, TokenUsage, ActivityKind };
+export type { FeedCounts, FeedCursor, FeedFilter, FeedPage, FeedUsage };

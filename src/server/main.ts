@@ -19,7 +19,8 @@ import { RunnerTaskRegistry, flyPromptEngineRun } from '../adapters/runner/promp
 import type { RunnerBackend } from '../ports/index.ts';
 import { mintAppJwt, loadPrivateKey, createInstallationToken, listInstallations, listInstallationRepos } from '../adapters/github/app-auth.ts';
 import { createMailer } from '../shared/email.ts';
-import type { InstallStatus, DashboardData, RunRow, RunDetail } from './dashboard.ts';
+import type { InstallStatus } from './dashboard.ts';
+import { createDashboardData } from './console-data.ts';
 import { evaluateTrigger, monthKey } from '../orchestrator/trigger.ts';
 import { executeRun } from '../orchestrator/run.ts';
 import { isActive } from '../domain/types.ts';
@@ -292,28 +293,6 @@ async function reconcileInterruptedRuns(): Promise<void> {
   }
 }
 
-// Console data provider: turns run records into the rows the dashboard renders,
-// scoped to the signed-in account (admins see everything).
-function toRow(r: RunRecord): RunRow {
-  const report = (r.report ?? {}) as { summary?: string };
-  return {
-    id: r.id,
-    repo: repoNames.get(String(r.repoId)) ?? `repo:${r.repoId}`,
-    issue: r.issueNumber,
-    title: report.summary ?? `Issue #${r.issueNumber}`,
-    status: r.status,
-    model: r.model,
-    costCents: r.costCents,
-    createdAt: r.createdAt.toISOString(),
-    finishedAt: r.finishedAt ? r.finishedAt.toISOString() : null,
-    prNumber: r.prNumber ?? null,
-    subPhase: r.subPhase ?? null,
-  };
-}
-function ownedBy(r: RunRecord, login: string): boolean {
-  return (tenant.accountForInstallation(Number(r.installationId)) ?? '').toLowerCase() === login.toLowerCase();
-}
-
 // Fly infra rate (USD/sec). Unset -> library default; set to 0 to disable (SSH/local runners).
 const FLY_RATE = ((): number | undefined => {
   const raw = process.env['FLY_MACHINE_USD_PER_SEC'];
@@ -325,12 +304,6 @@ const FLY_RATE = ((): number | undefined => {
 /** The deployment's Claude model default (explicit id, else the configured tier). */
 function claudePlatformDefault(): string {
   return process.env['DEFAULT_MODEL'] || modelForTier(process.env['DEFAULT_MODEL_TIER'] === 'opus' ? 'opus' : 'sonnet');
-}
-
-/** Whether an account's Claude credential is a flat subscription (OAuth), account value else deployment default. */
-function accountSubsidized(login: string): boolean {
-  const kind = tenant.accountCredentialInfo(login)?.kind ?? (credential.isConfigured() ? credential.kind() : undefined);
-  return kind === 'claude_oauth_token';
 }
 
 /**
@@ -347,12 +320,6 @@ function runMetered(accountLogin: string, repoFullName: string): boolean {
     : (resolveRunCredential(tenant, credential, accountLogin, repoFullName)?.provider.kind()
         ?? (credential.isConfigured() ? credential.kind() : undefined));
   return isMeteredKind(kind);
-}
-
-/** Seconds a run took, from its create/finish timestamps (0 while still running). */
-function runDurationSec(r: { createdAt: string; finishedAt: string | null }): number {
-  if (!r.finishedAt) return 0;
-  return Math.max(0, (Date.parse(r.finishedAt) - Date.parse(r.createdAt)) / 1000);
 }
 
 /**
@@ -391,62 +358,10 @@ async function overMonthlyCap(accountLogin: string, installationId: number, repo
   }
 }
 
-const dashboardData: DashboardData = {
-  // STRICT tenant isolation: an account only ever sees runs on installations it
-  // owns - admin status grants team management, never visibility into other
-  // tenants' runs, spend, or budgets. (System-wide view lives on /ops.)
-  async snapshot(login, _isAdmin) {
-    const all = await store.listRuns(200);
-    const mine = all.filter((r) => ownedBy(r, login));
-    const acts = await activity.list(login, 200);
-    const actRows: RunRow[] = acts.map((a) => ({
-      id: a.id, repo: a.repo, issue: a.prNumber ?? 0, title: a.note, status: a.kind, model: a.model,
-      costCents: a.costCents, createdAt: a.createdAt.toISOString(), finishedAt: a.createdAt.toISOString(),
-      prNumber: null, kind: a.kind, ...(a.url ? { url: a.url } : {}),
-    }));
-    const runs: RunRow[] = [...mine.map(toRow), ...actRows].sort((x, y) => Date.parse(y.createdAt) - Date.parse(x.createdAt));
-    const month = new Date().toISOString().slice(0, 7);
-    const monthRuns = runs.filter((r) => r.createdAt.slice(0, 7) === month);
-    const modelSpend = monthRuns.reduce((a, r) => a + r.costCents, 0);
-    // Subscription (OAuth) spend is flat and prepaid, so it is shown for
-    // visibility but never counted against the dollar cap; only real metered
-    // API spend is "billed". Fix runs (no kind) also incur a Fly infra estimate.
-    const subsidized = accountSubsidized(login);
-    const infraUsd = monthRuns.reduce((a, r) => a + (r.kind ? 0 : flyRunCostUsd(runDurationSec(r), FLY_RATE)), 0);
-    const b = tenant.getBudget(login, defaults);
-    return {
-      runs,
-      spendCents: subsidized ? 0 : modelSpend,
-      subsidized,
-      subsidizedCents: subsidized ? modelSpend : 0,
-      infraUsd,
-      monthlyCapCents: b.monthlyCapCents,
-      perRunCapCents: b.perRunCapCents,
-      maxCalls: b.maxCalls,
-    };
-  },
-  async run(login, _isAdmin, id): Promise<RunDetail | null> {
-    // `id` may be an activity id (review/CI/reply), which is not a fix run and
-    // is not a valid run-store key; getRun can then throw (e.g. bad uuid cast).
-    // Treat any lookup failure as "not a run" rather than a 500.
-    const r = await store.getRun(id).catch(() => null);
-    if (!r || !ownedBy(r, login)) return null; // no cross-tenant access, ever
-    const events = (await store.listRunEvents(id, 50)).map((e) => ({ ts: e.ts.toISOString(), kind: e.kind, detail: e.detail }));
-    const row = toRow(r);
-    return {
-      ...row,
-      events,
-      policyVerdict: r.policyVerdict ?? null,
-      report: r.report ?? null,
-      budgetCents: r.budgetCents,
-      baseBranch: r.baseBranch,
-      branchName: r.branchName ?? null,
-      infraUsd: flyRunCostUsd(runDurationSec(row), FLY_RATE),
-      subsidized: accountSubsidized(login),
-    };
-  },
-};
-
+const dashboardData = createDashboardData({
+  store, activity, tenant, credential, clock, repoNames, defaults,
+  ...(FLY_RATE === undefined ? {} : { flyRate: FLY_RATE }),
+});
 
 /** Dodo billing config, or null when billing is not configured (local dev, CI). */
 const dodo = dodoConfigFromEnv();

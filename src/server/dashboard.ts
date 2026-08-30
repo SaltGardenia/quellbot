@@ -27,6 +27,15 @@ import { planForStatus, planNeedsAttention } from '../tenant/plan.ts';
 import type { TenantStore, RepoSettings } from '../tenant/store.ts';
 import { DEFAULT_ACCOUNT_TRIGGERS } from '../tenant/store.ts';
 import type { Alert, AlertStore } from '../ports/index.ts';
+import {
+  FEED_FILTERS,
+  FEED_FILTER_LABELS,
+  asFeedFilter,
+  type FeedCounts,
+  type FeedFilter,
+  type FeedUsage,
+  type RepoUsage,
+} from '../domain/feed.ts';
 import type { ModelInfo } from '../shared/models.ts';
 import type { CredentialKind } from '../domain/types.ts';
 
@@ -68,8 +77,26 @@ export interface RunDetail extends RunRow {
   subsidized?: boolean;   // model cost was covered by a flat subscription
 }
 
+/**
+ * Everything the console needs about an account that is NOT a page of rows.
+ *
+ * This used to carry the account's whole run list, which meant every page paid
+ * for every run the account had ever done and a busy tenant silently lost its
+ * newest rows off the end of a 200-row window. It now carries aggregates the
+ * store computed, plus two deliberately small row lists for the Overview.
+ */
 export interface Snapshot {
-  runs: RunRow[];
+  /** Feed row counts per chip bucket, over the account's whole history. */
+  counts: FeedCounts;
+  /** Trailing-window totals: the Overview tiles, the sparkline, spend by repo. */
+  usage: FeedUsage;
+  /** The newest rows, for the Overview's live feed. Bounded, never the feed. */
+  recent: RunRow[];
+  /** Fix runs that opened a pull request, newest first. Bounded for rendering. */
+  waiting: RunRow[];
+  /** How many there are in total, which is what the tile reports: `waiting` is
+   *  capped, so counting it would under-report a busy account. */
+  waitingTotal: number;
   spendCents: number;        // billed model spend this month (the capped figure)
   monthlyCapCents: number;
   perRunCapCents: number;
@@ -79,8 +106,31 @@ export interface Snapshot {
   infraUsd: number;          // estimated Fly infra cost this month (est, not billed by quellbot)
 }
 
+/** What `/app/runs` asks for: one page of the feed, narrowed by the chips. */
+export interface RunsQuery {
+  filter: FeedFilter;
+  /** Exact "owner/repo" from the repository picker. */
+  repo?: string;
+  /** Free text from the topbar search box. */
+  q?: string;
+  /** Opaque cursor token from `?before=`; absent means the newest page. */
+  before?: string;
+  limit: number;
+}
+
+/** One page of the feed plus the chip counts for the same narrowing. */
+export interface RunsPage {
+  rows: RunRow[];
+  /** Counts under the current repo/search narrowing, so the chips add up. */
+  counts: FeedCounts;
+  /** Cursor token for the next (older) page; null at the end of the feed. */
+  next: string | null;
+}
+
 export interface DashboardData {
   snapshot(login: string, isAdmin: boolean): Promise<Snapshot>;
+  /** One account-scoped page of the run feed. Never reads the whole ledger. */
+  runs(login: string, isAdmin: boolean, query: RunsQuery): Promise<RunsPage>;
   run(login: string, isAdmin: boolean, id: string): Promise<RunDetail | null>;
 }
 
@@ -841,7 +891,7 @@ interface Ctx {
 export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
   const { deps, login, isAdmin } = ctx;
   const snap = await deps.data.snapshot(login, isAdmin);
-  const activeCount = snap.runs.filter((r) => isLive(r.status)).length;
+  const activeCount = snap.counts.active;
   const unread = await deps.alerts.unreadCount(login).catch(() => 0);
   // The bell popover lists alerts, so it only costs a query when there is
   // something unread to list; a quiet account pays nothing for it.
@@ -851,8 +901,16 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
   if (view === 'run' && ctx.runId) {
     const detail = await deps.data.run(login, isAdmin, ctx.runId);
     body = detail ? viewRunDetail(detail) : `<a href="/app/runs" class="backlink mb16"><span class="arr">←</span>All runs</a><div class="card"><div class="b">Run not found</div><p class="dim sm mt6">It may belong to another account, or it was a review, CI triage, or reply, which live on GitHub rather than here.</p></div>`;
-  } else if (view === 'runs') body = viewRuns(snap, ctx.url);
-  else if (view === 'repos') {
+  } else if (view === 'runs') {
+    const query = runsQueryFrom(ctx.url);
+    const [page, inst] = await Promise.all([
+      deps.data.runs(login, isAdmin, query),
+      // The repository picker offers the account's installed repos, the same
+      // list the Repositories page shows; a failed check just means no picker.
+      deps.verifyInstall(login).catch((): InstallStatus => ({ installed: false, repos: [], privateRepos: [], detail: '' })),
+    ]);
+    body = viewRuns(snap, page, query, inst, ctx.url);
+  } else if (view === 'repos') {
     const [inst, models] = await Promise.all([
       deps.verifyInstall(login).catch((): InstallStatus => ({ installed: false, repos: [], privateRepos: [], detail: '' })),
       deps.listModels().catch((): ModelInfo[] => []),
@@ -872,8 +930,8 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
   }
 
   const titles: Record<View, [string, string]> = {
-    overview: ['Overview', `${activeCount} active · ${humanCount(snap.runs.length, 'run')}`],
-    runs: ['Runs', `${activeCount} active · ${humanCount(snap.runs.length, 'run')}`],
+    overview: ['Overview', `${activeCount} active · ${humanCount(snap.counts.all, 'run')}`],
+    runs: ['Runs', `${activeCount} active · ${humanCount(snap.counts.all, 'run')}`],
     run: ['Run detail', ''],
     repos: ['Repositories', humanCount(deps.tenant.listRepoSettingsForAccount(login).length, 'override')],
     conn: ['Connections', 'verified live'],
@@ -895,7 +953,7 @@ function shell(o: { view: View; title: string; sub: string; ctx: Ctx; activeCoun
   // GitHub install check stays on the setup page itself.
   const setupOpen =
     (!ctx.deps.tenant.accountCredentialInfo(login) && !ctx.deps.tenant.accountCodexCredentialInfo(login)) ||
-    !ctx.deps.tenant.accountFlyInfo(login) || snap.runs.length === 0;
+    !ctx.deps.tenant.accountFlyInfo(login) || snap.counts.all === 0;
   const spendPct = o.snap.monthlyCapCents > 0 ? Math.min(100, Math.round((o.snap.spendCents / o.snap.monthlyCapCents) * 100)) : 0;
   const nav = (v: View | 'run', href: string, label: string, icon: string, extra = '') => {
     const on = o.view === v || (v === 'runs' && o.view === 'run');
@@ -938,7 +996,7 @@ function shell(o: { view: View; title: string; sub: string; ctx: Ctx; activeCoun
     <header class="topbar">
       <h1>${escapeHtml(o.title)}</h1>${o.sub ? `<span class="hsub">${escapeHtml(o.sub)}</span>` : ''}
       <div class="grow"></div>
-      <button type="button" class="searchbox" disabled title="Search is not available yet"><span>Search runs, repos&hellip;</span><span class="kbd">&#8984;K</span></button>
+      <form class="searchbox" method="GET" action="/app/runs" role="search"><input name="q" type="search" placeholder="Search runs, repos&hellip;" aria-label="Search runs" value="${escapeAttr(ctx.url.pathname === '/app/runs' ? (ctx.url.searchParams.get('q') ?? '') : '')}" maxlength="120" autocomplete="off"><button type="submit" aria-label="Search">${icon('search', 14)}</button></form>
       <button class="iconbtn" onclick="qbTheme()" title="Toggle theme" aria-label="Toggle theme"><span class="ic-sun">${icon('sun')}</span><span class="ic-moon">${icon('moon')}</span></button>
       <a class="iconbtn" href="mailto:support@quellbot.dev" title="Contact support" aria-label="Contact support">${icon('mail')}</a>
       <button class="iconbtn" id="bell" onclick="qbBell()" title="Alerts" aria-label="Alerts">${icon('bell')}${o.unread ? '<span class="dot"></span>' : ''}</button>
@@ -1013,15 +1071,13 @@ function viewOverview(deps: DashboardDeps, login: string, snap: Snapshot, inst: 
         <a class="btn btnp" href="/app/setup">Open setup</a>
       </div>` : '';
 
-  const runs = snap.runs;
-  const live = runs.filter((r) => isLive(r.status));
   // "Waiting on you" is every fix run that ended in a pull request. The record
   // does not carry whether the PR is still open, so the copy says "opened",
-  // never "still open", and the row links out to GitHub for the truth.
-  const waiting = runs.filter((r) => r.prNumber && r.status === 'pr_opened');
-  const prs = runs.filter((r) => r.prNumber).length;
-  const noFix = runs.filter((r) => r.status === 'no_fix').length;
-  const blockedN = runs.filter((r) => statusTone(r.status) === 'bad').length;
+  // never "still open", and the row links out to GitHub for the truth. Both
+  // lists arrive bounded from the store; the counts beside them are aggregates,
+  // so none of this grows with the account's history.
+  const waiting = snap.waiting;
+  const usage = snap.usage;
   const spendCents = snap.subsidized ? snap.subsidizedCents : snap.spendCents;
   const spendPct = snap.monthlyCapCents > 0 ? Math.min(100, Math.round((snap.spendCents / snap.monthlyCapCents) * 100)) : 0;
 
@@ -1034,14 +1090,14 @@ function viewOverview(deps: DashboardDeps, login: string, snap: Snapshot, inst: 
 
   const tiles = [
     statCard({
-      kicker: 'Waiting on you', value: String(waiting.length),
-      delta: live.length ? `${live.length} in flight` : '', deltaTone: 'accent',
+      kicker: 'Waiting on you', value: String(snap.waitingTotal),
+      delta: snap.counts.active ? `${snap.counts.active} in flight` : '', deltaTone: 'accent',
       note: 'pull requests to review',
     }),
     statCard({
-      kicker: 'Runs &middot; 30d', value: String(runs.length),
-      note: `${prs} PR${prs === 1 ? '' : 's'} &middot; ${noFix} no-fix &middot; ${blockedN} blocked`,
-      child: sparkline(runs),
+      kicker: 'Runs &middot; 30d', value: String(usage.runs),
+      note: `${usage.prs} PR${usage.prs === 1 ? '' : 's'} &middot; ${usage.noFix} no-fix &middot; ${usage.blocked} blocked`,
+      child: sparkline(usage.daily),
     }),
     statCard({
       kicker: 'Spend &middot; 30d', value: money(spendCents),
@@ -1060,8 +1116,8 @@ function viewOverview(deps: DashboardDeps, login: string, snap: Snapshot, inst: 
     ? waiting.slice(0, 5).map((r) => `<a class="waitrow" href="https://github.com/${escapeAttr(r.repo)}/pull/${r.prNumber}" target="_blank" rel="noopener">${icon('git-pull-request', 16)}<span class="grow min0"><span class="t block">${escapeHtml(r.title || 'Run ' + r.id.slice(0, 8))}</span><span class="m block">${escapeHtml(r.repo)} #${r.prNumber}</span></span><span class="age">${rel(r.createdAt)}</span><span class="go">Review &rarr;</span></a>`).join('')
     : emptyState('Nothing waiting on you', 'When quellbot opens a pull request it lands here until you review it. It never merges anything itself.');
 
-  const activity = runs.length
-    ? runs.slice(0, 7).map((r) => activityRow(r)).join('')
+  const activity = snap.recent.length
+    ? snap.recent.map((r) => activityRow(r)).join('')
     : emptyState('Nothing yet', 'Trigger an issue in an installed repository, or mention quellbot on a pull request. Every run lands here as it happens.');
 
   return `${planGateBanner(deps, login, inst)}${setup}
@@ -1079,7 +1135,7 @@ function viewOverview(deps: DashboardDeps, login: string, snap: Snapshot, inst: 
     <div class="col">
       <div class="card">
         <div class="cardhead"><span class="cardtitle">Spend by repository</span><a href="/app/usage">Usage &rarr;</a></div>
-        ${spendByRepo(runs)}
+        ${spendByRepo(usage.byRepo)}
       </div>
       <div class="card">
         <div class="cardhead"><span class="cardtitle">Model lanes</span><a href="/app/connections">Manage &rarr;</a></div>
@@ -1111,17 +1167,18 @@ function utcDay(ms: number): number {
   return Date.UTC(x.getUTCFullYear(), x.getUTCMonth(), x.getUTCDate());
 }
 
-/** Thirty daily run counts, oldest first; the last bar lights up when today has runs. */
-function sparkline(runs: RunRow[]): string {
-  const days = new Array<number>(30).fill(0);
-  const today = utcDay(Date.now());
-  for (const r of runs) {
-    const back = Math.round((today - utcDay(Date.parse(r.createdAt))) / 864e5);
-    if (back >= 0 && back < 30) days[29 - back]! += 1;
-  }
+/**
+ * Daily run counts, oldest first; the last bar lights up when today has runs.
+ * The buckets are aggregated by the store, not counted from rows, so the chart
+ * is honest for an account with thousands of runs rather than for the newest
+ * page of them.
+ */
+function sparkline(days: readonly number[]): string {
+  if (!days.length) return '';
   const max = Math.max(1, ...days);
+  const last = days.length - 1;
   return `<div class="spark">${days.map((v, i) =>
-    `<span class="${i === 29 && v > 0 ? 'on' : ''}" style="height:${Math.max(8, Math.round((v / max) * 100))}%"></span>`).join('')}</div>`;
+    `<span class="${i === last && v > 0 ? 'on' : ''}" style="height:${Math.max(8, Math.round((v / max) * 100))}%"></span>`).join('')}</div>`;
 }
 
 /** One run in the live feed. */
@@ -1134,15 +1191,13 @@ function activityRow(r: RunRow): string {
 }
 
 /** Spend split by repository, largest first, with the leader in the accent. */
-function spendByRepo(runs: RunRow[]): string {
-  const byRepo = new Map<string, number>();
-  for (const r of runs) byRepo.set(r.repo, (byRepo.get(r.repo) ?? 0) + r.costCents);
-  const rows = [...byRepo.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
+function spendByRepo(byRepo: readonly RepoUsage[]): string {
+  const rows = byRepo.filter((r) => r.costCents > 0).slice(0, 6);
   if (!rows.length) return emptyState('No spend yet', 'Costs appear here once runs complete.');
-  const max = rows[0]![1] || 1;
-  const total = rows.reduce((n, r) => n + r[1], 0);
-  return `<div class="spendlist">${rows.map(([name, cents], i) =>
-    `<div><div class="hd"><span class="nm">${escapeHtml(name)}</span><span class="amt">${money(cents)}</span></div><span class="bar${i === 0 ? ' top' : ''}" style="width:${Math.max(3, Math.round((cents / max) * 100))}%"></span></div>`).join('')}
+  const max = rows[0]!.costCents || 1;
+  const total = rows.reduce((n, r) => n + r.costCents, 0);
+  return `<div class="spendlist">${rows.map((r, i) =>
+    `<div><div class="hd"><span class="nm">${escapeHtml(r.repo)}</span><span class="amt">${money(r.costCents)}</span></div><span class="bar${i === 0 ? ' top' : ''}" style="width:${Math.max(3, Math.round((r.costCents / max) * 100))}%"></span></div>`).join('')}
     <div class="ft"><span class="k">30 days</span><span class="v">${money(total)}</span></div>
   </div>`;
 }
@@ -1159,8 +1214,8 @@ function accountLanes(deps: DashboardDeps, login: string, snap: Snapshot): LaneI
   const claude = deps.tenant.accountCredentialInfo(login);
   const codex = deps.tenant.accountCodexCredentialInfo(login);
   const def = deps.tenant.getAccount(login)?.defaultLane === 'codex' ? 'codex' : 'claude';
-  const total = snap.runs.length;
-  const onCodex = snap.runs.filter((r) => !r.model.startsWith('claude')).length;
+  const total = snap.usage.runs;
+  const onCodex = snap.usage.codex;
   const share = (n: number) => (total ? Math.round((n / total) * 100) : null);
   const out: LaneInfo[] = [];
   if (claude || def === 'claude') out.push({
@@ -1191,36 +1246,127 @@ function laneRow(l: LaneInfo): string {
   </div>`;
 }
 
-function viewRuns(snap: Snapshot, url: URL): string {
-  return viewStream(snap, url);
+/** Rows per page of the run feed. Keyset-paginated, so this is a real bound. */
+const RUNS_PAGE_SIZE = 25;
+
+/** How many previous-page cursors a URL carries before "Newer" walks back to
+ *  the newest page instead. Keeps a deep-paged link from growing without end. */
+const CURSOR_STACK_MAX = 40;
+
+/**
+ * Read `/app/runs?...` into the store query. Every value is length-capped:
+ * these reach a SQL predicate, and an unbounded search string is a way to make
+ * one account's page expensive for everybody.
+ */
+export function runsQueryFrom(url: URL): RunsQuery {
+  const p = url.searchParams;
+  const trimmed = (key: string, max: number) => (p.get(key) ?? '').trim().slice(0, max);
+  const repo = trimmed('repo', 140);
+  const q = trimmed('q', 120);
+  const before = trimmed('before', 200);
+  return {
+    filter: asFeedFilter(p.get('filter')),
+    limit: RUNS_PAGE_SIZE,
+    ...(repo ? { repo } : {}),
+    ...(q ? { q } : {}),
+    ...(before ? { before } : {}),
+  };
 }
 
-/** The run stream: every card is one thing quellbot produced. */
-function viewStream(snap: Snapshot, url: URL): string {
-  const filter = url.searchParams.get('filter') ?? 'all';
-  const isFix = (r: RunRow) => !r.kind || r.kind === 'hotfix';
-  const blocked = (r: RunRow) => r.status === 'policy_blocked' || r.status === 'budget_exceeded' || r.status === 'crashed' || r.status === 'credential_invalid' || r.status === 'rate_limited';
-  const FILTERS: Array<[string, string, (r: RunRow) => boolean]> = [
-    ['all', 'All', () => true],
-    ['active', 'Active', (r) => isLive(r.status)],
-    ['fixes', 'Fixes', isFix],
-    ['reviews', 'Reviews', (r) => r.kind === 'review'],
-    ['ci', 'CI triage', (r) => r.kind === 'ci_triage'],
-    ['replies', 'Replies', (r) => r.kind === 'reply'],
-    ['blocked', 'Blocked', blocked],
-  ];
-  const pick = FILTERS.find(([id]) => id === filter) ?? FILTERS[0]!;
-  const rows = snap.runs.filter(pick[2]);
-  const chips = FILTERS.map(([id, label, fn]) => {
-    const n = snap.runs.filter(fn).length;
-    if (id !== 'all' && n === 0 && filter !== id) return '';
-    return `<a href="/app/runs${id === 'all' ? '' : '?filter=' + id}" class="chip${filter === id ? ' on' : ''}">${label}${n ? ` <span class="mono sm faint">${n}</span>` : ''}</a>`;
+/** A `/app/runs` link that keeps the current narrowing and swaps the position. */
+function runsHref(query: RunsQuery, stack: string[], before: string | null): string {
+  const p = new URLSearchParams();
+  if (query.filter !== 'all') p.set('filter', query.filter);
+  if (query.repo) p.set('repo', query.repo);
+  if (query.q) p.set('q', query.q);
+  if (before) p.set('before', before);
+  for (const c of stack) p.append('p', c);
+  const qs = p.toString();
+  return qs ? `/app/runs?${qs}` : '/app/runs';
+}
+
+/**
+ * The run stream: every card is one thing quellbot produced, newest first, one
+ * bounded page at a time. The chip counts come from the same narrowing as the
+ * rows, so what a chip promises is what clicking it shows.
+ */
+function viewRuns(snap: Snapshot, page: RunsPage, query: RunsQuery, inst: InstallStatus, url: URL): string {
+  const chips = FEED_FILTERS.map((id) => {
+    const n = page.counts[id];
+    // A bucket with nothing in it is noise, unless it is "All" or the one the
+    // user is standing in (which must stay clickable to show it is empty).
+    if (id !== 'all' && n === 0 && query.filter !== id) return '';
+    const href = runsHref({ ...query, filter: id }, [], null);
+    return `<a href="${escapeAttr(href)}" class="chip${query.filter === id ? ' on' : ''}">${FEED_FILTER_LABELS[id]}${n ? ` <span class="mono sm faint">${n}</span>` : ''}</a>`;
   }).join('');
 
-  // Group by day so the stream reads as a log, not a table.
+  // The repository picker offers what the account has installed, plus whatever
+  // it is currently filtered to (so a link to a since-removed repo still reads).
+  const repos = [...new Set([...(inst.repos ?? []), ...(query.repo ? [query.repo] : [])])].sort();
+  const picker = repos.length
+    ? `<form class="repopick" method="GET" action="/app/runs">
+        ${query.filter === 'all' ? '' : `<input type="hidden" name="filter" value="${escapeAttr(query.filter)}">`}
+        ${query.q ? `<input type="hidden" name="q" value="${escapeAttr(query.q)}">` : ''}
+        <label class="sr-only" for="runrepo">Repository</label>
+        <select id="runrepo" name="repo" onchange="this.form.submit()">
+          <option value=""${query.repo ? '' : ' selected'}>All repositories</option>
+          ${repos.map((r) => `<option value="${escapeAttr(r)}"${query.repo?.toLowerCase() === r.toLowerCase() ? ' selected' : ''}>${escapeHtml(r)}</option>`).join('')}
+        </select>
+        <noscript><button class="btn btns sm" type="submit">Filter</button></noscript>
+      </form>`
+    : '';
+
+  const body = page.rows.length
+    ? dayGroups(page.rows).map(([day, list]) => `<div class="dayk kick">${day}</div>${list.map((r) => streamCard(r, snap)).join('')}`).join('')
+    : `<div class="card"><div class="empty">${emptyBody(page, query)}</div></div>`;
+
+  // Both bounds matter: the stack comes straight off the URL, and it is written
+  // back into every link on the page.
+  const stack = url.searchParams.getAll('p').filter((c) => c.length <= 200).slice(-CURSOR_STACK_MAX);
+  const newerTo = query.before ? runsHref(query, stack.slice(0, -1), stack[stack.length - 1] ?? null) : null;
+  const olderTo = page.next
+    ? runsHref(query, query.before ? [...stack, query.before].slice(-CURSOR_STACK_MAX) : stack, page.next)
+    : null;
+  const pager = newerTo || olderTo
+    ? `<div class="streampager">
+        <a class="btn btns sm${newerTo ? '' : ' off'}" href="${escapeAttr(newerTo ?? '/app/runs')}"${newerTo ? '' : ' aria-hidden="true" tabindex="-1"'}>&larr; Newer</a>
+        <span class="pgnote dim sm">${page.rows.length ? `Page ${stack.length + (query.before ? 1 : 0) + 1} &middot; ${humanCount(page.counts[query.filter], 'run')}` : ''}</span>
+        <a class="btn btns sm${olderTo ? '' : ' off'}" href="${escapeAttr(olderTo ?? '/app/runs')}"${olderTo ? '' : ' aria-hidden="true" tabindex="-1"'}>Older &rarr;</a>
+      </div>`
+    : '';
+
+  return `${searchNote(query)}<div class="streamtools"><div class="chips">${chips}</div>${picker}</div><div class="stream">${body}</div>${pager}`;
+}
+
+/** A line saying what the page is narrowed to, with a way back out of it. */
+function searchNote(query: RunsQuery): string {
+  if (!query.q && !query.repo) return '';
+  const bits = [
+    ...(query.q ? [`matching &ldquo;${escapeHtml(query.q)}&rdquo;`] : []),
+    ...(query.repo ? [`in ${escapeHtml(query.repo)}`] : []),
+  ];
+  return `<div class="row-c gap8 dim sm" style="margin:0 0 12px">
+    <span>Showing runs ${bits.join(' ')}.</span>
+    <a href="${escapeAttr(runsHref({ filter: query.filter, limit: query.limit }, [], null))}">Clear</a>
+  </div>`;
+}
+
+/** The right "nothing here" copy for why this page came back empty. */
+function emptyBody(page: RunsPage, query: RunsQuery): string {
+  if (query.q || query.repo) {
+    return `<div class="t">Nothing matches this search</div><div class="b mt4">Try a different repository or search term.</div>`;
+  }
+  if (page.counts.all) return `<div class="t">Nothing matches this filter</div><div class="b mt4">Try another filter.</div>`;
+  return `<div class="t">Nothing yet</div><div class="b mt4">Trigger an issue in an installed repository, or mention quellbot on a pull request. Every run lands here as it happens.</div>`;
+}
+
+/**
+ * Group a page's rows by calendar day (UTC), not by elapsed 24h windows: a run
+ * at 23:30 yesterday is "Yesterday" at 00:30 today. Grouping is per page, so a
+ * day that straddles a page boundary simply gets its header again.
+ */
+function dayGroups(rows: readonly RunRow[]): Array<[string, RunRow[]]> {
   const now = Date.now();
-  // Calendar days (UTC), not elapsed 24h windows: a run at 23:30 yesterday is
-  // "Yesterday" at 00:30 today.
   const dayKey = (iso: string) => {
     const d = Math.round((utcDay(now) - utcDay(Date.parse(iso))) / 864e5);
     if (d <= 0) return 'Today';
@@ -1233,10 +1379,7 @@ function viewStream(snap: Snapshot, url: URL): string {
     const g = groups[groups.length - 1];
     if (g && g[0] === k) g[1].push(r); else groups.push([k, [r]]);
   }
-  const body = rows.length
-    ? groups.map(([day, list]) => `<div class="dayk kick">${day}</div>${list.map((r) => streamCard(r, snap)).join('')}`).join('')
-    : `<div class="card"><div class="empty"><div class="t">${snap.runs.length ? 'Nothing matches this filter' : 'Nothing yet'}</div><div class="b mt4">${snap.runs.length ? 'Try another filter.' : 'Trigger an issue in an installed repository, or mention quellbot on a pull request. Every run lands here as it happens.'}</div></div></div>`;
-  return `<div class="chips">${chips}</div><div class="stream">${body}</div>`;
+  return groups;
 }
 
 function streamCard(r: RunRow, snap: Snapshot): string {
@@ -1422,15 +1565,22 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
   // codex models and never a Claude id it would choke on.
   const codexModelOpts = optsFrom(laneStaticModels('codex').filter((m) => m.id));
 
+  // Per-repository totals the store already grouped, keyed for lookup: the row
+  // stats used to be recomputed by scanning the account's whole run list once
+  // per repository, which was quadratic in a busy account's history. These are
+  // a TRAILING 30 DAYS, not all time, which is why each row says so: a repo
+  // whose only run is older reads "no runs in the last 30 days", never "no runs
+  // yet", which would be a lie.
+  const repoUsage = new Map(snap.usage.byRepo.map((r) => [r.repo.toLowerCase(), r]));
   const settingsMap: Record<string, { model: string; codexModel: string; budgetCents: string; slugs: string; autoBuild: string; env: string; lane: string; effort: string; enabled: boolean }> = {};
   const counts = { all: 0, custom: 0, default: 0, off: 0 };
   let enabledN = 0;
   let customN = 0;
   const rows = list.map((name) => {
     const s = deps.tenant.getRepoSettings(name);
-    const rr = snap.runs.filter((r) => r.repo.toLowerCase() === name.toLowerCase());
-    const prs = rr.filter((r) => r.prNumber).length;
-    const spend = rr.reduce((a, r) => a + r.costCents, 0);
+    const rr = repoUsage.get(name.toLowerCase()) ?? { repo: name, runs: 0, prs: 0, costCents: 0 };
+    const prs = rr.prs;
+    const spend = rr.costCents;
     const custom = Boolean(s.modelTier || s.budgetCents || s.trigger || s.credential || s.fly || s.env || s.model);
     const enabled = s.enabled !== false;
     settingsMap[name] = {
@@ -1461,7 +1611,7 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
     if (custom) customN += 1;
     const pillCls = enabled ? (custom ? 'ok' : 'dim') : 'bad';
     const pillTxt = enabled ? (custom ? 'Custom' : 'Default') : 'Off';
-    const stat = rr.length ? `${rr.length} run${rr.length === 1 ? '' : 's'} · ${prs} PR${prs === 1 ? '' : 's'} · ${money(spend)}` : 'no runs yet';
+    const stat = rr.runs ? `30d: ${rr.runs} run${rr.runs === 1 ? '' : 's'} · ${prs} PR${prs === 1 ? '' : 's'} · ${money(spend)}` : 'no runs in the last 30 days';
     return `<div class="repolistrow${enabled ? '' : ' off'}" data-name="${escapeAttr(name.toLowerCase())}" data-repo="${escapeAttr(name)}" data-custom="${custom ? '1' : '0'}" data-cat="${cat}">
       <input type="checkbox" class="repocheck" aria-label="Select ${escapeAttr(name)}">
       <span class="repoico">${icon('book', 17)}</span>
@@ -1481,7 +1631,7 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
   }).join('');
 
   const privateN = list.filter((n) => privateSet.has(n.toLowerCase())).length;
-  const spend30 = snap.runs.reduce((a, r) => a + r.costCents, 0);
+  const spend30 = snap.usage.costCents;
 
   const chip = (id: string, label: string, n: number) =>
     `<button type="button" class="chip repocat${id === 'all' ? ' on' : ''}" data-cat="${id}">${label} <span class="mono faint">${n}</span></button>`;
@@ -1880,10 +2030,8 @@ function usageRow(label: string, value: string, tip: string): string {
 
 function viewUsage(snap: Snapshot, url: URL): string {
   const pct = snap.monthlyCapCents > 0 ? Math.min(100, Math.round((snap.spendCents / snap.monthlyCapCents) * 100)) : 0;
-  const byRepo = new Map<string, number>();
-  for (const r of snap.runs) byRepo.set(r.repo, (byRepo.get(r.repo) ?? 0) + r.costCents);
-  const repos = [...byRepo.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
-  const max = repos[0]?.[1] || 1;
+  const repos = snap.usage.byRepo.filter((r) => r.costCents > 0).slice(0, 6);
+  const max = repos[0]?.costCents || 1;
   return `
   ${flash(url)}
   <div class="col">
@@ -1905,7 +2053,7 @@ function viewUsage(snap: Snapshot, url: URL): string {
       <div class="card">
         <div class="cardhead"><span class="cardtitle">By repository</span></div>
         ${repos.length
-          ? repos.map(([name, cents]) => `<div class="mb15"><div class="row-sb sm mb7"><span class="mono">${escapeHtml(name)}</span><span class="mono b">${money(cents)}</span></div>${track(Math.round((cents / max) * 100))}</div>`).join('')
+          ? repos.map((r) => `<div class="mb15"><div class="row-sb sm mb7"><span class="mono">${escapeHtml(r.repo)}</span><span class="mono b">${money(r.costCents)}</span></div>${track(Math.round((r.costCents / max) * 100))}</div>`).join('')
           : emptyState('No spend yet', 'Costs appear here once runs complete.')}
       </div>
     </div>
@@ -2130,7 +2278,7 @@ function viewSetup(deps: DashboardDeps, login: string, snap: Snapshot, inst: Ins
   const codex = deps.tenant.accountCodexCredentialInfo(login);
   const fly = deps.tenant.accountFlyInfo(login);
   const brain = Boolean(cred || codex);
-  const ran = snap.runs.length > 0;
+  const ran = snap.counts.all > 0;
   const pro = planForStatus(deps.tenant.subscriptionStatus(login)) === 'pro';
   const fromCheckout = url.searchParams.get('status') === 'success';
   const connectCode = (url.searchParams.get('code') ?? '').replace(/[^A-Z0-9-]/gi, '').slice(0, 16);
@@ -2203,7 +2351,7 @@ function viewSetup(deps: DashboardDeps, login: string, snap: Snapshot, inst: Ins
 
   const runStep = step(3, 'Fire your first run',
     'Slug triggers work too: a new issue starting with one of your trigger slugs starts a run on its own.',
-    `${humanCount(snap.runs.length, 'run')} so far. <a href="/app/runs">See runs</a>.`,
+    `${humanCount(snap.counts.all, 'run')} so far. <a href="/app/runs">See runs</a>.`,
     `<p class="sbodyp">Open any issue on a connected repository and leave a comment that is exactly:</p>
      ${copycmd('su-build', '/build')}
      <p class="faint sm mt8">quellbot posts a plan, then a pull request. It never merges, you review everything.</p>
@@ -2496,6 +2644,7 @@ const ICONS: Record<string, { d: string; fill?: true }> = {
   mail: { d: `<path d="m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7"/><rect x="2" y="4" width="20" height="16" rx="2"/>` },
   moon: { d: `<path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/>` },
   plus: { d: `<path d="M5 12h14"/><path d="M12 5v14"/>` },
+  search: { d: `<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>` },
   settings: { d: `<path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/>` },
   sun: { d: `<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>` },
   terminal: { d: `<path d="M12 19h8"/><path d="m4 17 6-6-6-6"/>` },
@@ -2579,10 +2728,22 @@ main{padding:34px 40px 96px;width:100%;max-width:calc(var(--content-max) + 80px)
 .hsub{font-size:13px;color:var(--dim)}
 .topdoc{font-size:13px;color:var(--dim);white-space:nowrap;display:inline-flex;align-items:center;gap:5px}
 .topdoc:hover{color:var(--ink)}
-.searchbox{display:flex;align-items:center;gap:var(--sp-2);border:1px solid var(--line);background:var(--panel);border-radius:var(--r-lg);padding:7px 10px;flex:0 1 230px;min-width:120px;color:var(--faint);font-size:13px;cursor:pointer;text-align:left;transition:var(--t-surface)}
-.searchbox:hover{border-color:var(--line2)}
-.searchbox:disabled{cursor:default;opacity:.55}
-.searchbox>span{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.searchbox{display:flex;align-items:center;gap:var(--sp-2);border:1px solid var(--line);background:var(--panel);border-radius:var(--r-lg);padding:7px 10px;flex:0 1 230px;min-width:120px;color:var(--faint);font-size:13px;text-align:left;transition:var(--t-surface)}
+.searchbox:hover,.searchbox:focus-within{border-color:var(--line2)}
+.searchbox>input{flex:1;min-width:0;border:0;background:none;color:var(--ink);font:inherit;outline:none;padding:0}
+.searchbox>input::placeholder{color:var(--faint)}
+.searchbox>input::-webkit-search-cancel-button{-webkit-appearance:none;appearance:none}
+.searchbox>button{display:flex;border:0;background:none;color:var(--faint);cursor:pointer;padding:0}
+.searchbox>button:hover{color:var(--ink)}
+/* The run stream's pager: keyset paging, so it is Older/Newer, never page numbers. */
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.streamtools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+.streamtools .chips{margin-bottom:0}
+.repopick{display:flex;align-items:center;gap:6px;margin-left:auto}
+.repopick select{font:500 13px/1 var(--sans);padding:7px 26px 7px 11px;border-radius:var(--r-full);border:1px solid var(--line);background:var(--panel);color:var(--dim);cursor:pointer;max-width:230px}
+.streampager{display:flex;align-items:center;gap:10px;margin-top:18px}
+.streampager .pgnote{flex:1;text-align:center}
+.streampager .off{visibility:hidden}
 .kbd{font:500 11px/1 var(--mono);border:1px solid var(--line2);border-radius:var(--r-xs);padding:3px 5px;background:transparent;color:var(--faint)}
 .iconbtn{position:relative;display:grid;place-items:center;width:36px;height:36px;flex:none;border-radius:var(--r-lg);border:1px solid var(--line);background:var(--panel);color:var(--dim);cursor:pointer;padding:0;transition:var(--t-surface),transform var(--dur-3) var(--ease-out)}
 .iconbtn:hover{border-color:var(--line2);color:var(--ink)}

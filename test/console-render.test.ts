@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { renderConsole } from '../src/server/dashboard.ts';
 import { TenantStore } from '../src/tenant/store.ts';
+import { fakeData } from './dashboard-harness.ts';
 
 function ctx(lanes: { claude: boolean; codex: boolean }, urlStr = 'http://x/app/connections') {
   const tenant = new TenantStore('k');
@@ -17,7 +18,7 @@ function ctx(lanes: { claude: boolean; codex: boolean }, urlStr = 'http://x/app/
       createConnectCode: () => ({ code: 'ABCD-2345', expiresInSec: 600 }),
       laneStatus: () => lanes,
       flyDefaults: { app: '', image: '' },
-      data: { snapshot: async () => ({ runs: [], activeCount: 0, spendCents: 0, monthlyCapCents: 0, perRunCapCents: 0, maxCalls: 0, subsidized: false, subsidizedCents: 0, infraUsd: 0 }) } as never,
+      data: fakeData(),
       alerts: { list: async () => [], unreadCount: async () => 0, dismiss: async () => {} } as never,
     } as never,
   };

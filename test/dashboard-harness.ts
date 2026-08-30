@@ -4,7 +4,8 @@
  * sent, and a deps object with everything network-y stubbed out.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { DashboardDeps, InstallStatus } from '../src/server/dashboard.ts';
+import type { DashboardData, DashboardDeps, InstallStatus, RunRow, RunsPage, Snapshot } from '../src/server/dashboard.ts';
+import { ZERO_COUNTS, ZERO_USAGE } from '../src/domain/feed.ts';
 import { TenantStore } from '../src/tenant/store.ts';
 import { sessionCookieValue } from '../src/server/dashboard.ts';
 import { CURRENT_TERMS_VERSION } from '../src/shared/terms.ts';
@@ -60,13 +61,54 @@ export const BILLING: NonNullable<DashboardDeps['billing']> = {
 export interface DepsOverrides {
   billing?: DashboardDeps['billing'];
   install?: InstallStatus;
-  /** Runs the fake snapshot reports; shape mirrors what the shell renders. */
-  runs?: unknown[];
+  /** Rows the fake feed serves: the Overview's recent list and the Runs page. */
+  runs?: RunRow[];
+  /** Snapshot fields the test cares about; the rest read as an idle account. */
+  snapshot?: Partial<Snapshot>;
+}
+
+/**
+ * An idle account's snapshot. Tests override only the fields they assert on,
+ * so adding a field to Snapshot does not mean editing every test that renders
+ * a page.
+ */
+export function fakeSnapshot(over: Partial<Snapshot> = {}): Snapshot {
+  return {
+    counts: { ...ZERO_COUNTS },
+    usage: { ...ZERO_USAGE },
+    recent: [],
+    waiting: [],
+    waitingTotal: 0,
+    spendCents: 0, monthlyCapCents: 0, perRunCapCents: 0, maxCalls: 0,
+    subsidized: false, subsidizedCents: 0, infraUsd: 0,
+    ...over,
+  };
+}
+
+/**
+ * A DashboardData over a fixed row list: counts and the Overview's recent list
+ * follow from the rows, and `runs` hands back one unpaged page of them. Enough
+ * for rendering tests; pagination itself is exercised against the real store in
+ * runs-pagination.test.ts.
+ */
+export function fakeData(rows: RunRow[] = [], over: Partial<Snapshot> = {}): DashboardData {
+  const snap = fakeSnapshot({
+    counts: { ...ZERO_COUNTS, all: rows.length, fixes: rows.length },
+    usage: { ...ZERO_USAGE, runs: rows.length },
+    recent: rows.slice(0, 8),
+    waiting: rows.filter((r) => r.prNumber && r.status === 'pr_opened').slice(0, 5),
+    waitingTotal: rows.filter((r) => r.prNumber && r.status === 'pr_opened').length,
+    ...over,
+  });
+  return {
+    snapshot: async () => snap,
+    runs: async (): Promise<RunsPage> => ({ rows, counts: snap.counts, next: null }),
+    run: async () => null,
+  };
 }
 
 export function makeDeps(tenant: TenantStore, o: DepsOverrides = {}): DashboardDeps {
   const install = o.install ?? { installed: true, repos: [], detail: '' };
-  const snap = { runs: o.runs ?? [], monthlyCapCents: 0, spendCents: 0, subsidized: false, subsidizedCents: 0 };
   return {
     tenant,
     sessionSecret: SECRET,
@@ -81,8 +123,7 @@ export function makeDeps(tenant: TenantStore, o: DepsOverrides = {}): DashboardD
     listCodexModels: async () => [],
     createConnectCode: () => ({ code: 'TEST-CODE', expiresInSec: 600 }),
     laneStatus: () => ({ claude: true, codex: false }),
-    // Only what the exercised code paths touch; the rest satisfies the type.
-    data: { snapshot: async () => snap } as unknown as DashboardDeps['data'],
+    data: fakeData(o.runs ?? [], o.snapshot ?? {}),
     alerts: { unreadCount: async () => 0, list: async () => [] } as unknown as DashboardDeps['alerts'],
     ...(o.billing ? { billing: o.billing } : {}),
   };
