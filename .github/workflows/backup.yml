@@ -47,7 +47,13 @@ jobs:
           echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
           sudo apt-get update -qq
           sudo apt-get install -y -qq postgresql-client-17
-          pg_dump --version
+          # Debian's /usr/bin/pg_dump is a wrapper that can resolve to the
+          # preinstalled 16 client even once 17 is present, and a 16 client
+          # refuses to dump a 17 server. Pin the real binaries on PATH.
+          echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
+          v=$(/usr/lib/postgresql/17/bin/pg_dump --version)
+          echo "$v"
+          case "$v" in *"PostgreSQL) 17."*) ;; *) echo "::error::expected the 17 client, got $v"; exit 1 ;; esac
 
       - name: Dump
         env:
@@ -59,8 +65,18 @@ jobs:
           echo "STAMP=$stamp" >> "$GITHUB_ENV"
           # Custom format: compressed, and pg_restore can pick objects out of it.
           # Only the app's own schema; Supabase's managed schemas are theirs to restore.
-          pg_dump "$PGURL" --format=custom --no-owner --no-privileges --schema=public \
-            --file "quellbot-$stamp.dump"
+          # Supabase's pooler occasionally answers a cold connection with
+          # "auth_query secret check timed out"; an unattended nightly should
+          # ride that out rather than page someone.
+          for attempt in 1 2 3; do
+            if pg_dump "$PGURL" --format=custom --no-owner --no-privileges --schema=public \
+                 --file "quellbot-$stamp.dump"; then
+              break
+            fi
+            [ "$attempt" = 3 ] && { echo "::error::pg_dump failed three times"; exit 1; }
+            echo "dump attempt $attempt failed, retrying in $((attempt * 15))s"
+            sleep $((attempt * 15))
+          done
           ls -l "quellbot-$stamp.dump"
 
       - name: Restore into a throwaway Postgres and sanity-check
