@@ -125,6 +125,10 @@ export class RestGitHubClient implements GitHubClient {
   async getPullRequest(n: number): Promise<{
     additions: number; deletions: number; changed_files: number; title: string; body: string | null;
     head: { ref: string; sha: string }; base: { ref: string }; user: { login: string; type: string };
+    // Whether the pull request is still waiting on a human. `state` is only
+    // open/closed, so `merged` is what separates "someone shipped it" from
+    // "someone dropped it"; the console shows the difference.
+    state?: string; merged?: boolean; merged_at?: string | null;
   }> {
     return this.api(`/repos/${this.slug}/pulls/${n}`);
   }

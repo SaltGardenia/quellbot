@@ -54,6 +54,24 @@ export function isTerminal(status: RunStatus): boolean {
 }
 
 /**
+ * What became of the pull request a run opened.
+ *
+ * `pr_opened` is a RUN status: it records that the run finished by leaving a
+ * pull request behind, and it is never revisited. Whether that pull request is
+ * still waiting on a human is a separate, mutable fact about the PR itself, so
+ * it gets its own value: kept current by the `pull_request` webhook, and
+ * re-checked against GitHub for the handful of rows the Overview renders.
+ * `open` is the honest default for a row nothing has told us about yet.
+ */
+export type PrState = 'open' | 'merged' | 'closed';
+
+export const PR_STATES: readonly PrState[] = ['open', 'merged', 'closed'] as const;
+
+export function isPrState(v: unknown): v is PrState {
+  return typeof v === 'string' && (PR_STATES as readonly string[]).includes(v);
+}
+
+/**
  * A non-fix action quellbot took. Lives here rather than in the ports layer so
  * the pure feed vocabulary (domain/feed.ts) can name the kinds without
  * depending on an adapter interface.

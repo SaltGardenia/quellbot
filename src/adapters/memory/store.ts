@@ -18,7 +18,7 @@ import type {
   RunRecord,
   RunStore,
 } from '../../ports/index.ts';
-import type { ActivityKind, CounterName, RunStatus } from '../../domain/types.ts';
+import type { ActivityKind, CounterName, PrState, RunStatus } from '../../domain/types.ts';
 import { isActive } from '../../domain/types.ts';
 import type {
   FeedCounts,
@@ -119,6 +119,8 @@ export class MemoryRunStore implements RunStore {
       branchName: null,
       headSha: null,
       prNumber: null,
+      prState: 'open',
+      prStateAt: null,
       progressCommentId: null,
       model: run.model,
       budgetCents: run.budgetCents,
@@ -193,6 +195,22 @@ export class MemoryRunStore implements RunStore {
     this.counters.set(name, (this.counters.get(name) ?? 0) + 1);
   }
 
+  /**
+   * Parity with the Postgres adapter: the installation is part of the match, so
+   * a delivery about one tenant's pull request cannot rewrite another tenant's
+   * row even when the repo id and PR number are identical.
+   */
+  async setPrState(o: { installationId: bigint; repoId: bigint; prNumber: number; state: PrState; at: Date }): Promise<number> {
+    let n = 0;
+    for (const r of this.runs.values()) {
+      if (r.installationId !== o.installationId || r.repoId !== o.repoId || r.prNumber !== o.prNumber) continue;
+      r.prState = o.state;
+      r.prStateAt = o.at;
+      n += 1;
+    }
+    return n;
+  }
+
   async recordAbort(runId: string, reason: string): Promise<void> {
     const r = this.runs.get(runId);
     if (r) r.abortReason = reason;
@@ -221,6 +239,7 @@ export class MemoryRunStore implements RunStore {
     if (query.before && !RUN_ID.test(query.before.id)) return { rows: [], nextCursor: null };
     const matched = this.scoped(scope)
       .filter((r) => !statuses || statuses.includes(r.status))
+      .filter((r) => !query.prStates || query.prStates.includes(r.prState))
       .filter((r) => this.matches(r, query.repo, query.q))
       .filter((r) => isBeforeCursor(r, query.before))
       .sort(compareNewestFirst);
@@ -232,6 +251,7 @@ export class MemoryRunStore implements RunStore {
     const since = query.sinceDays === undefined ? null : windowStartUtc(this.clock.now(), query.sinceDays);
     const rows = this.scoped(scope)
       .filter((r) => !query.statuses || query.statuses.includes(r.status))
+      .filter((r) => !query.prStates || query.prStates.includes(r.prState))
       .filter((r) => this.matches(r, query.repo, query.q))
       .filter((r) => !since || r.createdAt >= since);
     const n = (fn: (r: RunRecord) => boolean) => rows.filter(fn).length;
@@ -452,8 +472,9 @@ export class MemoryActivityStore implements ActivityStore {
   /** The activity half of one feed page, same keyset contract as the runs half. */
   async listActivityPage(scope: FeedScope, query: FeedPageQuery): Promise<FeedPage<Activity>> {
     // A run status cannot describe an activity row, so a query carrying one
-    // matches nothing here rather than silently ignoring the predicate.
-    if (query.statuses) return { rows: [], nextCursor: null };
+    // matches nothing here rather than silently ignoring the predicate. Nor can
+    // a pull-request outcome: nothing in this ledger opened one.
+    if (query.statuses || query.prStates) return { rows: [], nextCursor: null };
     const kinds = activityKindsFor(query.filter ?? 'all');
     if (kinds && kinds.length === 0) return { rows: [], nextCursor: null };
     if (query.before && !ACTIVITY_ID.test(query.before.id)) return { rows: [], nextCursor: null };
@@ -467,7 +488,7 @@ export class MemoryActivityStore implements ActivityStore {
   }
 
   async countActivity(scope: FeedScope, query: FeedCountQuery = {}): Promise<FeedCounts> {
-    if (query.statuses) return { ...ZERO_COUNTS }; // a run status describes no activity row
+    if (query.statuses || query.prStates) return { ...ZERO_COUNTS }; // neither describes an activity row
     const since = query.sinceDays === undefined ? null : windowStartUtc(this.clock.now(), query.sinceDays);
     const rows = this.scoped(scope)
       .filter((a) => matchesRepoAndQuery(a, query.repo, query.q))

@@ -20,10 +20,10 @@ const TOKENS_CSS = readFileSync(new URL('../../web/assets/tokens.css', import.me
 import { signCookie, verifyCookie, generateToken, timingSafeEqualStr } from '../shared/crypto.ts';
 import { verifyClaudeCredential, verifyCodexCredential, verifyFly } from '../shared/verify.ts';
 import { connectCredential, type ConnectKind } from '../tenant/connect-credential.ts';
-import { laneStaticModels, laneEfforts } from '../shared/lane.ts';
+import { laneStaticModels, laneEfforts, DEFAULT_CODEX_EFFORT } from '../shared/lane.ts';
 import { CURRENT_TERMS_VERSION, TERMS_URL, PRIVACY_URL, needsConsent } from '../shared/terms.ts';
 import { readCappedBody } from './body.ts';
-import { planForStatus, planNeedsAttention } from '../tenant/plan.ts';
+import { planForStatus, planNeedsAttention, subscriptionIsBillable } from '../tenant/plan.ts';
 import type { TenantStore, RepoSettings } from '../tenant/store.ts';
 import { DEFAULT_ACCOUNT_TRIGGERS } from '../tenant/store.ts';
 import type { Alert, AlertStore } from '../ports/index.ts';
@@ -37,7 +37,7 @@ import {
   type RepoUsage,
 } from '../domain/feed.ts';
 import type { ModelInfo } from '../shared/models.ts';
-import type { CredentialKind } from '../domain/types.ts';
+import type { CredentialKind, PrState } from '../domain/types.ts';
 
 export interface InstallStatus {
   installed: boolean;
@@ -61,6 +61,9 @@ export interface RunRow {
   createdAt: string; // ISO
   finishedAt: string | null;
   prNumber: number | null;
+  /** What that pull request became. Absent on an activity row, which never
+   *  opened one. */
+  prState?: PrState;
   subPhase?: string | null;
   kind?: string;   // review | ci_triage | reply | hotfix; absent = a fix run
   url?: string;    // external link (GitHub PR/commit) for non-fix activity
@@ -92,7 +95,8 @@ export interface Snapshot {
   usage: FeedUsage;
   /** The newest rows, for the Overview's live feed. Bounded, never the feed. */
   recent: RunRow[];
-  /** Fix runs that opened a pull request, newest first. Bounded for rendering. */
+  /** Fix runs whose pull request is still open, newest first. Bounded for
+   *  rendering, and narrowed by the same predicate as `waitingTotal`. */
   waiting: RunRow[];
   /** How many there are in total, which is what the tile reports: `waiting` is
    *  capped, so counting it would under-report a busy account. */
@@ -158,6 +162,12 @@ export interface DashboardDeps {
   /** Called once when sign-in creates a brand-new account (welcome mail). */
   onAccountCreated?: (login: string) => void;
   /**
+   * Called once when a deletion is accepted, with the address captured BEFORE
+   * the soft delete cleared it. Best effort, like the welcome mail: the account
+   * is already gone by the time this runs and a failed send must not undo that.
+   */
+  onAccountDeleted?: (login: string, o: { email?: string; subscriptionCancelled: boolean }) => void;
+  /**
    * Absent when Dodo is not configured (local dev, CI), which is why it is
    * optional rather than a disabled object: with no billing there is no plan,
    * no upsell, and nothing gated, so the UI omits the whole surface.
@@ -167,6 +177,12 @@ export interface DashboardDeps {
     startCheckout: (login: string, period: 'monthly' | 'yearly') => Promise<string>;
     /** Hosted portal to change or cancel; null before anyone has ever paid. */
     portalLink: (login: string) => Promise<string | null>;
+    /**
+     * Stop the account's subscription renewing. Throws when it could not be
+     * cancelled, and the caller must treat that as "still billing": deleting
+     * anyway would leave someone charged with no console left to stop it from.
+     */
+    cancelSubscription: (login: string) => Promise<void>;
     proLabel: string;
     yearlyLabel: string;
   };
@@ -634,22 +650,64 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       redirect(res, `${back}${back.includes('?') ? '&' : '?'}code=${encodeURIComponent(code)}`);
       return true;
     }
+    // The account's model defaults have ONE writer, because they are one
+    // setting: a model only means anything on the lane it belongs to. Both the
+    // page that calls this "Default model" and the page that calls it "Model
+    // lane" post the same four fields here, so there is nowhere for two copies
+    // of them to drift apart. Each field is only written when the form carried
+    // it, so a form offering a subset can never read as "clear the rest".
     if (req.method === 'POST' && path === '/app/api/lane') {
       const body = postBody;
-      const lane = body['defaultLane'] === 'codex' ? 'codex' : 'claude';
-      deps.tenant.setDefaultLane(login, lane);
-      deps.tenant.setCodexDefaults(login, (body['codexModel'] ?? '').trim() || null, (body['codexEffort'] ?? '').trim() || null);
-      redirect(res, '/app/connections?lane=ok');
+      // Back to whichever page this was posted from, rather than always to
+      // Connections: saving from Repositories used to bounce the user away.
+      const back = safeAppPath(body['to']) ?? '/app/connections';
+      if (body['defaultLane'] !== undefined) deps.tenant.setDefaultLane(login, body['defaultLane'] === 'codex' ? 'codex' : 'claude');
+      if (body['model'] !== undefined) deps.tenant.setAccountModel(login, (body['model'] ?? '').trim() || null);
+      if (body['codexModel'] !== undefined || body['codexEffort'] !== undefined) {
+        deps.tenant.setCodexDefaults(login, (body['codexModel'] ?? '').trim() || null, (body['codexEffort'] ?? '').trim() || null);
+      }
+      redirect(res, `${back}${back.includes('?') ? '&' : '?'}lane=ok`);
       return true;
     }
     if (path === '/app/api/account/delete' && req.method === 'POST') {
       const body = postBody;
       if ((body['confirm'] ?? '').trim().toLowerCase() !== login.toLowerCase()) {
-        redirect(res, '/app/connections?err=confirm_login');
+        redirect(res, '/app/billing?err=confirm_login');
         return true;
       }
+      // Money first. Deleting an account that is still renewing at Dodo bills
+      // someone who no longer has a console to stop it from, so a cancellation
+      // that did not succeed refuses the deletion rather than proceeding.
+      const acct = deps.tenant.getAccount(login);
+      const billable = subscriptionIsBillable(deps.tenant.subscriptionStatus(login));
+      let subscriptionCancelled = false;
+      if (billable && deps.billing) {
+        try {
+          await deps.billing.cancelSubscription(login);
+        } catch (e) {
+          deps.log?.(`[account] @${login} NOT deleted: cancelling Dodo subscription ${acct?.dodoSubscriptionId ?? 'unknown'} failed: ${(e as Error).message}`);
+          redirect(res, '/app/billing?err=cancel_failed');
+          return true;
+        }
+        // Recorded here rather than left to the webhook that follows. It makes
+        // a retried delete a no-op, and it is what tells that webhook the
+        // cancellation is already accounted for, so it does not send a second
+        // notice on top of the deletion email.
+        deps.tenant.setSubscription(login, { status: 'cancelled' });
+        subscriptionCancelled = true;
+      } else if (billable) {
+        // Deleting here would leave the subscription renewing with no console
+        // left to cancel it from, which is the exact outcome cancel-first
+        // exists to prevent. Refuse instead.
+        deps.log?.(`[account] @${login} NOT deleted: a billable subscription and no payment provider configured on this deployment`);
+        redirect(res, '/app/billing?err=cancel_failed');
+        return true;
+      }
+      // Captured before the soft delete, which clears the address.
+      const email = acct?.email;
       deps.tenant.softDeleteAccount(login);
-      deps.log?.(`[account] @${login} requested deletion; secrets cleared, purge scheduled`);
+      deps.onAccountDeleted?.(login, { ...(email ? { email } : {}), subscriptionCancelled });
+      deps.log?.(`[account] @${login} requested deletion; secrets cleared, purge scheduled${subscriptionCancelled ? ', subscription cancelled' : ''}`);
       redirect(res, '/auth/logout?deleted=1', `${COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${secureCookies ? '; Secure' : ''}`);
       return true;
     }
@@ -751,12 +809,6 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       for (const r of repos) if (owned.has(r.toLowerCase())) deps.tenant.setRepoSettings(r, { enabled, accountLogin: login });
       if (isXhr(req)) { res.writeHead(204); res.end(); }
       else redirect(res, '/app/repositories');
-      return true;
-    }
-    if (req.method === 'POST' && path === '/app/api/model') {
-      const body = postBody;
-      deps.tenant.setAccountModel(login, (body['model'] ?? '').trim() || null);
-      redirect(res, '/app/repositories?model=ok');
       return true;
     }
     if (req.method === 'POST' && path === '/app/api/prreview') {
@@ -911,11 +963,15 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
     ]);
     body = viewRuns(snap, page, query, inst, ctx.url);
   } else if (view === 'repos') {
-    const [inst, models] = await Promise.all([
+    // Both catalogs: the defaults card and the per-repo modal are lane-aware,
+    // so each lane needs its own list. A failed fetch is an empty catalog, not
+    // a failed page.
+    const [inst, models, codexModels] = await Promise.all([
       deps.verifyInstall(login).catch((): InstallStatus => ({ installed: false, repos: [], privateRepos: [], detail: '' })),
       deps.listModels().catch((): ModelInfo[] => []),
+      deps.listCodexModels(login).catch((): ModelInfo[] => []),
     ]);
-    body = viewRepos(deps, login, ctx.url, snap, inst, models);
+    body = viewRepos(deps, login, ctx.url, snap, inst, models, codexModels);
   } else if (view === 'conn') body = await viewConnections(deps, login, ctx.url);
   else if (view === 'triggers') body = viewTriggers(deps, login, ctx.url);
   else if (view === 'usage') body = viewUsage(snap, ctx.url);
@@ -1201,6 +1257,124 @@ ${SELECT_SCRIPT}
 // ------------------------------- views -------------------------------
 
 /**
+ * Everything a repository overrides, named, newest-relevant first.
+ *
+ * The row's subtitle and its pill are the same fact stated twice, and they used
+ * to be worked out twice: the pill counted `env` and `modelTier`, which the
+ * subtitle never printed, while the subtitle printed `lane` and `autoBuild`,
+ * which the pill never counted. So a repo could read "inherits defaults" on one
+ * line and carry a Custom pill on the next, each of them right about half of
+ * the settings. Both now come from this list, so a repo with an override always
+ * says which, and only a repo with none says it inherits.
+ *
+ * Settings stored for the lane the repo is NOT on are named too, prefixed with
+ * that lane. They change nothing today, but they are overrides: leaving them
+ * unsaid is exactly how the row came to contradict itself.
+ */
+function repoOverrides(s: RepoSettings, accountLane: 'claude' | 'codex'): string[] {
+  const out: string[] = [];
+  const lane = s.lane ?? accountLane;
+  const short = (m: string): string => m.replace('claude-', '');
+  if (s.lane) out.push(s.lane);
+  // The model this repo will actually run leads, so the row never advertises
+  // one the lane would reject.
+  const onLane = lane === 'codex' ? s.codexModel : s.model;
+  const offLane = lane === 'codex' ? s.model : s.codexModel;
+  if (onLane) out.push(short(onLane));
+  else if (lane !== 'codex' && s.modelTier) out.push(s.modelTier);
+  if (offLane) out.push(`${lane === 'codex' ? 'claude' : 'codex'}:${short(offLane)}`);
+  if (s.modelTier && (lane === 'codex' || onLane)) out.push(`tier:${s.modelTier}`);
+  if (s.effort) out.push(`effort:${s.effort}`);
+  if (s.budgetCents) out.push(`${s.budgetCents}¢/run`);
+  if (s.trigger?.slugs?.length) out.push(`slugs:${s.trigger.slugs.join(' ')}`);
+  else if (s.trigger) out.push('own-triggers');
+  if (s.autoBuild !== undefined) out.push(s.autoBuild ? 'auto-build' : 'approve-first');
+  if (s.credential) out.push('repo-token');
+  if (s.fly) out.push('own-fly');
+  if (s.env) out.push('own-env');
+  return out;
+}
+
+/**
+ * A catalog with the saved id appended when the live list no longer names it.
+ *
+ * Catalogs move: a model saved months ago can be retired, and a ChatGPT
+ * subscription token cannot list the OpenAI catalog at all. Without this the
+ * select falls back to its first option, which reads as though the account had
+ * chosen that, and saving the form would quietly rewrite the setting.
+ */
+function withSaved(choices: ModelInfo[], ...saved: string[]): ModelInfo[] {
+  const out = [...choices];
+  for (const id of saved) if (id && !out.some((m) => m.id === id)) out.push({ id, name: `${id} (saved)` });
+  return out;
+}
+
+/**
+ * The account's model defaults, as one lane-first form.
+ *
+ * A model only means anything on its own lane, so the lane is chosen first and
+ * the catalog under it follows: Claude offers the Anthropic catalog, Codex its
+ * own plus the reasoning effort that applies to nothing else. Before this, the
+ * Repositories card offered a Claude picker whatever the lane was, so a codex
+ * account could set a model that would never be used while the one that WOULD
+ * be used was edited on another page.
+ *
+ * Rendered by both pages that show these defaults, from one definition posting
+ * to one endpoint, so the two can never offer different answers to the same
+ * question. The inactive lane's fields stay in the form rather than being
+ * dropped: they still carry their saved values, so switching lane saves the new
+ * lane's model without discarding the other's.
+ */
+function modelDefaultsForm(o: {
+  /** Field-id prefix, so two of these could share a page without colliding. */
+  idPrefix: string;
+  lane: 'claude' | 'codex';
+  lanes: { claude: boolean; codex: boolean };
+  claudeModel: string;
+  claudeChoices: ModelInfo[];
+  codexModel: string;
+  codexChoices: ModelInfo[];
+  codexEffort: string;
+  /** The page to come back to after saving. */
+  to: string;
+  submitLabel: string;
+}): string {
+  const p = o.idPrefix;
+  // A lane with no credential cannot run, so it is not selectable. The one
+  // already saved stays selectable so we never silently rewrite the config.
+  const laneOpt = (v: 'claude' | 'codex', label: string): string =>
+    `<option value="${v}"${o.lane === v ? ' selected' : ''}${o.lanes[v] || o.lane === v ? '' : ' disabled'}>${label}${o.lanes[v] ? '' : ' - not connected'}</option>`;
+  const opts = (choices: ModelInfo[], selected: string): string =>
+    choices.map((m) => `<option value="${escapeAttr(m.id)}"${selected === m.id ? ' selected' : ''}>${escapeHtml(m.name)}</option>`).join('');
+  // Each catalog keeps its own inherit option at the top: picking it means "no
+  // account override", which is what a blank value has always meant.
+  const claudeOpts = opts(withSaved([{ id: '', name: 'Platform default' }, ...o.claudeChoices], o.claudeModel), o.claudeModel);
+  const codexOpts = opts(withSaved(o.codexChoices, o.codexModel), o.codexModel);
+  const effortOpts = laneEfforts('codex').map((e) => `<option value="${e}"${o.codexEffort === e ? ' selected' : ''}>${e}</option>`).join('');
+  const codex = o.lane === 'codex';
+  const field = (id: string, label: string, control: string, on: boolean): string =>
+    `<div class="field" id="${p}-${id}w"${on ? '' : ' hidden'}><label for="${p}-${id}">${label}</label>${control}</div>`;
+  return `<form method="POST" action="/app/api/lane" id="${p}-form">
+    <input type="hidden" name="to" value="${escapeAttr(o.to)}">
+    <div class="col" style="gap:14px">
+      <div class="field"><label for="${p}-lane">Default lane</label><select id="${p}-lane" name="defaultLane">${laneOpt('claude', 'Claude (Anthropic)')}${laneOpt('codex', 'Codex (OpenAI)')}</select><div class="hint">Pick the lane first, the model list below follows it. A lane you have not connected cannot be the default.</div></div>
+      ${field('model', 'Model (Claude catalog)', `<select id="${p}-model" name="model">${claudeOpts}</select>`, !codex)}
+      ${field('codexmodel', 'Model (Codex catalog)', `<select id="${p}-codexmodel" name="codexModel">${codexOpts}</select>`, codex)}
+      ${field('effort', 'Codex effort', `<select id="${p}-effort" name="codexEffort">${effortOpts}</select>`, codex)}
+    </div>
+    <div class="formactions mt16"><button class="btn btnp sm" type="submit">${o.submitLabel}</button></div>
+  </form>
+  <script>(function(){var f=document.getElementById(${JSON.stringify(`${p}-form`)});if(!f)return;
+  var l=f.querySelector('[name=defaultLane]');if(!l)return;
+  function show(id,on){var el=document.getElementById(${JSON.stringify(p)}+'-'+id+'w');if(el)el.hidden=!on;}
+  // Only the chosen lane's catalog is on screen, so the picker can never offer
+  // a model that lane would not run. The styled select fires change on the real
+  // one, so this needs no knowledge of it.
+  function sync(){var codex=l.value==='codex';show('model',!codex);show('codexmodel',codex);show('effort',codex);}
+  l.addEventListener('change',sync);sync();})();</script>`;
+}
+
+/**
  * Overview: the dashboard. Four health tiles, the pull requests waiting on a
  * human, and a two-column body of live activity, spend, and model lanes. Every
  * number is derived from the snapshot and the tenant record, never stored, so
@@ -1224,11 +1398,12 @@ function viewOverview(deps: DashboardDeps, login: string, snap: Snapshot, inst: 
         <a class="btn btnp" href="/app/setup">Open setup</a>
       </div>` : '';
 
-  // "Waiting on you" is every fix run that ended in a pull request. The record
-  // does not carry whether the PR is still open, so the copy says "opened",
-  // never "still open", and the row links out to GitHub for the truth. Both
-  // lists arrive bounded from the store; the counts beside them are aggregates,
-  // so none of this grows with the account's history.
+  // "Waiting on you" is every fix run whose pull request is STILL OPEN, not
+  // every run that once opened one: a PR the owner merged or closed is history,
+  // not a review request, and it kept sitting here demanding one. The tile
+  // beside the list counts the same predicate, so the number and the rows
+  // always agree. Both lists arrive bounded from the store; the counts beside
+  // them are aggregates, so none of this grows with the account's history.
   const waiting = snap.waiting;
   const usage = snap.usage;
   const spendCents = snap.subsidized ? snap.subsidizedCents : snap.spendCents;
@@ -1265,8 +1440,11 @@ function viewOverview(deps: DashboardDeps, login: string, snap: Snapshot, inst: 
     }),
   ].join('');
 
+  // No slice here: the store already bounds this list (WAITING_LIMIT), and the
+  // card holds a ceiling of its own, so a second copy of the number would only
+  // be somewhere for the two to disagree.
   const waitingBody = waiting.length
-    ? waiting.slice(0, 5).map((r) => `<a class="waitrow" href="https://github.com/${escapeAttr(r.repo)}/pull/${r.prNumber}" target="_blank" rel="noopener">${icon('git-pull-request', 16)}<span class="grow min0"><span class="t block">${escapeHtml(r.title || 'Run ' + r.id.slice(0, 8))}</span><span class="m block">${escapeHtml(r.repo)} #${r.prNumber}</span></span><span class="age">${rel(r.createdAt)}</span><span class="go">Review &rarr;</span></a>`).join('')
+    ? waiting.map((r) => `<a class="waitrow" href="https://github.com/${escapeAttr(r.repo)}/pull/${r.prNumber}" target="_blank" rel="noopener">${icon('git-pull-request', 16)}<span class="grow min0"><span class="t block">${escapeHtml(r.title || 'Run ' + r.id.slice(0, 8))}</span><span class="m block">${escapeHtml(r.repo)} #${r.prNumber}</span></span><span class="age">${rel(r.createdAt)}</span><span class="go">Review &rarr;</span></a>`).join('')
     : emptyState('Nothing waiting on you', 'When quellbot opens a pull request it lands here until you review it. It never merges anything itself.');
 
   const activity = snap.recent.length
@@ -1275,15 +1453,17 @@ function viewOverview(deps: DashboardDeps, login: string, snap: Snapshot, inst: 
 
   return `${planGateBanner(deps, login, inst)}${setup}
   <div class="stats">${tiles}</div>
-  <div class="card p0 mb16">
-    <div class="cardhead"><span class="cardtitle">Waiting on your review</span><a href="/app/runs">All runs &rarr;</a></div>
-    ${waitingBody}
+  <div class="card p0 mb16 waitcard">
+    <div class="cardhead"><span class="cardtitle">Waiting on your review${snap.waitingTotal ? ` <span class="mono sm faint">${snap.waitingTotal}</span>` : ''}</span><a href="/app/runs">All runs &rarr;</a></div>
+    <div class="waitlist">${waitingBody}</div>
     <div class="cardnote">quellbot never merges. Approving is yours.</div>
   </div>
   <div class="ovgrid">
-    <div class="card p0">
-      <div class="cardhead"><span class="cardtitle">Live activity</span><a href="/app/runs">All runs &rarr;</a></div>
-      ${activity}
+    <div class="ovcell">
+      <div class="card p0 actcard">
+        <div class="cardhead"><span class="cardtitle">Live activity</span><a href="/app/runs">All runs &rarr;</a></div>
+        <div class="actlist">${activity}</div>
+      </div>
     </div>
     <div class="col">
       <div class="card">
@@ -1604,7 +1784,11 @@ function viewRunDetail(r: RunDetail): string {
   // The run record does not carry what started it, so the trigger chip names
   // the issue it came from rather than guessing between slug, /build and mention.
   const issueUrl = r.issue ? `https://github.com/${r.repo}/issues/${r.issue}` : '';
-  const resultKind = r.prNumber ? 'pull request' : r.status === 'no_fix' ? 'no-fix comment' : 'comment';
+  // A run stays in the feed after its pull request is merged or closed - it is
+  // history either way - so the Result chip says which, rather than always
+  // reading as though the PR were still waiting on someone.
+  const prOutcome = r.prState === 'merged' ? 'merged' : r.prState === 'closed' ? 'closed' : 'pull request';
+  const resultKind = r.prNumber ? prOutcome : r.status === 'no_fix' ? 'no-fix comment' : 'comment';
   const resultUrl = r.prNumber ? `https://github.com/${r.repo}/pull/${r.prNumber}` : (r.url ?? '');
   const resultLabel = r.prNumber ? `${r.repo} PR #${r.prNumber}` : r.url ? `${r.repo} ${resultKind}` : '';
   return `
@@ -1698,7 +1882,7 @@ function checkRow(name: string, val: string, tone: string): string {
   return `<div class="checkrow"><span class="checkg ${tone}">${glyph}</span><span class="lbl">${escapeHtml(name)}</span>${val ? `<span class="val">${escapeHtml(val)}</span>` : ''}</div>`;
 }
 
-function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot, inst: InstallStatus, models: ModelInfo[]): string {
+function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot, inst: InstallStatus, models: ModelInfo[], liveCodexModels: ModelInfo[] = []): string {
   const gateBanner = planGateBanner(deps, login, inst);
   const overrides = deps.tenant.listRepoSettingsForAccount(login);
   const names = new Set<string>();
@@ -1706,17 +1890,20 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
   overrides.forEach((o) => names.add(o.repo));
   const list = [...names];
   const privateSet = new Set((inst.privateRepos ?? []).map((n) => n.toLowerCase()));
+  const acct = deps.tenant.getAccount(login);
   const curModel = deps.tenant.getAccountModel(login) ?? '';
-  const accountLane = deps.tenant.getAccount(login)?.defaultLane === 'codex' ? 'codex' : 'claude';
+  const accountLane = acct?.defaultLane === 'codex' ? 'codex' : 'claude';
+  const acctCodexModel = acct?.codexModel ?? '';
+  const acctCodexEffort = acct?.codexEffort ?? DEFAULT_CODEX_EFFORT;
   // A repo cannot be pointed at a lane the account has not connected.
   const repoLanes = deps.laneStatus(login);
+  // The curated codex list plus whatever the account's own key can see, the
+  // same catalog Connections builds, so the two pages offer the same models.
+  const codexChoices = [...laneStaticModels('codex')];
+  for (const m of liveCodexModels) if (!codexChoices.some((c) => c.id === m.id)) codexChoices.push(m);
   const optsFrom = (choices: ModelInfo[]) => (selected: string, inheritLabel: string) =>
     `<option value=""${selected ? '' : ' selected'}>${inheritLabel}</option>` +
     choices.map((m) => `<option value="${escapeAttr(m.id)}"${selected === m.id ? ' selected' : ''}>${escapeHtml(m.name)}</option>`).join('');
-  const modelOpts = optsFrom(models);
-  // The codex lane has its own catalog, so a repo pinned to codex is offered
-  // codex models and never a Claude id it would choke on.
-  const codexModelOpts = optsFrom(laneStaticModels('codex').filter((m) => m.id));
 
   // Per-repository totals the store already grouped, keyed for lookup: the row
   // stats used to be recomputed by scanning the account's whole run list once
@@ -1734,7 +1921,9 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
     const rr = repoUsage.get(name.toLowerCase()) ?? { repo: name, runs: 0, prs: 0, costCents: 0 };
     const prs = rr.prs;
     const spend = rr.costCents;
-    const custom = Boolean(s.modelTier || s.budgetCents || s.trigger || s.credential || s.fly || s.env || s.model);
+    // The pill and the subtitle from one list, so they cannot contradict.
+    const tags = repoOverrides(s, accountLane);
+    const custom = tags.length > 0;
     const enabled = s.enabled !== false;
     settingsMap[name] = {
       model: s.model ?? '', budgetCents: s.budgetCents != null ? String(s.budgetCents) : '',
@@ -1744,19 +1933,7 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
       codexModel: s.codexModel ?? '',
       lane: s.lane ?? '', effort: s.effort ?? '', enabled,
     };
-    const tags: string[] = [];
-    // Tag the lane and the model that lane will actually use, so the row never
-    // advertises a model the repo would not run.
-    const rowLane = s.lane ?? accountLane;
-    if (s.lane) tags.push(s.lane);
-    const laneModel = rowLane === 'codex' ? s.codexModel : s.model;
-    if (laneModel) tags.push(laneModel.replace('claude-', '')); else if (rowLane !== 'codex' && s.modelTier) tags.push(s.modelTier);
-    if (s.budgetCents) tags.push(`${s.budgetCents}¢/run`);
-    if (s.trigger?.slugs?.length) tags.push(`slugs:${s.trigger.slugs.join(' ')}`);
-    if (s.autoBuild !== undefined) tags.push(s.autoBuild ? 'auto-build' : 'approve-first');
-    if (s.credential) tags.push('repo-token');
-    if (s.fly) tags.push('own-fly');
-    if (!tags.length) tags.push('inherits defaults');
+    const subtitle = custom ? tags : ['inherits defaults'];
     const cat = !enabled ? 'off' : custom ? 'custom' : 'default';
     counts.all += 1;
     counts[cat] += 1;
@@ -1770,7 +1947,7 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
       <span class="repoico">${icon('book', 17)}</span>
       <div class="nmcol">
         <div class="row-c gap8"><span class="repo-name">${escapeHtml(name)}</span>${privateSet.has(name.toLowerCase()) ? '<span class="pill dim">Private</span>' : ''}</div>
-        <div class="rltags">${tags.map((t) => escapeHtml(t)).join(' · ')}</div>
+        <div class="rltags">${subtitle.map((t) => escapeHtml(t)).join(' · ')}</div>
       </div>
       <span class="rlactions">
         <span class="pill ${pillCls} rlpill"><span class="dot"></span>${pillTxt}</span>
@@ -1782,6 +1959,17 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
       </span>
     </div>`;
   }).join('');
+
+  // One modal serves every row, so its two catalogs have to name every model
+  // any row has saved. Without this a repo pinned to a model the catalog no
+  // longer lists opened on a blank select, and saving would silently drop the
+  // override. Connections has always done this for the account default; the
+  // modal did not.
+  const saved = Object.values(settingsMap);
+  const modelOpts = optsFrom(withSaved(models, ...saved.map((v) => v.model)));
+  // The codex lane has its own catalog, so a repo pinned to codex is offered
+  // codex models and never a Claude id it would choke on.
+  const codexModelOpts = optsFrom(withSaved(codexChoices.filter((m) => m.id), ...saved.map((v) => v.codexModel)));
 
   const privateN = list.filter((n) => privateSet.has(n.toLowerCase())).length;
   const spend30 = snap.usage.costCents;
@@ -1816,13 +2004,22 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
 
   const bulkbar = `<div class="bulkbar" id="bulkbar" hidden><span id="bulkcount">0 selected</span><div class="ml-a row-c gap10"><button class="btn btns sm" id="bulkenable" type="button">Enable</button><button class="btn btns sm" id="bulkdisable" type="button">Disable</button><button class="linkbtn" id="bulkclear" type="button">Clear</button></div></div>`;
 
+  // Lane first, then the catalog that belongs to it. This card used to offer a
+  // Claude picker whatever the lane was, under a line explaining that on a
+  // codex account the model that actually runs is edited somewhere else: the
+  // card let you set a model that would never be used. Same form, same
+  // endpoint and same four fields as the one on Connections, so the two pages
+  // cannot disagree about the account's defaults.
   const modelCard = `<div class="card">
-    <div class="cardhead"><span class="cardtitle">Default model ${hint('Every repository inherits this model unless it carries its own override. The list is fetched live from Anthropic and cached, so new models show up on their own.')}</span></div>
-    <form method="POST" action="/app/api/model" class="col" style="gap:12px">
-      <div class="field"><label for="acct-model">Model (Claude catalog)</label><select id="acct-model" name="model">${modelOpts(curModel, 'Platform default')}</select></div>
-      <div><button class="btn btnp sm" type="submit">Save default</button></div>
-    </form>
-    <p class="hint">Your default lane is <b>${accountLane}</b>. The lane and the Codex model live on <a href="/app/connections">Connections</a>.</p>
+    <div class="cardhead"><span class="cardtitle">Default model ${hint('Every repository inherits this lane and its model unless it carries its own override. The Claude catalog is fetched live from Anthropic and cached, so new models show up on their own.')}</span></div>
+    ${modelDefaultsForm({
+      idPrefix: 'acct', lane: accountLane, lanes: repoLanes,
+      claudeModel: curModel, claudeChoices: models,
+      codexModel: acctCodexModel, codexChoices: codexChoices,
+      codexEffort: acctCodexEffort,
+      to: '/app/repositories', submitLabel: 'Save defaults',
+    })}
+    <p class="hint">These are your account defaults. The same settings appear on <a href="/app/connections">Connections</a>.</p>
   </div>`;
 
   const glanceCard = `<div class="card">
@@ -1964,24 +2161,18 @@ async function viewConnections(deps: DashboardDeps, login: string, url: URL): Pr
   const acct = deps.tenant.getAccount(login);
   const defaultLane = acct?.defaultLane === 'codex' ? 'codex' : 'claude';
   const codexModel = acct?.codexModel ?? '';
-  const codexEffort = acct?.codexEffort ?? 'medium';
+  const codexEffort = acct?.codexEffort ?? DEFAULT_CODEX_EFFORT;
+  const claudeModel = deps.tenant.getAccountModel(login) ?? '';
   // "Codex default" plus the account's live OpenAI catalog (empty for a ChatGPT
-  // token). No hardcoded model ids. Include the saved id if a live fetch missed it.
+  // token). No hardcoded model ids; a saved id the catalog no longer names is
+  // appended by the form itself.
   const liveCodex = await deps.listCodexModels(login).catch((): ModelInfo[] => []);
   const codexChoices = [...laneStaticModels('codex')];
   // Append the live catalog (API-key accounts only), skipping ids the curated
   // list already names so the dropdown has no duplicates.
   for (const m of liveCodex) if (!codexChoices.some((c) => c.id === m.id)) codexChoices.push(m);
-  if (codexModel && !codexChoices.some((m) => m.id === codexModel)) codexChoices.push({ id: codexModel, name: `${codexModel} (saved)` });
-  const codexModelOpts = codexChoices.map((m) => `<option value="${escapeAttr(m.id)}"${codexModel === m.id ? ' selected' : ''}>${escapeHtml(m.name)}</option>`).join('');
-  const codexEffortOpts = laneEfforts('codex').map((e) => `<option value="${e}"${codexEffort === e ? ' selected' : ''}>${e}</option>`).join('');
+  const claudeChoices = await deps.listModels().catch((): ModelInfo[] => []);
   const lanes = deps.laneStatus(login);
-  // A lane with no credential cannot run, so it is not selectable. The one
-  // already saved stays selectable so we never silently rewrite the config.
-  const laneOpt = (v: 'claude' | 'codex', label: string) => {
-    const ready = lanes[v] || defaultLane === v;
-    return `<option value="${v}"${defaultLane === v ? ' selected' : ''}${ready ? '' : ' disabled'}>${label}${lanes[v] ? '' : ' - not connected'}</option>`;
-  };
   const mint = (label: string) => `<div class="formactions mt14"><form method="POST" action="/app/api/connect-code"><button class="btn btnp sm" type="submit">${label}</button></form></div>`;
   const copycmd = (id: string, cmd: string) =>
     `<div class="copycmd mt10"><code id="${id}">${cmd}</code><button class="btn btns sm" type="button" onclick="qbCopy('${id}',this)">${icon('copy', 14)}Copy</button></div>`;
@@ -2081,38 +2272,33 @@ async function viewConnections(deps: DashboardDeps, login: string, url: URL): Pr
     </div>
   </div>`;
 
+  // The same form the Repositories page shows, from one definition: the lane,
+  // both catalogs and the codex effort are one setting with one writer, so
+  // neither page can offer an answer the other does not have.
   const laneCard = `<div class="card">
-    <div class="cardhead"><span class="cardtitle">Model lane ${hint('Which engine quellbot runs by default. Any repository can override it under Repositories, Configure.')}</span></div>
+    <div class="cardhead"><span class="cardtitle">Model lane ${hint('Which engine quellbot runs by default, and the model it uses on that engine. Any repository can override both under Repositories, Configure.')}</span></div>
     <p class="dim sm mb14 mw62">Codex also takes a reasoning effort: <b>low</b> is quick (3 min), <b>medium</b> is the default (10 min), and <b>high</b> and above are left to think for as long as they need.</p>
-    <form method="POST" action="/app/api/lane">
-      <div class="col" style="gap:14px">
-        <div class="field"><label for="lane-default">Default lane</label><select id="lane-default" name="defaultLane">${laneOpt('claude', 'Claude (Anthropic)')}${laneOpt('codex', 'Codex (OpenAI)')}</select></div>
-        <div class="field"><label for="lane-codexmodel">Model (Codex catalog)</label><select id="lane-codexmodel" name="codexModel">${codexModelOpts}</select></div>
-        <div class="field"><label for="lane-effort">Codex effort</label><select id="lane-effort" name="codexEffort">${codexEffortOpts}</select></div>
-      </div>
-      <div class="formactions mt16"><button class="btn btnp sm" type="submit">Save lane defaults</button></div>
-    </form>
+    ${modelDefaultsForm({
+      idPrefix: 'lane', lane: defaultLane, lanes,
+      claudeModel, claudeChoices,
+      codexModel, codexChoices,
+      codexEffort,
+      to: '/app/connections', submitLabel: 'Save lane defaults',
+    })}
     ${defaultLane === 'codex' && !codex ? '<p class="testline mt10 warn">Codex is your default lane but no Codex account is connected. Connect one above, or switch the default back to Claude.</p>' : ''}
-  </div>`;
-
-  const deleteCard = `<div class="card" id="delete-account">
-    <div class="cardhead"><span class="cardtitle">Delete account</span></div>
-    <p class="dim sm" style="margin:0 0 12px">Disconnects every credential and runner immediately and schedules the account, its run history, and activity for removal. Uninstall the GitHub App separately to revoke repository access. Signing in again before the purge cancels it. A Pro subscription is not cancelled by this; cancel it from Profile &amp; billing first.</p>
-    <form method="POST" action="/app/api/account/delete" onsubmit="return confirm(&quot;Delete this account? Credentials are removed now and the account is purged later.&quot;)">
-      <div class="field"><label for="del-confirm">Type <span class="mono">${escapeHtml(login)}</span> to confirm</label><input id="del-confirm" name="confirm" autocomplete="off" class="mono" required></div>
-      <div class="formactions mt12"><button class="btn btnd sm" type="submit">Delete my account</button></div>
-    </form>
   </div>`;
 
   // Two independent column stacks, not grid rows: a short card is followed
   // straight away by the next card in its own column, so neither column has to
-  // wait on the other's height and neither ends in dead space. Collapsed to one
-  // column the DOM order reads credential, lane, GitHub, Fly, delete.
+  // wait on the other's height and neither ends in dead space. What quellbot
+  // runs on goes left, what it reaches out to goes right, which is also the
+  // pairing that leaves the two stacks closest in height. Collapsed to one
+  // column the DOM order reads credential, lane, GitHub, Fly.
   return `
   ${flash(url)}
   <div class="conngrid">
     <div class="col">${credCard}${laneCard}</div>
-    <div class="col">${githubCard}${flyCard}${deleteCard}</div>
+    <div class="col">${githubCard}${flyCard}</div>
   </div>`;
 }
 
@@ -2339,9 +2525,9 @@ export function consentPage(theme: 'dark' | 'light', login: string, again: boole
 .cterm b{color:var(--ink);font-weight:600}
 .agree{display:flex;gap:12px;align-items:flex-start;margin:22px 0 0;padding:15px 16px;border:1px solid var(--line2);border-radius:13px;background:var(--panel2);cursor:pointer;transition:border-color .15s ease, background .15s ease}
 .agree:hover{border-color:var(--accent-line)}
-.agree input{position:absolute;opacity:0;width:1px;height:1px}
+.agree input[type="checkbox"]{appearance:auto;position:absolute;opacity:0;width:1px;height:1px;border:0}
 .agree .box{flex:none;width:21px;height:21px;margin-top:1px;border-radius:7px;border:1.5px solid var(--line2);background:var(--bg);display:grid;place-items:center;transition:all .15s ease}
-.agree .box svg{width:12px;height:12px;color:#fff;opacity:0;transform:scale(.4);transition:all .16s cubic-bezier(.2,.8,.2,1)}
+.agree .box svg{width:12px;height:12px;color:var(--on-accent);opacity:0;transform:scale(.4);transition:all .16s cubic-bezier(.2,.8,.2,1)}
 .agree input:checked ~ .box{background:var(--accent);border-color:var(--accent)}
 .agree input:checked ~ .box svg{opacity:1;transform:scale(1)}
 .agree input:focus-visible ~ .box{outline:2px solid var(--accent-line);outline-offset:2px}
@@ -2546,7 +2732,19 @@ const PLAN_POLL = `<script>(function(){var p=document.getElementById('plan-pill'
  */
 function viewBilling(deps: DashboardDeps, login: string, isAdmin: boolean, url: URL): string {
   const billing = deps.billing;
-  if (!billing) return `<div class="card"><p class="dim">Billing is not configured on this deployment.</p></div>`;
+  // Deleting the account is an account-lifecycle action, not a billing one, so
+  // it is built before the billing bail-out and shown either way. A deployment
+  // with no payment provider still has accounts, and they still have to be
+  // deletable.
+  const deleteCard = `<div class="card" id="delete-account">
+    <div class="cardhead"><span class="cardtitle">Delete account</span></div>
+    <p class="dim sm mw62" style="margin:0 0 12px">Disconnects every credential and runner immediately and schedules the account, its run history, and activity for removal. Uninstall the GitHub App separately to revoke repository access. Signing in again before the purge cancels it. A Pro subscription is cancelled with the account: it stops renewing, and the plan runs to the end of the period you already paid for.</p>
+    <form class="mw62" method="POST" action="/app/api/account/delete" onsubmit="return confirm(&quot;Delete this account? Credentials are removed now and the account is purged later.&quot;)">
+      <div class="field"><label for="del-confirm">Type <span class="mono">${escapeHtml(login)}</span> to confirm</label><input id="del-confirm" name="confirm" autocomplete="off" class="mono" required></div>
+      <div class="formactions mt12"><button class="btn btnd sm" type="submit">Delete my account</button></div>
+    </form>
+  </div>`;
+  if (!billing) return `${flash(url)}<div class="col"><div class="card"><p class="dim">Billing is not configured on this deployment.</p></div>${deleteCard}</div>`;
   const status = deps.tenant.subscriptionStatus(login);
   const plan = planForStatus(status);
   const acct = deps.tenant.getAccount(login);
@@ -2645,6 +2843,7 @@ function viewBilling(deps: DashboardDeps, login: string, isAdmin: boolean, url: 
       <div class="col">${planCards}</div>
     </div>
     <p class="footnote">There is no usage metering because there is nothing to meter: you connect <b>your own</b> model credential and <b>your own</b> Fly account, so every run is already billed to you by those providers at their prices. Payments are handled by <b>Dodo Payments</b>, our merchant of record; card details never reach quellbot. Cancel any time; full refund within 14 days of your first payment. <a href="https://quellbot.dev/refunds" target="_blank" rel="noopener">Refund policy</a>.</p>
+    ${deleteCard}
   </div>`;
 }
 
@@ -2708,9 +2907,8 @@ function flash(url: URL): string {
   if (q.get('codex') === 'ok') return banner('ok', `Codex connected. ${m}`);
   if (q.get('codex') === 'bad') return banner('bad', `Codex key not saved - ${m}`);
   if (q.get('codex') === 'cleared') return banner('', 'Codex credential disconnected.');
-  if (q.get('lane') === 'ok') return banner('ok', 'Model lane defaults saved.');
+  if (q.get('lane') === 'ok') return banner('ok', 'Model defaults saved.');
   if (q.get('repo') === 'ok') return banner('ok', 'Repository settings saved.');
-  if (q.get('model') === 'ok') return banner('ok', 'Default model saved.');
   if (q.get('repo') === 'bad') return banner('bad', m);
   // Dodo appends status=success to the return URL. It is acknowledged, never
   // acted on: the plan is granted by the verified webhook, which may land a
@@ -2718,6 +2916,7 @@ function flash(url: URL): string {
   if (q.get('status') === 'success') return banner('ok', 'Payment received. Your plan activates within a few seconds, refresh if it still says Free.');
   if (q.get('err') === 'billing_unavailable') return banner('bad', "Couldn't reach the payment provider. Try again in a moment.");
   if (q.get('err') === 'confirm_login') return banner('bad', 'Type your GitHub login exactly to confirm account deletion.');
+  if (q.get('err') === 'cancel_failed') return banner('bad', 'Your subscription could not be cancelled, so the account was <b>not</b> deleted and nothing was disconnected. Try again in a moment, or email <a href="mailto:support@quellbot.dev">support@quellbot.dev</a> and we will cancel it and delete the account for you.');
   if (q.get('err') === 'no_subscription') return banner('warn', 'We could not find a billing record for this account. To cancel or change your plan, email <a href="mailto:support@quellbot.dev">support@quellbot.dev</a> and we will do it the same day.');
   return '';
 }
@@ -2890,6 +3089,31 @@ main{padding:34px 40px 96px;width:100%;max-width:calc(var(--content-max) + 80px)
 .topdoc:hover{color:var(--ink)}
 .searchbox{display:flex;align-items:center;gap:var(--sp-2);border:1px solid var(--line);background:var(--panel);border-radius:var(--r-lg);padding:7px 10px;flex:0 1 230px;min-width:120px;color:var(--faint);font-size:13px;text-align:left;transition:var(--t-surface)}
 .searchbox:hover,.searchbox:focus-within{border-color:var(--line2)}
+/* Every checkbox in the console, drawn in our own tokens.
+   appearance:none first, because the native control is painted by the OS and
+   ignores the palette entirely: a stark white system square sat in every dark
+   repository row. The two controls that already draw their own box, the switch
+   toggle and the consent tick, opt out by naming the type in their own
+   selector, which outranks this whatever the source order. */
+input[type="checkbox"]{
+  appearance:none;-webkit-appearance:none;position:relative;flex:none;margin:0;padding:0;
+  width:17px;height:17px;border-radius:var(--r-sm);border:1px solid var(--line2);
+  background:var(--panel2);color:var(--on-accent);cursor:pointer;
+  display:inline-grid;place-items:center;
+  transition:background var(--dur-2) var(--ease-out),border-color var(--dur-2) var(--ease-out)}
+/* The target a thumb actually hits, without moving anything: the box stays
+   17px so it sits right in a dense row, and the hit area around it clears the
+   44px floor at every width. */
+input[type="checkbox"]::before{content:"";position:absolute;top:50%;left:50%;width:44px;height:44px;transform:translate(-50%,-50%)}
+/* A tick in two borders rather than an image, so it inherits the colour and
+   costs no request. Drawn only when checked, so an empty box reads as empty. */
+input[type="checkbox"]::after{content:"";width:5px;height:9px;margin-top:-2px;border:solid currentColor;border-width:0 2px 2px 0;opacity:0;transform:rotate(45deg) scale(.55);transition:opacity var(--dur-1) var(--ease-out),transform var(--dur-2) var(--ease-spring)}
+input[type="checkbox"]:hover{border-color:var(--accent-line)}
+input[type="checkbox"]:checked{background:var(--accent);border-color:var(--accent)}
+input[type="checkbox"]:checked::after{opacity:1;transform:rotate(45deg) scale(1)}
+input[type="checkbox"]:focus-visible{outline:none;border-color:var(--accent-line);box-shadow:var(--ring-focus)}
+input[type="checkbox"]:disabled{cursor:not-allowed;opacity:.5}
+input[type="checkbox"]:disabled:hover{border-color:var(--line2)}
 .searchbox>input{flex:1;min-width:0;border:0;background:none;color:var(--ink);font:inherit;outline:none;padding:0}
 .searchbox>input::placeholder{color:var(--faint)}
 .searchbox>input::-webkit-search-cancel-button{-webkit-appearance:none;appearance:none}
@@ -3131,13 +3355,41 @@ span.refchip .v{color:var(--faint)}
 .obdone-t{font-size:15px;font-weight:700}
 .setup-ico{width:38px;height:38px;flex:none;border-radius:var(--r-2xl);display:grid;place-items:center;background:var(--panel);border:1px solid var(--accent-line);color:var(--accent)}
 .setup-ico svg{width:19px;height:19px}.setup-t{font-size:14.5px;font-weight:700}
-.ovgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(360px,100%),1fr));gap:16px;align-items:start}
+/* Overview's two-column row. The activity feed is as long as the account is
+   busy, so left in flow it runs past the short stack beside it and the row ends
+   ragged, with dead space next to the overhang. While there are two columns the
+   left cell is a positioning context and the card is lifted out of flow inside
+   it: the row is then sized by the right column alone, and the card fills that
+   exactly, scrolling its own list. Never a sliver, so the row keeps a floor.
+   The query is on the grid, not the viewport, because auto-fit below drops to
+   one column on container width; the rail turning horizontal under 860px widens
+   the container, so a viewport breakpoint would fire on the wrong side of it.
+   736px is 2 x 360 + the gap: the exact width at which a second column exists. */
+.ovgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(360px,100%),1fr));gap:16px;align-items:start;container-type:inline-size}
+.actlist{scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
+@container (min-width:736px){
+  .ovgrid>.ovcell:not(:only-child){position:relative;align-self:stretch;min-height:260px}
+  .ovgrid>.ovcell:not(:only-child)>.actcard{position:absolute;inset:0;display:flex;flex-direction:column}
+  .ovgrid>.ovcell:not(:only-child)>.actcard>.cardhead{flex:none}
+  .ovgrid>.ovcell:not(:only-child)>.actcard>.actlist{flex:1;min-height:0;overflow-y:auto}
+}
 .cardnote{padding:11px 20px;border-top:1px solid var(--line);background:var(--bg2);font:400 11.5px/1.5 var(--mono);color:var(--faint)}
 .conntile{display:flex;align-items:center;flex-wrap:wrap;gap:6px 9px;margin-top:2px}
 .conntile .svc{display:flex;align-items:center;gap:5px}
 .conntile .svc svg{width:15px;height:15px}
 .conntile .svc .dot{width:5px;height:5px}
 .conntile a{font:500 11.5px/1 var(--mono);color:var(--dim);margin-left:auto}
+/* This card spans the full measure above the two-column row, so its height is
+   the account's open pull requests times a row: five rows is already ~500px,
+   and an account with twenty would push the whole rest of the Overview below
+   the fold. The list is fetched bounded AND capped here, so the card keeps a
+   ceiling whatever it is handed. Header and footer sit outside the scroller,
+   which is what keeps the count and the "never merges" line in place while the
+   rows move. Four and a half rows on purpose: the part-row is what says there
+   is more below, and the count in the header says how much more. */
+.waitcard{display:flex;flex-direction:column}
+.waitcard>.cardhead,.waitcard>.cardnote{flex:none}
+.waitlist{flex:1;min-height:0;overflow-y:auto;max-height:284px;scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
 .waitrow{display:flex;align-items:center;gap:13px;padding:13px 20px;border-top:1px solid var(--line);color:inherit}
 .waitrow:first-of-type{border-top:none}
 .waitrow:hover{background:var(--panel2)}
@@ -3241,7 +3493,6 @@ span.refchip .v{color:var(--faint)}
 .repolistrow:hover{background:var(--panel2)}
 .repolistrow.off{opacity:.55}
 .repolistrow.off .repo-name{text-decoration:line-through}
-.repocheck{width:15px;height:15px;accent-color:var(--accent);cursor:pointer;flex:none}
 .repolistrow .repoico{color:var(--faint);flex:none;display:flex}
 .repolistrow .nmcol{flex:1 1 260px;min-width:0}
 .repo-name{font:600 13.5px/1.3 var(--mono);letter-spacing:-.01em;min-width:0;overflow-wrap:anywhere}
@@ -3372,7 +3623,7 @@ details>summary::-webkit-details-marker{display:none}
 .toggle{display:flex;align-items:flex-start;gap:var(--sp-4);cursor:pointer;margin-bottom:0}
 .toggle.disabled{cursor:not-allowed;opacity:.5}
 .toggle .sw{flex:none;position:relative;margin-top:2px}
-.toggle input{position:absolute;opacity:0;width:0;height:0}
+.toggle input[type="checkbox"]{appearance:auto;position:absolute;opacity:0;width:0;height:0;border:0}
 .tracka{display:block;width:42px;height:24px;border-radius:var(--r-full);background:var(--panel3);border:1px solid var(--line2);position:relative;transition:background var(--dur-2) var(--ease-out),border-color var(--dur-2) var(--ease-out)}
 .knoba{position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:var(--faint);transition:left var(--dur-4) var(--ease-spring),background var(--dur-2) var(--ease-out)}
 .toggle input:checked + .tracka{background:var(--accent);border-color:var(--accent)}

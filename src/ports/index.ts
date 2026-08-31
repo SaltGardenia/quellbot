@@ -9,6 +9,7 @@ import type {
   ActivityKind,
   CounterName,
   CredentialKind,
+  PrState,
   RepoPermission,
   RunStatus,
   SubPhase,
@@ -52,6 +53,11 @@ export interface RunRecord {
   branchName: string | null;
   headSha: string | null;
   prNumber: number | null;
+  /** What that pull request became. 'open' until something says otherwise, so a
+   *  run whose PR nobody has told us about stays visible rather than vanishing. */
+  prState: PrState;
+  /** When prState was last established (webhook or re-check); null = never. */
+  prStateAt: Date | null;
   progressCommentId: number | null;
   model: string;
   budgetCents: number;
@@ -113,6 +119,13 @@ export interface FeedPageQuery {
    * carrying one with no rows rather than pretending to match.
    */
   statuses?: readonly string[];
+  /**
+   * Which pull-request outcomes to keep, intersected with the above. The
+   * Overview's waiting list asks for 'open' only, so a merged or closed pull
+   * request leaves the card the moment we learn about it. Like `statuses` this
+   * describes a fix run, so the activity ledger answers with no rows.
+   */
+  prStates?: readonly PrState[];
   /** Exact "owner/repo", case-insensitive. */
   repo?: string;
   /** Free text matched against the row's title and its repository name. */
@@ -131,6 +144,9 @@ export interface FeedCountQuery {
    * As on FeedPageQuery, the activity ledger counts none of these.
    */
   statuses?: readonly string[];
+  /** The same pull-request narrowing the page applies, so the tile above the
+   *  list and the list itself can never disagree about what is waiting. */
+  prStates?: readonly PrState[];
 }
 
 /** The reporting periods the console's tiles and spend cards are written against. */
@@ -171,6 +187,14 @@ export interface RunStore {
   monthlySpend(installationId: bigint, month: string): Promise<number>;
   appendEvent(runId: string, kind: string, detail: Record<string, unknown>): Promise<void>;
   bumpCounter(name: CounterName, day?: string): Promise<void>;
+  /**
+   * Record what a pull request became, for every run of THIS installation that
+   * opened it. The installation id is part of the predicate rather than a check
+   * on the result, so a delivery about one tenant's repository can never rewrite
+   * another tenant's row even if the repo id or PR number collide. Returns how
+   * many rows it touched (0 = we have no run for that pull request).
+   */
+  setPrState(o: { installationId: bigint; repoId: bigint; prNumber: number; state: PrState; at: Date }): Promise<number>;
   /** Record why the gateway aborted a run; the orchestrator maps it to a
    * terminal state + comment (credential_invalid, rate_limited, budget_exceeded,
    * runaway_stopped). */

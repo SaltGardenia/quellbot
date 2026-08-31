@@ -9,8 +9,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { verifyDodoWebhook, dodoConfigFromEnv, dodoBaseUrl, WEBHOOK_TOLERANCE_SEC } from '../src/shared/dodo.ts';
-import { checkPlanGate, planForStatus, statusEntitlesPro, planNeedsAttention } from '../src/tenant/plan.ts';
+import { verifyDodoWebhook, dodoConfigFromEnv, dodoBaseUrl, cancelSubscription, WEBHOOK_TOLERANCE_SEC, type DodoConfig } from '../src/shared/dodo.ts';
+import { checkPlanGate, planForStatus, statusEntitlesPro, planNeedsAttention, subscriptionIsBillable } from '../src/tenant/plan.ts';
 
 const KEY_BYTES = Buffer.from('a-32-byte-webhook-signing-secret');
 const WEBHOOK_KEY = `whsec_${KEY_BYTES.toString('base64')}`;
@@ -160,4 +160,47 @@ test('billing period is bookkeeping, never a gate: yearly and monthly entitle id
     assert.equal(checkPlanGate({ ...BASE, subscriptionStatus: status }).allowed, true, status);
   }
   assert.equal(statusEntitlesPro('active'), true);
+});
+
+const CFG: DodoConfig = {
+  apiKey: 'k', webhookKey: WEBHOOK_KEY, proProductId: 'p_m', proYearlyProductId: 'p_y', env: 'test_mode',
+};
+
+/** A fetch stub that records the call and replies with a scripted response. */
+function stubFetch(status: number, payload: unknown) {
+  const calls: Array<{ url: string; method: string; body: unknown }> = [];
+  const impl = (async (url: string, init: { method?: string; body?: string }) => {
+    calls.push({ url: String(url), method: init?.method ?? 'GET', body: init?.body ? JSON.parse(init.body) : undefined });
+    return { ok: status >= 200 && status < 300, status, text: async () => JSON.stringify(payload) };
+  }) as unknown as typeof fetch;
+  return { calls, impl };
+}
+
+test('cancel: quellbot schedules the cancellation instead of ending a period the customer paid for', async () => {
+  const f = stubFetch(200, { cancel_at_next_billing_date: true, status: 'active' });
+  await cancelSubscription(CFG, 'sub_A/B', { fetchImpl: f.impl });
+
+  assert.equal(f.calls.length, 1);
+  const [call] = f.calls;
+  assert.equal(call!.method, 'PATCH', 'the subscription is patched, not posted to');
+  assert.equal(call!.url, `${dodoBaseUrl('test_mode')}/subscriptions/sub_A%2FB`, 'the id is escaped into the path');
+  // Setting the status outright would cut off access that was already bought.
+  assert.deepEqual(call!.body, { cancel_at_next_billing_date: true });
+});
+
+test('cancel: a 200 that did not actually schedule anything is a failure, not a success', async () => {
+  const quiet = stubFetch(200, { cancel_at_next_billing_date: false, status: 'active' });
+  await assert.rejects(cancelSubscription(CFG, 'sub_1', { fetchImpl: quiet.impl }), /did not schedule/);
+
+  const empty = stubFetch(200, {});
+  await assert.rejects(cancelSubscription(CFG, 'sub_1', { fetchImpl: empty.impl }));
+
+  const down = stubFetch(500, { message: 'boom' });
+  await assert.rejects(cancelSubscription(CFG, 'sub_1', { fetchImpl: down.impl }), /500/);
+});
+
+test('plan: only a subscription that can still be charged needs cancelling', () => {
+  for (const s of ['active', 'on_hold', 'pending']) assert.equal(subscriptionIsBillable(s), true, s);
+  // `cancelled` already stops at the period end; the rest are terminal.
+  for (const s of ['cancelled', 'expired', 'failed', undefined]) assert.equal(subscriptionIsBillable(s), false, String(s));
 });

@@ -56,6 +56,7 @@ export const BILLING: NonNullable<DashboardDeps['billing']> = {
   yearlyLabel: '$290/yr',
   startCheckout: async (_login, period) => `https://test.checkout.dodopayments.com/session/cks_${period}`,
   portalLink: async () => null,
+  cancelSubscription: async () => {},
 };
 
 export interface DepsOverrides {

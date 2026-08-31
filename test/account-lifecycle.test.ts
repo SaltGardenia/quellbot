@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { IncomingMessage } from 'node:http';
 import { handleDashboard, sessionLogin, sessionCookieValue } from '../src/server/dashboard.ts';
-import { fakeReq, fakeRes, makeDeps, consented, SECRET } from './dashboard-harness.ts';
+import { fakeReq, fakeRes, makeDeps, consented, BILLING, SECRET } from './dashboard-harness.ts';
 
 function reqWithCookie(value: string): IncomingMessage {
   return { headers: { cookie: `qb_session=${value}` } } as unknown as IncomingMessage;
@@ -46,10 +46,121 @@ test('deleting an account clears its secrets, signs it out, and signing in again
   // Another browser's still-valid cookie is rejected everywhere at once.
   const other = fakeRes();
   await handleDashboard(fakeReq('GET', '/app/connections', { login: 'octocat' }), other, deps);
-  assert.ok(!other.body.includes('id="delete-account"'), 'a deleted account cannot use a second session');
+  assert.ok(!other.body.includes('/app/api/credential'), 'a deleted account cannot use a second session');
   assert.match(other.body, /Sign in/, 'it lands on the sign-in page');
 
   assert.equal(tenant.reactivateAccount('octocat'), true);
   assert.ok(!tenant.isDeleted('octocat'));
   assert.equal(tenant.reactivateAccount('octocat'), false);
+});
+
+test('deleting an account is offered on Profile & billing, not on Connections', async () => {
+  const deps = makeDeps(consented('octocat'), { billing: BILLING });
+
+  const billing = fakeRes();
+  await handleDashboard(fakeReq('GET', '/app/billing', { login: 'octocat' }), billing, deps);
+  assert.match(billing.body, /action="\/app\/api\/account\/delete"/, 'the form is on the page that owns the account');
+  assert.match(billing.body, /name="confirm"/, 'still gated by typing the login');
+
+  const conn = fakeRes();
+  await handleDashboard(fakeReq('GET', '/app/connections', { login: 'octocat' }), conn, deps);
+  assert.ok(conn.body.includes('/app/api/credential'), 'Connections still renders');
+  assert.ok(!conn.body.includes('/app/api/account/delete'), 'Connections no longer offers it');
+
+  // The endpoint is unmoved, and a mistyped confirmation lands back on the page
+  // the form is now on rather than the one it left.
+  const wrong = fakeRes();
+  await handleDashboard(fakeReq('POST', '/app/api/account/delete', { login: 'octocat', body: 'confirm=someone-else' }), wrong, deps);
+  assert.equal(wrong.headers['location'], '/app/billing?err=confirm_login');
+
+  const res = fakeRes();
+  await handleDashboard(fakeReq('POST', '/app/api/account/delete', { login: 'octocat', body: 'confirm=octocat' }), res, deps);
+  assert.match(String(res.headers['location']), /logout\?deleted=1/, 'the endpoint still deletes');
+});
+
+test('an account stays deletable on a deployment with no payment provider', async () => {
+  const res = fakeRes();
+  await handleDashboard(fakeReq('GET', '/app/billing', { login: 'octocat' }), res, makeDeps(consented('octocat')));
+  assert.match(res.body, /action="\/app\/api\/account\/delete"/);
+});
+
+test('deleting a paying account cancels the subscription before anything is deleted', async () => {
+  const tenant = consented('octocat');
+  tenant.setAccountCredential('octocat', 'anthropic_api_key', 'sk-ant-secret-1234');
+  tenant.setSubscription('octocat', { status: 'active', plan: 'pro', subscriptionId: 'sub_9', renewsAt: new Date('2026-09-20') });
+
+  // Recorded from inside the cancel, so the ordering is asserted rather than
+  // assumed: an account already torn down here would mean we cancelled second.
+  let deletedWhenCancelled: boolean | null = null;
+  let cancelledFor = '';
+  const deps = makeDeps(tenant, {
+    billing: {
+      ...BILLING,
+      cancelSubscription: async (login: string) => {
+        cancelledFor = login;
+        deletedWhenCancelled = tenant.isDeleted('octocat');
+      },
+    },
+  });
+
+  const res = fakeRes();
+  await handleDashboard(fakeReq('POST', '/app/api/account/delete', { login: 'octocat', body: 'confirm=octocat' }), res, deps);
+  assert.equal(cancelledFor, 'octocat', 'the subscription was cancelled');
+  assert.equal(deletedWhenCancelled, false, 'it was cancelled while the account was still intact');
+  assert.match(String(res.headers['location']), /logout\?deleted=1/);
+  assert.ok(tenant.isDeleted('octocat'));
+  // Recorded locally too, so the webhook that follows sees no transition and
+  // does not send a second cancellation notice.
+  assert.equal(tenant.subscriptionStatus('octocat'), 'cancelled');
+});
+
+test('a subscription that will not cancel leaves the account exactly as it was', async () => {
+  const tenant = consented('octocat');
+  tenant.setAccountCredential('octocat', 'anthropic_api_key', 'sk-ant-secret-1234');
+  tenant.setSubscription('octocat', { status: 'active', plan: 'pro', subscriptionId: 'sub_9' });
+  const deps = makeDeps(tenant, {
+    billing: { ...BILLING, cancelSubscription: async () => { throw new Error('dodo down'); } },
+  });
+
+  const res = fakeRes();
+  await handleDashboard(fakeReq('POST', '/app/api/account/delete', { login: 'octocat', body: 'confirm=octocat' }), res, deps);
+  assert.equal(res.headers['location'], '/app/billing?err=cancel_failed', 'the user is told, not silently deleted');
+  assert.ok(!tenant.isDeleted('octocat'), 'nobody ends up deleted and still billed');
+  assert.ok(tenant.accountCredentialInfo('octocat'), 'and nothing was disconnected either');
+  assert.equal(tenant.subscriptionStatus('octocat'), 'active');
+
+  // The page it lands on says what went wrong and that the account survived.
+  const page = fakeRes();
+  await handleDashboard(fakeReq('GET', '/app/billing?err=cancel_failed', { login: 'octocat' }), page, deps);
+  assert.match(page.body, /could not be cancelled/i);
+  assert.match(page.body, /not.*deleted/i);
+});
+
+test('an account with nothing to cancel is deleted without calling the provider', async () => {
+  for (const status of [undefined, 'cancelled', 'expired']) {
+    const tenant = consented('octocat');
+    if (status) tenant.setSubscription('octocat', { status, subscriptionId: 'sub_9' });
+    let calls = 0;
+    const deps = makeDeps(tenant, { billing: { ...BILLING, cancelSubscription: async () => { calls += 1; } } });
+
+    const res = fakeRes();
+    await handleDashboard(fakeReq('POST', '/app/api/account/delete', { login: 'octocat', body: 'confirm=octocat' }), res, deps);
+    assert.equal(calls, 0, `nothing to cancel for status ${status ?? 'none'}`);
+    assert.ok(tenant.isDeleted('octocat'), `still deleted for status ${status ?? 'none'}`);
+  }
+});
+
+test('the deletion notice goes to the address the account held, before it is wiped', async () => {
+  const tenant = consented('octocat');
+  tenant.ensureAccount('octocat', 'oauth', { email: 'octo@example.com' });
+  tenant.setSubscription('octocat', { status: 'active', plan: 'pro', subscriptionId: 'sub_9' });
+  const seen: Array<{ login: string; email?: string; subscriptionCancelled: boolean }> = [];
+  const deps = {
+    ...makeDeps(tenant, { billing: BILLING }),
+    onAccountDeleted: (login: string, o: { email?: string; subscriptionCancelled: boolean }) => { seen.push({ login, ...o }); },
+  };
+
+  await handleDashboard(fakeReq('POST', '/app/api/account/delete', { login: 'octocat', body: 'confirm=octocat' }), fakeRes(), deps);
+  assert.deepEqual(seen, [{ login: 'octocat', email: 'octo@example.com', subscriptionCancelled: true }]);
+  assert.equal(tenant.getAccount('octocat')?.email, undefined, 'and the address is gone afterwards');
 });

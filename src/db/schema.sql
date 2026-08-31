@@ -68,6 +68,26 @@ create index if not exists runs_feed_status_idx on runs (installation_id, status
 -- indexes above cannot serve.
 create index if not exists runs_finished_idx on runs (installation_id, finished_at desc);
 
+-- What became of the pull request a run opened. `status` records that the run
+-- ENDED in a pull request and is never revisited, so on its own it kept listing
+-- PRs that were merged or closed days ago as still waiting on a review. This is
+-- the mutable half: kept current by the `pull_request` webhook and re-checked
+-- against GitHub for the handful of rows the Overview renders. 'open' is the
+-- right reading for every existing row - nothing has told us otherwise yet, and
+-- a genuinely open PR must never be hidden by a default.
+-- (These alters sit AFTER `create table runs` on purpose: this file is applied
+-- top to bottom, so an alter above its table would fail on a fresh database.)
+alter table runs add column if not exists pr_state text not null default 'open';
+alter table runs add column if not exists pr_state_at timestamptz;
+-- The Overview's "waiting on your review" list and the tile beside it narrow by
+-- installation + status + pr_state before the same (created_at, id) keyset, so
+-- the filter stays an index seek rather than a scan over every run that ever
+-- opened a pull request.
+create index if not exists runs_waiting_idx on runs (installation_id, status, pr_state, created_at desc, id desc);
+-- The webhook and the lazy re-check both address a row as (installation, repo,
+-- pr number); without this they would scan the installation's whole history.
+create index if not exists runs_pr_lookup_idx on runs (installation_id, repo_id, pr_number);
+
 create table if not exists run_events (
   id      bigserial primary key,
   run_id  uuid not null references runs(id) on delete cascade,

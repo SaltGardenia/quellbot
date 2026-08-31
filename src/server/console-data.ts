@@ -18,6 +18,7 @@
  * memory adapters, which is the same code the server wires to Postgres.
  */
 import type { Clock } from '../ports/index.ts';
+import type { PrState } from '../domain/types.ts';
 import type {
   Activity,
   ActivityStore,
@@ -26,6 +27,7 @@ import type {
   RunRecord,
   RunStore,
 } from '../ports/index.ts';
+import type { FeedCounts, FeedPage } from '../domain/feed.ts';
 import type { TenantStore } from '../tenant/store.ts';
 import type { DashboardData, RunDetail, RunRow, RunsPage, RunsQuery } from './dashboard.ts';
 import { addCounts, addUsage, decodeFeedPosition, encodeFeedPosition, mergeFeedPage } from '../domain/feed.ts';
@@ -45,6 +47,14 @@ export interface ConsoleDataDeps {
   defaults: { monthlyCapCents: number; perRunCapCents: number; maxModelCallsPerRun: number };
   /** Fly infra rate (USD/sec); omitted means the library default, 0 disables. */
   flyRate?: number;
+  /**
+   * What a pull request looks like on GitHub right now, or null when that
+   * cannot be established. Wired in main.ts from the App credentials and the
+   * same REST client the rest of the server uses; omitted (tests, a deployment
+   * with no App key) means the console renders the state it has stored, which
+   * is never worse than today's behaviour.
+   */
+  prLookup?: (pr: { installationId: bigint; repo: string; prNumber: number }) => Promise<PrState | null>;
 }
 
 export function createDashboardData(deps: ConsoleDataDeps): DashboardData {
@@ -64,6 +74,7 @@ export function createDashboardData(deps: ConsoleDataDeps): DashboardData {
       createdAt: r.createdAt.toISOString(),
       finishedAt: r.finishedAt ? r.finishedAt.toISOString() : null,
       prNumber: r.prNumber ?? null,
+      prState: r.prState,
       subPhase: r.subPhase ?? null,
     };
   }
@@ -101,6 +112,79 @@ export function createDashboardData(deps: ConsoleDataDeps): DashboardData {
   const WAITING_LIMIT = 5;
   /** The status a run reaches once it has left a pull request for a human. */
   const WAITING_STATUS = 'pr_opened';
+  /**
+   * And the only outcome that still wants a human. `pr_opened` records what was
+   * true when the run finished and is never revisited, so on its own it kept
+   * listing pull requests merged or closed days ago as waiting on a review. The
+   * list and the tile above it both narrow by this, so the number and the rows
+   * can never disagree.
+   */
+  const WAITING_PR_STATES: readonly PrState[] = ['open'];
+  /** How long a checked pull request is trusted before it is asked about again,
+   *  so refreshing the Overview does not re-ask GitHub the same five questions. */
+  const PR_STATE_TTL_MS = 10 * 60_000;
+  /** The most pull requests one render will ask GitHub about. The card shows
+   *  five, and this is what keeps the fan-out bounded whatever it grows to. */
+  const MAX_PR_CHECKS = 5;
+
+  /** The card's rows and the tile's number, from one narrowing so they agree. */
+  function waitingReads(scope: FeedScope): [Promise<FeedPage<RunRecord>>, Promise<FeedCounts>] {
+    const narrowing = { statuses: [WAITING_STATUS], prStates: WAITING_PR_STATES };
+    return [
+      store.listRunsPage(scope, { limit: WAITING_LIMIT, filter: 'all', ...narrowing }),
+      // The list is capped for rendering; the tile reports how many there
+      // really are, which counting the capped list would under-report.
+      store.countRuns(scope, narrowing),
+    ];
+  }
+
+  /**
+   * Bring the handful of rows the card is about to render up to date with
+   * GitHub, and keep what we learn.
+   *
+   * The `pull_request` webhook is the fast path, but it cannot be the only one:
+   * a delivery can be dropped, the App may have been installed after the merge,
+   * and every row that predates this column has never been told anything. So
+   * the rows on their way to the screen are verified, which is also how the
+   * existing ledger heals with no migration to run.
+   *
+   * Three things stop that being a cost:
+   *  - only rows this render would show, capped at MAX_PR_CHECKS, so the
+   *    fan-out is bounded however big the list gets;
+   *  - only rows not already checked within PR_STATE_TTL_MS, so a page refresh
+   *    asks GitHub nothing;
+   *  - a failure is not an answer. A lookup that throws or cannot name the
+   *    repository leaves the row exactly as it is, so a GitHub outage renders a
+   *    slightly stale card and NEVER hides a pull request genuinely waiting on
+   *    someone.
+   *
+   * Answers true when something changed, which is the only case the caller has
+   * to read the list again for.
+   */
+  async function refreshPrStates(rows: readonly RunRecord[]): Promise<boolean> {
+    const lookup = deps.prLookup;
+    if (!lookup) return false;
+    const now = clock.now();
+    const stale = rows
+      .filter((r) => r.prNumber !== null && repoNames.has(String(r.repoId)))
+      .filter((r) => r.prStateAt === null || now.getTime() - r.prStateAt.getTime() >= PR_STATE_TTL_MS)
+      .slice(0, MAX_PR_CHECKS);
+    if (!stale.length) return false;
+    const changed = await Promise.all(stale.map(async (r) => {
+      const prNumber = r.prNumber as number;
+      try {
+        const state = await lookup({ installationId: r.installationId, repo: repoNames.get(String(r.repoId))!, prNumber });
+        if (!state) return false;
+        // Written even when the state is unchanged: the timestamp is what stops
+        // the next render asking about the same pull request all over again.
+        await store.setPrState({ installationId: r.installationId, repoId: r.repoId, prNumber, state, at: now });
+        return state !== r.prState;
+      } catch {
+        return false; // an outage is not an answer; the row stays as it is
+      }
+    }));
+    return changed.some(Boolean);
+  }
 
   /**
    * One page of an account's feed: the two ledgers read with the same keyset and
@@ -156,17 +240,23 @@ export function createDashboardData(deps: ConsoleDataDeps): DashboardData {
       // Aggregates and two small lists. Nothing here reads the account's feed: a
       // tenant with ten thousand runs renders the Overview from the same handful
       // of grouped queries a tenant with three does.
-      const [runCounts, actCounts, runUse, actUse, recent, waiting, waitingCounts] = await Promise.all([
+      const [waitingPage, waitingCount] = waitingReads(scope);
+      const [runCounts, actCounts, runUse, actUse, recent, firstWaiting, firstWaitingCounts] = await Promise.all([
         store.countRuns(scope),
         activity.countActivity(scope),
         store.runUsage(scope, usageQuery),
         activity.activityUsage(scope, usageQuery),
         feedPage(scope, { filter: 'all', limit: RECENT_LIMIT }),
-        store.listRunsPage(scope, { limit: WAITING_LIMIT, filter: 'all', statuses: [WAITING_STATUS] }),
-        // The list is capped for rendering; the tile reports how many there
-        // really are, which counting the capped list would under-report.
-        store.countRuns(scope, { statuses: [WAITING_STATUS] }),
+        waitingPage,
+        waitingCount,
       ]);
+      let waiting = firstWaiting;
+      let waitingCounts = firstWaitingCounts;
+      // Verified only now, against the few rows about to be rendered. If one of
+      // them turns out to be merged or closed the list is read again, so the
+      // card refills to five and the tile still matches it; when nothing
+      // changed (the common case) this costs one comparison.
+      if (await refreshPrStates(waiting.rows)) [waiting, waitingCounts] = await Promise.all(waitingReads(scope));
       const usage = addUsage(runUse, actUse);
       const modelSpend = usage.monthCostCents;
       // Subscription (OAuth) spend is flat and prepaid, so it is shown for

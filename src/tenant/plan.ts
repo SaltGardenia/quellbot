@@ -50,6 +50,20 @@ export function planForStatus(status: string | undefined): PlanId {
   return statusEntitlesPro(status) ? 'pro' : 'free';
 }
 
+/**
+ * Whether Dodo can still take money for this subscription.
+ *
+ * This is the question deleting an account has to ask, and it is NOT the same
+ * as `statusEntitlesPro`: `cancelled` still serves Pro to the end of the paid
+ * period but will never be charged again, so cancelling it a second time is a
+ * no-op at best. `failed` and `expired` are terminal for the same reason.
+ * `pending` counts because a checkout still in flight can complete and charge
+ * after the account is gone.
+ */
+export function subscriptionIsBillable(status: string | undefined): boolean {
+  return status === 'active' || status === 'on_hold' || status === 'pending';
+}
+
 export type GateReason = 'private_repo_needs_plan';
 
 export interface GateInput {

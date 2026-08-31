@@ -280,3 +280,56 @@ test('postgres: keyset ties, foreign cursors, and month spend at a boundary', op
     await sql.end();
   }
 });
+
+test('postgres: pull-request state narrows the waiting list, per tenant', opts, async () => {
+  const postgres = (await import('postgres')).default;
+  const { PgRunStore } = await import('../src/adapters/postgres/stores.ts');
+  const sql = postgres(URL!);
+
+  try {
+    const store = new PgRunStore(sql);
+    const uniq = Number(process.hrtime.bigint() % 1_000_000_000n);
+    const mine = BigInt(uniq);
+    const theirs = BigInt(uniq + 1);
+    const repo = BigInt(uniq + 10);
+    const scope = { account: `acct-${uniq}`, installationIds: [mine] };
+    const theirScope = { account: `other-${uniq}`, installationIds: [theirs] };
+    const waiting = { statuses: ['pr_opened'], prStates: ['open'] as const };
+
+    /** A run walked all the way to a pull request. */
+    const openPr = async (installationId: bigint, issue: number, prNumber: number): Promise<string> => {
+      const c = await store.insertRunIfNoActive({ installationId, repoId: repo, issueNumber: issue, triggerEventId: '', baseBranch: 'main', model: 'claude-sonnet-5', budgetCents: 100, timeoutS: 900 });
+      const id = c.kind === 'created' ? c.run.id : '';
+      for (const to of ['preparing', 'running', 'policy_check', 'publishing'] as const) await store.transitionRun(id, to);
+      await store.transitionRun(id, 'pr_opened', { prNumber, report: { summary: `fix ${issue}` } });
+      return id;
+    };
+
+    const kept = await openPr(mine, 1, 101);
+    const merged = await openPr(mine, 2, 102);
+    // Same repo id and PR number as ours, on another tenant's installation.
+    await openPr(theirs, 3, 102);
+
+    // A row nothing has said anything about reads as open, which is what keeps
+    // every pre-existing run visible rather than silently dropping it.
+    assert.equal((await store.getRun(kept))?.prState, 'open');
+    assert.equal((await store.getRun(kept))?.prStateAt, null);
+    assert.equal((await store.countRuns(scope, waiting)).all, 2);
+
+    const at = new Date();
+    assert.equal(await store.setPrState({ installationId: mine, repoId: repo, prNumber: 102, state: 'merged', at }), 1);
+
+    assert.equal((await store.getRun(merged))?.prState, 'merged');
+    assert.equal((await store.getRun(merged))?.prStateAt?.getTime(), at.getTime());
+    const page = await store.listRunsPage(scope, { limit: 5, filter: 'all', ...waiting });
+    assert.deepEqual(page.rows.map((r) => r.id), [kept], 'only the still-open pull request is waiting');
+    assert.equal((await store.countRuns(scope, waiting)).all, 1, 'and the count agrees with the page');
+    // The merged run is still history: it just is not a review request.
+    assert.equal((await store.countRuns(scope, { statuses: ['pr_opened'] })).all, 2);
+
+    // The other tenant's identical repo/PR pair was not touched by our update.
+    assert.equal((await store.countRuns(theirScope, waiting)).all, 1);
+  } finally {
+    await sql.end();
+  }
+});

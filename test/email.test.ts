@@ -7,7 +7,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { welcomeEmail, firstResultEmail, alertEmail, proReceiptEmail, toText, shell, p as para } from '../src/shared/email-render.ts';
+import { welcomeEmail, firstResultEmail, alertEmail, proReceiptEmail, accountDeletedEmail, subscriptionCancelledEmail, toText, shell, p as para } from '../src/shared/email-render.ts';
 import { TenantStore } from '../src/tenant/store.ts';
 
 test('lifecycle email is claimed exactly once, even under concurrent triggers', () => {
@@ -39,6 +39,10 @@ test('every template carries a subject, a preheader, and a plain-text alternativ
     firstResultEmail({ login: 'alice', what: 'Reviewed pull request #4', repo: 'acme/api', url: 'https://github.com/acme/api/pull/4', consoleUrl: 'https://c.example/app' }),
     alertEmail({ kind: 'credential_invalid', message: 'Your token expired.', consoleUrl: 'https://c.example/app' }),
     proReceiptEmail({ login: 'alice', plan: 'monthly', priceLabel: '$29/mo', renewsAt: '2026-09-27', consoleUrl: 'https://c.example/app', refundUrl: 'https://q.example/refunds' }),
+    accountDeletedEmail({ login: 'alice', subscriptionCancelled: true, accessEndsOn: '2026-09-27', consoleUrl: 'https://c.example/app', privacyUrl: 'https://q.example/privacy' }),
+    accountDeletedEmail({ login: 'alice', subscriptionCancelled: false, consoleUrl: 'https://c.example/app', privacyUrl: 'https://q.example/privacy' }),
+    subscriptionCancelledEmail({ login: 'alice', accessEndsOn: '2026-09-27', consoleUrl: 'https://c.example/app/billing', refundUrl: 'https://q.example/refunds' }),
+    subscriptionCancelledEmail({ login: 'alice', consoleUrl: 'https://c.example/app/billing', refundUrl: 'https://q.example/refunds' }),
   ];
   for (const t of templates) {
     assert.ok(t.subject.length > 0 && t.subject.length < 90, `subject sane: ${t.subject}`);
@@ -81,4 +85,55 @@ test('the alert template says what to DO, keyed on which credential failed', () 
   assert.match(cap.subject, /budget/i);
   // The soft-cap caveat has to appear here too, not only in the console.
   assert.match(toText(cap.html), /soft/i);
+});
+
+test('the deletion notice separates what is already gone from what is only scheduled', () => {
+  const m = accountDeletedEmail({
+    login: 'alice', subscriptionCancelled: true, accessEndsOn: '2026-09-27',
+    consoleUrl: 'https://c.example/app', privacyUrl: 'https://q.example/privacy',
+  });
+  const text = toText(m.html);
+  assert.match(m.subject, /scheduled for deletion/i);
+  // Credentials are destroyed on confirm; the rest waits for a purge. Reading
+  // this as "everything is gone" or "nothing is gone yet" would both be wrong.
+  assert.match(text, /credential/i);
+  assert.match(text, /purge|schedule/i);
+  // Undo, and the two things quellbot does NOT do for them.
+  assert.match(text, /sign in again/i);
+  assert.match(text, /GitHub App/);
+  // The subscription line only appears when there was one.
+  assert.match(text, /cancelled/i);
+  assert.match(text, /2026-09-27/);
+  const free = toText(accountDeletedEmail({ login: 'alice', subscriptionCancelled: false, consoleUrl: 'https://c.example/app', privacyUrl: 'https://q.example/privacy' }).html);
+  assert.ok(!/subscription/i.test(free), 'an account that never paid is not told about a subscription');
+});
+
+test('the cancellation notice leads with the date access actually ends', () => {
+  const m = subscriptionCancelledEmail({ login: 'alice', accessEndsOn: '2026-09-27', consoleUrl: 'https://c.example/app/billing', refundUrl: 'https://q.example/refunds' });
+  const text = toText(m.html);
+  assert.match(m.subject, /cancelled/i);
+  assert.match(text, /2026-09-27/);
+  // Cancelled is not switched off: the whole point is that nothing changes yet.
+  assert.match(text, /private repositories/i);
+  assert.match(text, /free/i);
+  // No refund promise beyond the policy that already exists.
+  assert.ok(!/refund(ed)? (you|your|in full|within)/i.test(text), 'it points at the policy instead of promising a refund');
+  assert.match(text, /q\.example\/refunds/);
+
+  // With no date from the provider it still reads correctly rather than
+  // rendering an empty or undefined day.
+  const undated = toText(subscriptionCancelledEmail({ login: 'alice', consoleUrl: 'https://c.example/app/billing', refundUrl: 'https://q.example/refunds' }).html);
+  assert.ok(!undated.includes('undefined'));
+  assert.match(undated, /period you (have )?already paid for/i);
+});
+
+test('the new notices escape a login instead of interpolating it raw', () => {
+  const evil = '<script>alert(1)</script>';
+  for (const m of [
+    accountDeletedEmail({ login: evil, subscriptionCancelled: true, accessEndsOn: evil, consoleUrl: 'https://c.example', privacyUrl: 'https://q.example' }),
+    subscriptionCancelledEmail({ login: evil, accessEndsOn: evil, consoleUrl: 'https://c.example', refundUrl: 'https://q.example' }),
+  ]) {
+    assert.ok(!m.html.includes('<script>'), 'no raw script tag survives');
+    assert.ok(m.html.includes('&lt;script&gt;'), 'it is escaped, not stripped');
+  }
 });

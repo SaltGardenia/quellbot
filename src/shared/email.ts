@@ -6,7 +6,7 @@
  * When RESEND_API_KEY is unset the mailer is a no-op that reports
  * `configured: false`, so callers can skip the send instead of failing.
  */
-import { welcomeEmail, firstResultEmail, alertEmail, proReceiptEmail, toText } from './email-render.ts';
+import { welcomeEmail, firstResultEmail, alertEmail, proReceiptEmail, accountDeletedEmail, subscriptionCancelledEmail, toText } from './email-render.ts';
 
 const RESEND_API = 'https://api.resend.com';
 
@@ -29,6 +29,10 @@ export interface Mailer {
   sendFirstResult(to: string, a: { login: string; what: string; repo: string; url: string; consoleUrl: string }): Promise<{ ok: boolean; error?: string }>;
   /** Sent once, when a subscription first becomes active. */
   sendProReceipt(to: string, a: Parameters<typeof proReceiptEmail>[0]): Promise<{ ok: boolean; error?: string }>;
+  /** Sent when a deletion is accepted, to the address the account held. */
+  sendAccountDeleted(to: string, a: Parameters<typeof accountDeletedEmail>[0]): Promise<{ ok: boolean; error?: string }>;
+  /** Sent when a subscription moves to cancelled, whoever started it. */
+  sendSubscriptionCancelled(to: string, a: Parameters<typeof subscriptionCancelledEmail>[0]): Promise<{ ok: boolean; error?: string }>;
 }
 
 export interface MailerOptions {
@@ -89,5 +93,13 @@ export function createMailer(opts: MailerOptions): Mailer {
     return sendTemplate(to, proReceiptEmail(a));
   }
 
-  return { configured, from, send, sendAlertEmail, sendWelcome, sendFirstResult, sendProReceipt };
+  async function sendAccountDeleted(to: string, a: Parameters<typeof accountDeletedEmail>[0]) {
+    return sendTemplate(to, accountDeletedEmail(a));
+  }
+
+  async function sendSubscriptionCancelled(to: string, a: Parameters<typeof subscriptionCancelledEmail>[0]) {
+    return sendTemplate(to, subscriptionCancelledEmail(a));
+  }
+
+  return { configured, from, send, sendAlertEmail, sendWelcome, sendFirstResult, sendProReceipt, sendAccountDeleted, sendSubscriptionCancelled };
 }

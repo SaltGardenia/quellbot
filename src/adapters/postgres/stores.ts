@@ -22,7 +22,7 @@ import type {
   RunRecord,
   RunStore,
 } from '../../ports/index.ts';
-import type { CounterName, RunStatus } from '../../domain/types.ts';
+import type { CounterName, PrState, RunStatus } from '../../domain/types.ts';
 import { isActive } from '../../domain/types.ts';
 import type {
   FeedCounts,
@@ -65,6 +65,10 @@ function mapRun(r: any): RunRecord {
     branchName: r.branch_name,
     headSha: r.head_sha,
     prNumber: r.pr_number,
+    // A row written before this column existed reads as null; 'open' is the
+    // honest default, and it is what the column's own default writes now.
+    prState: (r.pr_state ?? 'open') as PrState,
+    prStateAt: r.pr_state_at ? new Date(r.pr_state_at) : null,
     progressCommentId: r.progress_comment_id ? Number(r.progress_comment_id) : null,
     model: r.model,
     budgetCents: r.budget_cents,
@@ -183,6 +187,22 @@ export class PgRunStore implements RunStore {
     await this.sql`
       insert into counters (day, name, value) values (current_date, ${name}, 1)
       on conflict (day, name) do update set value = counters.value + 1`;
+  }
+
+  /**
+   * What a pull request became, for every run of THIS installation that opened
+   * it. `installation_id` is in the WHERE clause, so tenant isolation is a
+   * property of the statement rather than a check the caller has to remember:
+   * a delivery about one tenant can never rewrite another's row.
+   */
+  async setPrState(o: { installationId: bigint; repoId: bigint; prNumber: number; state: PrState; at: Date }): Promise<number> {
+    const rows = await this.sql`
+      update runs set pr_state = ${o.state}, pr_state_at = ${o.at}
+      where installation_id = ${String(o.installationId)}
+        and repo_id = ${String(o.repoId)}
+        and pr_number = ${o.prNumber}
+      returning id`;
+    return rows.length;
   }
 
   async recordAbort(runId: string, reason: string): Promise<void> {
@@ -321,10 +341,11 @@ export class PgRunStore implements RunStore {
    */
   private runWhere(
     scope: FeedScope,
-    o: { statuses?: readonly string[] | null; before?: FeedCursor; repo?: string; q?: string; sinceDays?: number },
+    o: { statuses?: readonly string[] | null; prStates?: readonly PrState[]; before?: FeedCursor; repo?: string; q?: string; sinceDays?: number },
   ) {
     let w = this.sql`r.installation_id in ${this.sql(scope.installationIds.map(String))}`;
     if (o.statuses?.length) w = this.sql`${w} and r.status in ${this.sql(o.statuses as string[])}`;
+    if (o.prStates?.length) w = this.sql`${w} and r.pr_state in ${this.sql(o.prStates as string[])}`;
     // Callers reject a non-uuid cursor before reaching here (see listRunsPage),
     // so the guard is about never emitting a cast that would 500 on one.
     if (o.before && UUID.test(o.before.id)) {
@@ -474,8 +495,9 @@ export class PgActivityStore implements ActivityStore {
    */
   async listActivityPage(scope: FeedScope, query: FeedPageQuery): Promise<FeedPage<Activity>> {
     // A run status cannot describe an activity row, so a query carrying one
-    // matches nothing here rather than silently ignoring the predicate.
-    if (query.statuses) return { rows: [], nextCursor: null };
+    // matches nothing here rather than silently ignoring the predicate. Nor can
+    // a pull-request outcome: nothing in this ledger opened one.
+    if (query.statuses || query.prStates) return { rows: [], nextCursor: null };
     const kinds = activityKindsFor(query.filter ?? 'all');
     if (kinds && !kinds.length) return { rows: [], nextCursor: null };
     // Same rule as the run ledger: a cursor that is not one of this table's
@@ -493,7 +515,7 @@ export class PgActivityStore implements ActivityStore {
   }
 
   async countActivity(scope: FeedScope, query: FeedCountQuery = {}): Promise<FeedCounts> {
-    if (query.statuses) return { ...ZERO_COUNTS }; // a run status describes no activity row
+    if (query.statuses || query.prStates) return { ...ZERO_COUNTS }; // neither describes an activity row
     const rows = await this.sql`
       select
         count(*)::int as total,

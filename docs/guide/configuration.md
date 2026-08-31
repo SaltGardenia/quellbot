@@ -43,8 +43,10 @@ budget per run. See [Triggers & budgets](/guide/triggers).
 A **ChatGPT subscription** connects through the same CLI
 (`npx quellbot-connect codex <code>`): it mints an independent credential via
 the device-code flow, so your local Codex login is never touched. An **OpenAI
-API key** can simply be pasted. The default lane, model, and reasoning effort
-are set under **Connections → Model lane**.
+API key** can simply be pasted. The default lane, the model on that lane, and
+the reasoning effort are set under **Connections → Model lane**, or under
+**Repositories → Default model**: they are the same settings, so either page
+does it.
 
 ### Fly.io
 

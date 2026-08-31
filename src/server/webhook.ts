@@ -6,7 +6,7 @@
  */
 import { verifyWebhookSignature } from '../shared/crypto.ts';
 import { detectSlugTrigger } from '../domain/slug.ts';
-import type { TriggerSource } from '../domain/types.ts';
+import type { PrState, TriggerSource } from '../domain/types.ts';
 
 export interface WebhookHeaders {
   signature256: string | undefined;
@@ -25,6 +25,25 @@ export function verifyWebhook(secret: string, rawBody: string, headers: WebhookH
     return { ok: false, status: 401, reason: 'bad_signature' };
   }
   return { ok: true };
+}
+
+/**
+ * What a `pull_request` delivery says became of the pull request, or null when
+ * it says nothing about that.
+ *
+ * Not a trigger and deliberately not part of routeIssueEvent: nothing starts
+ * here, a fact is recorded. GitHub sends `closed` for a merge and for an
+ * abandonment alike, so `merged` is the only thing separating "someone shipped
+ * it" from "someone dropped it", and the console shows the difference.
+ */
+export function routePrOutcome(
+  event: string,
+  payload: { action?: string; pull_request?: { merged?: boolean } },
+): PrState | null {
+  if (event !== 'pull_request') return null;
+  if (payload.action === 'reopened') return 'open';
+  if (payload.action !== 'closed') return null;
+  return payload.pull_request?.merged ? 'merged' : 'closed';
 }
 
 export interface RoutedTrigger {

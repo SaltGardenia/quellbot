@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { renderConsole } from '../src/server/dashboard.ts';
+import { renderConsole, consentPage } from '../src/server/dashboard.ts';
 import { TenantStore } from '../src/tenant/store.ts';
 import { fakeData } from './dashboard-harness.ts';
 
@@ -50,7 +50,7 @@ test('render: the connections cards read in one order, with nothing stranded in 
   // The page is two column stacks rather than rows of cards, so a short card is
   // followed straight away by the next one. Collapsed to a single column that
   // has to stay the order the settings are worked through.
-  const order = ['Model credential', 'Save lane defaults', 'Manage installation', 'Fly API token', 'Delete my account']
+  const order = ['Model credential', 'Save lane defaults', 'Manage installation', 'Fly API token']
     .map((mark) => [mark, html.indexOf(mark)] as const);
   for (const [mark, at] of order) assert.ok(at >= 0, `${mark} is on the page`);
   const seen = order.map(([, at]) => at);
@@ -63,7 +63,8 @@ test('render: a dropdown is still a real select, and the styled one ships once a
   // unchanged, and the enhancement is one page-level script, not one per menu.
   const selects = (html.match(/<select\b[^>]*\bname="/g) ?? []).length;
   assert.ok(selects >= 4, `connections posts its selects (found ${selects})`);
-  assert.match(html, /<select id="lane-default" name="defaultLane">/);
+  // The posted name is the contract the server reads; the id is decoration.
+  assert.match(html, /<select id="[^"]+" name="defaultLane">/);
   assert.equal((html.match(/<script id="qbsel">/g) ?? []).length, 1);
 });
 
@@ -73,4 +74,18 @@ test('render: the repository modal keeps its named selects and ships the same on
     assert.match(html, new RegExp(`<select name="${name}"`), `the modal still posts ${name}`);
   }
   assert.equal((html.match(/<script id="qbsel">/g) ?? []).length, 1);
+});
+
+test('render: the console draws its own checkboxes, and the controls that draw their own out-rank it', async () => {
+  const html = await renderConsole('repos', ctx({ claude: true, codex: true }) as never);
+  // The native control is painted by the OS and ignores the palette, so a stark
+  // white system square sat in every dark repository row until this rule.
+  assert.match(html, /input\[type="checkbox"\]\{[^}]*appearance:none/);
+
+  // The switch toggle and the consent tick hide the input and draw their own
+  // box. Their reset is `.toggle input` / `.agree input`, which ties (0,1,1)
+  // with `input[type="checkbox"]` and would then be settled by source order:
+  // both name the type, or every switch on Triggers becomes a square.
+  assert.match(html, /\.toggle input\[type="checkbox"\]\{/, 'the switch out-ranks the generic rule');
+  assert.match(consentPage('dark', 'acme', false), /\.agree input\[type="checkbox"\]\{/, 'so does the consent tick');
 });

@@ -8,7 +8,7 @@
  * WHY NOT THE OFFICIAL SDK: this repo ships two runtime dependencies on purpose
  * (Constitution VI), and already hand-writes the GitHub REST client, App JWT
  * minting, and GitHub webhook HMAC verification. The Dodo surface we need is
- * two POSTs and one signature check, so the SDK would be the single largest
+ * three calls and one signature check, so the SDK would be the single largest
  * dependency in the tree for the smallest slice of its API. The one genuine
  * risk in hand-rolling is the signature check, which is why it is implemented
  * against the Standard Webhooks spec below and covered by tests, including the
@@ -59,15 +59,23 @@ export function dodoBaseUrl(env: DodoEnv): string {
   return env === 'live_mode' ? LIVE : TEST;
 }
 
-async function dodoApi<T>(cfg: DodoConfig, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`${dodoBaseUrl(cfg.env)}${path}`, {
-    method: 'POST',
+interface DodoCall {
+  method?: 'POST' | 'PATCH';
+  body?: unknown;
+  /** Injected by tests only; production always uses the global fetch. */
+  fetchImpl?: typeof fetch;
+}
+
+async function dodoApi<T>(cfg: DodoConfig, path: string, o: DodoCall = {}): Promise<T> {
+  const method = o.method ?? 'POST';
+  const res = await (o.fetchImpl ?? fetch)(`${dodoBaseUrl(cfg.env)}${path}`, {
+    method,
     headers: { authorization: `Bearer ${cfg.apiKey}`, 'content-type': 'application/json' },
-    ...(body ? { body: JSON.stringify(body) } : {}),
+    ...(o.body ? { body: JSON.stringify(o.body) } : {}),
     signal: AbortSignal.timeout(15_000),
   });
   const text = await res.text();
-  if (!res.ok) throw new Error(`Dodo POST ${path} -> ${res.status}: ${text.slice(0, 200)}`);
+  if (!res.ok) throw new Error(`Dodo ${method} ${path} -> ${res.status}: ${text.slice(0, 200)}`);
   return (text ? JSON.parse(text) : {}) as T;
 }
 
@@ -86,10 +94,12 @@ export async function createCheckout(
   opts: { period: 'monthly' | 'yearly'; githubLogin: string; email?: string; returnUrl: string },
 ): Promise<{ checkoutUrl: string; sessionId: string }> {
   const r = await dodoApi<{ checkout_url?: string; session_id?: string }>(cfg, '/checkouts', {
-    product_cart: [{ product_id: opts.period === 'yearly' ? cfg.proYearlyProductId : cfg.proProductId, quantity: 1 }],
-    ...(opts.email ? { customer: { email: opts.email } } : {}),
-    return_url: opts.returnUrl,
-    metadata: { github_login: opts.githubLogin.toLowerCase(), period: opts.period },
+    body: {
+      product_cart: [{ product_id: opts.period === 'yearly' ? cfg.proYearlyProductId : cfg.proProductId, quantity: 1 }],
+      ...(opts.email ? { customer: { email: opts.email } } : {}),
+      return_url: opts.returnUrl,
+      metadata: { github_login: opts.githubLogin.toLowerCase(), period: opts.period },
+    },
   });
   if (!r.checkout_url) throw new Error('Dodo returned no checkout_url');
   return { checkoutUrl: r.checkout_url, sessionId: r.session_id ?? '' };
@@ -105,6 +115,36 @@ export async function createPortalSession(
   const r = await dodoApi<{ link?: string }>(cfg, `/customers/${encodeURIComponent(customerId)}/customer-portal/session?${q}`);
   if (!r.link) throw new Error('Dodo returned no portal link');
   return r.link;
+}
+
+/**
+ * Stop a subscription renewing, exactly the way the customer portal does.
+ *
+ * `cancel_at_next_billing_date` rather than `status: 'cancelled'`, which ends
+ * it on the spot: the customer has already paid for the current period, and
+ * quellbot treats `cancelled` as still entitled until Dodo moves it to
+ * `expired` at the period end. Setting the status directly would take back a
+ * period that was paid for.
+ *
+ * Dodo echoes the subscription back, so the flag is read from the response
+ * rather than inferred from the status code: a 200 that did not actually
+ * schedule the cancellation is the failure that would otherwise be silent, and
+ * a silent one here means someone keeps being charged.
+ */
+export async function cancelSubscription(
+  cfg: DodoConfig,
+  subscriptionId: string,
+  o: { fetchImpl?: typeof fetch } = {},
+): Promise<{ status: string }> {
+  const r = await dodoApi<{ cancel_at_next_billing_date?: boolean; status?: string }>(
+    cfg,
+    `/subscriptions/${encodeURIComponent(subscriptionId)}`,
+    { method: 'PATCH', body: { cancel_at_next_billing_date: true }, ...(o.fetchImpl ? { fetchImpl: o.fetchImpl } : {}) },
+  );
+  if (r.cancel_at_next_billing_date !== true) {
+    throw new Error(`Dodo accepted the request but did not schedule the cancellation (status ${r.status ?? 'unknown'})`);
+  }
+  return { status: r.status ?? '' };
 }
 
 /** Tolerance on webhook-timestamp, so a captured delivery cannot be replayed later. */

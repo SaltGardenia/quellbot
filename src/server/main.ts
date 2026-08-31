@@ -9,7 +9,7 @@
  */
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFileSync } from 'node:fs';
-import { verifyWebhook, routeIssueEvent } from './webhook.ts';
+import { verifyWebhook, routeIssueEvent, routePrOutcome } from './webhook.ts';
 import { MemoryRunStore, MemoryGatewayTokenStore, MemoryAlertStore, MemoryActivityStore, SystemClock } from '../adapters/memory/store.ts';
 import { RestGitHubClient } from '../adapters/github/rest-client.ts';
 import { LocalClaudeRunner } from '../adapters/runner/local-claude.ts';
@@ -24,6 +24,7 @@ import { createDashboardData } from './console-data.ts';
 import { evaluateTrigger, monthKey } from '../orchestrator/trigger.ts';
 import { executeRun } from '../orchestrator/run.ts';
 import { isActive } from '../domain/types.ts';
+import type { PrState } from '../domain/types.ts';
 import { deploymentDefaults } from '../config/resolve.ts';
 import { DEFAULT_CONFIG, modelForTier, validateConfig } from '../config/schema.ts';
 import { canTrigger } from '../domain/types.ts';
@@ -36,7 +37,7 @@ import { RateLimiter, clientIp, LIMITS, fromCloudflare, CF_ORIGIN_SECRET, CF_ORI
 import { readCappedBody } from './body.ts';
 import { redactString } from '../shared/redact.ts';
 import { setSecurityHeaders } from './headers.ts';
-import { dodoConfigFromEnv, verifyDodoWebhook, createCheckout, createPortalSession, type DodoEvent } from '../shared/dodo.ts';
+import { dodoConfigFromEnv, verifyDodoWebhook, createCheckout, createPortalSession, cancelSubscription, type DodoEvent } from '../shared/dodo.ts';
 import { checkPlanGate, gateReasonLabel, isBillingPeriod, planForStatus, type BillingPeriod } from '../tenant/plan.ts';
 import { findPlan, isQuellbotComment, renderPlanComment, PLAN_SYSTEM_PROMPT, planUserPrompt } from '../shared/plan.ts';
 import { TRIAGE_LABELS, TRIAGE_SYSTEM_PROMPT, triageUserPrompt, parseTriageLabels } from '../shared/triage.ts';
@@ -358,8 +359,30 @@ async function overMonthlyCap(accountLogin: string, installationId: number, repo
   }
 }
 
+/**
+ * What a pull request looks like on GitHub right now, for the console's own
+ * re-check of the few rows it is about to render as "waiting on your review".
+ *
+ * The same App JWT -> installation token -> REST client every other GitHub read
+ * goes through, so there is no second HTTP path to keep honest. Returning null
+ * (no App credentials, a 404 on a repo we lost access to, a rate limit) means
+ * "we did not find out", which leaves the stored state alone: a pull request
+ * genuinely waiting on someone is never hidden by a failed lookup.
+ */
+async function lookupPrState(pr: { installationId: bigint; repo: string; prNumber: number }): Promise<PrState | null> {
+  if (!APP_ID || !PRIVATE_KEY) return null;
+  const [owner, repo] = pr.repo.split('/');
+  if (!owner || !repo) return null;
+  const jwt = mintAppJwt(APP_ID, PRIVATE_KEY, Math.floor(clock.now().getTime() / 1000));
+  const { token } = await createInstallationToken(jwt, Number(pr.installationId));
+  const data = await new RestGitHubClient({ owner, repo, token }).getPullRequest(pr.prNumber);
+  if (data.merged || data.merged_at) return 'merged';
+  return data.state === 'closed' ? 'closed' : 'open';
+}
+
 const dashboardData = createDashboardData({
   store, activity, tenant, credential, clock, repoNames, defaults,
+  prLookup: lookupPrState,
   ...(FLY_RATE === undefined ? {} : { flyRate: FLY_RATE }),
 });
 
@@ -382,6 +405,7 @@ const dashboardDeps = {
     image: process.env['DEFAULT_SANDBOX_IMAGE'] ?? process.env['SANDBOX_IMAGE_DIGEST'] ?? '',
   },
   onAccountCreated: (login: string) => sendWelcomeEmail(login),
+  onAccountDeleted: (login: string, o: { email?: string; subscriptionCancelled: boolean }) => sendAccountDeletedEmail(login, o),
   // Omitted entirely when Dodo is not configured, so a local instance shows no
   // plan, no upsell, and gates nothing.
   ...(dodo
@@ -405,6 +429,15 @@ const dashboardDeps = {
             const customerId = tenant.dodoCustomerId(login);
             if (!customerId) return null;
             return createPortalSession(dodo, customerId, `${PUBLIC_URL.replace(/\/+$/, '')}/app/billing`);
+          },
+          cancelSubscription: async (login: string) => {
+            const subscriptionId = tenant.getAccount(login)?.dodoSubscriptionId;
+            // Throwing rather than returning quietly: the caller reads a
+            // failure as "still billing" and refuses the deletion, and an
+            // account whose status says billable with no id recorded is
+            // exactly the case that must not be waved through.
+            if (!subscriptionId) throw new Error('no Dodo subscription id recorded for this account');
+            await cancelSubscription(dodo, subscriptionId);
           },
         },
       }
@@ -477,6 +510,8 @@ interface IssuesPayload {
     draft?: boolean;
     head?: { ref?: string };
     user?: { login?: string; type?: string };
+    /** On `closed`, this is the difference between shipped and dropped. */
+    merged?: boolean;
   };
   // On a `synchronize` push, the SHAs before and after the push. Used to scope a
   // re-review to just the new commits' delta (before...after), so it checks what
@@ -505,6 +540,45 @@ function sendWelcomeEmail(login: string): void {
     .sendWelcome(email, login, `${PUBLIC_URL}/app/setup`, DOCS_URL)
     .then((r) => console.log(`[email] welcome -> @${login}: ${r.ok ? 'sent' : r.error}`))
     .catch((e) => console.error('[email] welcome failed:', (e as Error).message));
+}
+
+/**
+ * Confirm a deletion that has already happened.
+ *
+ * The address is handed in rather than read back, because the soft delete
+ * clears it: by the time this runs there is nothing left to look up. Fully
+ * best effort, like every other send here. The account is gone whether or not
+ * the mail lands, and nothing about it is allowed to undo that.
+ */
+function sendAccountDeletedEmail(login: string, o: { email?: string; subscriptionCancelled: boolean }): void {
+  if (!mailer.configured || !o.email) return;
+  const endsOn = tenant.getAccount(login)?.subscriptionRenewsAt;
+  void mailer
+    .sendAccountDeleted(o.email, {
+      login,
+      subscriptionCancelled: o.subscriptionCancelled,
+      ...(o.subscriptionCancelled && endsOn ? { accessEndsOn: endsOn.toISOString().slice(0, 10) } : {}),
+      consoleUrl: `${PUBLIC_URL}/app`,
+      privacyUrl: 'https://quellbot.dev/privacy',
+    })
+    .then((r) => console.log(`[email] account deleted -> @${login}: ${r.ok ? 'sent' : r.error}`))
+    .catch((e) => console.error('[email] account deleted failed:', (e as Error).message));
+}
+
+/** Best-effort, after the cancellation is already durable. */
+function sendCancellationEmail(login: string, providerEmail?: string): void {
+  const acct = tenant.getAccount(login);
+  const email = acct?.email || providerEmail?.trim();
+  if (!email || !mailer.configured) return;
+  void mailer
+    .sendSubscriptionCancelled(email, {
+      login,
+      ...(acct?.subscriptionRenewsAt ? { accessEndsOn: acct.subscriptionRenewsAt.toISOString().slice(0, 10) } : {}),
+      consoleUrl: `${PUBLIC_URL}/app/billing`,
+      refundUrl: 'https://quellbot.dev/refunds',
+    })
+    .then((r) => { if (!r.ok) console.log(`[cancelled] @${login}: ${r.error ?? 'send failed'}`); })
+    .catch((e: unknown) => console.log(`[cancelled] @${login}: ${(e as Error).message}`));
 }
 
 /**
@@ -1670,6 +1744,7 @@ async function handleDodoWebhook(req: IncomingMessage, res: ServerResponse): Pro
   // 'monthly' silently relabeling a yearly subscription.
   const period = isBillingPeriod(d.metadata?.['period']) ? d.metadata!['period'] : null;
   const wasPro = planForStatus(tenant.subscriptionStatus(login)) === 'pro';
+  const wasCancelled = tenant.subscriptionStatus(login) === 'cancelled';
   const applied = tenant.setSubscription(login, {
     status,
     ...(period ? { plan: period === 'yearly' ? 'pro-yearly' : 'pro' } : {}),
@@ -1688,6 +1763,11 @@ async function handleDodoWebhook(req: IncomingMessage, res: ServerResponse): Pro
   // The receipt goes out on the transition INTO Pro only: renewals and
   // redeliveries of an already-active subscription stay quiet.
   if (status === 'active' && !wasPro && fresh) sendProReceiptEmail(login, period ?? 'monthly', d.customer?.email);
+  // Likewise on the transition INTO cancelled. A cancellation quellbot started
+  // during an account deletion already recorded that status and already said so
+  // in the deletion email, so the webhook that follows it stays quiet instead of
+  // sending a second notice to someone whose account is gone.
+  if (status === 'cancelled' && !wasCancelled && fresh) sendCancellationEmail(login, d.customer?.email);
   return json(res, 200, { ok: true });
 }
 
@@ -1712,6 +1792,34 @@ function sendProReceiptEmail(login: string, period: 'monthly' | 'yearly', checko
     })
     .then((r) => { if (!r.ok) console.log(`[receipt] @${login}: ${r.error ?? 'send failed'}`); })
     .catch((e: unknown) => console.log(`[receipt] @${login}: ${(e as Error).message}`));
+}
+
+/**
+ * A pull request was closed or reopened: write that onto the run that opened it.
+ *
+ * The run's `status` says it ENDED in a pull request, which is true forever and
+ * says nothing about whether anyone still has to look at it. This is the half
+ * that moves, and keeping it current here is what stops the console asking for
+ * a review of something merged days ago.
+ *
+ * The update is scoped to the delivery's own installation, so a payload naming
+ * some other tenant's repository id matches nothing rather than rewriting their
+ * row. Best-effort and never throws: a failed write leaves the row as it is and
+ * the console's own re-check picks it up.
+ */
+async function recordPrOutcome(payload: IssuesPayload): Promise<void> {
+  const state = routePrOutcome('pull_request', payload);
+  const installationId = payload.installation?.id;
+  const repoId = payload.repository?.id;
+  const prNumber = payload.pull_request?.number ?? payload.number;
+  if (!state || !installationId || !repoId || !prNumber) return;
+  try {
+    await store.setPrState({
+      installationId: BigInt(installationId), repoId: BigInt(repoId), prNumber, state, at: clock.now(),
+    });
+  } catch (e) {
+    console.log(`[pr-state] #${prNumber}: ${(e as Error).message}`);
+  }
 }
 
 async function handleWebhook(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -1742,6 +1850,14 @@ async function handleWebhook(req: IncomingMessage, res: ServerResponse): Promise
   // Pull-request review path (separate from the issue -> fix path).
   if ((headers.event ?? '') === 'pull_request') {
     const act = payload.action ?? '';
+    // Keep the run ledger's record of what became of OUR pull request current,
+    // whatever else this delivery does or does not earn. Ahead of the draft
+    // guard on purpose: a draft that is closed is just as finished as any
+    // other, and the console must stop asking someone to review it. Which
+    // actions say anything is routePrOutcome's call, not a second copy of the
+    // rule here. The signature was verified and the delivery de-duplicated
+    // above, so this sits behind both, like every other side effect.
+    void recordPrOutcome(payload);
     // Stay quiet on drafts: the author has not asked for eyes yet. The full
     // review lands the moment the PR is marked ready_for_review.
     if (payload.pull_request?.draft && act !== 'ready_for_review') {

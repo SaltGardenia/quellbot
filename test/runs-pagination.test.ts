@@ -11,102 +11,14 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MemoryRunStore, MemoryActivityStore } from '../src/adapters/memory/store.ts';
-import { createDashboardData } from '../src/server/console-data.ts';
 import { handleDashboard, type DashboardData, type RunsQuery } from '../src/server/dashboard.ts';
-import { TenantStore } from '../src/tenant/store.ts';
-import { CURRENT_TERMS_VERSION } from '../src/shared/terms.ts';
 import { flyRunCostUsd } from '../src/shared/cost.ts';
-import type { ActivityKind, RunStatus } from '../src/domain/types.ts';
 import { decodeFeedPosition, encodeFeedPosition } from '../src/domain/feed.ts';
-import { FixedClock, StaticCredential } from './helpers.ts';
+import { createDashboardData } from '../src/server/console-data.ts';
+import { TenantStore } from '../src/tenant/store.ts';
+import { StaticCredential } from './helpers.ts';
 import { fakeReq, fakeRes, makeDeps, SECRET } from './dashboard-harness.ts';
-
-const DEFAULTS = { monthlyCapCents: 5000, perRunCapCents: 100, maxModelCallsPerRun: 40 };
-const START = new Date('2026-08-10T09:00:00.000Z');
-
-interface World {
-  store: MemoryRunStore;
-  activity: MemoryActivityStore;
-  tenant: TenantStore;
-  clock: FixedClock;
-  repoNames: Map<string, string>;
-  data: DashboardData;
-}
-
-/** A console wired to the memory adapters, exactly as main.ts wires Postgres. */
-function world(flyRate = 0, start = START): World {
-  const clock = new FixedClock(start);
-  const store = new MemoryRunStore(clock);
-  const activity = new MemoryActivityStore(clock);
-  const tenant = new TenantStore(SECRET);
-  const repoNames = new Map<string, string>();
-  const data = createDashboardData({
-    store, activity, tenant, clock, repoNames, defaults: DEFAULTS,
-    credential: new StaticCredential(false),
-    flyRate,
-  });
-  return { store, activity, tenant, clock, repoNames, data };
-}
-
-/** Give `login` an installation, and teach the console the repo's name. */
-async function install(w: World, login: string, installationId: number, repos: Record<number, string>): Promise<void> {
-  w.tenant.recordTermsAcceptance(login, CURRENT_TERMS_VERSION);
-  w.tenant.linkInstallation(installationId, login);
-  for (const [id, name] of Object.entries(repos)) {
-    w.repoNames.set(id, name);
-    await w.store.rememberRepoName(BigInt(id), name);
-  }
-}
-
-const TO_PR: RunStatus[] = ['preparing', 'running', 'policy_check', 'publishing', 'pr_opened'];
-const TO_NO_FIX: RunStatus[] = ['preparing', 'running', 'no_fix'];
-const TO_BLOCKED: RunStatus[] = ['preparing', 'running', 'policy_check', 'policy_blocked'];
-
-/**
- * Seed one run and walk it to `end`. Each run is a minute newer than the last,
- * so the feed order is unambiguous, and the clock advances by `durationMs`
- * mid-run so the machine-seconds aggregate has something real to total.
- */
-async function seedRun(w: World, o: {
-  installationId: number; repoId: number; issue: number; title: string;
-  end?: 'pr' | 'no_fix' | 'blocked' | 'running'; costCents?: number; model?: string; durationMs?: number;
-  /** How far to move the clock first. 0 seeds a row sharing the previous row's
-   *  instant, which is what exercises the id half of the keyset. */
-  advanceMs?: number;
-}): Promise<string> {
-  w.clock.advance(o.advanceMs ?? 60_000);
-  const res = await w.store.insertRunIfNoActive({
-    installationId: BigInt(o.installationId), repoId: BigInt(o.repoId), issueNumber: o.issue,
-    triggerEventId: `te_${o.issue}`, baseBranch: 'main', model: o.model ?? 'claude-sonnet-5',
-    budgetCents: 100, timeoutS: 600,
-  });
-  assert.equal(res.kind, 'created');
-  const id = res.kind === 'created' ? res.run.id : '';
-  if (o.costCents) await w.store.addCost(id, o.costCents);
-  w.clock.advance(o.durationMs ?? 0);
-  const path = o.end === 'no_fix' ? TO_NO_FIX
-    : o.end === 'blocked' ? TO_BLOCKED
-    : o.end === 'running' ? (['preparing', 'running'] as RunStatus[])
-    : TO_PR;
-  for (const to of path) {
-    const last = to === path[path.length - 1];
-    await w.store.transitionRun(id, to, last
-      ? { report: { summary: o.title }, ...(o.end === undefined || o.end === 'pr' ? { prNumber: o.issue } : {}) }
-      : {});
-  }
-  return id;
-}
-
-async function seedActivity(w: World, o: { account: string; repo: string; kind: ActivityKind; note: string; costCents?: number; advanceMs?: number }): Promise<void> {
-  w.clock.advance(o.advanceMs ?? 60_000);
-  await w.activity.record({
-    account: o.account, repo: o.repo, kind: o.kind, ref: '1', costCents: o.costCents ?? 0,
-    model: 'claude-sonnet-5', note: o.note,
-  });
-}
-
-const query = (over: Partial<RunsQuery> = {}): RunsQuery => ({ filter: 'all', limit: 25, ...over });
+import { DEFAULTS, get, install, query, seedActivity, seedRun, world, type World } from './console-world.ts';
 
 /** Walk every page of the feed, collecting ids in the order they were shown. */
 async function walkPages(data: DashboardData, login: string, q: Partial<RunsQuery> = {}): Promise<{ ids: string[]; pages: number }> {
@@ -267,7 +179,7 @@ test('runs page: runs and activity interleave by time across page boundaries', a
 
 test('snapshot: aggregates are computed by the store, not from a page of rows', async () => {
   const RATE = 0.001; // USD/sec, so the infra estimate is exactly seconds * rate
-  const w = world(RATE);
+  const w = world({ flyRate: RATE });
   await install(w, 'acme', 7, { 100: 'acme/api', 200: 'acme/web' });
   await install(w, 'globex', 8, { 300: 'globex/core' });
   await seedRun(w, { installationId: 7, repoId: 100, issue: 1, title: 'a', end: 'pr', costCents: 10, durationMs: 2000 });
@@ -326,15 +238,6 @@ test('snapshot: the Overview lists stay bounded however busy the account is', as
 // ------------------------------- over HTTP -------------------------------
 
 /** Render a console page for `login` and return the HTML. */
-async function get(w: World, login: string, path: string, repos: string[] = []): Promise<string> {
-  const deps = makeDeps(w.tenant, { install: { installed: true, repos, detail: '' } });
-  deps.data = w.data;
-  const res = fakeRes();
-  await handleDashboard(fakeReq('GET', path, { login }), res, deps);
-  assert.equal(res.statusCode, 200);
-  return res.body;
-}
-
 /** The card titles on a rendered run page, in the order they appear. */
 function cardTitles(html: string): string[] {
   return [...html.matchAll(/<div class="scard-t">([^<]*)<\/div>/g)].map((m) => m[1]!);
@@ -486,7 +389,7 @@ test('month spend follows finished_at, so the console and the budget cap agree',
   // Created at 23:30 on the last day of July, finished 01:00 into August. The
   // cap counts it in August (RunStore.monthlySpend keys on finished_at), so the
   // console must not show it in July.
-  const w = world(0, new Date('2026-07-31T23:29:00.000Z'));
+  const w = world({ start: new Date('2026-07-31T23:29:00.000Z') });
   await install(w, 'acme', 7, { 100: 'acme/api' });
   await seedRun(w, { installationId: 7, repoId: 100, issue: 1, title: 'spans midnight', costCents: 40, durationMs: 90 * 60_000 });
   const spanning = (await w.store.listRunsPage({ account: 'acme', installationIds: [7n] }, { limit: 5 })).rows[0]!;
@@ -595,6 +498,32 @@ test('Overview: the waiting tile counts every open pull request, not the five it
 
   const html = await get(w, 'acme', '/app');
   assert.match(html, /Waiting on you<\/div>\s*<div class="statrow"><span class="statnum">8<\/span>/);
+});
+
+test('Overview: the activity card holds its whole feed in one list, under a header that stays put', async () => {
+  const w = world();
+  await install(w, 'acme', 7, { 100: 'acme/api' });
+  for (let i = 1; i <= 12; i += 1) {
+    await seedRun(w, { installationId: 7, repoId: 100, issue: i, title: `fix ${i}` });
+  }
+
+  const snap = await w.data.snapshot('acme', false);
+  assert.ok(snap.recent.length >= 5, 'the account has a feed long enough to outgrow its column');
+
+  const html = await get(w, 'acme', '/app');
+  // The card is sized by the column beside it now, and the list scrolls inside
+  // it. That only stays honest while the whole feed is rendered: trimming rows
+  // to make the card fit would lose runs the snapshot already paid to fetch.
+  assert.equal((html.match(/class="actrow"/g) ?? []).length, snap.recent.length,
+    'every row the snapshot carries is in the page');
+  const list = html.indexOf('<div class="actlist">');
+  assert.equal(html.indexOf('<div class="actlist">', list + 1), -1, 'the rows share one scroller');
+  // The way out to the full feed sits in the header, above the scrolling rows,
+  // so it is reachable whatever the list is scrolled to.
+  const head = html.indexOf('Live activity');
+  assert.ok(head >= 0 && head < list, 'the list follows the card header');
+  assert.ok(html.indexOf('/app/runs">All runs', head) < list, 'and the link out stays in that header');
+  assert.ok(list < html.indexOf('class="actrow"'), 'with every row inside the scroller');
 });
 
 test('Repositories: row stats say which period they cover', async () => {

@@ -297,3 +297,89 @@ export function proReceiptEmail(opts: {
     }),
   };
 }
+
+/**
+ * Sent when a deletion is accepted, to the address the account held a moment
+ * before it was cleared.
+ *
+ * This is the one message people read line by line, usually because they are
+ * checking that something they did not mean to do can be undone. So it says
+ * exactly what is already gone, exactly what is not gone yet, and how to stop
+ * the rest. It does not reassure, and it does not promise a purge date the
+ * schedule does not guarantee.
+ */
+export function accountDeletedEmail(opts: {
+  login: string;
+  /** True when a paid subscription was cancelled as part of the deletion. */
+  subscriptionCancelled: boolean;
+  /** The day the paid period runs to, when there was one. */
+  accessEndsOn?: string | undefined;
+  consoleUrl: string;
+  privacyUrl: string;
+}): { subject: string; html: string } {
+  return {
+    subject: 'quellbot: your account is scheduled for deletion',
+    html: shell({
+      kicker: 'Account · deletion scheduled',
+      tone: 'bad',
+      heading: 'Your account is scheduled for deletion.',
+      preheader: 'Credentials are already disconnected. Signing in again cancels the rest.',
+      body:
+        p(`Your model credential and your Fly.io token were deleted the moment you confirmed, and nothing can run on your behalf from now on. The account itself, your run history, and your activity are queued for removal and are purged on a schedule after that, not instantly.`) +
+        p(`Two things are ${strong('not')} done for you. The quellbot GitHub App is still installed until you uninstall it from your GitHub settings, and anything quellbot already pushed, such as open pull requests and comments, stays in your repositories.`) +
+        (opts.subscriptionCancelled
+          ? p(`Your Pro subscription was cancelled as part of this. It will not be charged again${opts.accessEndsOn ? `, and the period you already paid for runs to ${mono(opts.accessEndsOn)}` : ''}. Dodo Payments, our merchant of record, sends its own confirmation.`)
+          : '') +
+        p(`To stop it, sign in again before the purge runs and the account comes back. You will have to reconnect your credentials, because those are already gone.`),
+      data: [
+        ['Account', mono('@' + opts.login)],
+        ['Deleted now', mono('model credential, Fly token')],
+        ['Queued for removal', mono('account, run history, activity')],
+        ['Still yours to do', mono('uninstall the GitHub App')],
+        ...(opts.subscriptionCancelled ? [['Subscription', mono('cancelled')] as [string, string]] : []),
+      ],
+      cta: { label: 'Sign in to cancel the deletion', url: opts.consoleUrl },
+      footnote: `Sent because a deletion was requested for this account. If that was not you, sign in now to stop it, then check your GitHub security log. What we keep and for how long is in the ${link(opts.privacyUrl, 'privacy policy')}.`,
+    }),
+  };
+}
+
+/**
+ * Sent when a subscription moves to cancelled, whichever side started it: the
+ * customer portal, or quellbot cancelling on their behalf during a deletion.
+ *
+ * Cancelled is not the same as gone. quellbot keeps serving Pro until Dodo
+ * moves the subscription to expired at the end of the paid period, so the date
+ * is the whole content of this email.
+ */
+export function subscriptionCancelledEmail(opts: {
+  login: string;
+  /** The day Pro access ends, when the provider told us one. */
+  accessEndsOn?: string | undefined;
+  consoleUrl: string;
+  refundUrl: string;
+}): { subject: string; html: string } {
+  return {
+    subject: 'quellbot: your Pro subscription is cancelled',
+    html: shell({
+      kicker: 'Plan · cancelled',
+      tone: 'warn',
+      heading: 'Pro will not renew.',
+      preheader: opts.accessEndsOn
+        ? `Private repositories keep working until ${opts.accessEndsOn}.`
+        : 'Private repositories keep working to the end of the period you paid for.',
+      body:
+        p(`Nothing is switched off today and nothing is deleted. You keep everything Pro does, private repositories included, ${opts.accessEndsOn ? `until ${strong(opts.accessEndsOn)}` : 'to the end of the period you have already paid for'}. After that the account drops to Free.`) +
+        p(`Free is not a trial. quellbot keeps working on your ${strong('public')} repositories, unlimited, with no end date. Only private repositories need Pro.`) +
+        p(`Resubscribing is one click in the console, and it picks up where you left off.`),
+      data: [
+        ['Account', mono('@' + opts.login)],
+        ['Plan', mono('Pro · cancelled')],
+        ...(opts.accessEndsOn ? [['Private repos until', mono(opts.accessEndsOn)] as [string, string]] : []),
+        ['Then', mono('Free · public repositories')],
+      ],
+      cta: { label: 'Open the console', url: opts.consoleUrl },
+      footnote: `${FOOT_ACCOUNT} Invoices and any refund come from Dodo Payments, the merchant of record. ${link(opts.refundUrl, 'Refund policy')}.`,
+    }),
+  };
+}
