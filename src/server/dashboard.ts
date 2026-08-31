@@ -945,6 +945,158 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
   return shell({ view, title, sub, ctx, activeCount, snap, body, unread, alerts });
 }
 
+/**
+ * Every dropdown in the console, upgraded once.
+ *
+ * Progressive enhancement, deliberately: the server always renders a real
+ * `<select name= id=>`, so each form posts the same fields and still works with
+ * JavaScript off. This script wraps that select in a button and a listbox we
+ * can paint with our own tokens, because a native popup is drawn by the OS and
+ * ignores the palette entirely. The select stays in the DOM and stays the
+ * source of truth, so picking an option writes `.value` and fires `change`,
+ * and every existing handler (an inline `onchange` submit, the repo modal
+ * reading `[name=lane].value`) keeps working untouched.
+ */
+const SELECT_SCRIPT = `<script id="qbsel">
+(function(){
+  var CAP=322,seq=0,live=null;
+  var ARROW='<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
+  function enhance(sel){
+    if(sel.multiple||sel.size>1||sel.getAttribute('data-qbsel'))return;
+    sel.setAttribute('data-qbsel','1');
+    var cls=sel.className,uid='qbsel'+(++seq),i;
+    var wrap=document.createElement('div');wrap.className='qbsel';
+    sel.parentNode.insertBefore(wrap,sel);wrap.appendChild(sel);
+    sel.classList.add('qbsel-native');sel.setAttribute('tabindex','-1');
+    var btn=document.createElement('button');
+    btn.type='button';btn.id=uid+'b';btn.className='qbsel-btn'+(cls?' '+cls:'');
+    btn.setAttribute('aria-haspopup','listbox');btn.setAttribute('aria-expanded','false');btn.setAttribute('aria-controls',uid+'p');
+    if(sel.disabled)btn.disabled=true;
+    var val=document.createElement('span');val.className='qbsel-val';btn.appendChild(val);
+    var arr=document.createElement('span');arr.className='qbsel-arr';arr.innerHTML=ARROW;btn.appendChild(arr);
+    var lab=(sel.labels&&sel.labels[0])||null;
+    if(lab){if(!lab.id)lab.id=uid+'l';btn.setAttribute('aria-labelledby',lab.id+' '+btn.id);}
+    var pop=document.createElement('ul');
+    pop.className='qbsel-pop'+((' '+cls+' ').indexOf(' mono ')>=0?' mono':'');
+    pop.id=uid+'p';pop.setAttribute('role','listbox');pop.hidden=true;
+    if(lab)pop.setAttribute('aria-labelledby',lab.id);
+    var items=[];
+    for(i=0;i<sel.options.length;i++){
+      var li=document.createElement('li'),tx=document.createElement('span');
+      li.className='qbsel-opt';li.id=uid+'o'+i;li.setAttribute('role','option');li.setAttribute('data-i',String(i));
+      tx.className='qbsel-otext';tx.textContent=sel.options[i].textContent||sel.options[i].value;li.appendChild(tx);
+      if(sel.options[i].disabled)li.setAttribute('aria-disabled','true');
+      pop.appendChild(li);items.push(li);
+    }
+    wrap.appendChild(btn);wrap.appendChild(pop);
+    var at=-1,buf='',bufAt=0;
+    function sync(){
+      var k=sel.selectedIndex;
+      val.textContent=k>=0?(sel.options[k].textContent||''):'';
+      for(var j=0;j<items.length;j++)items[j].setAttribute('aria-selected',j===k?'true':'false');
+    }
+    function mark(k){
+      if(at>=0&&items[at])items[at].classList.remove('at');
+      at=k;
+      if(k<0||!items[k]){btn.removeAttribute('aria-activedescendant');return;}
+      items[k].classList.add('at');btn.setAttribute('aria-activedescendant',items[k].id);
+      var r=items[k].getBoundingClientRect(),p=pop.getBoundingClientRect();
+      if(r.top<p.top)pop.scrollTop-=p.top-r.top;else if(r.bottom>p.bottom)pop.scrollTop+=r.bottom-p.bottom;
+    }
+    /* Fixed and measured on open: a card with overflow:hidden would clip an
+       absolutely positioned popup, and a list with no room under the button
+       has to flip above it. A transformed ancestor (the page-rise animation
+       leaves an identity matrix on <main>) makes "fixed" resolve against that
+       ancestor rather than the viewport, so the origin is measured from a
+       parked 0,0 rather than assumed to be the viewport corner. */
+    function place(){
+      var vh=window.innerHeight,vw=window.innerWidth,phone=vw<=560,r=btn.getBoundingClientRect();
+      pop.style.maxHeight='';pop.style.left='0px';pop.style.top='0px';
+      if(phone){pop.style.width=(vw-24)+'px';pop.style.minWidth='';pop.style.maxWidth='';}
+      // At least as wide as the trigger, wider if the labels need it (the
+      // repository picker is a narrow pill over long "owner/repo" names).
+      else{pop.style.width='auto';pop.style.minWidth=r.width+'px';pop.style.maxWidth=Math.max(r.width,Math.min(460,vw-24))+'px';}
+      var o=pop.getBoundingClientRect(),full=pop.scrollHeight+2;
+      var below=vh-r.bottom-12,above=r.top-12;
+      var down=below>=Math.min(CAP,full)||below>=above;
+      var mh=Math.max(120,Math.min(CAP,down?below:above));
+      pop.style.maxHeight=mh+'px';
+      var h=Math.min(full,mh);
+      pop.style.left=((phone?12:Math.max(12,Math.min(r.left,vw-o.width-12)))-o.left)+'px';
+      pop.style.top=((down?r.bottom+6:r.top-6-h)-o.top)+'px';
+    }
+    function show(){
+      if(live&&live.close!==close)live.close(false);
+      pop.hidden=false;btn.setAttribute('aria-expanded','true');
+      place();mark(sel.selectedIndex);
+      live={close:close,wrap:wrap};
+      window.addEventListener('scroll',place,true);window.addEventListener('resize',place);
+    }
+    function close(back){
+      if(pop.hidden)return;
+      pop.hidden=true;btn.setAttribute('aria-expanded','false');mark(-1);
+      window.removeEventListener('scroll',place,true);window.removeEventListener('resize',place);
+      if(live&&live.close===close)live=null;
+      if(back)btn.focus();
+    }
+    function step(from,d){for(var k=from+d;k>=0&&k<items.length;k+=d)if(!sel.options[k].disabled)return k;return at;}
+    function edge(d){for(var k=d>0?0:items.length-1;k>=0&&k<items.length;k+=d)if(!sel.options[k].disabled)return k;return at;}
+    function pick(k){
+      if(k<0||!sel.options[k]||sel.options[k].disabled)return;
+      if(sel.selectedIndex!==k){sel.selectedIndex=k;sel.dispatchEvent(new Event('change',{bubbles:true}));}
+      sync();close(true);
+    }
+    function type(ch){
+      var now=Date.now();
+      if(now-bufAt>800)buf='';
+      bufAt=now;buf+=ch.toLowerCase();
+      var from=(at<0?0:at)+(buf.length>1?0:1);
+      for(var n=0;n<items.length;n++){
+        var k=(from+n)%items.length;
+        if(sel.options[k].disabled)continue;
+        if((sel.options[k].textContent||'').trim().toLowerCase().indexOf(buf)===0){mark(k);return;}
+      }
+    }
+    btn.addEventListener('click',function(e){e.preventDefault();if(pop.hidden)show();else close(true);});
+    btn.addEventListener('keydown',function(e){
+      var k=e.key,printable=k&&k.length===1&&!e.metaKey&&!e.ctrlKey&&!e.altKey;
+      if(pop.hidden){
+        if(k==='ArrowDown'||k==='ArrowUp'||k==='Enter'||k===' '||k==='Spacebar'){e.preventDefault();show();}
+        else if(printable){e.preventDefault();show();type(k);}
+        return;
+      }
+      if(k==='ArrowDown'){e.preventDefault();mark(step(at<0?-1:at,1));}
+      else if(k==='ArrowUp'){e.preventDefault();mark(step(at<0?items.length:at,-1));}
+      else if(k==='Home'){e.preventDefault();mark(edge(1));}
+      else if(k==='End'){e.preventDefault();mark(edge(-1));}
+      else if(k==='Enter'||k===' '||k==='Spacebar'){e.preventDefault();pick(at);}
+      else if(k==='Escape'){e.preventDefault();close(true);}
+      else if(k==='Tab'){close(false);}
+      else if(printable){e.preventDefault();type(k);}
+    });
+    /* mousedown is swallowed so the button keeps focus and the outside-click
+       handler never sees a click on our own list. */
+    pop.addEventListener('mousedown',function(e){e.preventDefault();});
+    pop.addEventListener('click',function(e){
+      var li=e.target.closest?e.target.closest('.qbsel-opt'):null;
+      if(li&&li.getAttribute('aria-disabled')!=='true')pick(parseInt(li.getAttribute('data-i'),10));
+    });
+    pop.addEventListener('mousemove',function(e){
+      var li=e.target.closest?e.target.closest('.qbsel-opt'):null;
+      if(li&&li.getAttribute('aria-disabled')!=='true')mark(parseInt(li.getAttribute('data-i'),10));
+    });
+    /* Anything that writes select.value and says so keeps the button honest. */
+    sel.addEventListener('change',sync);
+    /* A <label for> click lands on the hidden select; hand it to the button. */
+    sel.addEventListener('focus',function(){btn.focus();});
+    sync();
+  }
+  document.addEventListener('mousedown',function(e){if(live&&!live.wrap.contains(e.target))live.close(false);});
+  function all(){var s=document.querySelectorAll('select');for(var i=0;i<s.length;i++)enhance(s[i]);}
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',all);else all();
+})();
+</script>`;
+
 function shell(o: { view: View; title: string; sub: string; ctx: Ctx; activeCount: number; snap: Snapshot; body: string; unread: number; alerts: Alert[] }): string {
   const { ctx, snap } = o;
   const { login, isAdmin, theme } = ctx;
@@ -1042,6 +1194,7 @@ async function qbTest(kind){
 }
 window.addEventListener('DOMContentLoaded',function(){ if(document.getElementById('github-pill')) qbTest('github'); });
 </script>
+${SELECT_SCRIPT}
 </body></html>`;
 }
 
@@ -1760,7 +1913,9 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
   if(be)be.addEventListener('click',function(){bulkSet(true);});
   if(bd)bd.addEventListener('click',function(){bulkSet(false);});
   if(bcl)bcl.addEventListener('click',function(){rows.forEach(function(r){var c=r.querySelector('.repocheck');if(c)c.checked=false;});updateBulk();});
-  function setv(id,v){var el=document.getElementById(id);if(el)el.value=v||'';}
+  // A select announces the write so the styled listbox beside it re-reads the
+  // value; the lane field's own change handler is idempotent.
+  function setv(id,v){var el=document.getElementById(id);if(!el)return;el.value=v||'';if(el.tagName==='SELECT')el.dispatchEvent(new Event('change',{bubbles:true}));}
   function laneFields(){var lane=(document.getElementById('f_lane')||{}).value||(window.__accountLane||'claude');var codex=lane==='codex';
     var show=function(id,on){var el=document.getElementById(id);if(el)el.hidden=!on;};
     // Only the active lane's model is shown, so a Claude id can never be saved
@@ -1926,36 +2081,38 @@ async function viewConnections(deps: DashboardDeps, login: string, url: URL): Pr
     </div>
   </div>`;
 
+  const laneCard = `<div class="card">
+    <div class="cardhead"><span class="cardtitle">Model lane ${hint('Which engine quellbot runs by default. Any repository can override it under Repositories, Configure.')}</span></div>
+    <p class="dim sm mb14 mw62">Codex also takes a reasoning effort: <b>low</b> is quick (3 min), <b>medium</b> is the default (10 min), and <b>high</b> and above are left to think for as long as they need.</p>
+    <form method="POST" action="/app/api/lane">
+      <div class="col" style="gap:14px">
+        <div class="field"><label for="lane-default">Default lane</label><select id="lane-default" name="defaultLane">${laneOpt('claude', 'Claude (Anthropic)')}${laneOpt('codex', 'Codex (OpenAI)')}</select></div>
+        <div class="field"><label for="lane-codexmodel">Model (Codex catalog)</label><select id="lane-codexmodel" name="codexModel">${codexModelOpts}</select></div>
+        <div class="field"><label for="lane-effort">Codex effort</label><select id="lane-effort" name="codexEffort">${codexEffortOpts}</select></div>
+      </div>
+      <div class="formactions mt16"><button class="btn btnp sm" type="submit">Save lane defaults</button></div>
+    </form>
+    ${defaultLane === 'codex' && !codex ? '<p class="testline mt10 warn">Codex is your default lane but no Codex account is connected. Connect one above, or switch the default back to Claude.</p>' : ''}
+  </div>`;
+
+  const deleteCard = `<div class="card" id="delete-account">
+    <div class="cardhead"><span class="cardtitle">Delete account</span></div>
+    <p class="dim sm" style="margin:0 0 12px">Disconnects every credential and runner immediately and schedules the account, its run history, and activity for removal. Uninstall the GitHub App separately to revoke repository access. Signing in again before the purge cancels it. A Pro subscription is not cancelled by this; cancel it from Profile &amp; billing first.</p>
+    <form method="POST" action="/app/api/account/delete" onsubmit="return confirm(&quot;Delete this account? Credentials are removed now and the account is purged later.&quot;)">
+      <div class="field"><label for="del-confirm">Type <span class="mono">${escapeHtml(login)}</span> to confirm</label><input id="del-confirm" name="confirm" autocomplete="off" class="mono" required></div>
+      <div class="formactions mt12"><button class="btn btnd sm" type="submit">Delete my account</button></div>
+    </form>
+  </div>`;
+
+  // Two independent column stacks, not grid rows: a short card is followed
+  // straight away by the next card in its own column, so neither column has to
+  // wait on the other's height and neither ends in dead space. Collapsed to one
+  // column the DOM order reads credential, lane, GitHub, Fly, delete.
   return `
   ${flash(url)}
-  <div class="col">
-    <div class="conngrid">
-      ${credCard}
-      <div class="col">${githubCard}${flyCard}</div>
-    </div>
-    <div class="conngrid">
-    <div class="card">
-      <div class="cardhead"><span class="cardtitle">Model lane ${hint('Which engine quellbot runs by default. Any repository can override it under Repositories, Configure.')}</span></div>
-      <p class="dim sm mb14 mw62">Codex also takes a reasoning effort: <b>low</b> is quick (3 min), <b>medium</b> is the default (10 min), and <b>high</b> and above are left to think for as long as they need.</p>
-      <form method="POST" action="/app/api/lane">
-        <div class="col" style="gap:14px">
-          <div class="field"><label for="lane-default">Default lane</label><select id="lane-default" name="defaultLane">${laneOpt('claude', 'Claude (Anthropic)')}${laneOpt('codex', 'Codex (OpenAI)')}</select></div>
-          <div class="field"><label for="lane-codexmodel">Model (Codex catalog)</label><select id="lane-codexmodel" name="codexModel">${codexModelOpts}</select></div>
-          <div class="field"><label for="lane-effort">Codex effort</label><select id="lane-effort" name="codexEffort">${codexEffortOpts}</select></div>
-        </div>
-        <div class="formactions mt16"><button class="btn btnp sm" type="submit">Save lane defaults</button></div>
-      </form>
-      ${defaultLane === 'codex' && !codex ? '<p class="testline mt10 warn">Codex is your default lane but no Codex account is connected. Connect one above, or switch the default back to Claude.</p>' : ''}
-    </div>
-    <div class="card" id="delete-account">
-      <div class="cardhead"><span class="cardtitle">Delete account</span></div>
-      <p class="dim sm" style="margin:0 0 12px">Disconnects every credential and runner immediately and schedules the account, its run history, and activity for removal. Uninstall the GitHub App separately to revoke repository access. Signing in again before the purge cancels it. A Pro subscription is not cancelled by this; cancel it from Profile &amp; billing first.</p>
-      <form method="POST" action="/app/api/account/delete" onsubmit="return confirm(&quot;Delete this account? Credentials are removed now and the account is purged later.&quot;)">
-        <div class="field"><label for="del-confirm">Type <span class="mono">${escapeHtml(login)}</span> to confirm</label><input id="del-confirm" name="confirm" autocomplete="off" class="mono" required></div>
-        <div class="formactions mt12"><button class="btn btnd sm" type="submit">Delete my account</button></div>
-      </form>
-    </div>
-    </div>
+  <div class="conngrid">
+    <div class="col">${credCard}${laneCard}</div>
+    <div class="col">${githubCard}${flyCard}${deleteCard}</div>
   </div>`;
 }
 
@@ -2700,10 +2857,13 @@ svg[data-icon][data-fill]{fill:currentColor;stroke:none;stroke-width:0}
 .nav{display:flex;flex-direction:column;gap:2px}
 .navlink{display:flex;align-items:center;gap:11px;padding:9px 11px;border-radius:var(--r-lg);font-size:14px;font-weight:500;color:var(--dim);border:1px solid transparent;transition:var(--t-color),border-color var(--dur-1) var(--ease-out)}
 .navlink svg{width:17px;height:17px;flex:none}
-.navlink>span{flex:1;min-width:0}
+/* Only the label stretches. The count badge is a sibling span, so an
+   unscoped rule here would out-specify its own flex:none and smear it across
+   the row. */
+.navlink>span:not(.navbadge){flex:1;min-width:0}
 .navlink:hover{background:var(--panel);color:var(--ink)}
 .navlink.on{background:var(--accent-soft);color:var(--ink);border-color:var(--accent-line)}
-.navbadge{flex:none;font:600 11px/1 var(--mono);color:var(--warn);background:var(--warn-soft);border:1px solid var(--warn-line);padding:3px 7px;border-radius:var(--r-full)}
+.navbadge{flex:none;margin-left:auto;font:600 11px/1 var(--mono);color:var(--warn);background:var(--warn-soft);border:1px solid var(--warn-line);padding:3px 7px;border-radius:var(--r-full)}
 .navsect{font:var(--type-label);letter-spacing:var(--ls-wider);text-transform:uppercase;color:var(--faint);padding:14px 11px 8px;margin-top:var(--sp-3);border-top:1px solid var(--line)}
 .side-foot{margin-top:auto;display:flex;flex-direction:column;gap:10px}
 .spendcard{border:1px solid var(--line);border-radius:var(--r-xl);background:var(--panel);padding:12px 13px}
@@ -2741,6 +2901,8 @@ main{padding:34px 40px 96px;width:100%;max-width:calc(var(--content-max) + 80px)
 .streamtools .chips{margin-bottom:0}
 .repopick{display:flex;align-items:center;gap:6px;margin-left:auto}
 .repopick select{font:500 13px/1 var(--sans);padding:7px 26px 7px 11px;border-radius:var(--r-full);border:1px solid var(--line);background:var(--panel);color:var(--dim);cursor:pointer;max-width:230px}
+.repopick .qbsel{max-width:230px}
+.repopick .qbsel-btn{font:500 13px/1 var(--sans);padding:8px 11px;border-radius:var(--r-full);border-color:var(--line);background:var(--panel);color:var(--dim)}
 .streampager{display:flex;align-items:center;gap:10px;margin-top:18px}
 .streampager .pgnote{flex:1;text-align:center}
 .streampager .off{visibility:hidden}
@@ -3118,6 +3280,36 @@ input::placeholder,textarea::placeholder{color:var(--faint)}
 input:focus,select:focus,textarea:focus{border-color:var(--accent-line);box-shadow:var(--ring-focus)}
 input.invalid,select.invalid,textarea.invalid{border-color:var(--bad-line)}
 input:disabled,select:disabled,textarea:disabled{opacity:.6}
+/* One dropdown for the whole console. The native <select> is kept (it posts,
+   and it is the whole control with JS off) but taken out of the visual flow;
+   the button and the listbox beside it are what a sighted user sees, so the
+   popup follows our palette instead of the operating system's. */
+.qbsel{position:relative;min-width:0}
+.qbsel-native{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;opacity:0;pointer-events:none}
+.qbsel-btn{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:var(--bg2);border:1px solid var(--line2);border-radius:var(--r-lg);color:var(--ink);padding:var(--pad-input);font:400 14px/1.5 var(--sans);cursor:pointer;transition:border-color var(--dur-2) var(--ease-out),box-shadow var(--dur-2) var(--ease-out)}
+.qbsel-btn.mono{font:400 13px/1.5 var(--mono)}
+.qbsel-btn:hover{border-color:var(--line2)}
+.qbsel-btn:focus-visible{border-color:var(--accent-line);box-shadow:var(--ring-focus)}
+.qbsel-btn[aria-expanded=true]{border-color:var(--accent-line)}
+.qbsel-btn:disabled{opacity:.6;cursor:not-allowed}
+.qbsel-val{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qbsel-arr{flex:none;display:flex;color:var(--faint);transition:transform var(--dur-2) var(--ease-out)}
+.qbsel-btn[aria-expanded=true] .qbsel-arr{transform:rotate(180deg)}
+/* Fixed, because a card with overflow:hidden would clip an absolute popup; the
+   script measures the button on open and flips the list above when the space
+   below it is short. */
+.qbsel-pop{position:fixed;z-index:70;display:block;margin:0;padding:5px;list-style:none;overflow-y:auto;overscroll-behavior:contain;background:var(--panel);border:1px solid var(--line2);border-radius:var(--r-lg);box-shadow:var(--shadow-pop);animation:qbrise var(--dur-2) var(--ease-out) both}
+.qbsel-pop[hidden]{display:none}
+.qbsel-opt{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:var(--r-md);font:400 13.5px/1.45 var(--sans);color:var(--ink);cursor:pointer}
+.qbsel-pop.mono .qbsel-opt{font:400 13px/1.45 var(--mono)}
+.qbsel-otext{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qbsel-opt.at{background:var(--panel2)}
+.qbsel-opt[aria-selected=true]{background:var(--accent-soft);color:var(--accent-ink)}
+.qbsel-opt[aria-selected=true].at{box-shadow:inset 0 0 0 1px var(--accent-line)}
+/* A lane with no credential is unselectable and says so, exactly as the
+   disabled <option> under it does. */
+.qbsel-opt[aria-disabled=true]{color:var(--faint);cursor:not-allowed;background:none;box-shadow:none}
+@media(max-width:560px){.qbsel-opt{min-height:44px;padding:11px 12px;font-size:14px}}
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 .row-cred{display:grid;grid-template-columns:1fr 1.4fr;gap:14px}
 .sectlabel{font:var(--type-label);letter-spacing:var(--ls-wider);text-transform:uppercase;color:var(--faint);margin-bottom:12px}
@@ -3147,8 +3339,11 @@ details>summary{cursor:pointer;color:var(--faint);font-size:13px;list-style:none
 details>summary::-webkit-details-marker{display:none}
 .howto{margin:12px 0 0;padding-left:20px;color:var(--dim);font-size:13.5px;line-height:1.9}
 
-/* connections */
+/* connections: the grid holds two column stacks rather than loose cards, so a
+   short card is followed by the next one in its own column instead of leaving
+   a grid row's worth of dead space beside a taller neighbour. */
 .conngrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(360px,100%),1fr));gap:16px;align-items:start}
+@media(max-width:860px){.conngrid{grid-template-columns:1fr}}
 .conn-head{display:flex;align-items:flex-start;gap:15px;padding:20px 22px;flex-wrap:wrap}
 .conn-head>.grow{flex:1 1 200px}
 /* One credential card, two lanes: the radios drive which pane and which pill
@@ -3243,7 +3438,8 @@ details>summary::-webkit-details-marker{display:none}
   .app{flex-direction:column}
   .side{position:static;height:auto;width:auto;flex-direction:row;align-items:center;gap:8px;overflow-x:auto;border-right:none;border-bottom:1px solid var(--line);padding:12px 14px}
   .side-logo{padding:0 6px 0 2px}.spendcard,.legalrow,.acct-id{display:none}.side-foot{margin-left:auto;flex:none}.acct{border-top:none;padding-top:0;gap:10px}
-  .nav{flex-direction:row;gap:4px}.navlink span,.navsect{display:none}.navlink{padding:9px}
+  .nav{flex-direction:row;gap:4px}.navlink span:not(.navbadge),.navsect{display:none}.navlink{padding:9px}
+  .navbadge{margin-left:6px;padding:2px 5px}
   main{padding:22px 18px 70px}.topbar{padding:14px 18px;flex-wrap:wrap;row-gap:10px}.searchbox{display:none}.popover{right:18px;left:18px;width:auto}
 }
 @media(max-width:1100px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}

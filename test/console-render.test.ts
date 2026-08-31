@@ -44,3 +44,33 @@ test('render: connecting a lane is the primary action, pasting is not', async ()
   assert.ok(html.includes('Use an OpenAI API key instead'), 'pasting is the fallback, behind a disclosure');
   assert.doesNotMatch(html, /Connect from your machine/, 'the separate connect card is gone');
 });
+
+test('render: the connections cards read in one order, with nothing stranded in an empty row', async () => {
+  const html = await renderConsole('conn', ctx({ claude: true, codex: true }) as never);
+  // The page is two column stacks rather than rows of cards, so a short card is
+  // followed straight away by the next one. Collapsed to a single column that
+  // has to stay the order the settings are worked through.
+  const order = ['Model credential', 'Save lane defaults', 'Manage installation', 'Fly API token', 'Delete my account']
+    .map((mark) => [mark, html.indexOf(mark)] as const);
+  for (const [mark, at] of order) assert.ok(at >= 0, `${mark} is on the page`);
+  const seen = order.map(([, at]) => at);
+  assert.deepEqual(seen, [...seen].sort((a, b) => a - b), `read in order: ${order.map(([m]) => m).join(', ')}`);
+});
+
+test('render: a dropdown is still a real select, and the styled one ships once a page', async () => {
+  const html = await renderConsole('conn', ctx({ claude: true, codex: false }) as never);
+  // Named, id'd and posted exactly as before: with JavaScript off the form is
+  // unchanged, and the enhancement is one page-level script, not one per menu.
+  const selects = (html.match(/<select\b[^>]*\bname="/g) ?? []).length;
+  assert.ok(selects >= 4, `connections posts its selects (found ${selects})`);
+  assert.match(html, /<select id="lane-default" name="defaultLane">/);
+  assert.equal((html.match(/<script id="qbsel">/g) ?? []).length, 1);
+});
+
+test('render: the repository modal keeps its named selects and ships the same one script', async () => {
+  const html = await renderConsole('repos', ctx({ claude: true, codex: true }) as never);
+  for (const name of ['lane', 'model', 'codexModel', 'autoBuild', 'effort']) {
+    assert.match(html, new RegExp(`<select name="${name}"`), `the modal still posts ${name}`);
+  }
+  assert.equal((html.match(/<script id="qbsel">/g) ?? []).length, 1);
+});
