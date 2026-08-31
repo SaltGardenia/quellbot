@@ -12,7 +12,7 @@ covered by tests.
 | 2 | Only users with write/maintain/admin permission can trigger a run |
 | 3 | A runner carries only your own credential on your own infra, plus a scoped clone token, with deny-by-default egress; executing work runs in an ephemeral machine |
 | 4 | Diffs touching `.github/workflows/**` are blocked (and the App lacks the `workflows` permission) |
-| 5 | Runs stop at a hard per-run cost ceiling, and the monthly cap holds new work of every kind |
+| 5 | Runs stop at a hard per-run cost ceiling set by the deployment, and the monthly cap holds new work of every kind |
 | 6 | quellbot never pushes to a default branch and never merges |
 | 7 | Replayed webhook deliveries produce exactly one run |
 | 8 | The control plane runs no model/CLI agent; with no runner connected, compute features are off (no fallback) |

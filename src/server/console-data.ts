@@ -44,7 +44,7 @@ export interface ConsoleDataDeps {
   clock: Clock;
   /** repo id -> "owner/repo", the in-process cache webhooks keep warm. */
   repoNames: Map<string, string>;
-  defaults: { monthlyCapCents: number; perRunCapCents: number; maxModelCallsPerRun: number };
+  defaults: { monthlyCapCents: number; maxModelCallsPerRun: number };
   /** Fly infra rate (USD/sec); omitted means the library default, 0 disables. */
   flyRate?: number;
   /**
@@ -276,7 +276,6 @@ export function createDashboardData(deps: ConsoleDataDeps): DashboardData {
         subsidizedCents: subsidized ? modelSpend : 0,
         infraUsd: flyRunCostUsd(usage.monthInfraSeconds, deps.flyRate),
         monthlyCapCents: b.monthlyCapCents,
-        perRunCapCents: b.perRunCapCents,
         maxCalls: b.maxCalls,
       };
     },
@@ -311,7 +310,6 @@ export function createDashboardData(deps: ConsoleDataDeps): DashboardData {
         events,
         policyVerdict: r.policyVerdict ?? null,
         report: r.report ?? null,
-        budgetCents: r.budgetCents,
         baseBranch: r.baseBranch,
         branchName: r.branchName ?? null,
         infraUsd: flyRunCostUsd(runDurationSec(row), deps.flyRate),

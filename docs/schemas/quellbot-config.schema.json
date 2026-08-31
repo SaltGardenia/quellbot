@@ -115,7 +115,8 @@
           "type": "integer",
           "minimum": 5,
           "maximum": 500,
-          "description": "Per-run ceiling; also capped by the installation's per-run cap (min wins)."
+          "deprecated": true,
+          "description": "Legacy. The per-run bound is a deployment safety limit now, not a setting. Still accepted so existing files keep validating, and it can only lower the bound."
         },
         "timeoutMinutes": {
           "type": "integer",

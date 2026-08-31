@@ -19,7 +19,7 @@ async function render(path: string, runs: RunRow[], run: RunDetail | null): Prom
 
 test('run detail escapes untrusted event kinds and tolerates a malformed report', async () => {
   const run: RunDetail = { ...baseRun(), events: [{ ts: new Date().toISOString(), kind: '<img src=x onerror=alert(1)>', detail: {} }],
-    policyVerdict: {}, report: { summary: { not: 'a string' }, changedFiles: ['ok.ts', 42] }, budgetCents: 100, baseBranch: 'main', branchName: 'b' };
+    policyVerdict: {}, report: { summary: { not: 'a string' }, changedFiles: ['ok.ts', 42] }, baseBranch: 'main', branchName: 'b' };
   const body = await render('/app/run/run_x', [baseRun()], run);
   assert.ok(!body.includes('<img src=x'), 'event kind must be escaped');
   assert.ok(body.includes('&lt;img src=x'));

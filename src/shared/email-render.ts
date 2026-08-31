@@ -261,7 +261,7 @@ export function alertEmail(opts: {
       tone: 'warn',
       heading: 'Your monthly cap is used up.',
       preheader: 'New work waits until the cap resets or you raise it.',
-      body: p(`${escapeHtml(opts.message)} New work waits until the cap resets or you raise it. Runs already in flight finish under their per-run caps.`),
+      body: p(`${escapeHtml(opts.message)} New work waits until the cap resets or you raise it. Runs already in flight finish.`),
       data: [['Spent', mono('100% of the monthly cap')]],
       progress: { pct: 100, tone: 'warn' },
       cta: { label: 'Review caps', url: opts.consoleUrl },
@@ -380,6 +380,50 @@ export function subscriptionCancelledEmail(opts: {
       ],
       cta: { label: 'Open the console', url: opts.consoleUrl },
       footnote: `${FOOT_ACCOUNT} Invoices and any refund come from Dodo Payments, the merchant of record. ${link(opts.refundUrl, 'Refund policy')}.`,
+    }),
+  };
+}
+
+/**
+ * A report sent from the console's feedback widget, to the support inbox.
+ *
+ * The only template addressed to us rather than to a user, so it leads with
+ * what a human needs to act: the words they wrote, then the context they never
+ * had to be asked for. The promise is on the mail too, because whoever picks it
+ * up has to know which clock they are on.
+ */
+export function feedbackEmail(opts: {
+  categoryLabel: string;
+  message: string;
+  login: string;
+  plan: 'free' | 'pro';
+  email?: string | undefined;
+  page: string;
+  version: string;
+  imageCount: number;
+  promise: string;
+  consoleUrl: string;
+}): { subject: string; html: string } {
+  const pro = opts.plan === 'pro';
+  return {
+    subject: `quellbot feedback${pro ? ' (Pro)' : ''}: ${opts.categoryLabel.toLowerCase()} from @${opts.login}`,
+    html: shell({
+      kicker: `Feedback · ${opts.categoryLabel}`,
+      tone: pro ? 'warn' : 'accent',
+      heading: `${opts.categoryLabel} from @${opts.login}`,
+      preheader: opts.message.slice(0, 140),
+      body:
+        panel(escapeHtml(opts.message).split('\n').join('<br>')) +
+        p(escapeHtml(opts.promise)),
+      data: [
+        ['Account', mono('@' + opts.login)],
+        ['Plan', mono(pro ? 'Pro' : 'Free')],
+        ...(opts.email ? [['Email', mono(opts.email)] as [string, string]] : []),
+        ['Page', mono(opts.page)],
+        ['Console version', mono(opts.version)],
+        ['Screenshots', mono(String(opts.imageCount))],
+      ],
+      footnote: `Sent from the feedback widget in the console at ${link(opts.consoleUrl, opts.consoleUrl.replace(/^https?:\/\//, ''))}.${opts.email ? ' Replying to this message reaches them directly.' : ''}`,
     }),
   };
 }

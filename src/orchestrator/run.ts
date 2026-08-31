@@ -160,7 +160,7 @@ export async function executeRun(input: ExecuteInput, deps: RunDeps): Promise<Ru
       case 'budget_exceeded':
         return finish('budget_exceeded', { errorCode: 'budget_exceeded' }, {
           reason: 'budget_exceeded',
-          detail: 'This run reached its per-run cost cap and was stopped. Raise the per-run budget for this repo (Repositories, Configure) or the account default (Usage).',
+          detail: 'This run was stopped by the per-run safety limit, which bounds what a single run can spend. Split the issue into smaller pieces and re-trigger, or write to support if it should have fit.',
         });
       case 'runaway_stopped':
         return finish('budget_exceeded', { errorCode: 'runaway_stopped' }, {

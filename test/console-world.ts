@@ -17,7 +17,7 @@ import type { ActivityKind, RunStatus } from '../src/domain/types.ts';
 import { FixedClock, StaticCredential } from './helpers.ts';
 import { fakeReq, fakeRes, makeDeps, SECRET } from './dashboard-harness.ts';
 
-export const DEFAULTS = { monthlyCapCents: 5000, perRunCapCents: 100, maxModelCallsPerRun: 40 };
+export const DEFAULTS = { monthlyCapCents: 5000, maxModelCallsPerRun: 40 };
 export const START = new Date('2026-08-10T09:00:00.000Z');
 
 export interface World {

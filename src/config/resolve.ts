@@ -35,7 +35,7 @@ export function deploymentDefaults(env: NodeJS.ProcessEnv = process.env): Deploy
     return Math.min(v, cap);
   };
   return {
-    perRunCapCents: num('DEFAULT_PER_RUN_CAP_CENTS', 100, HARD_CAPS.perRunCapCents),
+    perRunCapCents: num('DEFAULT_PER_RUN_CAP_CENTS', 100, HARD_CAPS.perRunCapCents), // deployment safety limit, not a user setting
     monthlyCapCents: num('DEFAULT_MONTHLY_CAP_CENTS', 2000, HARD_CAPS.monthlyCapCents),
     maxConcurrency: num('DEFAULT_MAX_CONCURRENCY', 1, HARD_CAPS.maxConcurrency),
     maxModelCallsPerRun: num('MAX_MODEL_CALLS_PER_RUN', 100, 1000),

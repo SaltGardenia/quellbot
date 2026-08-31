@@ -76,7 +76,6 @@ export const DEFAULT_ACCOUNT_TRIGGERS: AccountTriggers = {
 
 export interface RepoSettings {
   modelTier?: 'sonnet' | 'opus';
-  budgetCents?: number;
   /** Optional repo-level credential override (wins over the account's). */
   credential?: StoredCredential;
   /** Optional repo-level Fly override (wins over the account's). */
@@ -129,9 +128,8 @@ export interface Account {
   prReviewMaxAdds?: number;
   /** Triage failed CI runs on the account's repos (default on). */
   ciTriageOn?: boolean;
-  /** Account budget caps; null/undefined means use the deployment env default. */
+  /** Account monthly cap; null/undefined means use the deployment env default. */
   monthlyCapCents?: number;
-  perRunCapCents?: number;
   maxModelCallsPerRun?: number;
   /** Terms/Privacy version this account accepted; undefined = never accepted. */
   termsVersion?: string;
@@ -182,7 +180,7 @@ export class TenantStore {
   async load(): Promise<void> {
     if (!this.sql) return;
     const sql = this.sql;
-    for (const r of await sql`select login, invited_by, created_at, role, email, default_model, default_lane, codex_model, codex_effort, pr_review_on, pr_review_max_adds, ci_triage_on, monthly_cap_cents, per_run_cap_cents, max_model_calls_per_run, terms_accepted_at, terms_version, dodo_customer_id, dodo_subscription_id, subscription_status, subscription_renews_at, subscription_event_at, plan_id, welcome_email_at, first_result_email_at, deleted_at from accounts`)
+    for (const r of await sql`select login, invited_by, created_at, role, email, default_model, default_lane, codex_model, codex_effort, pr_review_on, pr_review_max_adds, ci_triage_on, monthly_cap_cents, max_model_calls_per_run, terms_accepted_at, terms_version, dodo_customer_id, dodo_subscription_id, subscription_status, subscription_renews_at, subscription_event_at, plan_id, welcome_email_at, first_result_email_at, deleted_at from accounts`)
       this.accounts.set(String(r['login']).toLowerCase(), {
         login: r['login'] as string,
         invitedBy: r['invited_by'] as string,
@@ -197,7 +195,6 @@ export class TenantStore {
         ...(r['pr_review_max_adds'] != null ? { prReviewMaxAdds: r['pr_review_max_adds'] as number } : {}),
         ...(r['ci_triage_on'] != null ? { ciTriageOn: r['ci_triage_on'] as boolean } : {}),
         ...(r['monthly_cap_cents'] != null ? { monthlyCapCents: r['monthly_cap_cents'] as number } : {}),
-        ...(r['per_run_cap_cents'] != null ? { perRunCapCents: r['per_run_cap_cents'] as number } : {}),
         ...(r['max_model_calls_per_run'] != null ? { maxModelCallsPerRun: r['max_model_calls_per_run'] as number } : {}),
         ...(r['terms_version'] ? { termsVersion: r['terms_version'] as string } : {}),
         ...(r['terms_accepted_at'] ? { termsAcceptedAt: new Date(r['terms_accepted_at'] as string) } : {}),
@@ -237,7 +234,6 @@ export class TenantStore {
     for (const r of await sql`select * from repo_settings`) {
       const s: RepoSettings = {};
       if (r['model_tier']) s.modelTier = r['model_tier'] as 'sonnet' | 'opus';
-      if (r['budget_cents'] != null) s.budgetCents = r['budget_cents'] as number;
       if (r['cred_ciphertext']) s.credential = { kind: r['cred_kind'] as CredentialKind, ciphertext: r['cred_ciphertext'] as string, lastFour: r['cred_last_four'] as string, updatedAt: new Date(0) };
       if (r['fly_api_token_ciphertext']) s.fly = { apiTokenCiphertext: r['fly_api_token_ciphertext'] as string, app: r['fly_app'] as string, image: r['fly_image'] as string, lastFour: r['fly_last_four'] as string };
       if (r['env']) s.env = r['env'] as Record<string, string>;
@@ -597,14 +593,14 @@ export class TenantStore {
     const next = { ...cur, ...patch };
     this.repoSettings.set(repoFullName.toLowerCase(), next);
     this.p((sql) => sql`
-      insert into repo_settings (repo_full_name, model_tier, budget_cents, cred_kind, cred_ciphertext, cred_last_four, fly_api_token_ciphertext, fly_app, fly_image, fly_last_four, env, trigger_slugs, auto_build, account_login, model, codex_model, lane, effort, enabled)
-      values (${repoFullName.toLowerCase()}, ${next.modelTier ?? null}, ${next.budgetCents ?? null},
+      insert into repo_settings (repo_full_name, model_tier, cred_kind, cred_ciphertext, cred_last_four, fly_api_token_ciphertext, fly_app, fly_image, fly_last_four, env, trigger_slugs, auto_build, account_login, model, codex_model, lane, effort, enabled)
+      values (${repoFullName.toLowerCase()}, ${next.modelTier ?? null},
         ${next.credential?.kind ?? null}, ${next.credential?.ciphertext ?? null}, ${next.credential?.lastFour ?? null},
         ${next.fly?.apiTokenCiphertext ?? null}, ${next.fly?.app ?? null}, ${next.fly?.image ?? null}, ${next.fly?.lastFour ?? null},
         ${next.env ? sql.json(next.env as never) : null},
         ${next.trigger?.slugs ? JSON.stringify(next.trigger.slugs) : null}, ${next.autoBuild ?? null}, ${next.accountLogin ?? null}, ${next.model ?? null}, ${next.codexModel ?? null}, ${next.lane ?? null}, ${next.effort ?? null}, ${next.enabled ?? true})
       on conflict (repo_full_name) do update set
-        model_tier = excluded.model_tier, budget_cents = excluded.budget_cents,
+        model_tier = excluded.model_tier,
         cred_kind = excluded.cred_kind, cred_ciphertext = excluded.cred_ciphertext, cred_last_four = excluded.cred_last_four,
         fly_api_token_ciphertext = excluded.fly_api_token_ciphertext, fly_app = excluded.fly_app, fly_image = excluded.fly_image, fly_last_four = excluded.fly_last_four,
         env = excluded.env,
@@ -699,26 +695,26 @@ export class TenantStore {
     this.ensureAccount(login).ciTriageOn = on;
     this.p((sql) => sql`update accounts set ci_triage_on = ${on} where login = ${key}`);
   }
-  /** Resolve budget caps: the account value if set, else the deployment default.
-   * monthlyCapCents and perRunCapCents are configurable per account. maxCalls is
+  /** Resolve the account's budget: the account value if set, else the deployment
+   * default. The monthly cap is the one figure an account owns. The per-run
+   * bound is deliberately NOT here: it is a deployment safety limit, not a
+   * setting, so nobody has to size a ceiling for a single run. maxCalls is
    * currently a deployment-level ceiling (the gateway enforces a single global
    * per-run call cap), so a per-account value is not yet enforced; the column is
    * reserved for a future gateway-token change. */
-  getBudget(login: string, defaults: { monthlyCapCents: number; perRunCapCents: number; maxModelCallsPerRun: number }): { monthlyCapCents: number; perRunCapCents: number; maxCalls: number } {
+  getBudget(login: string, defaults: { monthlyCapCents: number; maxModelCallsPerRun: number }): { monthlyCapCents: number; maxCalls: number } {
     const a = this.accounts.get(login.toLowerCase());
     return {
       monthlyCapCents: a?.monthlyCapCents ?? defaults.monthlyCapCents,
-      perRunCapCents: a?.perRunCapCents ?? defaults.perRunCapCents,
       maxCalls: a?.maxModelCallsPerRun ?? defaults.maxModelCallsPerRun,
     };
   }
-  /** Set account budget caps. Undefined fields are left unchanged; null clears back to the default. */
-  setBudget(login: string, b: { monthlyCapCents?: number | null; perRunCapCents?: number | null }): void {
+  /** Set the account's monthly cap. Undefined leaves it unchanged; null clears it back to the default. */
+  setBudget(login: string, b: { monthlyCapCents?: number | null }): void {
     const key = login.toLowerCase();
     const acct = this.ensureAccount(login);
     if (b.monthlyCapCents !== undefined) { if (b.monthlyCapCents === null) delete acct.monthlyCapCents; else acct.monthlyCapCents = b.monthlyCapCents; }
-    if (b.perRunCapCents !== undefined) { if (b.perRunCapCents === null) delete acct.perRunCapCents; else acct.perRunCapCents = b.perRunCapCents; }
-    this.p((sql) => sql`update accounts set monthly_cap_cents = ${acct.monthlyCapCents ?? null}, per_run_cap_cents = ${acct.perRunCapCents ?? null} where login = ${key}`);
+    this.p((sql) => sql`update accounts set monthly_cap_cents = ${acct.monthlyCapCents ?? null} where login = ${key}`);
   }
 
   setRepoCredential(repoFullName: string, kind: CredentialKind, plaintext: string): void {

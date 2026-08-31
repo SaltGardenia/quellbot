@@ -217,6 +217,10 @@ export function validateConfig(input: unknown): ValidationResult {
       }
       cfg.run.modelTier = r['modelTier'];
     }
+    // Legacy. The per-run cap is no longer a setting anyone configures: the
+    // per-run bound is a deployment safety limit. This key is still accepted so
+    // a repository that already carries it does not start failing validation,
+    // and it can only ever lower the bound, never raise it.
     if (r['budgetCents'] !== undefined) {
       const b = intInRange(r, 'budgetCents', 'run', 5, 500, 0);
       if (b instanceof ConfigError) return { ok: false, error: b };

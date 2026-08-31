@@ -19,6 +19,8 @@ import { RunnerTaskRegistry, flyPromptEngineRun } from '../adapters/runner/promp
 import type { RunnerBackend } from '../ports/index.ts';
 import { mintAppJwt, loadPrivateKey, createInstallationToken, listInstallations, listInstallationRepos } from '../adapters/github/app-auth.ts';
 import { createMailer } from '../shared/email.ts';
+import { SUPPORT_EMAIL } from '../shared/terms.ts';
+import type { FeedbackReport } from '../shared/feedback.ts';
 import type { InstallStatus } from './dashboard.ts';
 import { createDashboardData } from './console-data.ts';
 import { evaluateTrigger, monthKey } from '../orchestrator/trigger.ts';
@@ -404,6 +406,13 @@ const dashboardDeps = {
     app: process.env['DEFAULT_SANDBOX_APP'] ?? process.env['FLY_SANDBOX_APP'] ?? 'quellbot-sandbox',
     image: process.env['DEFAULT_SANDBOX_IMAGE'] ?? process.env['SANDBOX_IMAGE_DIGEST'] ?? '',
   },
+  appVersion: APP_VERSION,
+  // Only when mail can actually leave. With no mailer the console hides the
+  // widget and offers the support address instead, rather than taking a report
+  // it has nowhere to put.
+  ...(mailer.configured
+    ? { sendFeedback: (report: FeedbackReport) => mailer.sendFeedback(SUPPORT_EMAIL, report, `${PUBLIC_URL.replace(/\/+$/, '')}/app`) }
+    : {}),
   onAccountCreated: (login: string) => sendWelcomeEmail(login),
   onAccountDeleted: (login: string, o: { email?: string; subscriptionCancelled: boolean }) => sendAccountDeletedEmail(login, o),
   // Omitted entirely when Dodo is not configured, so a local instance shows no
@@ -1015,7 +1024,10 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
         source,
         guidance: buildGuidance,
         monthlyCapCents: subsidizedRun ? Number.MAX_SAFE_INTEGER : budget.monthlyCapCents,
-        perRunCapCents: budget.perRunCapCents,
+        // Deployment safety limit, never an account or repo setting: it exists
+        // so one runaway run cannot spend without bound, not so anyone has to
+        // size a ceiling per run.
+        perRunCapCents: defaults.perRunCapCents,
         activitySpentCents,
         maxConcurrency: defaults.maxConcurrency,
         defaultModelTier: repoSettings.modelTier ?? (process.env['DEFAULT_MODEL_TIER'] === 'opus' ? 'opus' : 'sonnet'),
@@ -1047,7 +1059,7 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
     const runId = decision.accepted.runId;
     if (abort === 'credential_invalid') await notify(accountLogin, 'credential_invalid', `A run on ${repoFullName}#${issueNumber} was stopped: the connected Claude token is no longer valid. Reconnect it in Connections.`, { repo: repoFullName, runId });
     else if (abort === 'rate_limited') await notify(accountLogin, 'rate_limited', `A run on ${repoFullName}#${issueNumber} hit an Anthropic rate or usage limit.`, { repo: repoFullName, runId });
-    else if (abort === 'budget_exceeded' || abort === 'runaway_stopped') await notify(accountLogin, 'run_failed', `A run on ${repoFullName}#${issueNumber} was stopped at its per-run cap.`, { repo: repoFullName, runId });
+    else if (abort === 'budget_exceeded' || abort === 'runaway_stopped') await notify(accountLogin, 'run_failed', `A run on ${repoFullName}#${issueNumber} was stopped by the per-run safety limit.`, { repo: repoFullName, runId });
   } catch (err) {
     console.error('[process] error:', (err as Error).message);
   }
@@ -2077,7 +2089,9 @@ const server = createServer((req, res) => {
     // Sign-in is the expensive unauthenticated path (the callback makes two
     // GitHub API calls per hit) and the one an abuser reaches first, so it is
     // held far tighter than ordinary dashboard traffic.
-    const bucket = path.startsWith('/auth') ? 'auth' : path.startsWith('/app/api/test/') ? 'verify' : 'app';
+    const bucket = path.startsWith('/auth') ? 'auth'
+      : path === '/app/api/feedback' ? 'feedback'
+      : path.startsWith('/app/api/test/') ? 'verify' : 'app';
     if (rateLimited(req, res, bucket)) return;
     handleDashboard(req, res, dashboardDeps)
       .then((handled) => {

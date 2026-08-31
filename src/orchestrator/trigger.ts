@@ -177,6 +177,9 @@ export async function evaluateTrigger(
   config.run.modelTier = tier;
 
   // Everything passed: try to claim the single active-run slot for this issue.
+  // The per-run bound is the deployment safety limit. A legacy repo-config
+  // `run.budgetCents` can only pull it DOWN, never up, so an old file stays
+  // honoured without being a knob the product asks anyone to size.
   const budgetCents = Math.min(config.run.budgetCents ?? input.perRunCapCents, input.perRunCapCents);
   const model = input.model ?? modelForTier(tier);
   const insert = await store.insertRunIfNoActive({

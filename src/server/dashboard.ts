@@ -21,8 +21,19 @@ import { signCookie, verifyCookie, generateToken, timingSafeEqualStr } from '../
 import { verifyClaudeCredential, verifyCodexCredential, verifyFly } from '../shared/verify.ts';
 import { connectCredential, type ConnectKind } from '../tenant/connect-credential.ts';
 import { laneStaticModels, laneEfforts, DEFAULT_CODEX_EFFORT } from '../shared/lane.ts';
-import { CURRENT_TERMS_VERSION, TERMS_URL, PRIVACY_URL, needsConsent } from '../shared/terms.ts';
-import { readCappedBody } from './body.ts';
+import { CURRENT_TERMS_VERSION, TERMS_URL, PRIVACY_URL, SUPPORT_EMAIL, needsConsent } from '../shared/terms.ts';
+import { readCappedBody, multipartBoundary, parseMultipart } from './body.ts';
+import {
+  FEEDBACK_CATEGORIES,
+  MAX_FEEDBACK_BODY_BYTES,
+  MAX_FEEDBACK_IMAGES,
+  MAX_FEEDBACK_IMAGE_BYTES,
+  MAX_FEEDBACK_IMAGE_MB,
+  MAX_FEEDBACK_MESSAGE_CHARS,
+  feedbackPromise,
+  validateFeedback,
+  type FeedbackReport,
+} from '../shared/feedback.ts';
 import { planForStatus, planNeedsAttention, subscriptionIsBillable } from '../tenant/plan.ts';
 import type { TenantStore, RepoSettings } from '../tenant/store.ts';
 import { DEFAULT_ACCOUNT_TRIGGERS } from '../tenant/store.ts';
@@ -73,7 +84,6 @@ export interface RunDetail extends RunRow {
   events: Array<{ ts: string; kind: string; detail: Record<string, unknown> }>;
   policyVerdict: unknown;
   report: unknown;
-  budgetCents: number;
   baseBranch: string;
   branchName: string | null;
   infraUsd?: number;      // estimated Fly infra cost for this run
@@ -103,7 +113,6 @@ export interface Snapshot {
   waitingTotal: number;
   spendCents: number;        // billed model spend this month (the capped figure)
   monthlyCapCents: number;
-  perRunCapCents: number;
   maxCalls: number;
   subsidized: boolean;       // account pays a flat Claude subscription (OAuth), not metered API
   subsidizedCents: number;   // model cost this month when subsidized: shown for visibility, never capped
@@ -159,6 +168,14 @@ export interface DashboardDeps {
   /** Live OpenAI model list for an account's codex lane (empty for ChatGPT tokens). */
   listCodexModels: (login: string) => Promise<ModelInfo[]>;
   flyDefaults: { app: string; image: string };
+  /**
+   * Deliver a feedback report to the support inbox. Omitted when the
+   * deployment has no mailer, and the widget then says so and gives the
+   * address rather than pretending a report was sent.
+   */
+  sendFeedback?: (report: FeedbackReport) => Promise<{ ok: boolean; error?: string }>;
+  /** APP_VERSION, attached to a feedback report so it names what was deployed. */
+  appVersion?: string;
   /** Called once when sign-in creates a brand-new account (welcome mail). */
   onAccountCreated?: (login: string) => void;
   /**
@@ -294,6 +311,75 @@ async function readBody(req: IncomingMessage): Promise<Record<string, string> | 
   } catch {
     return null;
   }
+}
+
+export const FEEDBACK_PATH = '/app/api/feedback';
+
+/**
+ * Take one report from the feedback widget and mail it to support.
+ *
+ * Everything the endpoint needs to be safe is already in place by the time
+ * this runs: the caller is signed in, past the consent gate, past the CSRF
+ * origin check, and inside the tight `feedback` rate-limit bucket. What is left
+ * is this handler's own job: read a BOUNDED body (the widget's multipart form
+ * is the one body the generic reader skips), trust nothing in it, and answer
+ * with a sentence the panel can show the user as-is.
+ *
+ * The plan comes from the account, never from the request, because the plan is
+ * what decides the promise we make back.
+ */
+async function handleFeedback(
+  req: IncomingMessage,
+  deps: DashboardDeps,
+  login: string,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  if (!deps.sendFeedback) {
+    return { status: 503, body: { ok: false, detail: 'Sending feedback is not set up on this deployment.' } };
+  }
+  const boundary = multipartBoundary(req.headers['content-type']);
+  if (!boundary) {
+    return { status: 400, body: { ok: false, detail: 'That form could not be read. Reload the page and try again.' } };
+  }
+  let raw: Buffer;
+  try {
+    raw = await readCappedBody(req, MAX_FEEDBACK_BODY_BYTES);
+  } catch {
+    return { status: 413, body: { ok: false, detail: `That is more than ${MAX_FEEDBACK_IMAGE_MB} MB of images. Send fewer, or smaller ones.` } };
+  }
+  // One part per field plus the images, and a couple spare: a body made of
+  // nothing but empty parts stops being scanned rather than being counted.
+  const parts = parseMultipart(raw, boundary, MAX_FEEDBACK_IMAGES + 6);
+  const field = (name: string): string =>
+    parts.find((pt) => pt.name === name && pt.filename === undefined)?.data.toString('utf8').trim() ?? '';
+
+  const valid = validateFeedback({
+    category: field('category'),
+    message: field('message'),
+    uploads: parts.filter((pt) => pt.name === 'image' && pt.filename !== undefined).map((pt) => ({ filename: pt.filename ?? '', data: pt.data })),
+  });
+  if (!valid.ok) return { status: 400, body: { ok: false, detail: valid.detail } };
+
+  const plan = planForStatus(deps.tenant.subscriptionStatus(login));
+  const account = deps.tenant.getAccount(login);
+  const sent = await deps.sendFeedback({
+    category: valid.category,
+    message: valid.message,
+    images: valid.images,
+    login,
+    plan,
+    ...(account?.email ? { email: account.email } : {}),
+    // Only ever a console path of our own: the widget reports where the user
+    // was, and an arbitrary string from the request has no business landing in
+    // a mail we send ourselves.
+    page: safeAppPath(field('page')) ?? '/app',
+    version: deps.appVersion ?? 'dev',
+  });
+  if (!sent.ok) {
+    deps.log?.(`[feedback] @${login} report could not be sent: ${sent.error ?? 'unknown'}`);
+    return { status: 502, body: { ok: false, detail: 'We could not send that just now.' } };
+  }
+  deps.log?.(`[feedback] @${login} (${plan}) sent a ${valid.category} report with ${valid.images.length} image(s)`);
+  return { status: 200, body: { ok: true, promise: feedbackPromise(plan) } };
 }
 
 /** A client fetch sends this header so the endpoint answers 204 instead of a redirect (no page reload). */
@@ -515,8 +601,14 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     }
     // Read the form ONCE here and refuse an oversized one before any handler
     // runs, so no handler can observe the "every checkbox unticked" illusion.
+    //
+    // The feedback endpoint is the single exception, and it is named rather
+    // than sniffed from the content type: skipping the read for ANY multipart
+    // request would let a caller post multipart to /app/api/triggers and have
+    // every checkbox read as unticked, which is exactly the illusion this
+    // guards against. It reads its own body, under its own cap, below.
     let postBody: Record<string, string> = {};
-    if (req.method === 'POST') {
+    if (req.method === 'POST' && path !== FEEDBACK_PATH) {
       const parsed = await readBody(req);
       if (parsed === null) {
         if (isXhr(req)) return json(res, 413, { ok: false, detail: 'That form was too large.' }), true;
@@ -537,6 +629,10 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     const sessionUser = sessionLogin(req, deps.sessionSecret);
     const login = sessionUser && !deps.tenant.isDeleted(sessionUser) ? sessionUser : null;
     if (!login) {
+      // A fetch caller cannot do anything with a page of sign-in HTML, and a
+      // 200 carrying it reads as success: the feedback panel would say "sent"
+      // for a report nobody received.
+      if (isXhr(req)) return json(res, 401, { ok: false, detail: 'Your session has ended. Reload the page and sign in again.' }), true;
       // Remember where the visitor was headed (a pricing CTA deep-links to
       // /app/billing/checkout) so the GitHub button resumes there instead of
       // dumping a would-be buyer on the overview to hunt for the page again.
@@ -752,8 +848,6 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
         patch['lane'] = lane === 'codex' || lane === 'claude' ? lane : undefined; // '' = inherit account default lane
         const effort = (body['effort'] ?? '').trim();
         patch['effort'] = effort || undefined;
-        const budget = body['budgetCents'];
-        if (budget) patch['budgetCents'] = Number.parseInt(budget, 10) || 0;
         // Blank means "inherit the account default", so an empty box clears the
         // override rather than configuring the repo with no triggers at all.
         const slugs = (body['triggerSlugs'] ?? '').split('\n').map((s) => s.trim()).filter(Boolean).slice(0, 10);
@@ -871,11 +965,15 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
         const n = Number.parseFloat(t);
         return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : undefined; // invalid = leave unchanged
       };
-      const patch: { monthlyCapCents?: number | null; perRunCapCents?: number | null } = {};
+      const patch: { monthlyCapCents?: number | null } = {};
       const m = toCents(body['monthlyCap']); if (m !== undefined) patch.monthlyCapCents = m;
-      const r = toCents(body['perRunCap']); if (r !== undefined) patch.perRunCapCents = r;
       deps.tenant.setBudget(login, patch);
       redirect(res, '/app/usage?saved=1');
+      return true;
+    }
+    if (req.method === 'POST' && path === FEEDBACK_PATH) {
+      const r = await handleFeedback(req, deps, login);
+      json(res, r.status, r.body);
       return true;
     }
     if (req.method === 'POST' && path === '/app/api/alerts/dismiss') {
@@ -1013,6 +1111,122 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
  * and every existing handler (an inline `onchange` submit, the repo modal
  * reading `[name=lane].value`) keeps working untouched.
  */
+/**
+ * The widget's behaviour. One script, shipped once a page beside the markup.
+ *
+ * Deliberately not progressively enhanced: picking files, pasting a screenshot
+ * and showing what was attached have no form-post equivalent worth pretending
+ * about, and the address is on the panel and in the footer for anyone who
+ * cannot run it. What it does owe is keyboard use, and it pays that in full:
+ * Escape closes, Tab cycles inside the panel only, and focus returns to
+ * whatever opened it.
+ *
+ * The limits are interpolated from the server's own constants, so the message
+ * the user sees before sending is the same rule the endpoint enforces after.
+ */
+const FEEDBACK_SCRIPT = `<script id="qbfb">
+(function(){
+  var pan=document.getElementById('fbpanel');if(!pan)return;
+  var fab=document.getElementById('fbopen'),form=document.getElementById('fbform');
+  var sentEl=document.getElementById('fbsent'),failEl=document.getElementById('fbfailed');
+  var msg=document.getElementById('fbmsg'),cat=document.getElementById('fbcat'),file=document.getElementById('fbfile');
+  var listEl=document.getElementById('fbfiles'),errEl=document.getElementById('fberr'),sendBtn=document.getElementById('fbsend');
+  var MAXN=${MAX_FEEDBACK_IMAGES},MAXB=${MAX_FEEDBACK_IMAGE_BYTES},MAXMB=${MAX_FEEDBACK_IMAGE_MB};
+  var picked=[],opener=null;
+  function say(t){errEl.textContent=t||'';errEl.hidden=!t;}
+  function show(which){form.hidden=which!=='form';sentEl.hidden=which!=='sent';failEl.hidden=which!=='failed';}
+  /* The enhanced dropdown parks the real <select> at tabindex=-1, so asking for
+     it here would trap focus on something nobody can see. */
+  function tabbable(){
+    var all=pan.querySelectorAll('a[href],button:not([disabled]),select:not([tabindex="-1"]),textarea:not([disabled]),input:not([type=hidden]):not([disabled])'),out=[];
+    for(var i=0;i<all.length;i++){if(all[i].offsetParent!==null||all[i].type==='file')out.push(all[i]);}
+    return out;
+  }
+  function open(from){opener=from||fab;pan.hidden=false;if(fab)fab.setAttribute('aria-expanded','true');show('form');say('');if(msg)msg.focus();}
+  function close(){pan.hidden=true;if(fab)fab.setAttribute('aria-expanded','false');if(opener&&opener.focus)opener.focus();}
+  function draw(){
+    listEl.textContent='';
+    picked.forEach(function(f,i){
+      var li=document.createElement('li');
+      var n=document.createElement('span');n.className='fbfname mono';n.textContent=f.name||'screenshot';
+      var z=document.createElement('span');z.className='fbfsize';z.textContent=Math.max(1,Math.round(f.size/1024))+' KB';
+      var x=document.createElement('button');x.type='button';x.className='linkbtn';x.textContent='Remove';
+      x.setAttribute('aria-label','Remove '+(f.name||'image'));
+      x.addEventListener('click',function(){picked.splice(i,1);draw();say('');});
+      li.appendChild(n);li.appendChild(z);li.appendChild(x);listEl.appendChild(li);
+    });
+  }
+  function add(files){
+    var err='';
+    for(var i=0;i<files.length;i++){
+      var f=files[i];
+      if(!f||!/^image\\//.test(f.type||'')){err='That file is not an image. Attach a PNG, JPEG, GIF or WebP screenshot.';continue;}
+      if(picked.length>=MAXN){err='Attach at most '+MAXN+' images.';break;}
+      picked.push(f);
+    }
+    var total=0;picked.forEach(function(f){total+=f.size;});
+    while(picked.length&&total>MAXB){total-=picked.pop().size;err='Those images come to more than '+MAXMB+' MB in total. Send fewer, or smaller ones.';}
+    say(err);draw();
+  }
+  for(var o=document.querySelectorAll('[data-fb-open]'),i=0;i<o.length;i++){
+    (function(el){el.addEventListener('click',function(){open(el);});})(o[i]);
+  }
+  document.getElementById('fbclose').addEventListener('click',close);
+  document.getElementById('fbcancel').addEventListener('click',close);
+  document.getElementById('fbcloseok').addEventListener('click',close);
+  document.getElementById('fbclosebad').addEventListener('click',close);
+  document.getElementById('fbretry').addEventListener('click',function(){show('form');if(msg)msg.focus();});
+  document.getElementById('fbagain').addEventListener('click',function(){picked=[];if(msg)msg.value='';draw();show('form');say('');if(msg)msg.focus();});
+  file.addEventListener('change',function(){add(file.files||[]);file.value='';});
+  /* Screenshot then paste is the whole point: most people never save the file. */
+  document.addEventListener('paste',function(e){
+    if(pan.hidden||!e.clipboardData)return;
+    var items=e.clipboardData.items||[],found=[];
+    for(var i=0;i<items.length;i++){if(items[i].kind==='file'&&/^image\\//.test(items[i].type||'')){var f=items[i].getAsFile();if(f)found.push(f);}}
+    if(found.length){e.preventDefault();add(found);}
+  });
+  document.addEventListener('keydown',function(e){
+    if(pan.hidden)return;
+    if(e.key==='Escape'){e.preventDefault();close();return;}
+    if(e.key!=='Tab')return;
+    var f=tabbable();if(!f.length)return;
+    var first=f[0],last=f[f.length-1];
+    if(!pan.contains(document.activeElement)){e.preventDefault();first.focus();}
+    else if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}
+    else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}
+  });
+  form.addEventListener('submit',function(e){
+    e.preventDefault();say('');
+    if(!(msg.value||'').trim()){say('Tell us what happened, in your own words.');msg.focus();return;}
+    var fd=new FormData();
+    fd.append('category',cat.value);fd.append('message',msg.value);fd.append('page',location.pathname);
+    picked.forEach(function(f){fd.append('image',f,f.name||'screenshot.png');});
+    sendBtn.disabled=true;sendBtn.textContent='Sending\\u2026';
+    function done(){sendBtn.disabled=false;sendBtn.textContent='Send feedback';}
+    /* No Content-Type of our own: the browser owns the multipart boundary. */
+    fetch('/app/api/feedback',{method:'POST',headers:{'X-Requested-With':'fetch'},body:fd})
+      .then(function(r){return r.json().then(function(d){return {s:r.status,d:d||{}};},function(){return {s:r.status,d:{}};});})
+      .then(function(x){
+        done();
+        if(x.s===200&&x.d.ok){
+          if(x.d.promise)document.getElementById('fbsentp').textContent=x.d.promise;
+          picked=[];msg.value='';draw();show('sent');document.getElementById('fbagain').focus();return;
+        }
+        /* A field we can name is fixed in place; anything else is a delivery
+           failure, and that has to say so rather than look like a typo. */
+        if(x.s===400||x.s===413){say(x.d.detail||'That could not be sent. Check the fields and try again.');return;}
+        document.getElementById('fbfailp').textContent=x.d.detail||'Something went wrong on our side.';
+        show('failed');document.getElementById('fbretry').focus();
+      })
+      .catch(function(){
+        done();
+        document.getElementById('fbfailp').textContent='We could not reach quellbot from this page.';
+        show('failed');document.getElementById('fbretry').focus();
+      });
+  });
+})();
+</script>`;
+
 const SELECT_SCRIPT = `<script id="qbsel">
 (function(){
   var CAP=322,seq=0,live=null;
@@ -1206,7 +1420,6 @@ function shell(o: { view: View; title: string; sub: string; ctx: Ctx; activeCoun
       <div class="grow"></div>
       <form class="searchbox" method="GET" action="/app/runs" role="search"><input name="q" type="search" placeholder="Search runs, repos&hellip;" aria-label="Search runs" value="${escapeAttr(ctx.url.pathname === '/app/runs' ? (ctx.url.searchParams.get('q') ?? '') : '')}" maxlength="120" autocomplete="off"><button type="submit" aria-label="Search">${icon('search', 14)}</button></form>
       <button class="iconbtn" onclick="qbTheme()" title="Toggle theme" aria-label="Toggle theme"><span class="ic-sun">${icon('sun')}</span><span class="ic-moon">${icon('moon')}</span></button>
-      <a class="iconbtn" href="mailto:support@quellbot.dev" title="Contact support" aria-label="Contact support">${icon('mail')}</a>
       <button class="iconbtn" id="bell" onclick="qbBell()" title="Alerts" aria-label="Alerts">${icon('bell')}${o.unread ? '<span class="dot"></span>' : ''}</button>
       <a class="topdoc" href="https://quellbot.dev" target="_blank" rel="noopener">Docs${icon('external-link', 13)}</a>
     </header>
@@ -1250,8 +1463,78 @@ async function qbTest(kind){
 }
 window.addEventListener('DOMContentLoaded',function(){ if(document.getElementById('github-pill')) qbTest('github'); });
 </script>
+${feedbackWidget(ctx)}
 ${SELECT_SCRIPT}
 </body></html>`;
+}
+
+/**
+ * The feedback widget: one way to tell us something, from every page.
+ *
+ * A floating button in the corner rather than a page, because the moment
+ * someone wants to report something is the moment they are looking at the
+ * thing, and navigating away loses it. It opens a panel over the page, keeps
+ * focus inside while it is open, closes on Escape, and hides itself entirely
+ * while a modal is up so it can never sit on top of one.
+ *
+ * The context we already know is attached automatically and SAID on the panel:
+ * a report that has to be followed by "which page? what plan?" costs the person
+ * who sent it another round trip, and collecting anything silently is not ours
+ * to do.
+ *
+ * Rendered only when the deployment can actually deliver mail. With no mailer
+ * there is nothing honest for the button to promise, so the support address
+ * stays the path instead.
+ */
+function feedbackWidget(ctx: Ctx): string {
+  const { deps, login } = ctx;
+  if (!deps.sendFeedback) return '';
+  const plan = planForStatus(deps.tenant.subscriptionStatus(login));
+  const email = deps.tenant.getAccount(login)?.email ?? '';
+  const promise = feedbackPromise(plan);
+  const page = safeAppPath(ctx.url.pathname) ?? '/app';
+  const version = deps.appVersion ?? 'dev';
+  const attached = [
+    `the page you are on (<span class="mono">${escapeHtml(page)}</span>)`,
+    `your login <span class="mono">@${escapeHtml(login)}</span>`,
+    `your plan (${plan === 'pro' ? 'Pro' : 'Free'})`,
+    ...(email ? [`your email <span class="mono">${escapeHtml(email)}</span>`] : []),
+    `the app version <span class="mono">${escapeHtml(version)}</span>`,
+  ];
+  return `
+<button type="button" class="fab" id="fbopen" data-fb-open aria-haspopup="dialog" aria-expanded="false" aria-controls="fbpanel">${icon('message-square', 16)}<span>Feedback</span></button>
+<div class="fbpanel" id="fbpanel" role="dialog" aria-modal="true" aria-labelledby="fbtitle" hidden>
+  <div class="fbhead"><span id="fbtitle">Send feedback</span><button type="button" class="linkbtn" id="fbclose" aria-label="Close feedback">${icon('x', 17)}</button></div>
+  <form id="fbform" class="fbform">
+    <div class="fbbody">
+      <div class="field"><label for="fbcat">What is this about</label><select id="fbcat" name="category">${FEEDBACK_CATEGORIES.map((c) => `<option value="${c.id}">${escapeHtml(c.label)}</option>`).join('')}</select></div>
+      <div class="field"><label for="fbmsg">What happened</label><textarea id="fbmsg" name="message" rows="4" maxlength="${MAX_FEEDBACK_MESSAGE_CHARS}" required placeholder="What you expected, what happened instead, and where you were."></textarea></div>
+      <div class="field">
+        <span class="fieldlabel">Screenshots</span>
+        <div class="fbdrop"><label class="btn btns sm" for="fbfile">${icon('plus', 14)}Add images</label><input type="file" id="fbfile" accept="image/png,image/jpeg,image/gif,image/webp" multiple><span class="fbhint">or paste one here. Up to ${MAX_FEEDBACK_IMAGES}, ${MAX_FEEDBACK_IMAGE_MB} MB in all.</span></div>
+        <ul class="fbfiles" id="fbfiles"></ul>
+      </div>
+      <p class="fbnote">Sent with this: ${attached.slice(0, -1).join(', ')} and ${attached[attached.length - 1]}. Nothing else is read from the page.</p>
+      <p class="fbpromise">${escapeHtml(promise)}</p>
+      <p class="fberr" id="fberr" role="alert" hidden></p>
+    </div>
+    <div class="fbfoot"><button class="btn btnp sm" type="submit" id="fbsend">Send feedback</button><button type="button" class="btn btng sm" id="fbcancel">Cancel</button></div>
+  </form>
+  <div class="fbstate" id="fbsent" role="status" hidden>
+    <span class="fbmark ok">${icon('circle-check', 20)}</span>
+    <p class="fbstate-t">Sent. Thank you.</p>
+    <p class="fbstate-p" id="fbsentp">${escapeHtml(promise)}</p>
+    <div class="fbfoot"><button type="button" class="btn btns sm" id="fbagain">Send another</button><button type="button" class="btn btng sm" id="fbcloseok">Close</button></div>
+  </div>
+  <div class="fbstate" id="fbfailed" role="alert" hidden>
+    <span class="fbmark bad">${icon('circle-alert', 20)}</span>
+    <p class="fbstate-t">That did not send.</p>
+    <p class="fbstate-p" id="fbfailp">Something went wrong on our side.</p>
+    <p class="fbstate-p">Email <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a> and we will pick it up there.</p>
+    <div class="fbfoot"><button type="button" class="btn btns sm" id="fbretry">Try again</button><button type="button" class="btn btng sm" id="fbclosebad">Close</button></div>
+  </div>
+</div>
+${FEEDBACK_SCRIPT}`;
 }
 
 // ------------------------------- views -------------------------------
@@ -1285,7 +1568,6 @@ function repoOverrides(s: RepoSettings, accountLane: 'claude' | 'codex'): string
   if (offLane) out.push(`${lane === 'codex' ? 'claude' : 'codex'}:${short(offLane)}`);
   if (s.modelTier && (lane === 'codex' || onLane)) out.push(`tier:${s.modelTier}`);
   if (s.effort) out.push(`effort:${s.effort}`);
-  if (s.budgetCents) out.push(`${s.budgetCents}¢/run`);
   if (s.trigger?.slugs?.length) out.push(`slugs:${s.trigger.slugs.join(' ')}`);
   else if (s.trigger) out.push('own-triggers');
   if (s.autoBuild !== undefined) out.push(s.autoBuild ? 'auto-build' : 'approve-first');
@@ -1727,12 +2009,11 @@ function streamCard(r: RunRow, snap: Snapshot): string {
   let foot = '';
   if (fix) {
     mid = stageStrip(r.status);
-    const cap = snap.perRunCapCents > 0 && !snap.subsidized ? ` <span class="faint">of ${money(snap.perRunCapCents)}</span>` : '';
     const tail = r.prNumber
       ? `<span class="acc">Pull request #${r.prNumber} ↗</span>`
       : live ? `<span class="faint">${r.subPhase ? escapeHtml(r.subPhase) : 'alive'} ${dur(r.createdAt, null)}</span>`
       : statusTone(r.status) === 'bad' ? `<span class="bad">${escapeHtml(statusMeta(r.status).label)}</span>` : '';
-    foot = `<span class="dim">${escapeHtml(r.model.replace('claude-', ''))}</span><span class="dim">${money(r.costCents)}${cap}</span>${r.finishedAt ? `<span class="dim">${dur(r.createdAt, r.finishedAt)}</span>` : ''}<span class="grow"></span>${tail}`;
+    foot = `<span class="dim">${escapeHtml(r.model.replace('claude-', ''))}</span><span class="dim">${money(r.costCents)}</span>${r.finishedAt ? `<span class="dim">${dur(r.createdAt, r.finishedAt)}</span>` : ''}<span class="grow"></span>${tail}`;
   } else {
     const where = r.kind === 'review' ? 'posted as a PR review · advisory' : r.kind === 'ci_triage' ? 'comment on the failing check' : r.kind === 'reply' ? 'reply on the thread' : '';
     foot = `<span class="dim">${where}</span>${r.costCents ? `<span class="dim">${money(r.costCents)}</span>` : ''}<span class="grow"></span>${r.url ? '<span class="acc">Open on GitHub ↗</span>' : ''}`;
@@ -1764,7 +2045,6 @@ function stageStrip(status: string): string {
 
 function viewRunDetail(r: RunDetail): string {
   const events = r.events.slice(-40);
-  const pct = r.budgetCents > 0 ? Math.min(100, Math.round((r.costCents / r.budgetCents) * 100)) : 0;
   const report = (r.report ?? {}) as { changedFiles?: unknown; summary?: unknown };
   const files = Array.isArray(report.changedFiles) ? report.changedFiles.filter((f): f is string => typeof f === 'string') : [];
   const summary = typeof report.summary === 'string' ? report.summary : '';
@@ -1815,8 +2095,7 @@ function viewRunDetail(r: RunDetail): string {
     <div class="detailcol">
       <div class="card">
         <div class="cardhead"><span class="cardtitle">Cost</span></div>
-        <div class="row-c gap8" style="align-items:baseline;margin-bottom:12px"><span class="statnum">${money(r.costCents)}</span><span class="dim" style="font-size:13px">${r.subsidized ? 'subscription' : `of ${money(r.budgetCents)} run cap`}</span></div>
-        ${r.subsidized ? '' : `<div class="mb14">${track(pct)}</div>`}
+        <div class="row-c gap8" style="align-items:baseline;margin-bottom:12px"><span class="statnum">${money(r.costCents)}</span><span class="dim" style="font-size:13px">${r.subsidized ? 'subscription' : 'this run'}</span></div>
         <div class="kv"><span>Model</span><span>${escapeHtml(r.model.replace('claude-', ''))}</span></div>
         <div class="kv"><span>Lane</span><span>${escapeHtml(laneOfModel(r.model))}</span></div>
         <div class="kv"><span>Branch</span><span>${escapeHtml(r.branchName || '-')}</span></div>
@@ -1912,7 +2191,7 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
   // whose only run is older reads "no runs in the last 30 days", never "no runs
   // yet", which would be a lie.
   const repoUsage = new Map(snap.usage.byRepo.map((r) => [r.repo.toLowerCase(), r]));
-  const settingsMap: Record<string, { model: string; codexModel: string; budgetCents: string; slugs: string; autoBuild: string; env: string; lane: string; effort: string; enabled: boolean }> = {};
+  const settingsMap: Record<string, { model: string; codexModel: string; slugs: string; autoBuild: string; env: string; lane: string; effort: string; enabled: boolean }> = {};
   const counts = { all: 0, custom: 0, default: 0, off: 0 };
   let enabledN = 0;
   let customN = 0;
@@ -1926,7 +2205,7 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
     const custom = tags.length > 0;
     const enabled = s.enabled !== false;
     settingsMap[name] = {
-      model: s.model ?? '', budgetCents: s.budgetCents != null ? String(s.budgetCents) : '',
+      model: s.model ?? '',
       slugs: (s.trigger?.slugs ?? []).join('\n'),
       autoBuild: s.autoBuild === undefined ? '' : s.autoBuild ? 'on' : 'off',
       env: s.env ? Object.entries(s.env).map(([k, v]) => `${k}=${v}`).join('\n') : '',
@@ -2034,7 +2313,7 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
   const modal = `<div class="modal-backdrop" id="repomodal" hidden>
     <div class="modal">
       <div class="modal-head"><span id="modaltitle">Configure repository</span><button type="button" class="linkbtn" id="modalclose" aria-label="Close">${icon('x', 17)}</button></div>
-      <p class="modal-lead">Override the lane, model, budget or trigger words for one repository. Blank fields inherit your account defaults.</p>
+      <p class="modal-lead">Override the lane, model or trigger words for one repository. Blank fields inherit your account defaults.</p>
       <form id="repoform">
         <div class="col" style="gap:14px">
           <div class="field"><label for="f_repo">Repository</label><input name="repo" id="f_repo" placeholder="northwind/api" class="mono" required></div>
@@ -2042,7 +2321,6 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
           <div class="row2">
             <div class="field" id="fw_model"><label for="f_model">Model (Claude catalog)</label><select name="model" id="f_model">${modelOpts('', 'Inherit account default')}</select></div>
             <div class="field" id="fw_codexmodel" hidden><label for="f_codexmodel">Model (Codex catalog)</label><select name="codexModel" id="f_codexmodel">${codexModelOpts('', 'Inherit account default')}</select></div>
-            <div class="field"><label for="f_budget">Per-run budget (cents)</label><input name="budgetCents" id="f_budget" type="number" placeholder="inherit" class="mono"><div class="hint">Hard cap, the gateway enforces it with an atomic debit mid-run.</div></div>
           </div>
           <div class="row2">
             <div class="field"><label for="f_slugs">Opening slugs</label><textarea name="triggerSlugs" id="f_slugs" rows="3" placeholder="one per line" class="mono"></textarea><div class="hint">Blank inherits your account slugs.</div></div>
@@ -2118,7 +2396,7 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
     // Only the active lane's model is shown, so a Claude id can never be saved
     // against a codex repo (or the reverse).
     show('fw_model',!codex);show('fw_codexmodel',codex);show('fw_effort',codex);}
-  function openModal(repo){var s=S[repo]||{};setv('f_repo',repo);var fr=document.getElementById('f_repo');fr.readOnly=!!repo;setv('f_model',s.model);setv('f_codexmodel',s.codexModel);setv('f_budget',s.budgetCents);setv('f_env',s.env);setv('f_slugs',s.slugs);setv('f_autobuild',s.autoBuild);setv('f_lane',s.lane);setv('f_effort',s.effort);laneFields();document.getElementById('modaltitle').textContent=repo?'Configure '+repo:'Add a repository';modal.hidden=false;}
+  function openModal(repo){var s=S[repo]||{};setv('f_repo',repo);var fr=document.getElementById('f_repo');fr.readOnly=!!repo;setv('f_model',s.model);setv('f_codexmodel',s.codexModel);setv('f_env',s.env);setv('f_slugs',s.slugs);setv('f_autobuild',s.autoBuild);setv('f_lane',s.lane);setv('f_effort',s.effort);laneFields();document.getElementById('modaltitle').textContent=repo?'Configure '+repo:'Add a repository';modal.hidden=false;}
   function closeModal(){modal.hidden=true;}
   var mc=document.getElementById('modalclose'),mx=document.getElementById('modalcancel'),ar=document.getElementById('addrepo');
   if(mc)mc.addEventListener('click',closeModal);if(mx)mx.addEventListener('click',closeModal);
@@ -2126,7 +2404,7 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
   document.addEventListener('keydown',function(e){if(e.key==='Escape'&&modal&&!modal.hidden)closeModal();});
   if(ar)ar.addEventListener('click',function(){openModal('');});
   var form=document.getElementById('repoform');
-  if(form)form.addEventListener('submit',function(e){e.preventDefault();var d={};['repo','model','codexModel','lane','effort','budgetCents','env','triggerSlugs','autoBuild'].forEach(function(k){var el=form.querySelector('[name='+k+']');if(el)d[k]=el.value;});if((d.repo||'').indexOf('/')<0){document.getElementById('f_repo').focus();return;}var sv=document.getElementById('modalsave');sv.disabled=true;sv.textContent='Saving\\u2026';post('/app/api/repo',d).then(function(r){if(r.ok)location.reload();else{sv.disabled=false;sv.textContent='Save';}}).catch(function(){sv.disabled=false;sv.textContent='Save';});});
+  if(form)form.addEventListener('submit',function(e){e.preventDefault();var d={};['repo','model','codexModel','lane','effort','env','triggerSlugs','autoBuild'].forEach(function(k){var el=form.querySelector('[name='+k+']');if(el)d[k]=el.value;});if((d.repo||'').indexOf('/')<0){document.getElementById('f_repo').focus();return;}var sv=document.getElementById('modalsave');sv.disabled=true;sv.textContent='Saving\\u2026';post('/app/api/repo',d).then(function(r){if(r.ok)location.reload();else{sv.disabled=false;sv.textContent='Save';}}).catch(function(){sv.disabled=false;sv.textContent='Save';});});
   applyFilter();
 })();
 </script>`;
@@ -2138,7 +2416,7 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
     <div class="repomain">
       ${listCard}
       ${list.length ? bulkbar : ''}
-      <p class="footnote">quellbot only ever sees the repositories you pick. A per-repo per-run budget wins over your account default for that repo.</p>
+      <p class="footnote">quellbot only ever sees the repositories you pick. Anything left blank here inherits your account defaults.</p>
     </div>
     <div class="col">
       ${modelCard}
@@ -2401,20 +2679,17 @@ function viewUsage(snap: Snapshot, url: URL): string {
       </div>
     </div>
     <div class="card">
-      <div class="cardhead"><span class="cardtitle">Budget caps</span></div>
+      <div class="cardhead"><span class="cardtitle">Monthly cap</span></div>
       <div class="capsgrid">
         <div>
-          <p class="dim" style="margin:0 0 14px;font-size:13px;line-height:1.6">The <b>per-run cap</b> is hard: the gateway enforces it with an atomic debit mid-run. The <b>monthly cap</b> covers every path that spends tokens; once you cross it, new work waits until the cap resets or you raise it. Blank a field to fall back to the deployment default.${snap.subsidized ? ' Your Claude subscription is a flat cost, so the monthly cap does not apply to it; the per-run cap still bounds each run.' : ''}</p>
+          <p class="dim" style="margin:0 0 14px;font-size:13px;line-height:1.6">The monthly cap covers every path that spends tokens: fixes, builds, reviews, CI triage and replies. Once you cross it, new work waits until the cap resets or you raise it. Blank the field to fall back to the deployment default.${snap.subsidized ? ' Your Claude subscription is a flat cost, so the monthly cap does not apply to it.' : ''}</p>
           ${snap.subsidized ? '' : `<div class="callout wide"><b>The monthly cap is a soft stop</b><span>It holds new work but cannot guarantee a hard dollar limit. For a real ceiling across <b>all</b> API spend, set a spend limit with your provider itself, <a href="https://console.anthropic.com/settings/limits" target="_blank" rel="noopener">Anthropic Console &rarr; Limits</a>, or <a href="https://platform.openai.com/settings/organization/limits" target="_blank" rel="noopener">OpenAI &rarr; Usage limits</a>.</span></div>`}
         </div>
         <form method="POST" action="/app/api/budget">
-          <div class="row2">
-            <div class="field"><label for="cap-month">Monthly cap (USD)</label><input id="cap-month" name="monthlyCap" type="number" min="0" step="0.01" value="${(snap.monthlyCapCents / 100).toFixed(2)}" class="mono"><div class="hint">Soft stop, new work waits until it resets.</div></div>
-            <div class="field"><label for="cap-run">Per-run cap (USD)</label><input id="cap-run" name="perRunCap" type="number" min="0" step="0.01" value="${(snap.perRunCapCents / 100).toFixed(2)}" class="mono"><div class="hint">Hard, enforced mid-run by the gateway.</div></div>
-          </div>
-          <div class="field mt14"><span class="fieldlabel">Max model calls / run</span><div class="roval">${snap.maxCalls}</div><div class="hint">Set per deployment, not per account.</div></div>
-          <div class="formactions mt16"><button class="btn btnp sm" type="submit">Save caps</button></div>
-          <p class="faint" style="margin:12px 0 0;font-size:12.5px">A per-repo per-run budget (Repositories &rarr; Configure) still wins for that repo.</p>
+          <div class="field"><label for="cap-month">Monthly cap (USD)</label><input id="cap-month" name="monthlyCap" type="number" min="0" step="0.01" value="${(snap.monthlyCapCents / 100).toFixed(2)}" class="mono"><div class="hint">Soft stop, new work waits until it resets.</div></div>
+          <div class="field mt14"><span class="fieldlabel">Max model calls / run</span><div class="roval">${snap.maxCalls}</div><div class="hint">A deployment safety limit, not a setting.</div></div>
+          <div class="formactions mt16"><button class="btn btnp sm" type="submit">Save cap</button></div>
+          <p class="faint" style="margin:12px 0 0;font-size:12.5px">You never size a ceiling for a single run. Every run is bounded by a deployment safety limit, and what each one actually cost is on its own card and run page.</p>
         </form>
       </div>
     </div>
@@ -2780,10 +3055,14 @@ function viewBilling(deps: DashboardDeps, login: string, isAdmin: boolean, url: 
     </div>
   </div>`;
 
+  // The same widget that floats on every page, opened from here. One path,
+  // one promise: a second mailto beside it would be a second, quieter queue
+  // with no context attached and no stated answer time.
   const supportCard = `<div class="card">
     <div class="cardhead"><span class="cardtitle">Support &amp; feedback</span></div>
-    <p class="dim" style="margin:0 0 12px;font-size:13px;line-height:1.6">Something broken, confusing or missing? It goes straight to the team, and we reply${acct?.email ? ` to ${escapeHtml(acct.email)}` : ' to the email on your GitHub account'}.</p>
-    <a class="btn btns sm" href="mailto:support@quellbot.dev">${icon('mail', 14)}Contact support</a>
+    <p class="dim" style="margin:0 0 10px;font-size:13px;line-height:1.6">Something broken, confusing or missing? Send it from the feedback button in the corner of any page. It arrives with the page you were on and your plan already attached, so nobody has to ask.</p>
+    <p class="dim" style="margin:0 0 12px;font-size:13px;line-height:1.6">${escapeHtml(feedbackPromise(plan))} You can also write to <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a> if you would rather.</p>
+    ${deps.sendFeedback ? `<button type="button" class="btn btns sm" data-fb-open>${icon('message-square', 14)}Send feedback</button>` : `<a class="btn btns sm" href="mailto:${SUPPORT_EMAIL}">${icon('mail', 14)}Email support</a>`}
   </div>`;
 
   const planCards = pro
@@ -2800,7 +3079,7 @@ function viewBilling(deps: DashboardDeps, login: string, isAdmin: boolean, url: 
         <div class="col" style="gap:9px">
           ${planRow('<b>Private repositories</b>, personal and organization alike')}
           ${planRow('Unlimited runs. No seats, no metering, no credits')}
-          ${planRow('Support: <a href="mailto:support@quellbot.dev">support@quellbot.dev</a>')}
+          ${planRow('Feedback from the console answered within <b>24 hours</b>')}
         </div>
       </div>`
     : `<div class="card">
@@ -2816,7 +3095,7 @@ function viewBilling(deps: DashboardDeps, login: string, isAdmin: boolean, url: 
           <div class="col" style="gap:9px;margin-bottom:18px">
             ${planRow('<b>Private repositories</b>, personal and organization')}
             ${planRow('Unlimited runs, no metering')}
-            ${planRow('Support by email')}
+            ${planRow('Feedback answered within 24 hours')}
           </div>
           <a class="btn btnp sm" href="/app/billing/checkout?period=monthly">Upgrade to Pro</a>
         </div>
@@ -2998,6 +3277,7 @@ const ICONS: Record<string, { d: string; fill?: true }> = {
   'layout-grid': { d: `<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>` },
   'link-2': { d: `<path d="M9 17H7A5 5 0 0 1 7 7h2"/><path d="M15 7h2a5 5 0 1 1 0 10h-2"/><line x1="8" x2="16" y1="12" y2="12"/>` },
   mail: { d: `<path d="m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7"/><rect x="2" y="4" width="20" height="16" rx="2"/>` },
+  'message-square': { d: `<path d="M22 17a2 2 0 0 1-2 2H6l-4 4V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/>` },
   moon: { d: `<path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/>` },
   plus: { d: `<path d="M5 12h14"/><path d="M12 5v14"/>` },
   search: { d: `<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>` },
@@ -3710,6 +3990,48 @@ details>summary::-webkit-details-marker{display:none}
 @media(max-width:560px){
   .kick,.sectlabel,.hr-label .mono,.obprogn,.spendlist .ft .k,.lanerow .badge,.refchip .k,.dayk,.navbadge,.kbd,.avatar,.cardnote,.conntile a{font-size:12px}
   .pill,.legalrow,.xs,.waitrow .m,.waitrow .age,.waitrow .go,.actrow .m,.actrow .when,.lanerow .val,.lanerow .st,.lanerow .share,.spendlist .nm,.spendlist .amt,.stg,.rltags,.repopager .pgrange{font-size:12px}
+}
+/* feedback widget. The button floats over the page rather than living in the
+   nav, because the moment someone wants to report something is the moment they
+   are looking at it. Both it and the panel stand down entirely while a modal is
+   open: nothing of ours belongs on top of a dialog. */
+.fab{position:fixed;right:20px;bottom:20px;z-index:55;display:inline-flex;align-items:center;gap:8px;padding:11px 16px;border-radius:var(--r-full);border:1px solid var(--line2);background:var(--panel);color:var(--ink);font:var(--type-button);letter-spacing:var(--ls-body);cursor:pointer;box-shadow:var(--shadow-pop);transition:var(--t-lift)}
+.fab:hover{transform:var(--lift-btn);border-color:var(--accent-line);color:var(--accent-ink)}
+.fab[hidden]{display:none}
+.fbpanel{position:fixed;right:20px;bottom:20px;z-index:56;width:min(380px,calc(100vw - 32px));max-height:min(660px,calc(100vh - 40px));display:flex;flex-direction:column;overflow:hidden;background:var(--panel);border:1px solid var(--line2);border-radius:var(--r-4xl);box-shadow:var(--shadow-pop);animation:qbrise var(--dur-5) var(--ease-out) both}
+.fbpanel[hidden]{display:none}
+body:has(#fbpanel:not([hidden])) .fab{display:none}
+body:has(.modal-backdrop:not([hidden])) .fab,body:has(.modal-backdrop:not([hidden])) .fbpanel{display:none}
+.fbhead{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;border-bottom:1px solid var(--line);font-size:14px;font-weight:700;letter-spacing:var(--ls-subhead);flex:none}
+.fbform{display:flex;flex-direction:column;min-height:0}
+.fbform[hidden],.fbstate[hidden]{display:none}
+.fbbody{padding:16px;overflow-y:auto;display:flex;flex-direction:column;gap:14px;min-height:0}
+.fbdrop{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+/* Clipped, not display:none: the input stays in the tab order so the label
+   beside it is reachable by keyboard, and the ring moves onto that label. */
+.fbdrop input[type=file]{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);border:0}
+.fbdrop:focus-within label[for=fbfile]{box-shadow:var(--ring-focus)}
+.fbhint{font-size:12.5px;color:var(--faint);flex:1;min-width:130px}
+.fbfiles{list-style:none;margin:9px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}
+.fbfiles li{display:flex;align-items:center;gap:10px;padding:7px 10px;border:1px solid var(--line);border-radius:var(--r-lg);background:var(--panel2)}
+.fbfname{flex:1;min-width:0;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fbfsize{font-size:12px;color:var(--faint);white-space:nowrap}
+.fbnote,.fbpromise{margin:0;font-size:12.5px;line-height:1.6;color:var(--faint)}
+.fbpromise{color:var(--dim);border-left:2px solid var(--accent-line);padding-left:10px}
+.fberr{margin:0;font-size:12.5px;line-height:1.55;color:var(--bad)}
+.fberr[hidden]{display:none}
+.fbfoot{display:flex;gap:8px;padding:13px 16px;border-top:1px solid var(--line);background:var(--bg2);flex:none}
+.fbstate{padding:24px 18px 0;text-align:center;display:flex;flex-direction:column;gap:8px}
+.fbstate .fbfoot{margin:16px -18px 0;justify-content:center}
+.fbmark{display:inline-flex;align-items:center;justify-content:center;width:38px;height:38px;border-radius:var(--r-full);margin:0 auto 2px}
+.fbmark.ok{background:var(--ok-soft);color:var(--ok)}
+.fbmark.bad{background:var(--bad-soft);color:var(--bad)}
+.fbstate-t{margin:0;font-size:15px;font-weight:700;letter-spacing:var(--ls-subhead)}
+.fbstate-p{margin:0;font-size:12.5px;line-height:1.6;color:var(--dim)}
+.fbstate-p a,.fbnote a{color:var(--accent-ink);text-decoration:underline;text-underline-offset:2px}
+@media(max-width:560px){
+  .fab{right:14px;bottom:14px;padding:11px 14px}
+  .fbpanel{right:12px;left:12px;bottom:12px;width:auto;max-height:calc(100vh - 24px);border-radius:var(--r-3xl)}
 }
 `;
 }

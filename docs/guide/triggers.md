@@ -82,9 +82,10 @@ This is the key design point:
 
 ::: code-group
 ```text [API key → metered]
-Real dollars per token. quellbot enforces a HARD cents ceiling per run
-(set under Usage & budget), debited atomically per model call. Exceed it →
-the run stops with budget_exceeded and the cost is reported.
+Real dollars per token. The gateway debits every model call atomically against
+a per-run safety limit set by the deployment, so one runaway run cannot spend
+without end. Reach it → the run stops with budget_exceeded and the cost is
+reported. What you set is the MONTHLY cap, under Usage & budget.
 ```
 ```text [Subscription → flat-rate]
 Covered by your Claude or ChatGPT plan. There is NO dollar cap (a cents budget
@@ -102,7 +103,7 @@ crash:
 |---|---|
 | Token expired / revoked (401) | marks the credential invalid, comments "reconnect your Claude credential", refuses further runs until you fix it |
 | Usage / rate limit (429) | comments "hit your usage limit, try again after it resets" |
-| Metered ceiling hit | `budget_exceeded` with the cost |
+| Per-run safety limit hit | `budget_exceeded` with the cost |
 | Runaway loop | stopped after the max model calls |
 
 ## Honest failure

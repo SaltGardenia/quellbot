@@ -12,13 +12,19 @@ import { CURRENT_TERMS_VERSION } from '../src/shared/terms.ts';
 
 export const SECRET = 'test-session-secret';
 
-export function fakeReq(method: string, path: string, opts: { login?: string; body?: string; extraCookies?: string } = {}): IncomingMessage {
+export function fakeReq(
+  method: string,
+  path: string,
+  opts: { login?: string; body?: string | Buffer; extraCookies?: string; contentType?: string; xhr?: boolean } = {},
+): IncomingMessage {
   const jar: string[] = [];
   if (opts.login) jar.push(`qb_session=${sessionCookieValue(opts.login, SECRET)}`);
   if (opts.extraCookies) jar.push(opts.extraCookies);
-  const body = opts.body ?? '';
+  // A Buffer body stays bytes: a multipart form carries image magic bytes that
+  // a utf8 round trip would rewrite.
+  const body = Buffer.isBuffer(opts.body) ? opts.body : Buffer.from(opts.body ?? '', 'utf8');
   async function* gen(): AsyncGenerator<Buffer> {
-    if (body) yield Buffer.from(body, 'utf8');
+    if (body.length) yield body;
   }
   const req = gen() as unknown as IncomingMessage & { url: string; method: string; headers: Record<string, string> };
   req.url = path;
@@ -26,7 +32,8 @@ export function fakeReq(method: string, path: string, opts: { login?: string; bo
   req.headers = {
     ...(jar.length ? { cookie: jar.join('; ') } : {}),
     origin: 'http://localhost',
-    'content-type': 'application/x-www-form-urlencoded',
+    'content-type': opts.contentType ?? 'application/x-www-form-urlencoded',
+    ...(opts.xhr ? { 'x-requested-with': 'fetch' } : {}),
   };
   return req;
 }
@@ -80,7 +87,7 @@ export function fakeSnapshot(over: Partial<Snapshot> = {}): Snapshot {
     recent: [],
     waiting: [],
     waitingTotal: 0,
-    spendCents: 0, monthlyCapCents: 0, perRunCapCents: 0, maxCalls: 0,
+    spendCents: 0, monthlyCapCents: 0, maxCalls: 0,
     subsidized: false, subsidizedCents: 0, infraUsd: 0,
     ...over,
   };

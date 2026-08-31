@@ -141,6 +141,9 @@ alter table accounts add column if not exists pr_review_on boolean not null defa
 alter table accounts add column if not exists pr_review_max_adds int not null default 7000;
 alter table accounts add column if not exists ci_triage_on boolean not null default true;
 alter table accounts add column if not exists monthly_cap_cents int;
+-- Unused: the per-run cap stopped being an account setting; the per-run bound
+-- is a deployment safety limit now and nothing reads or writes this column.
+-- Kept because this file only ever adds; drop it in a deliberate cleanup.
 alter table accounts add column if not exists per_run_cap_cents int;
 alter table accounts add column if not exists max_model_calls_per_run int;
 alter table accounts add column if not exists default_lane text;
@@ -256,6 +259,9 @@ create table if not exists account_fly (
 create table if not exists repo_settings (
   repo_full_name text primary key,
   model_tier text,
+  -- Unused: the per-repo per-run budget override was removed with the per-run
+  -- cap and nothing reads or writes this column. Kept because this file only
+  -- ever adds; drop it in a deliberate cleanup.
   budget_cents int,
   cred_kind text,
   cred_ciphertext text,

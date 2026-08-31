@@ -55,7 +55,6 @@ test('repositories: every kind of override says custom AND says what it is', asy
   const cases: Array<[string, Partial<RepoSettings>, string]> = [
     ['a claude model', { model: 'claude-opus-5' }, 'opus-5'],
     ['a model tier', { modelTier: 'opus' }, 'opus'],
-    ['a per-run budget', { budgetCents: 40 }, '40¢/run'],
     ['its own slugs', { trigger: { slugs: ['quell:'] } }, 'slugs:quell:'],
     ['an auto-build choice', { autoBuild: false }, 'approve-first'],
     ['its own env', { env: { NODE_ENV: 'test' } }, 'own-env'],
@@ -88,7 +87,7 @@ test('repositories: a setting stored for the lane the repo is not on is still na
 });
 
 test('repositories: a disabled repo says off, whatever it overrides', async () => {
-  const r = await row({ enabled: false, budgetCents: 40 });
+  const r = await row({ enabled: false, modelTier: 'opus' });
   assert.equal(r.pill, 'Off');
-  assert.ok(r.subtitle.includes('40¢/run'), 'and still says what it overrides');
+  assert.ok(r.subtitle.includes('opus'), 'and still says what it overrides');
 });

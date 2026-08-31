@@ -4,8 +4,8 @@ quellbot has exactly two configuration surfaces:
 
 | Surface | Who sets it | Where | Controls |
 |---|---|---|---|
-| **The console** | the account owner | [console.quellbot.dev](https://console.quellbot.dev) | connections (model, Fly), default lane and model, triggers, budgets, alerts, your plan |
-| **Per-repo file** | each repo's maintainers | `.github/quellbot.yml` inside each repo the App is installed on | triggers, model tier, budgets, path rules, review behavior |
+| **The console** | the account owner | [console.quellbot.dev](https://console.quellbot.dev) | connections (model, Fly), default lane and model, triggers, the monthly cap, alerts, your plan |
+| **Per-repo file** | each repo's maintainers | `.github/quellbot.yml` inside each repo the App is installed on | triggers, model tier, path rules, review behavior |
 
 Nothing secret ever lives in a repository. Credentials are connected in the
 console, encrypted at rest, and decrypted only to start a run in your own
@@ -61,14 +61,36 @@ Runs happen in your own Fly account. Connect it either way:
 
 Under **Console → Usage & budget**:
 
-- **Per-run cap** — a hard ceiling in cents for a single run (API keys).
 - **Monthly cap** — a soft stop: once metered spend crosses it, new work of
-  every kind holds until the month rolls over.
+  every kind holds until the month rolls over. This is the only cap you set.
 - Subscription credentials are flat-rate, so runs carry a **runaway guard** on
   model calls instead of a dollar cap.
+
+There is no per-run cap to size. Every run is bounded by a deployment safety
+limit so one runaway can never spend without end, and what each run actually
+cost is shown on its card and on its run page.
 
 ## Per-repo file
 
 Everything a repository can override lives in
 [`.github/quellbot.yml`](/guide/repo-config), validated on every run; an
 invalid file fails safe with a comment, never a silent ignore.
+
+## Feedback and support
+
+Every console page carries a **Feedback** button in the bottom-right corner.
+It opens a small panel: pick whether it is a feature request, a bug report, an
+account or billing question, or something else, say what happened, and attach
+screenshots by picking files or pasting straight from the clipboard (up to 4
+images, 4 MB in all).
+
+The report is emailed to the team with the page you were on, your login, your
+plan, and the app version already attached, so nobody has to ask you for
+any of it. The panel names exactly what it sends before you send it.
+
+- **Pro**: someone from the team is in touch within 24 hours.
+- **Free**: we read every report and reply, with no promise on how soon.
+
+If the send fails the panel says so and gives you
+[support@quellbot.dev](mailto:support@quellbot.dev), which also reaches us
+directly at any time.

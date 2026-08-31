@@ -26,7 +26,6 @@ issues:
 
 run:
   modelTier: opus          # sonnet | opus — overrides the deployment default
-  budgetCents: 300         # per-run cap (API keys); clamped to the deployment cap
   timeoutMinutes: 15
   baseBranch: main         # defaults to the repo's default branch
 
