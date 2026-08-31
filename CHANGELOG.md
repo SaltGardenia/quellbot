@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.6.0 (2026-08-31)
+
+### Features
+- feedback widget on every page, and the per-run cap stops being a setting ([#84](https://github.com/abdulmunimjemal/quellbot/pull/84))
+
+### Fixes
+- untrack the node_modules symlink that broke CI ([#85](https://github.com/abdulmunimjemal/quellbot/pull/85))
+- live PR state, lane-aware defaults, bounded cards, and deletion that cancels billing ([#83](https://github.com/abdulmunimjemal/quellbot/pull/83))
+- restore-verify rebuilds the schema the dump carries ([#82](https://github.com/abdulmunimjemal/quellbot/pull/82))
+- pin the Postgres 17 client and retry a cold pooler connection ([#81](https://github.com/abdulmunimjemal/quellbot/pull/81))
+
 ## v0.5.1 (2026-08-31)
 
 ### Fixes
