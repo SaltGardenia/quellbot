@@ -85,7 +85,14 @@ jobs:
         run: |
           set -euo pipefail
           createdb -h 127.0.0.1 -p 5433 -U postgres verify_restore
-          pg_restore -h 127.0.0.1 -p 5433 -U postgres -d verify_restore --no-owner --no-privileges "quellbot-$STAMP.dump"
+          # The dump carries its own CREATE SCHEMA public, so clear the one the
+          # fresh database ships with. The restore then rebuilds the schema
+          # exactly as dumped, which is the thing being verified, and any error
+          # at all fails the backup rather than being warned about and ignored.
+          psql -h 127.0.0.1 -p 5433 -U postgres -d verify_restore -v ON_ERROR_STOP=1 \
+            -c 'drop schema if exists public cascade'
+          pg_restore -h 127.0.0.1 -p 5433 -U postgres -d verify_restore --no-owner --no-privileges \
+            --exit-on-error "quellbot-$STAMP.dump"
           # The restore must contain the tables the control plane cannot run without.
           for t in accounts runs run_events activity repo_settings account_credentials; do
             n=$(psql -h 127.0.0.1 -p 5433 -U postgres -d verify_restore -tAc "select to_regclass('public.$t') is not null")
