@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.8.1 (2026-09-01)
+
+### Fixes
+- a purged account cannot use the session that outlived it ([#95](https://github.com/abdulmunimjemal/quellbot/pull/95))
+
 ## v0.8.0 (2026-09-01)
 
 ### Features
