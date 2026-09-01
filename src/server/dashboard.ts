@@ -641,8 +641,18 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     }
     // A soft-deleted account is signed out everywhere at once: any session it
     // still holds on another browser stops here, not only the one that deleted.
+    //
+    // The account must also still EXIST. A session cookie is self-contained, so
+    // it stays valid for its whole TTL after the rows behind it are gone: asking
+    // isDeleted() about a purged login reads a deleted_at off a row that is not
+    // there and answers false, and the session walks straight back in. The
+    // consent gate below would then recreate the account through ensureAccount,
+    // undoing the purge with no OAuth round trip and a brand new created_at.
+    // Requiring the account is safe because the callback creates it before it
+    // ever issues a cookie.
     const sessionUser = sessionLogin(req, deps.sessionSecret);
-    const login = sessionUser && !deps.tenant.isDeleted(sessionUser) ? sessionUser : null;
+    const account = sessionUser ? deps.tenant.getAccount(sessionUser) : undefined;
+    const login = sessionUser && account && !account.deletedAt ? sessionUser : null;
     if (!login) {
       // A fetch caller cannot do anything with a page of sign-in HTML, and a
       // 200 carrying it reads as success: the feedback panel would say "sent"

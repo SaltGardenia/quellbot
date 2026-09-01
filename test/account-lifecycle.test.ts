@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { IncomingMessage } from 'node:http';
 import { handleDashboard, sessionLogin, sessionCookieValue } from '../src/server/dashboard.ts';
 import { fakeReq, fakeRes, makeDeps, consented, BILLING, SECRET } from './dashboard-harness.ts';
+import { TenantStore } from '../src/tenant/store.ts';
 
 function reqWithCookie(value: string): IncomingMessage {
   return { headers: { cookie: `qb_session=${value}` } } as unknown as IncomingMessage;
@@ -163,4 +164,45 @@ test('the deletion notice goes to the address the account held, before it is wip
   await handleDashboard(fakeReq('POST', '/app/api/account/delete', { login: 'octocat', body: 'confirm=octocat' }), fakeRes(), deps);
   assert.deepEqual(seen, [{ login: 'octocat', email: 'octo@example.com', subscriptionCancelled: true }]);
   assert.equal(tenant.getAccount('octocat')?.email, undefined, 'and the address is gone afterwards');
+});
+
+/**
+ * The operator purge, which is a different thing from the in-app deletion above.
+ * Deleting from Profile & billing leaves the row behind with deleted_at set;
+ * removing an account from the database outright leaves nothing to read. The
+ * session cookie is self-contained and survives either, so both have to be
+ * refused at the same gate.
+ */
+test('a session outlives a purged account, and must not let it back in', async () => {
+  // A store hydrated from a database that no longer holds this account: the
+  // rows were removed and the process restarted. The cookie in the browser is
+  // still well inside its seven days.
+  const tenant = new TenantStore(SECRET);
+  const res = fakeRes();
+  await handleDashboard(fakeReq('GET', '/app/connections', { login: 'octocat' }), res, makeDeps(tenant));
+
+  assert.match(res.body, /Sign in/, 'it lands on the sign-in page');
+  assert.ok(!res.body.includes('/app/api/credential'), 'and cannot reach the credential form');
+});
+
+test('a purged account is not resurrected by accepting the terms again', async () => {
+  // The gate has to hold BEFORE the consent step, because accepting the terms
+  // writes through ensureAccount. Letting the session past would recreate the
+  // account with a fresh created_at and no sign-in, quietly undoing the purge.
+  const tenant = new TenantStore(SECRET);
+  const res = fakeRes();
+  await handleDashboard(fakeReq('POST', '/app/consent', { login: 'octocat', body: 'agree=yes' }), res, makeDeps(tenant));
+
+  assert.equal(tenant.getAccount('octocat'), undefined, 'no account row was written');
+  assert.ok(!tenant.acceptedTermsVersion('octocat'), 'and no consent was recorded for it');
+});
+
+test('a live account is untouched by that gate', async () => {
+  // The guard rejects on absence, not on anything it happens to read, so the
+  // ordinary signed-in case has to keep working.
+  const res = fakeRes();
+  await handleDashboard(fakeReq('GET', '/app/connections', { login: 'octocat' }), res, makeDeps(consented('octocat')));
+
+  assert.ok(res.body.includes('/app/api/credential'), 'the signed-in page still renders');
+  assert.doesNotMatch(res.body, /Sign in to quellbot/);
 });
