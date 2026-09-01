@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.8.0 (2026-09-01)
+
+### Features
+- the accounts list becomes a table, and the Pulse columns stop wasting space ([#92](https://github.com/abdulmunimjemal/quellbot/pull/92))
+
 ## v0.7.0 (2026-09-01)
 
 ### Features
