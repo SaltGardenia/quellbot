@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.7.0 (2026-09-01)
+
+### Features
+- the accounts list and the per-account support view ([#89](https://github.com/abdulmunimjemal/quellbot/pull/89))
+- an operator console at /app/admin ([#88](https://github.com/abdulmunimjemal/quellbot/pull/88))
+
 ## v0.6.0 (2026-08-31)
 
 ### Features
