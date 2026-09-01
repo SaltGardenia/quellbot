@@ -2912,7 +2912,6 @@ export function signinPage(deps: DashboardDeps, theme: 'dark' | 'light', next: s
           <div class="pipe-s pending"><div class="pipe-rail"><span class="pipe-n"></span></div><div class="pipe-b"><div class="pipe-t">Pull request opened</div><div class="pipe-d">you review and merge</div></div></div>
         </div></div>
       </div>
-      <div class="sc-stats"><div><div class="scn">~60s</div><div class="dim sm mt5">per run</div></div><div><div class="scn">0</div><div class="dim sm mt5">merges by quellbot</div></div><div><div class="scn">$0</div><div class="dim sm mt5">for public repos</div></div></div>
     </div>
   </div>
 </div></body></html>`;
@@ -4144,8 +4143,6 @@ details>summary::-webkit-details-marker{display:none}
 .sc-body{padding:16px 18px}
 .hair{height:1px;background:var(--line)}
 .sc-step{display:flex;align-items:center;gap:11px}
-.sc-stats{display:flex;gap:22px;margin-top:28px;flex-wrap:wrap}
-.scn{white-space:nowrap;font:700 19px/1 var(--sans);letter-spacing:-.02em}
 @media(max-width:900px){.signin{grid-template-columns:1fr}.signin-right{display:none}}
 
 /* responsive shell */
