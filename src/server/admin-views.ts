@@ -10,8 +10,19 @@
  * is escaped on the way out: escapeHtml for text, escapeAttr inside attributes.
  */
 import type { AdminPulse, AdminRunFilter } from '../domain/admin.ts';
-import { ADMIN_RUN_FILTERS, ADMIN_RUN_FILTER_LABELS, encodeRunCursor, laneOf } from '../domain/admin.ts';
-import type { AdminPlans, AdminRunsView } from './admin-data.ts';
+import {
+  ACCOUNT_FILTERS,
+  ACCOUNT_FILTER_LABELS,
+  ACCOUNT_SORTS,
+  ACCOUNT_SORT_LABELS,
+  ADMIN_RUN_FILTERS,
+  ADMIN_RUN_FILTER_LABELS,
+  encodeRunCursor,
+  laneOf,
+} from '../domain/admin.ts';
+import type { AccountDetail, AccountFlag, AccountsPage, AccountsQuery, AdminPlans, AdminRunsView } from './admin-data.ts';
+import { ACCOUNT_FLAG_LABELS } from './admin-data.ts';
+import { planNeedsAttention } from '../tenant/plan.ts';
 import {
   escapeAttr,
   escapeHtml,
@@ -58,11 +69,27 @@ function statWithDelta(o: { kicker: string; value: string; now: number; prev: nu
   });
 }
 
-/** The Pulse / All runs switch, so the rail keeps one Admin entry. */
-function adminTabs(active: 'pulse' | 'runs'): string {
-  const tab = (id: 'pulse' | 'runs', href: string, label: string) =>
+/** The section switch, so the rail keeps one Admin entry. */
+function adminTabs(active: 'pulse' | 'accounts' | 'runs'): string {
+  const tab = (id: typeof active, href: string, label: string) =>
     `<a class="chip${active === id ? ' on' : ''}" href="${href}">${label}</a>`;
-  return `<div class="chips mb16">${tab('pulse', '/app/admin', 'Pulse')}${tab('runs', '/app/admin/runs', 'All runs')}</div>`;
+  return `<div class="chips mb16">${tab('pulse', '/app/admin', 'Pulse')}${tab('accounts', '/app/admin/accounts', 'Accounts')}${tab('runs', '/app/admin/runs', 'All runs')}</div>`;
+}
+
+/** A flag badge, in the tone that says how much it matters. */
+function flagPill(flag: AccountFlag): string {
+  const m = ACCOUNT_FLAG_LABELS[flag];
+  return `<span class="pill ${m.tone}"><span class="dot"></span>${m.label}</span>`;
+}
+
+/** How long ago, against the page's own clock rather than the browser's. */
+function since(at: Date | null | undefined, now: Date): string {
+  if (!at) return 'never';
+  const s = Math.max(0, (now.getTime() - at.getTime()) / 1000);
+  if (s < 60) return `${Math.floor(s)}s ago`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 864e2) return `${Math.floor(s / 3600)}h ago`;
+  return `${Math.floor(s / 864e2)}d ago`;
 }
 
 export function viewAdminPulse(p: AdminPulse, plans: AdminPlans, days: number): string {
@@ -250,4 +277,162 @@ export function viewAdminRuns(page: AdminRunsView, q: { filter: AdminRunFilter; 
   ${q.repo ? `<p class="dim sm mb12">Filtered to <span class="mono">${escapeHtml(q.repo)}</span>. <a href="/app/admin/runs">Clear</a></p>` : ''}
   <div class="card p0"><div>${rows}</div></div>
   ${pager}`;
+}
+
+/**
+ * The accounts list.
+ *
+ * Numbered pages, not Older/Newer: this list is sorted in the process over an
+ * already-resident map, so unlike the run feed it has a real total and a real
+ * page count to show. See AdminData.accounts for why it is not keyset paged.
+ */
+export function viewAdminAccounts(page: AccountsPage, q: AccountsQuery): string {
+  const href = (o: Partial<AccountsQuery>): string => {
+    const p = new URLSearchParams();
+    const filter = o.filter ?? q.filter;
+    const sort = o.sort ?? q.sort;
+    const search = o.q === undefined ? q.q : o.q;
+    const n = o.page ?? 1;
+    if (filter !== 'all') p.set('filter', filter);
+    if (sort !== 'recent') p.set('sort', sort);
+    if (search) p.set('q', search);
+    if (n > 1) p.set('page', String(n));
+    const s = p.toString();
+    return s ? `/app/admin/accounts?${s}` : '/app/admin/accounts';
+  };
+
+  const chips = ACCOUNT_FILTERS.map((f) => {
+    const n = page.counts[f] ?? 0;
+    return `<a class="chip${q.filter === f ? ' on' : ''}" href="${escapeAttr(href({ filter: f, page: 1 }))}">${ACCOUNT_FILTER_LABELS[f]}${n ? ` <span class="mono sm faint">${n}</span>` : ''}</a>`;
+  }).join('');
+
+  const sorts = ACCOUNT_SORTS.map(
+    (o) => `<a class="chip${q.sort === o ? ' on' : ''}" href="${escapeAttr(href({ sort: o, page: 1 }))}">${ACCOUNT_SORT_LABELS[o]}</a>`,
+  ).join('');
+
+  const search = `<div class="row-c gap8 mb16">
+    <form method="GET" action="/app/admin/accounts" class="searchbox grow" role="search">
+      ${q.filter !== 'all' ? `<input type="hidden" name="filter" value="${escapeAttr(q.filter)}">` : ''}
+      ${q.sort !== 'recent' ? `<input type="hidden" name="sort" value="${escapeAttr(q.sort)}">` : ''}
+      <input type="search" name="q" placeholder="Search a login or email&hellip;" aria-label="Search accounts" maxlength="120" autocomplete="off" value="${escapeAttr(q.q ?? '')}">
+    </form>
+    ${q.q ? `<a class="btn btns sm" href="${escapeAttr(href({ q: '', page: 1 }))}">Clear</a>` : ''}
+  </div>`;
+
+  const rows = page.rows.length
+    ? page.rows
+        .map((r) => {
+          const plan = r.deletedAt
+            ? '<span class="pill dim"><span class="dot"></span>Deleted</span>'
+            : r.plan === 'pro'
+              ? `<span class="pill ok"><span class="dot"></span>${escapeHtml(r.planId === 'pro-yearly' ? 'Pro yearly' : 'Pro')}</span>`
+              : '<span class="pill dim"><span class="dot"></span>Free</span>';
+          const flags = r.flags.map(flagPill).join('');
+          return `<a class="actrow" href="/app/admin/accounts/${encodeURIComponent(r.login)}">
+      ${plan}
+      <span class="grow min0"><span class="t block">@${escapeHtml(r.login)}${r.isAdmin ? ' <span class="mono xs faint">admin</span>' : ''}</span>
+      <span class="m block">${humanCount(r.ledger.runs, 'run')} &middot; ${humanCount(r.installations, 'install')} &middot; ${humanCount(r.repos, 'override')} &middot; joined ${since(r.createdAt, page.now)}</span></span>
+      ${flags ? `<span class="row-c gap8">${flags}</span>` : ''}
+      <span class="r"><span class="cost block">${money(r.ledger.costCents)}</span><span class="when block">${since(r.ledger.lastActiveAt, page.now)}</span></span></a>`;
+        })
+        .join('')
+    : emptyState('No accounts here', q.q ? 'Nothing matches that search.' : 'Nothing in this bucket yet.');
+
+  // Previous/Next, not Newer/Older: this list also sorts by spend and by run
+  // count, where a time word would be false. The run feed keeps Newer/Older
+  // because it is only ever ordered by time.
+  const pager =
+    page.pages > 1
+      ? `<div class="streampager">
+      <a class="btn btns sm${page.page > 1 ? '' : ' off'}" href="${escapeAttr(href({ page: page.page - 1 }))}"${page.page > 1 ? '' : ' aria-hidden="true" tabindex="-1"'}>&larr; Previous</a>
+      <span class="pgnote dim sm">Page ${page.page} of ${page.pages} &middot; ${humanCount(page.total, 'account')}</span>
+      <a class="btn btns sm${page.page < page.pages ? '' : ' off'}" href="${escapeAttr(href({ page: page.page + 1 }))}"${page.page < page.pages ? '' : ' aria-hidden="true" tabindex="-1"'}>Next &rarr;</a>
+    </div>`
+      : '';
+
+  return `${adminTabs('accounts')}
+  <div class="chips mb16">${chips}</div>
+  <div class="chips mb16">${sorts}</div>
+  ${search}
+  <div class="card p0"><div>${rows}</div></div>
+  ${pager}`;
+}
+
+/**
+ * One account, for when someone emails support.
+ *
+ * Everything that answers "why is it not working for them": what they have
+ * connected, what state their subscription is in, what their last runs did.
+ * Read-only, like the rest of this surface.
+ */
+export function viewAdminAccount(d: AccountDetail, now: Date): string {
+  const a = d.account;
+  const status = a.subscriptionStatus;
+  const kv = (k: string, v: string) => `<div class="kv sans"><span class="k">${k}</span><span class="v">${v}</span></div>`;
+  const yesNo = (ok: boolean, yes: string, no: string) =>
+    ok ? `<span class="ok">${escapeHtml(yes)}</span>` : `<span class="faint">${escapeHtml(no)}</span>`;
+
+  const identity = `<div class="card"><div class="cardhead"><div class="cardtitle">Account</div>${a.role === 'admin' ? '<span class="pill accent"><span class="dot"></span>Operator</span>' : ''}</div>
+    ${kv('Login', `@${escapeHtml(a.login)}`)}
+    ${kv('Email', a.email ? escapeHtml(a.email) : '<span class="faint">none on file</span>')}
+    ${kv('Joined', escapeHtml(a.createdAt.toISOString().slice(0, 10)))}
+    ${kv('Origin', escapeHtml(a.invitedBy))}
+    ${kv('Terms', a.termsVersion ? `v${escapeHtml(a.termsVersion)} accepted ${escapeHtml((a.termsAcceptedAt ?? a.createdAt).toISOString().slice(0, 10))}` : '<span class="warn">never accepted</span>')}
+    ${a.deletedAt ? kv('Deleted', `<span class="bad">${escapeHtml(a.deletedAt.toISOString().slice(0, 10))}</span>`) : ''}
+    ${kv('Installations', String(d.installationIds.length))}
+  </div>`;
+
+  const billing = `<div class="card"><div class="cardhead"><div class="cardtitle">Billing</div></div>
+    ${kv('Plan', status ? escapeHtml(a.planId === 'pro-yearly' ? 'Pro yearly' : a.planId ?? 'pro') : '<span class="faint">Free, never subscribed</span>')}
+    ${kv('Status', status ? `<span class="${planNeedsAttention(status) ? 'bad' : ''}">${escapeHtml(status)}</span>` : '&mdash;')}
+    ${kv('Renews', a.subscriptionRenewsAt ? escapeHtml(a.subscriptionRenewsAt.toISOString().slice(0, 10)) : '&mdash;')}
+    ${kv('Dodo customer', a.dodoCustomerId ? `<span class="mono">${escapeHtml(a.dodoCustomerId)}</span>` : '&mdash;')}
+    ${kv('Dodo subscription', a.dodoSubscriptionId ? `<span class="mono">${escapeHtml(a.dodoSubscriptionId)}</span>` : '&mdash;')}
+    ${kv('Monthly cap', d.monthlyCapCents == null ? '<span class="faint">deployment default</span>' : money(d.monthlyCapCents))}
+  </div>`;
+
+  const connections = `<div class="card"><div class="cardhead"><div class="cardtitle">Connections</div></div>
+    ${kv('Claude', d.claude ? `${escapeHtml(d.claude.kind)} &middot; <span class="mono">${escapeHtml(d.claude.lastFour)}</span>` : yesNo(false, '', 'not connected'))}
+    ${kv('Codex', d.codex ? `${escapeHtml(d.codex.kind)} &middot; <span class="mono">${escapeHtml(d.codex.lastFour)}</span>${d.codexRejectedAt ? ' <span class="bad">rejected</span>' : ''}` : yesNo(false, '', 'not connected'))}
+    ${kv('Fly runner', d.fly ? `${escapeHtml(d.fly.app)} &middot; <span class="mono">${escapeHtml(d.fly.lastFour)}</span>` : yesNo(false, '', 'not connected'))}
+    ${kv('Default lane', escapeHtml(a.defaultLane ?? 'claude'))}
+    ${kv('Welcome mail', a.welcomeEmailAt ? escapeHtml(a.welcomeEmailAt.toISOString().slice(0, 10)) : '<span class="faint">not sent</span>')}
+    ${kv('First result mail', a.firstResultEmailAt ? escapeHtml(a.firstResultEmailAt.toISOString().slice(0, 10)) : '<span class="faint">not sent</span>')}
+  </div>`;
+
+  const repos = d.repos.length
+    ? d.repos
+        .map(
+          (r) =>
+            `<div class="actrow"><span class="grow min0"><span class="t block">${escapeHtml(r.repo)}</span><span class="m block">${escapeHtml(r.settings.lane ?? a.defaultLane ?? 'claude')}${r.settings.model ? ` &middot; ${escapeHtml(r.settings.model)}` : ''}</span></span>
+      <span class="r">${r.settings.enabled === false ? '<span class="pill dim"><span class="dot"></span>Off</span>' : '<span class="pill ok"><span class="dot"></span>On</span>'}</span></div>`,
+        )
+        .join('')
+    : emptyState('No repository overrides', 'Every repo uses the account defaults.');
+
+  const runs = d.runs.length
+    ? d.runs
+        .map(
+          (r) =>
+            `<div class="actrow">${pill(r.status)}
+      <span class="grow min0"><span class="t block">${escapeHtml(r.repo)} #${r.issueNumber}${r.prNumber ? ` &rarr; PR #${r.prNumber}` : ''}</span>
+      <span class="m block">${escapeHtml(laneOf(r.model))} &middot; ${escapeHtml(r.model.replace('claude-', ''))}${r.errorCode ? ` &middot; ${escapeHtml(r.errorCode)}` : ''}</span></span>
+      <span class="r"><span class="cost block">${money(r.costCents)}</span><span class="when block">${since(r.createdAt, now)}</span></span></div>`,
+        )
+        .join('')
+    : emptyState('No runs', 'This account has never triggered one.');
+
+  return `<a href="/app/admin/accounts" class="backlink mb16"><span class="arr">&larr;</span>All accounts</a>
+  ${d.flags.length ? `<div class="chips mb16">${d.flags.map(flagPill).join('')}</div>` : ''}
+  <div class="stats">
+    ${statCard({ kicker: 'Fix runs', value: String(d.ledger.runs), note: `${d.ledger.prs} opened a PR, ${d.ledger.failed} failed` })}
+    ${statCard({ kicker: 'Their model spend', value: money(d.ledger.costCents), note: 'all time, billed by their provider' })}
+    ${statCard({ kicker: 'Repo overrides', value: String(d.repos.length), note: humanCount(d.installationIds.length, 'installation') })}
+    ${statCard({ kicker: 'Last active', value: since(d.ledger.lastActiveAt, now), note: 'either ledger' })}
+  </div>
+  <div class="grid2">${identity}${billing}</div>
+  <div class="grid2 mt16">${connections}
+    <div class="card p0"><div class="cardpad bb"><div class="cardtitle">Repositories</div></div><div>${repos}</div></div>
+  </div>
+  <div class="card p0 mt16"><div class="cardpad bb"><div class="cardhead" style="margin-bottom:0"><div class="cardtitle">Recent runs</div><a href="/app/admin/runs">All runs</a></div></div><div>${runs}</div></div>`;
 }

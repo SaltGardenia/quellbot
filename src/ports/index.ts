@@ -18,7 +18,7 @@ import type {
   TriggerVerdict,
 } from '../domain/types.ts';
 import type { FeedCounts, FeedFilter, FeedCursor, FeedPage, FeedUsage } from '../domain/feed.ts';
-import type { AdminPulse, AdminRunRow, AdminRunsPage, AdminRunsQuery } from '../domain/admin.ts';
+import type { AccountLedger, AdminPulse, AdminRunRow, AdminRunsPage, AdminRunsQuery } from '../domain/admin.ts';
 import type { RepoConfig } from '../config/schema.ts';
 import type { FileChange } from '../domain/policy.ts';
 
@@ -418,9 +418,17 @@ export interface AdminStore {
   pulse(days: number): Promise<AdminPulse>;
   /** One page of the system-wide run list, newest first, by keyset. */
   runsPage(query: AdminRunsQuery): Promise<AdminRunsPage>;
+  /**
+   * All-time totals per account, keyed by lowercased login.
+   *
+   * One query rather than one per account: the accounts list needs a figure
+   * beside every row, and asking per row is how a list of fifty becomes a
+   * hundred round trips.
+   */
+  accountLedgers(): Promise<Map<string, AccountLedger>>;
 }
 
 export type { RepoConfig, FileChange };
 export type { RepoPermission, CredentialKind, RunStatus, SubPhase, TriggerSource, TriggerVerdict, CounterName, TokenUsage, ActivityKind };
 export type { FeedCounts, FeedCursor, FeedFilter, FeedPage, FeedUsage };
-export type { AdminPulse, AdminRunRow, AdminRunsPage, AdminRunsQuery };
+export type { AccountLedger, AdminPulse, AdminRunRow, AdminRunsPage, AdminRunsQuery };

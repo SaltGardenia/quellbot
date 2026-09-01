@@ -22,8 +22,8 @@
  */
 import type postgres from 'postgres';
 import type { AdminStore } from '../../ports/index.ts';
-import type { AdminPulse, AdminRunRow, AdminRunsPage, AdminRunFilter, AdminRunsQuery } from '../../domain/admin.ts';
-import { ADMIN_RUN_FILTERS, bucketErrorCode, fillDays } from '../../domain/admin.ts';
+import type { AccountLedger, AdminPulse, AdminRunRow, AdminRunsPage, AdminRunFilter, AdminRunsQuery } from '../../domain/admin.ts';
+import { ADMIN_RUN_FILTERS, ZERO_LEDGER, bucketErrorCode, fillDays } from '../../domain/admin.ts';
 import { BLOCKED_STATUSES, LIVE_STATUSES } from '../../domain/feed.ts';
 
 type Sql = ReturnType<typeof postgres>;
@@ -257,6 +257,67 @@ export class PgAdminStore implements AdminStore {
       next: rows.length > limit && last ? { createdAt: last.createdAt, id: last.id } : null,
     };
   }
+
+  /**
+   * All-time totals per account, both ledgers, in two grouped queries.
+   *
+   * The run half joins through installations_map because a run knows only the
+   * installation that produced it; a run whose installation has no mapping has
+   * no account to credit and is therefore absent here, which is the honest
+   * answer rather than a row under an empty login. Both sides lower() their
+   * login for the same reason the active-account union does.
+   */
+  async accountLedgers(): Promise<Map<string, AccountLedger>> {
+    const [runs, acts] = await Promise.all([
+      this.sql`
+        select lower(m.account_login) as login,
+               count(*)::int as runs,
+               count(*) filter (where r.pr_number is not null)::int as prs,
+               count(*) filter (where r.status in ${this.sql(BLOCKED_STATUSES as string[])})::int as failed,
+               coalesce(sum(r.cost_cents), 0)::bigint as cost_cents,
+               max(r.created_at) as last_at
+        from runs r join installations_map m on m.installation_id = r.installation_id
+        group by 1`,
+      this.sql`
+        select lower(account) as login,
+               count(*)::int as n,
+               coalesce(sum(cost_cents), 0)::bigint as cost_cents,
+               max(created_at) as last_at
+        from activity group by 1`,
+    ]);
+
+    const out = new Map<string, AccountLedger>();
+    const at = (row: Record<string, unknown>) => (row['last_at'] ? new Date(row['last_at'] as string) : null);
+    for (const r of runs as Array<Record<string, unknown>>) {
+      out.set(String(r['login']), {
+        runs: Number(r['runs'] ?? 0),
+        prs: Number(r['prs'] ?? 0),
+        failed: Number(r['failed'] ?? 0),
+        costCents: Number(r['cost_cents'] ?? 0),
+        lastActiveAt: at(r),
+      });
+    }
+    for (const a of acts as Array<Record<string, unknown>>) {
+      const login = String(a['login']);
+      const prev = out.get(login) ?? { ...ZERO_LEDGER };
+      const seen = at(a);
+      out.set(login, {
+        ...prev,
+        // A review is work, and it is spend, but it is not a fix run: the runs
+        // column counts fix runs only, as it does everywhere else.
+        costCents: prev.costCents + Number(a['cost_cents'] ?? 0),
+        lastActiveAt: latest(prev.lastActiveAt, seen),
+      });
+    }
+    return out;
+  }
+}
+
+/** The newer of two instants, either of which may be absent. */
+function latest(a: Date | null, b: Date | null): Date | null {
+  if (!a) return b;
+  if (!b) return a;
+  return a > b ? a : b;
 }
 
 function zeroCounts(): Record<AdminRunFilter, number> {

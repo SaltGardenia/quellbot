@@ -97,6 +97,7 @@ export function emptyAdminStore(): AdminStore {
       errorBuckets: [],
     }),
     runsPage: async () => ({ rows: [], counts: { all: 0, active: 0, failed: 0, prs: 0 }, next: null }),
+    accountLedgers: async () => new Map(),
   };
 }
 

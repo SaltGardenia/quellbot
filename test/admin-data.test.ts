@@ -278,3 +278,165 @@ test('plans: a renewal date in the past is not "soon"', async () => {
   w.tenant.setSubscription('stale', { status: 'active', plan: 'pro', renewsAt: upcoming });
   assert.equal(adminData(w).plans().renewingSoon, 1);
 });
+
+test('accounts: the list spans tenants and carries each one totals', async () => {
+  const w = await twoTenants();
+  await seedRun(w, { installationId: 11, repoId: 501, issue: 1, title: 'a', end: 'pr', costCents: 30 });
+  await seedRun(w, { installationId: 11, repoId: 501, issue: 2, title: 'b', end: 'blocked', costCents: 10 });
+  await seedActivity(w, { account: 'omar', repo: 'omar/web', kind: 'review', note: 'x', costCents: 5 });
+
+  const page = await adminData(w).accounts({ filter: 'all', sort: 'recent', page: 1, limit: 25 });
+  const nina = page.rows.find((r) => r.login === 'nina');
+  const omar = page.rows.find((r) => r.login === 'omar');
+
+  assert.equal(nina?.ledger.runs, 2);
+  assert.equal(nina?.ledger.prs, 1);
+  assert.equal(nina?.ledger.failed, 1);
+  assert.equal(nina?.ledger.costCents, 40);
+  // A review is spend, and it is activity, but it is not a fix run.
+  assert.equal(omar?.ledger.runs, 0);
+  assert.equal(omar?.ledger.costCents, 5);
+});
+
+test('accounts: the chips split by plan, and a deleted account leaves every other bucket', async () => {
+  const w = await twoTenants();
+  w.tenant.setSubscription('nina', { status: 'active', plan: 'pro' });
+  w.tenant.softDeleteAccount('omar');
+  const d = adminData(w);
+
+  const all = await d.accounts({ filter: 'all', sort: 'recent', page: 1, limit: 25 });
+  assert.deepEqual(all.rows.map((r) => r.login), ['nina'], 'deleted accounts are their own bucket');
+  assert.equal(all.counts.pro, 1);
+  assert.equal(all.counts.deleted, 1);
+
+  const gone = await d.accounts({ filter: 'deleted', sort: 'recent', page: 1, limit: 25 });
+  assert.deepEqual(gone.rows.map((r) => r.login), ['omar']);
+});
+
+test('accounts: search matches a login or an email, and nothing else', async () => {
+  const w = world();
+  w.tenant.ensureAccount('ada', 'oauth', { email: 'ada@example.com' });
+  w.tenant.ensureAccount('grace');
+  const d = adminData(w);
+
+  const byLogin = await d.accounts({ filter: 'all', sort: 'recent', q: 'ADA', page: 1, limit: 25 });
+  assert.deepEqual(byLogin.rows.map((r) => r.login), ['ada'], 'case-insensitive');
+
+  const byEmail = await d.accounts({ filter: 'all', sort: 'recent', q: 'example.com', page: 1, limit: 25 });
+  assert.deepEqual(byEmail.rows.map((r) => r.login), ['ada']);
+
+  const none = await d.accounts({ filter: 'all', sort: 'recent', q: 'nobody', page: 1, limit: 25 });
+  assert.equal(none.rows.length, 0);
+  assert.equal(none.total, 0);
+});
+
+test('accounts: sorting picks a different order, and paging does not lose a row', async () => {
+  const w = world();
+  await install(w, 'big', 11, { 501: 'big/repo' });
+  await install(w, 'small', 22, { 502: 'small/repo' });
+  await seedRun(w, { installationId: 11, repoId: 501, issue: 1, title: 'a', end: 'pr', costCents: 500 });
+  await seedRun(w, { installationId: 22, repoId: 502, issue: 2, title: 'b', end: 'pr', costCents: 5 });
+  const d = adminData(w);
+
+  const bySpend = await d.accounts({ filter: 'all', sort: 'spend', page: 1, limit: 25 });
+  assert.equal(bySpend.rows[0]?.login, 'big');
+
+  const p1 = await d.accounts({ filter: 'all', sort: 'spend', page: 1, limit: 1 });
+  const p2 = await d.accounts({ filter: 'all', sort: 'spend', page: 2, limit: 1 });
+  assert.equal(p1.pages, 2);
+  assert.deepEqual([...p1.rows, ...p2.rows].map((r) => r.login), ['big', 'small']);
+});
+
+/** The flags on one account, freshly read. */
+async function flagsOf(w: Awaited<ReturnType<typeof world>>, login: string): Promise<string[]> {
+  const page = await adminData(w).accounts({ filter: 'all', sort: 'recent', q: login, page: 1, limit: 25 });
+  return page.rows[0]?.flags ?? [];
+}
+
+test('accounts: an account that has connected nothing is stalled, not at fault', async () => {
+  const w = world();
+  w.tenant.ensureAccount('stuck');
+  assert.deepEqual(await flagsOf(w, 'stuck'), ['no_model_credential', 'no_runner']);
+});
+
+test('accounts: a failed payment and a retrying one are different flags', async () => {
+  const w = world();
+  w.tenant.ensureAccount('dead');
+  w.tenant.setSubscription('dead', { status: 'failed', plan: 'pro' });
+  const dead = await flagsOf(w, 'dead');
+  assert.ok(dead.includes('payment_failed'));
+  assert.ok(!dead.includes('payment_retrying'), 'a dead card is not a retrying one');
+
+  w.tenant.ensureAccount('dunning');
+  w.tenant.setSubscription('dunning', { status: 'on_hold', plan: 'pro' });
+  const dunning = await flagsOf(w, 'dunning');
+  assert.ok(dunning.includes('payment_retrying'));
+  assert.ok(!dunning.includes('payment_failed'), 'still entitled, still being retried');
+});
+
+test('accounts: a latched codex rejection is its own flag', async () => {
+  const w = world();
+  w.tenant.ensureAccount('codexer');
+  w.tenant.setCodexCredential('codexer', 'codex_chatgpt', 'a'.repeat(40));
+  assert.ok(!(await flagsOf(w, 'codexer')).includes('codex_rejected'), 'connected and working');
+
+  w.tenant.markCodexRejected('codexer');
+  assert.ok((await flagsOf(w, 'codexer')).includes('codex_rejected'));
+});
+
+test('accounts: the attention chip finds exactly the flagged accounts', async () => {
+  const w = world();
+  w.tenant.ensureAccount('fine');
+  w.tenant.setCodexCredential('fine', 'codex_chatgpt', 'a'.repeat(40));
+  w.tenant.setAccountFly('fine', 'tok', 'a', 'i');
+  w.tenant.ensureAccount('broken');
+
+  const attention = await adminData(w).accounts({ filter: 'attention', sort: 'recent', page: 1, limit: 25 });
+  assert.deepEqual(attention.rows.map((r) => r.login), ['broken']);
+});
+
+test('accounts: a page past the end lands on the last one rather than on nothing', async () => {
+  const w = world();
+  w.tenant.ensureAccount('only-one');
+  // Narrowing while deep in the list must not answer "page 9 of 1" with no rows
+  // and hide the match sitting on page one.
+  const page = await adminData(w).accounts({ filter: 'all', sort: 'recent', page: 9, limit: 25 });
+  assert.equal(page.pages, 1);
+  assert.equal(page.page, 1);
+  assert.equal(page.rows.length, 1);
+});
+
+test('account detail: one account, its runs only, and no such account is null', async () => {
+  const w = await twoTenants();
+  await seedRun(w, { installationId: 11, repoId: 501, issue: 1, title: 'mine', end: 'pr' });
+  await seedRun(w, { installationId: 22, repoId: 502, issue: 2, title: 'theirs', end: 'pr' });
+  const d = adminData(w);
+
+  const detail = await d.account('nina');
+  assert.equal(detail?.account.login, 'nina');
+  assert.equal(detail?.ledger.runs, 1);
+  assert.deepEqual(detail?.runs.map((r) => r.repo), ['nina/api'], "the other tenant's run is not here");
+
+  assert.equal(await d.account('nobody'), null);
+});
+
+test('account detail: the newest fifteen runs, and not the sixteenth', async () => {
+  const w = world();
+  await install(w, 'busy', 11, { 501: 'busy/repo' });
+  for (let i = 1; i <= 16; i++) {
+    await seedRun(w, { installationId: 11, repoId: 501, issue: i, title: `run ${i}`, end: 'pr' });
+  }
+  const detail = await adminData(w).account('busy');
+  assert.equal(detail?.runs.length, 15);
+  assert.equal(detail?.runs[0]?.issueNumber, 16, 'newest first');
+  assert.equal(detail?.runs.at(-1)?.issueNumber, 2);
+  assert.ok(!detail?.runs.some((r) => r.issueNumber === 1), 'the oldest fell off the end');
+  // The totals still count every run, not just the page.
+  assert.equal(detail?.ledger.runs, 16);
+});
+
+test('account detail: a login is found whatever case it is asked for', async () => {
+  const w = world();
+  w.tenant.ensureAccount('Ada');
+  assert.equal((await adminData(w).account('ADA'))?.account.login, 'Ada');
+});

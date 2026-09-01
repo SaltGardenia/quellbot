@@ -8,8 +8,8 @@
  */
 import type { MemoryActivityStore, MemoryRunStore } from './store.ts';
 import type { AdminStore, RunRecord } from '../../ports/index.ts';
-import type { AdminPulse, AdminRunFilter, AdminRunRow, AdminRunsPage, AdminRunsQuery } from '../../domain/admin.ts';
-import { ADMIN_RUN_FILTERS, bucketErrorCode, fillDays, laneOf } from '../../domain/admin.ts';
+import type { AccountLedger, AdminPulse, AdminRunFilter, AdminRunRow, AdminRunsPage, AdminRunsQuery } from '../../domain/admin.ts';
+import { ADMIN_RUN_FILTERS, ZERO_LEDGER, bucketErrorCode, fillDays, laneOf } from '../../domain/admin.ts';
 import { BLOCKED_STATUSES, LIVE_STATUSES } from '../../domain/feed.ts';
 import type { TenantStore } from '../../tenant/store.ts';
 
@@ -139,6 +139,34 @@ export class MemoryAdminStore implements AdminStore {
     };
   }
 
+  async accountLedgers(): Promise<Map<string, AccountLedger>> {
+    const out = new Map<string, AccountLedger>();
+    const bump = (login: string, f: (l: AccountLedger) => AccountLedger) => {
+      const key = login.toLowerCase();
+      out.set(key, f(out.get(key) ?? { ...ZERO_LEDGER }));
+    };
+    for (const r of await this.allRuns()) {
+      // A run with no installation mapping has no account to credit.
+      const login = this.tenant.accountForInstallation(Number(r.installationId));
+      if (!login) continue;
+      bump(login, (l) => ({
+        runs: l.runs + 1,
+        prs: l.prs + (r.prNumber != null ? 1 : 0),
+        failed: l.failed + ((BLOCKED_STATUSES as readonly string[]).includes(r.status) ? 1 : 0),
+        costCents: l.costCents + r.costCents,
+        lastActiveAt: latest(l.lastActiveAt, r.createdAt),
+      }));
+    }
+    for (const a of this.activity.allActivity()) {
+      bump(a.account, (l) => ({
+        ...l,
+        costCents: l.costCents + a.costCents,
+        lastActiveAt: latest(l.lastActiveAt, a.createdAt),
+      }));
+    }
+    return out;
+  }
+
   private toRow(r: RunRecord): AdminRunRow {
     return {
       id: r.id,
@@ -160,4 +188,11 @@ export class MemoryAdminStore implements AdminStore {
 
 function zeroCounts(): Record<AdminRunFilter, number> {
   return Object.fromEntries(ADMIN_RUN_FILTERS.map((f) => [f, 0])) as Record<AdminRunFilter, number>;
+}
+
+/** The newer of two instants, either of which may be absent. */
+function latest(a: Date | null, b: Date | null): Date | null {
+  if (!a) return b;
+  if (!b) return a;
+  return a > b ? a : b;
 }

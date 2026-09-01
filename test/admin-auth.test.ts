@@ -16,7 +16,7 @@ import { consented, emptyAdminStore, fakeReq, fakeRes, makeDeps } from './dashbo
 import type { TenantStore } from '../src/tenant/store.ts';
 import { encodeRunCursor } from '../src/domain/admin.ts';
 
-const ADMIN_PATHS = ['/app/admin', '/app/admin/runs'];
+const ADMIN_PATHS = ['/app/admin', '/app/admin/runs', '/app/admin/accounts', '/app/admin/accounts/someone'];
 
 function deps(tenant: TenantStore, adminLogins: string[] = []) {
   return makeDeps(tenant, { adminLogins, admin: new AdminData(emptyAdminStore(), tenant) });
@@ -89,13 +89,31 @@ test('admin: the rail offers the operator link only to an operator', async () =>
   assert.match(asAdmin.body, /href="\/app\/admin"/);
 });
 
-test('admin: an unknown path under /app/admin does not fall through to the console', async () => {
+test('admin: an unknown path under /app/admin does not fall through to another view', async () => {
   const tenant = consented('nina');
-  const res = await get('/app/admin/accounts', tenant, ['nina'], 'nina');
-  // Not built yet: it must redirect rather than render some other view under an
-  // admin URL.
+  const res = await get('/app/admin/nonsense', tenant, ['nina'], 'nina');
   assert.equal(res.statusCode, 302);
-  assert.equal(res.headers['location'], '/app');
+  // Back to the operator console, not to the customer one: they are an operator
+  // and the page they asked for simply is not there.
+  assert.equal(res.headers['location'], '/app/admin');
+});
+
+test('admin: a login that never existed reads as missing, not as an error', async () => {
+  const tenant = consented('nina');
+  const res = await get('/app/admin/accounts/ghost', tenant, ['nina'], 'nina');
+  assert.equal(res.statusCode, 200);
+  assert.match(res.body, /No such account/);
+});
+
+test('admin: a hostile login in the path cannot inject markup', async () => {
+  const tenant = consented('nina');
+  const evil = encodeURIComponent('<script>alert(1)</script>');
+  const res = await get(`/app/admin/accounts/${evil}`, tenant, ['nina'], 'nina');
+  assert.equal(res.statusCode, 200);
+  assert.doesNotMatch(res.body, /<script>alert\(1\)/);
+  // And prove it was rendered-and-escaped rather than merely absent: the login
+  // reaches the topbar subtitle whether or not the account exists.
+  assert.match(res.body, /&lt;script&gt;alert\(1\)/);
 });
 
 test('admin: a malformed cursor renders page one, not a phantom page further in', async () => {
@@ -115,4 +133,13 @@ test('admin: a cursor that decoded is offered a way back', async () => {
   const res = await get(`/app/admin/runs?before=${cursor}`, tenant, ['nina'], 'nina');
   assert.equal(res.statusCode, 200);
   assert.match(res.body, /&larr; Newer/);
+});
+
+test('admin: a malformed percent-escape in the path redirects rather than throwing', async () => {
+  const tenant = consented('nina');
+  // decodeURIComponent throws URIError on a lone '%'. An operator typing a URL
+  // badly must land back on the list, not on a 500.
+  const res = await get('/app/admin/accounts/%', tenant, ['nina'], 'nina');
+  assert.equal(res.statusCode, 302);
+  assert.equal(res.headers['location'], '/app/admin/accounts');
 });

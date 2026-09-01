@@ -37,8 +37,9 @@ import {
 import { planForStatus, planNeedsAttention, subscriptionIsBillable } from '../tenant/plan.ts';
 import { isAdminLogin } from '../tenant/admin.ts';
 import { AdminData, PULSE_DAYS } from './admin-data.ts';
-import { ADMIN_RUNS_PAGE_SIZE, viewAdminPulse, viewAdminRuns } from './admin-views.ts';
-import { asAdminRunFilter, decodeRunCursor, encodeRunCursor, type AdminRunsQuery } from '../domain/admin.ts';
+import { ADMIN_RUNS_PAGE_SIZE, viewAdminAccount, viewAdminAccounts, viewAdminPulse, viewAdminRuns } from './admin-views.ts';
+import { ACCOUNTS_PAGE_SIZE, type AccountsQuery } from './admin-data.ts';
+import { asAccountFilter, asAccountSort, asAdminRunFilter, decodeRunCursor, encodeRunCursor, type AdminRunsQuery } from '../domain/admin.ts';
 import type { TenantStore, RepoSettings } from '../tenant/store.ts';
 import { DEFAULT_ACCOUNT_TRIGGERS } from '../tenant/store.ts';
 import type { Alert, AlertStore } from '../ports/index.ts';
@@ -244,7 +245,7 @@ const THEME = 'qb_theme';
 /** Where to land after sign-in; set by /auth/github?next=, honored once. */
 const NEXT = 'qb_next';
 
-type View = 'overview' | 'setup' | 'runs' | 'run' | 'repos' | 'conn' | 'triggers' | 'usage' | 'billing' | 'alerts' | 'admin' | 'adminRuns';
+type View = 'overview' | 'setup' | 'runs' | 'run' | 'repos' | 'conn' | 'triggers' | 'usage' | 'billing' | 'alerts' | 'admin' | 'adminRuns' | 'adminAccounts' | 'adminAccount';
 
 // ------------------------------- plumbing -------------------------------
 
@@ -1023,6 +1024,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     // views
     let view: View = 'overview';
     let runId: string | null = null;
+    let adminLogin: string | null = null;
     if (path === '/app/runs') view = 'runs';
     else if (path.startsWith('/app/run/')) { view = 'run'; runId = decodeURIComponent(path.slice('/app/run/'.length)); }
     else if (path === '/app/repositories') view = 'repos';
@@ -1035,15 +1037,32 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     // The operator surface. Cross-tenant data sits behind these two paths, so
     // the check is here, at the routes, and a non-admin is sent back to their
     // own console rather than shown a 403 that confirms the page exists.
-    else if (path === '/app/admin' || path === '/app/admin/runs') {
+    else if (path === '/app/admin' || path.startsWith('/app/admin/')) {
       // The dependency is part of the gate: with no operator console configured
       // these paths do not exist, and saying so to an admin is still saying it.
       if (!isAdmin || !deps.admin) { redirect(res, '/app'); return true; }
-      view = path === '/app/admin/runs' ? 'adminRuns' : 'admin';
+      if (path === '/app/admin') view = 'admin';
+      else if (path === '/app/admin/runs') view = 'adminRuns';
+      else if (path === '/app/admin/accounts') view = 'adminAccounts';
+      else if (path.startsWith('/app/admin/accounts/')) {
+        view = 'adminAccount';
+        // A login, so cap it the way every other user-supplied segment is: this
+        // becomes a map key and a rendered value. decodeURIComponent throws on a
+        // lone '%', and an operator typing a URL badly should land back on the
+        // list rather than on a 500.
+        try {
+          adminLogin = decodeURIComponent(path.slice('/app/admin/accounts/'.length)).slice(0, 80);
+        } catch {
+          redirect(res, '/app/admin/accounts');
+          return true;
+        }
+        if (!adminLogin) { redirect(res, '/app/admin/accounts'); return true; }
+      }
+      else { redirect(res, '/app/admin'); return true; }
     }
     else if (path !== '/app') { redirect(res, '/app'); return true; }
 
-    html(res, 200, await renderConsole(view, { login, isAdmin, theme, deps, url, runId }));
+    html(res, 200, await renderConsole(view, { login, isAdmin, theme, deps, url, runId, adminLogin }));
     return true;
   }
 
@@ -1071,6 +1090,25 @@ export function adminRunsQueryFrom(url: URL): AdminRunsQuery {
   };
 }
 
+/**
+ * Read the accounts list's narrowing out of the URL. Same rule as every other
+ * parser here: cap what reaches a predicate, and fall back rather than error.
+ */
+export function accountsQueryFrom(url: URL): AccountsQuery {
+  const p = url.searchParams;
+  const q = (p.get('q') ?? '').trim().slice(0, 120);
+  const page = Number.parseInt(p.get('page') ?? '1', 10);
+  return {
+    filter: asAccountFilter(p.get('filter')),
+    sort: asAccountSort(p.get('sort')),
+    ...(q ? { q } : {}),
+    // A page number out of range lands on page one rather than on an empty list
+    // with no way back.
+    page: Number.isFinite(page) && page > 0 ? Math.min(page, 10_000) : 1,
+    limit: ACCOUNTS_PAGE_SIZE,
+  };
+}
+
 // ------------------------------- console render -------------------------------
 
 interface Ctx {
@@ -1080,6 +1118,8 @@ interface Ctx {
   deps: DashboardDeps;
   url: URL;
   runId: string | null;
+  /** The account an operator is drilling into; null on every other view. */
+  adminLogin?: string | null;
 }
 
 export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
@@ -1114,7 +1154,7 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
       deps.listCodexModels(login).catch((): ModelInfo[] => []),
     ]);
     body = viewRepos(deps, login, ctx.url, snap, inst, models, codexModels);
-  } else if (view === 'admin' || view === 'adminRuns') {
+  } else if (view.startsWith('admin')) {
     // Unreachable without the isAdmin gate at the route, and belt-and-braces
     // here too: a view that reads every tenant must never render off a stale
     // assumption about who asked for it.
@@ -1122,6 +1162,14 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
     else if (view === 'admin') {
       const [pulse, plans] = [await deps.admin.pulse(), deps.admin.plans()];
       body = viewAdminPulse(pulse, plans, PULSE_DAYS);
+    } else if (view === 'adminAccounts') {
+      const q = accountsQueryFrom(ctx.url);
+      body = viewAdminAccounts(await deps.admin.accounts(q), q);
+    } else if (view === 'adminAccount') {
+      const detail = ctx.adminLogin ? await deps.admin.account(ctx.adminLogin) : null;
+      body = detail
+        ? viewAdminAccount(detail, new Date())
+        : `<a href="/app/admin/accounts" class="backlink mb16"><span class="arr">&larr;</span>All accounts</a>${emptyState('No such account', 'Nothing has ever signed in under that login.')}`;
     } else {
       const q = adminRunsQueryFrom(ctx.url);
       // The view is told about `before` only when it actually narrowed the
@@ -1160,6 +1208,8 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
     setup: ['Get started', 'first run in minutes'],
     admin: ['Admin', `deployment-wide · last ${PULSE_DAYS} days`],
     adminRuns: ['Admin', 'every run, every tenant'],
+    adminAccounts: ['Admin', 'every account'],
+    adminAccount: ['Admin', ctx.adminLogin ? `@${ctx.adminLogin}` : 'account'],
   };
   const [title, sub] = titles[view];
   return shell({ view, title, sub, ctx, activeCount, snap, body, unread, alerts });
@@ -1446,11 +1496,11 @@ function shell(o: { view: View; title: string; sub: string; ctx: Ctx; activeCoun
   // The rail's spend card is the signed-in account's OWN month. On the operator
   // pages every other number is deployment-wide, so leaving it there invites
   // reading one personal figure as a company one.
-  const ownSpend = o.view !== 'admin' && o.view !== 'adminRuns';
+  const ownSpend = !o.view.startsWith('admin');
   const nav = (v: View | 'run', href: string, label: string, icon: string, extra = '') => {
     // A detail page keeps its list's entry lit: /app/run/:id belongs to Runs,
     // and both operator pages belong to the one Admin entry.
-    const on = o.view === v || (v === 'runs' && o.view === 'run') || (v === 'admin' && o.view === 'adminRuns');
+    const on = o.view === v || (v === 'runs' && o.view === 'run') || (v === 'admin' && o.view.startsWith('admin'));
     return `<a href="${href}" class="navlink${on ? ' on' : ''}" aria-label="${label}"${on ? ' aria-current="page"' : ''}>${icon}<span>${label}</span>${extra}</a>`;
   };
   return `<!doctype html><html lang="en" data-theme="${theme}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>quellbot &middot; ${escapeHtml(o.title)}</title>${HEAD}</head><body>

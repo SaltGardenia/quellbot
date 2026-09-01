@@ -17,8 +17,11 @@
  */
 import type { AdminStore } from '../ports/index.ts';
 import type { TenantStore } from '../tenant/store.ts';
-import type { AdminPulse, AdminRunRow, AdminRunsQuery } from '../domain/admin.ts';
-import { mrrCents } from '../domain/admin.ts';
+import type { AccountFilter, AccountLedger, AccountSort, AdminPulse, AdminRunRow, AdminRunsQuery } from '../domain/admin.ts';
+import { ZERO_LEDGER, mrrCents } from '../domain/admin.ts';
+import type { Account, RepoSettings } from '../tenant/store.ts';
+import type { PlanId } from '../tenant/plan.ts';
+import type { CredentialKind } from '../domain/types.ts';
 import { planForStatus, planNeedsAttention, statusEntitlesPro } from '../tenant/plan.ts';
 
 /** The window every Pulse tile and chart is drawn against. */
@@ -38,6 +41,75 @@ export interface AdminPlans {
   cancelling: number;
   /** Renewals falling inside the next 14 days. */
   renewingSoon: number;
+}
+
+/** How many accounts one page of the list shows. */
+export const ACCOUNTS_PAGE_SIZE = 25;
+
+/** Something about an account that wants a person to look at it. */
+export type AccountFlag =
+  | 'payment_failed'
+  | 'payment_retrying'
+  | 'codex_rejected'
+  | 'no_model_credential'
+  | 'no_runner';
+
+export const ACCOUNT_FLAG_LABELS: Record<AccountFlag, { label: string; tone: 'bad' | 'warn' | 'dim' }> = {
+  payment_failed: { label: 'Payment failed', tone: 'bad' },
+  payment_retrying: { label: 'Payment retrying', tone: 'warn' },
+  codex_rejected: { label: 'Codex disconnected', tone: 'bad' },
+  no_model_credential: { label: 'No model', tone: 'dim' },
+  no_runner: { label: 'No runner', tone: 'dim' },
+};
+
+export interface AccountsQuery {
+  filter: AccountFilter;
+  sort: AccountSort;
+  q?: string;
+  page: number;
+  limit: number;
+}
+
+export interface AccountRow {
+  login: string;
+  createdAt: Date;
+  invitedBy: string;
+  email?: string;
+  plan: PlanId;
+  subscriptionStatus?: string;
+  planId?: string;
+  renewsAt?: Date;
+  deletedAt?: Date;
+  isAdmin: boolean;
+  ledger: AccountLedger;
+  installations: number;
+  repos: number;
+  flags: AccountFlag[];
+}
+
+export interface AccountsPage {
+  rows: AccountRow[];
+  total: number;
+  page: number;
+  pages: number;
+  counts: Record<AccountFilter, number>;
+  /** The instant the page was built, so "last active" is relative to one clock. */
+  now: Date;
+}
+
+/** Everything the support view shows about one account. */
+export interface AccountDetail {
+  account: Account;
+  ledger: AccountLedger;
+  flags: AccountFlag[];
+  claude: { kind: CredentialKind; lastFour: string } | null;
+  codex: { kind: string; lastFour: string } | null;
+  codexRejectedAt: Date | null;
+  fly: { app: string; image: string; lastFour: string } | null;
+  installationIds: bigint[];
+  repos: Array<{ repo: string; settings: RepoSettings }>;
+  runs: AdminRunView[];
+  monthlyCapCents: number | null;
 }
 
 /** One row of the admin run list, with the account resolved. */
@@ -108,6 +180,131 @@ export class AdminData {
       ) renewingSoon += 1;
     }
     return { byPlan, pro, free, mrrCents: mrrCents(byPlan), needsAttention, cancelling, renewingSoon };
+  }
+
+  /**
+   * One page of the accounts list.
+   *
+   * Paged by slicing a sorted array rather than by keyset, unlike the run feed.
+   * That is not an oversight: the account map is already fully in memory
+   * (TenantStore hydrates it at boot), the ledger totals arrive as one grouped
+   * query whatever the page, and the sort keys the operator wants (spend, last
+   * active) are computed from the join rather than indexed. Keyset paging buys
+   * nothing here and would cost the ability to sort.
+   */
+  async accounts(query: AccountsQuery): Promise<AccountsPage> {
+    const ledgers = await this.store.accountLedgers();
+    const now = this.now();
+    const q = query.q?.trim().toLowerCase() ?? '';
+
+    const all: AccountRow[] = this.tenant.listAccounts().map((a) => {
+      const key = a.login.toLowerCase();
+      const status = a.subscriptionStatus;
+      const ledger = ledgers.get(key) ?? { ...ZERO_LEDGER };
+      return {
+        login: a.login,
+        createdAt: a.createdAt,
+        invitedBy: a.invitedBy,
+        ...(a.email ? { email: a.email } : {}),
+        plan: planForStatus(status),
+        ...(status ? { subscriptionStatus: status } : {}),
+        ...(a.planId ? { planId: a.planId } : {}),
+        ...(a.subscriptionRenewsAt ? { renewsAt: a.subscriptionRenewsAt } : {}),
+        ...(a.deletedAt ? { deletedAt: a.deletedAt } : {}),
+        isAdmin: a.role === 'admin',
+        ledger,
+        installations: this.tenant.installationsForAccount(key).length,
+        repos: this.tenant.listRepoSettingsForAccount(key).length,
+        flags: this.flagsFor(key, a.deletedAt ? undefined : status),
+      };
+    });
+
+    const matching = all.filter((r) => {
+      if (q && !r.login.toLowerCase().includes(q) && !(r.email ?? '').toLowerCase().includes(q)) return false;
+      switch (query.filter) {
+        // Deleted accounts are their own bucket rather than a badge in every
+        // other one: an operator counting customers is not counting them.
+        case 'deleted': return Boolean(r.deletedAt);
+        case 'pro': return !r.deletedAt && r.plan === 'pro';
+        case 'free': return !r.deletedAt && r.plan === 'free';
+        case 'attention': return !r.deletedAt && r.flags.length > 0;
+        default: return !r.deletedAt;
+      }
+    });
+
+    const ms = (d: Date | null | undefined) => (d ? d.getTime() : 0);
+    matching.sort((a, b) => {
+      switch (query.sort) {
+        case 'newest': return ms(b.createdAt) - ms(a.createdAt);
+        case 'spend': return b.ledger.costCents - a.ledger.costCents;
+        case 'runs': return b.ledger.runs - a.ledger.runs;
+        default: return ms(b.ledger.lastActiveAt) - ms(a.ledger.lastActiveAt);
+      }
+    });
+
+    // Clamp to what actually exists. Narrowing the list while on page 3 would
+    // otherwise answer "page 3 of 1" with no rows, hiding the match that is
+    // sitting on page 1.
+    const pages = Math.max(1, Math.ceil(matching.length / query.limit));
+    const page = Math.min(Math.max(1, query.page), pages);
+    const start = (page - 1) * query.limit;
+    return {
+      rows: matching.slice(start, start + query.limit),
+      total: matching.length,
+      page,
+      pages,
+      counts: {
+        all: all.filter((r) => !r.deletedAt).length,
+        pro: all.filter((r) => !r.deletedAt && r.plan === 'pro').length,
+        free: all.filter((r) => !r.deletedAt && r.plan === 'free').length,
+        attention: all.filter((r) => !r.deletedAt && r.flags.length > 0).length,
+        deleted: all.filter((r) => Boolean(r.deletedAt)).length,
+      },
+      now,
+    };
+  }
+
+  /**
+   * What is wrong with this account, in the operator's words.
+   *
+   * Only things that need someone to do something. A free account with no
+   * credential has not failed at anything, so "cannot run" is reported for an
+   * account that has connected nothing at all, which is the stalled-onboarding
+   * signal, not a fault.
+   */
+  private flagsFor(login: string, status: string | undefined): AccountFlag[] {
+    const flags: AccountFlag[] = [];
+    if (planNeedsAttention(status)) flags.push(status === 'failed' ? 'payment_failed' : 'payment_retrying');
+    if (this.tenant.codexRejectedAt(login)) flags.push('codex_rejected');
+    const hasModel = Boolean(this.tenant.accountCredentialInfo(login) ?? this.tenant.accountCodexCredentialInfo(login));
+    if (!hasModel) flags.push('no_model_credential');
+    if (!this.tenant.accountFlyInfo(login)) flags.push('no_runner');
+    return flags;
+  }
+
+  /** Everything about one account, for support. Null when there is no such account. */
+  async account(login: string): Promise<AccountDetail | null> {
+    const acct = this.tenant.getAccount(login);
+    if (!acct) return null;
+    const key = acct.login.toLowerCase();
+    const installationIds = this.tenant.installationsForAccount(key).map((id) => BigInt(id));
+    const [ledgers, runs] = await Promise.all([
+      this.store.accountLedgers(),
+      this.store.runsPage({ limit: 15, filter: 'all', installationIds }),
+    ]);
+    return {
+      account: acct,
+      ledger: ledgers.get(key) ?? { ...ZERO_LEDGER },
+      flags: this.flagsFor(key, acct.deletedAt ? undefined : acct.subscriptionStatus),
+      claude: this.tenant.accountCredentialInfo(key),
+      codex: this.tenant.accountCodexCredentialInfo(key),
+      codexRejectedAt: this.tenant.codexRejectedAt(key),
+      fly: this.tenant.accountFlyInfo(key),
+      installationIds,
+      repos: this.tenant.listRepoSettingsForAccount(key),
+      runs: runs.rows.map((r) => ({ ...r, login: acct.login })),
+      monthlyCapCents: acct.monthlyCapCents ?? null,
+    };
   }
 
   async runs(query: AdminRunsQuery): Promise<AdminRunsView> {

@@ -187,6 +187,55 @@ export interface AdminRunsPage {
   next: { createdAt: Date; id: string } | null;
 }
 
+/**
+ * What one account has done, all time, summed from both ledgers.
+ *
+ * Keyed by lowercased login. Fix runs are keyed by installation and activity by
+ * login, so the run half is resolved through installations_map before the two
+ * are added; an account with no installation contributes only its activity.
+ */
+export interface AccountLedger {
+  runs: number;
+  prs: number;
+  failed: number;
+  costCents: number;
+  /** The newest row in either ledger; null for an account that has done nothing. */
+  lastActiveAt: Date | null;
+}
+
+export const ZERO_LEDGER: AccountLedger = { runs: 0, prs: 0, failed: 0, costCents: 0, lastActiveAt: null };
+
+/** The chips on the admin accounts list. */
+export const ACCOUNT_FILTERS = ['all', 'pro', 'free', 'attention', 'deleted'] as const;
+export type AccountFilter = (typeof ACCOUNT_FILTERS)[number];
+
+export function asAccountFilter(v: string | null | undefined): AccountFilter {
+  return (ACCOUNT_FILTERS as readonly string[]).includes(v ?? '') ? (v as AccountFilter) : 'all';
+}
+
+export const ACCOUNT_FILTER_LABELS: Record<AccountFilter, string> = {
+  all: 'All',
+  pro: 'Pro',
+  free: 'Free',
+  attention: 'Needs attention',
+  deleted: 'Deleted',
+};
+
+/** How the accounts list is ordered. */
+export const ACCOUNT_SORTS = ['recent', 'newest', 'spend', 'runs'] as const;
+export type AccountSort = (typeof ACCOUNT_SORTS)[number];
+
+export function asAccountSort(v: string | null | undefined): AccountSort {
+  return (ACCOUNT_SORTS as readonly string[]).includes(v ?? '') ? (v as AccountSort) : 'recent';
+}
+
+export const ACCOUNT_SORT_LABELS: Record<AccountSort, string> = {
+  recent: 'Last active',
+  newest: 'Newest',
+  spend: 'Spend',
+  runs: 'Runs',
+};
+
 /** Whether a run's model id belongs to the codex lane. Prefix, as in SQL. */
 export function laneOf(model: string): 'claude' | 'codex' {
   return model.startsWith('claude') ? 'claude' : 'codex';
