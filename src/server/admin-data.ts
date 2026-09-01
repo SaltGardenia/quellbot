@@ -43,8 +43,12 @@ export interface AdminPlans {
   renewingSoon: number;
 }
 
-/** How many accounts one page of the list shows. */
+/** How many accounts one page of the list shows by default. */
 export const ACCOUNTS_PAGE_SIZE = 25;
+
+/** The page sizes an operator can pick. Capped, because this list is sorted and
+ *  sliced in the process rather than in the database. */
+export const ACCOUNT_PAGE_SIZES = [25, 50, 100] as const;
 
 /** Something about an account that wants a person to look at it. */
 export type AccountFlag =

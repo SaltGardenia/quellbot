@@ -143,3 +143,50 @@ test('admin: a malformed percent-escape in the path redirects rather than throwi
   assert.equal(res.statusCode, 302);
   assert.equal(res.headers['location'], '/app/admin/accounts');
 });
+
+test('admin: an unoffered page size falls back to the default', async () => {
+  const tenant = consented('nina');
+  const res = await get('/app/admin/accounts?per=99999', tenant, ['nina'], 'nina');
+  assert.equal(res.statusCode, 200);
+  // The 25 chip is the selected one, so the absurd size was refused rather than
+  // honoured into a ten-thousand-row render.
+  assert.match(res.body, /class="chip xs on"[^>]*>25</);
+});
+
+test('admin: a deployment with no mailer still offers a way to reach support', async () => {
+  const tenant = consented('nina');
+  const res = fakeRes();
+  // makeDeps configures no sendFeedback, which is a real configuration (local,
+  // CI, a deployment with no Resend key). Removing the billing card must not
+  // leave that console with no support route at all.
+  await handleDashboard(fakeReq('GET', '/app/billing', { login: 'nina' }), res, deps(tenant, []));
+  assert.equal(res.statusCode, 200);
+  assert.match(res.body, /mailto:support@quellbot\.dev/);
+});
+
+test('admin: the billing page no longer carries a second feedback door', async () => {
+  const tenant = consented('nina');
+  const res = fakeRes();
+  // A deployment with a mailer, so the floating widget actually renders: the
+  // point is that it is the ONE way in, not that neither exists.
+  const withMailer = { ...deps(tenant, []), sendFeedback: async () => ({ ok: true }) };
+  await handleDashboard(fakeReq('GET', '/app/billing', { login: 'nina' }), res, withMailer);
+  assert.equal(res.statusCode, 200);
+  assert.doesNotMatch(res.body, /Support &amp; feedback/);
+  assert.match(res.body, /id="fbopen"/);
+});
+
+test('admin: an account row is a row, and the way into it is a real link', async () => {
+  const tenant = consented('nina');
+  tenant.ensureAccount('someone');
+  const res = await get('/app/admin/accounts', tenant, ['nina'], 'nina');
+  assert.equal(res.statusCode, 200);
+  // role="row" on an anchor replaces its native link role, so a screen reader
+  // hears a focusable row that never says it navigates. The row is a row and
+  // the login is an anchor; the stretched pseudo-element does the rest.
+  assert.doesNotMatch(res.body, /<a[^>]*role="row"/);
+  assert.match(res.body, /<div role="row" class="admrow">/);
+  assert.match(res.body, /<a class="rowlink" href="\/app\/admin\/accounts\/someone">/);
+  // And the sort control stays operable, with the sort state on the header.
+  assert.match(res.body, /role="columnheader"[^>]*aria-sort="descending"/);
+});

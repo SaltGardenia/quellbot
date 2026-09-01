@@ -440,3 +440,14 @@ test('account detail: a login is found whatever case it is asked for', async () 
   w.tenant.ensureAccount('Ada');
   assert.equal((await adminData(w).account('ADA'))?.account.login, 'Ada');
 });
+
+test('accounts: the page size is only ever one we offered', async () => {
+  const w = world();
+  for (let i = 0; i < 30; i++) w.tenant.ensureAccount(`user-${i}`);
+  const d = adminData(w);
+  // The list is sliced in the process, so an arbitrary size is a way to ask us
+  // to render ten thousand rows. dashboard.ts refuses one; this pins that the
+  // data layer honours what it is given.
+  assert.equal((await d.accounts({ filter: 'all', sort: 'recent', page: 1, limit: 25 })).rows.length, 25);
+  assert.equal((await d.accounts({ filter: 'all', sort: 'recent', page: 1, limit: 50 })).rows.length, 30);
+});

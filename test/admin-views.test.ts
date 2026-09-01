@@ -106,3 +106,30 @@ test('pulse: another tenant\'s repository name cannot inject markup', () => {
   assert.doesNotMatch(html, /<script>alert\(2\)/);
   assert.match(html, /&lt;img src=x/);
 });
+
+test('pulse: a rate with no previous window says how many points, not just a number', () => {
+  const html = viewAdminPulse(
+    pulse({ runs: { window: 20, prevWindow: 0, failedWindow: 3, failedPrevWindow: 0 } }),
+    PLANS,
+    30,
+  );
+  // "+15" beside "15%" could be fifteen points or fifteen runs.
+  assert.equal(deltaAfter(html, '15%'), '+15 pts');
+});
+
+test('pulse: both lists are bounded scrollers rather than cards that grow forever', () => {
+  const many = Array.from({ length: 20 }, (_, i) => ({
+    login: `user-${i}`, createdAt: NOW, invitedBy: 'oauth',
+  }));
+  const html = viewAdminPulse({ ...pulse(), recentSignups: many }, PLANS, 30);
+  assert.equal((html.match(/class="admscroll"/g) ?? []).length, 2, 'signups and failures both');
+  assert.equal((html.match(/@user-/g) ?? []).length, 20);
+});
+
+test('pulse: failures sit under the chart that explains them, not across the page', () => {
+  const html = viewAdminPulse(pulse(), PLANS, 30);
+  const grid = html.indexOf('<div class="grid2">');
+  const failures = html.indexOf('Recent failures');
+  const gridEnd = html.indexOf('<p class="dim xs mt12">');
+  assert.ok(grid < failures && failures < gridEnd, 'inside the two-column grid, not after it');
+});

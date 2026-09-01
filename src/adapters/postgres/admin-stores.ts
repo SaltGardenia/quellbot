@@ -23,7 +23,7 @@
 import type postgres from 'postgres';
 import type { AdminStore } from '../../ports/index.ts';
 import type { AccountLedger, AdminPulse, AdminRunRow, AdminRunsPage, AdminRunFilter, AdminRunsQuery } from '../../domain/admin.ts';
-import { ADMIN_RUN_FILTERS, ZERO_LEDGER, bucketErrorCode, fillDays } from '../../domain/admin.ts';
+import { ADMIN_RUN_FILTERS, PULSE_LIST_ROWS, ZERO_LEDGER, bucketErrorCode, fillDays } from '../../domain/admin.ts';
 import { BLOCKED_STATUSES, LIVE_STATUSES } from '../../domain/feed.ts';
 
 type Sql = ReturnType<typeof postgres>;
@@ -59,7 +59,7 @@ export class PgAdminStore implements AdminStore {
         from accounts where created_at >= ${win} group by 1`,
       this.sql`
         select login, created_at, invited_by
-        from accounts order by created_at desc limit 10`,
+        from accounts order by created_at desc limit ${PULSE_LIST_ROWS}`,
       // A run "failed" here means it ended in a state the operator would want to
       // look at: the blocked set (policy, budget, timeout, provider error,
       // refused, error), never no_fix, which is an honest outcome rather than a
@@ -107,7 +107,7 @@ export class PgAdminStore implements AdminStore {
                coalesce(n.full_name, 'repo:' || r.repo_id) as repo
         from runs r left join repo_names n on n.repo_id = r.repo_id
         where r.status in ${blocked}
-        order by r.created_at desc limit 10`,
+        order by r.created_at desc limit ${PULSE_LIST_ROWS}`,
       // Only runs that actually ended badly, and the status stands in when no
       // code was recorded (a policy block records none), so this totals to
       // failed_window rather than to some smaller number beside it.

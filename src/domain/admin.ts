@@ -87,6 +87,15 @@ export const ADMIN_RUN_FILTER_LABELS: Record<AdminRunFilter, string> = {
   prs: 'Opened a PR',
 };
 
+/**
+ * How many rows the Pulse page's two lists carry.
+ *
+ * Both are bounded scrollers, so this is what is worth scrolling rather than
+ * what fits on screen: the operator wants to see the shape of the last few
+ * weeks of signups without leaving the page.
+ */
+export const PULSE_LIST_ROWS = 20;
+
 /** A day bucket in a series. `day` is a UTC 'YYYY-MM-DD' key. */
 export interface DayBucket {
   day: string;
@@ -128,9 +137,9 @@ export interface AdminPulse {
   };
   /** Distinct accounts that produced a run or an activity row in the window. */
   activeAccounts: number;
-  /** Newest accounts first. */
+  /** Newest accounts first, at most PULSE_LIST_ROWS of them. */
   recentSignups: ReadonlyArray<{ login: string; createdAt: Date; invitedBy: string }>;
-  /** Newest failures first, across every tenant. */
+  /** Newest failures first, across every tenant, at most PULSE_LIST_ROWS. */
   recentFailures: ReadonlyArray<AdminRunRow>;
   /**
    * Why runs ended badly over the window, biggest first.

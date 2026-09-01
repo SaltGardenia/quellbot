@@ -38,7 +38,7 @@ import { planForStatus, planNeedsAttention, subscriptionIsBillable } from '../te
 import { isAdminLogin } from '../tenant/admin.ts';
 import { AdminData, PULSE_DAYS } from './admin-data.ts';
 import { ADMIN_RUNS_PAGE_SIZE, viewAdminAccount, viewAdminAccounts, viewAdminPulse, viewAdminRuns } from './admin-views.ts';
-import { ACCOUNTS_PAGE_SIZE, type AccountsQuery } from './admin-data.ts';
+import { ACCOUNTS_PAGE_SIZE, ACCOUNT_PAGE_SIZES, type AccountsQuery } from './admin-data.ts';
 import { asAccountFilter, asAccountSort, asAdminRunFilter, decodeRunCursor, encodeRunCursor, type AdminRunsQuery } from '../domain/admin.ts';
 import type { TenantStore, RepoSettings } from '../tenant/store.ts';
 import { DEFAULT_ACCOUNT_TRIGGERS } from '../tenant/store.ts';
@@ -1098,14 +1098,17 @@ export function accountsQueryFrom(url: URL): AccountsQuery {
   const p = url.searchParams;
   const q = (p.get('q') ?? '').trim().slice(0, 120);
   const page = Number.parseInt(p.get('page') ?? '1', 10);
+  const per = Number.parseInt(p.get('per') ?? '', 10);
   return {
     filter: asAccountFilter(p.get('filter')),
     sort: asAccountSort(p.get('sort')),
     ...(q ? { q } : {}),
     // A page number out of range lands on page one rather than on an empty list
-    // with no way back.
+    // with no way back. AdminData.accounts clamps it again against what exists.
     page: Number.isFinite(page) && page > 0 ? Math.min(page, 10_000) : 1,
-    limit: ACCOUNTS_PAGE_SIZE,
+    // A page size only off the offered list: this one is sliced in the process,
+    // so an arbitrary ?per= is a way to ask us to render ten thousand rows.
+    limit: (ACCOUNT_PAGE_SIZES as readonly number[]).includes(per) ? per : ACCOUNTS_PAGE_SIZE,
   };
 }
 
@@ -1611,7 +1614,13 @@ ${SELECT_SCRIPT}
  */
 function feedbackWidget(ctx: Ctx): string {
   const { deps, login } = ctx;
-  if (!deps.sendFeedback) return '';
+  // No mailer on this deployment, so there is nothing to submit a form to. The
+  // button stays, as a mailto: every page keeps one way to reach us, and the
+  // alternative is a console with no support route at all. This is also why the
+  // billing page no longer carries its own card, and it must keep being true.
+  if (!deps.sendFeedback) {
+    return `<a class="fab" href="mailto:${SUPPORT_EMAIL}">${icon('mail', 16)}<span>Email support</span></a>`;
+  }
   const plan = planForStatus(deps.tenant.subscriptionStatus(login));
   const email = deps.tenant.getAccount(login)?.email ?? '';
   const promise = feedbackPromise(plan);
@@ -3178,16 +3187,6 @@ function viewBilling(deps: DashboardDeps, login: string, isAdmin: boolean, url: 
     </div>
   </div>`;
 
-  // The same widget that floats on every page, opened from here. One path,
-  // one promise: a second mailto beside it would be a second, quieter queue
-  // with no context attached and no stated answer time.
-  const supportCard = `<div class="card">
-    <div class="cardhead"><span class="cardtitle">Support &amp; feedback</span></div>
-    <p class="dim" style="margin:0 0 10px;font-size:13px;line-height:1.6">Something broken, confusing or missing? Send it from the feedback button in the corner of any page. It arrives with the page you were on and your plan already attached, so nobody has to ask.</p>
-    <p class="dim" style="margin:0 0 12px;font-size:13px;line-height:1.6">${escapeHtml(feedbackPromise(plan))} You can also write to <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a> if you would rather.</p>
-    ${deps.sendFeedback ? `<button type="button" class="btn btns sm" data-fb-open>${icon('message-square', 14)}Send feedback</button>` : `<a class="btn btns sm" href="mailto:${SUPPORT_EMAIL}">${icon('mail', 14)}Email support</a>`}
-  </div>`;
-
   const planCards = pro
     ? `<div class="card">
         <div class="row-c gap12" style="align-items:flex-start">
@@ -3241,7 +3240,7 @@ function viewBilling(deps: DashboardDeps, login: string, isAdmin: boolean, url: 
     ${attention ? `<div class="banner bad"><div class="ico">${icon('circle-alert', 16)}</div><div class="msg">Your last payment did not go through, so the subscription is on hold. Private repositories keep working while the card is retried. Update your payment method to clear it.</div></div>` : ''}
     ${status === 'cancelled' ? `<div class="banner"><div class="msg">Cancelled. Private repositories keep working until ${renews ? escapeHtml(renews.toISOString().slice(0, 10)) : 'the end of the paid period'}, then the account drops to Free. Nothing is deleted.</div></div>` : ''}
     <div class="profilegrid">
-      <div class="col">${accountCard}${supportCard}</div>
+      <div class="col">${accountCard}</div>
       <div class="col">${planCards}</div>
     </div>
     <p class="footnote">There is no usage metering because there is nothing to meter: you connect <b>your own</b> model credential and <b>your own</b> Fly account, so every run is already billed to you by those providers at their prices. Payments are handled by <b>Dodo Payments</b>, our merchant of record; card details never reach quellbot. Cancel any time; full refund within 14 days of your first payment. <a href="https://quellbot.dev/refunds" target="_blank" rel="noopener">Refund policy</a>.</p>
@@ -3536,6 +3535,52 @@ input[type="checkbox"]:disabled:hover{border-color:var(--line2)}
 .repopick select{font:500 13px/1 var(--sans);padding:7px 26px 7px 11px;border-radius:var(--r-full);border:1px solid var(--line);background:var(--panel);color:var(--dim);cursor:pointer;max-width:230px}
 .repopick .qbsel{max-width:230px}
 .repopick .qbsel-btn{font:500 13px/1 var(--sans);padding:8px 11px;border-radius:var(--r-full);border-color:var(--line);background:var(--panel);color:var(--dim)}
+/* ---- operator console ----
+   A table, not a feed: this surface exists to compare accounts against each
+   other on the same axes, and a stack of prose rows makes you read every one to
+   compare any two. Grid rather than <table> so a row can be one <a>. */
+.admtools{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:16px}
+.admtools .searchbox{flex:1 1 240px;max-width:340px}
+.chips.inline{margin-bottom:0}
+.chip.xs{padding:5px 10px;font-size:12px}
+.admtable{overflow:hidden}
+.admrow{position:relative;display:grid;grid-template-columns:minmax(0,2fr) 88px minmax(0,1.4fr) 96px 112px 104px 110px;align-items:center;gap:12px;padding:12px 20px;border-top:1px solid var(--line);color:inherit;transition:background var(--dur-1) var(--ease-out)}
+.admrow:first-of-type{border-top:none}
+.admrow:hover{background:var(--panel2)}
+/* The stretched link: the anchor keeps its own role and its own focus, and its
+   pseudo-element makes the whole row the click target. */
+.admrow .rowlink::after{content:'';position:absolute;inset:0}
+.admrow:has(.rowlink:focus-visible){background:var(--panel2);box-shadow:var(--ring-focus)}
+.admhead{padding:10px 20px;border-top:none;background:var(--bg2);position:sticky;top:0;z-index:1}
+.admth,.admth-h{font:600 var(--fs-label)/1 var(--mono);letter-spacing:var(--ls-wide);text-transform:uppercase;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.admth-h>a{color:inherit}
+a.admth-s{color:var(--faint);transition:var(--t-color)}
+a.admth-s:hover{color:var(--ink)}
+.admth-s.on{color:var(--accent)}
+.admth .arrow{font-size:11px}
+.admrow .c-n,.admrow .c-when{text-align:right}
+.admrow .c-flags{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.admrow .who{font-size:13.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.admrow .sub{margin-top:3px;font-size:11.5px;color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.admrow .num{font:500 13.5px/1 var(--mono);font-variant-numeric:tabular-nums}
+.admrow .c-when{font-size:12px;color:var(--faint);font-variant-numeric:tabular-nums}
+.admrow .c-n .sub{text-align:right}
+.admfoot{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 20px;border-top:1px solid var(--line);background:var(--bg2)}
+/* Bounded, so a card that fills up scrolls instead of pushing the page down
+   forever. Same rule the Overview's waiting card follows. */
+.admscroll{max-height:392px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
+@media (max-width:1180px){
+  /* Below this the seven columns stop lining up, so the row becomes a card:
+     identity and flags on top, the numbers in a row under them. */
+  .admhead{display:none}
+  .admrow{grid-template-columns:1fr auto;gap:8px 12px;padding:14px 18px}
+  .admrow .c-who{grid-column:1}
+  .admrow .c-plan{grid-column:2;justify-self:end}
+  .admrow .c-flags{grid-column:1/-1;justify-content:flex-start}
+  .admrow .c-n,.admrow .c-when{grid-column:auto;text-align:left}
+  .admrow .c-n .sub{text-align:left}
+  .admrow .c-when::before{content:attr(data-l) ' ';color:var(--faint)}
+}
 .streampager{display:flex;align-items:center;gap:10px;margin-top:18px}
 .streampager .pgnote{flex:1;text-align:center}
 .streampager .off{visibility:hidden}
@@ -4100,7 +4145,7 @@ details>summary::-webkit-details-marker{display:none}
   .side-logo{padding:0 6px 0 2px}.spendcard,.legalrow,.acct-id{display:none}.side-foot{margin-left:auto;flex:none}.acct{border-top:none;padding-top:0;gap:10px}
   .nav{flex-direction:row;gap:4px}.navlink span:not(.navbadge),.navsect{display:none}.navlink{padding:9px}
   .navbadge{margin-left:6px;padding:2px 5px}
-  main{padding:22px 18px 70px}.topbar{padding:14px 18px;flex-wrap:wrap;row-gap:10px}.searchbox{display:none}.popover{right:18px;left:18px;width:auto}
+  main{padding:22px 18px 70px}.topbar{padding:14px 18px;flex-wrap:wrap;row-gap:10px}.topbar .searchbox{display:none}.popover{right:18px;left:18px;width:auto}
 }
 @media(max-width:1100px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:860px){

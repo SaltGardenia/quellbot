@@ -9,7 +9,7 @@
 import type { MemoryActivityStore, MemoryRunStore } from './store.ts';
 import type { AdminStore, RunRecord } from '../../ports/index.ts';
 import type { AccountLedger, AdminPulse, AdminRunFilter, AdminRunRow, AdminRunsPage, AdminRunsQuery } from '../../domain/admin.ts';
-import { ADMIN_RUN_FILTERS, ZERO_LEDGER, bucketErrorCode, fillDays, laneOf } from '../../domain/admin.ts';
+import { ADMIN_RUN_FILTERS, PULSE_LIST_ROWS, ZERO_LEDGER, bucketErrorCode, fillDays, laneOf } from '../../domain/admin.ts';
 import { BLOCKED_STATUSES, LIVE_STATUSES } from '../../domain/feed.ts';
 import type { TenantStore } from '../../tenant/store.ts';
 
@@ -93,9 +93,9 @@ export class MemoryAdminStore implements AdminStore {
       activeAccounts: active.size,
       recentSignups: [...accounts]
         .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
-        .slice(0, 10)
+        .slice(0, PULSE_LIST_ROWS)
         .map((a) => ({ login: a.login, createdAt: a.createdAt, invitedBy: a.invitedBy })),
-      recentFailures: runs.filter(failed).slice(0, 10).map((r) => this.toRow(r)),
+      recentFailures: runs.filter(failed).slice(0, PULSE_LIST_ROWS).map((r) => this.toRow(r)),
       errorBuckets: [...errors.entries()].map(([code, n]) => ({ code, n })).sort((x, y) => y.n - x.n),
     };
   }
