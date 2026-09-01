@@ -303,3 +303,21 @@ alter table repo_settings add column if not exists model text;
 -- stored separately from the claude one (mixing them hands a Claude id to codex).
 alter table repo_settings add column if not exists codex_model text;
 alter table repo_settings add column if not exists enabled boolean not null default true;
+
+-- ---------------------------------------------------------------------------
+-- Admin console (deployment-wide reads).
+--
+-- Every other index on runs and activity leads with the tenant key
+-- (installation_id / account), because every other read is scoped to one
+-- account. The operator's console asks the opposite question, "what happened
+-- across the whole deployment in the last N days", and none of those indexes
+-- can serve it: a leading-column mismatch means a sequential scan whatever the
+-- date predicate says. These four are the covering half of that question.
+--
+-- Appended at the end deliberately: this file is applied top to bottom, and an
+-- index that names a table declared below it fails (see the note above the
+-- repo_settings alters).
+create index if not exists runs_recent_idx on runs (created_at desc);
+create index if not exists runs_status_recent_idx on runs (status, created_at desc);
+create index if not exists activity_recent_idx on activity (created_at desc);
+create index if not exists accounts_created_idx on accounts (created_at desc);

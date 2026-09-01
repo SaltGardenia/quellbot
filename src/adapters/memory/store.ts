@@ -459,6 +459,13 @@ export class MemoryActivityStore implements ActivityStore {
     const key = account.toLowerCase();
     return this.rows.filter((r) => r.account === key).sort((x, y) => y.createdAt.getTime() - x.createdAt.getTime()).slice(0, limit);
   }
+  /**
+   * Every row, unscoped. The dev/test mirror of the cross-tenant reads the
+   * Postgres admin store does in SQL; nothing on the console path may call it.
+   */
+  allActivity(): readonly Activity[] {
+    return this.rows;
+  }
   async monthlySpend(account: string, month: string): Promise<number> {
     const key = account.toLowerCase();
     let total = 0;

@@ -333,3 +333,37 @@ test('postgres: pull-request state narrows the waiting list, per tenant', opts, 
     await sql.end();
   }
 });
+
+test('postgres: the admin store counts one active account whatever case its rows carry', opts, async () => {
+  const postgres = (await import('postgres')).default;
+  const { PgAdminStore } = await import('../src/adapters/postgres/admin-stores.ts');
+  const sql = postgres(URL!);
+
+  try {
+    // Written raw, deliberately. Every write path in the app lowercases on the
+    // way in, so seeding through the stores would prove nothing about the SQL:
+    // the point is that a row from before those paths normalised, or from a
+    // hand-edit, must not turn one person into two.
+    const uniq = Number(process.hrtime.bigint() % 1_000_000_000n);
+    const login = `Case-${uniq}`;
+    const installationId = BigInt(uniq);
+    const repoId = BigInt(uniq);
+
+    const before = (await new PgAdminStore(sql).pulse(30)).activeAccounts;
+
+    await sql`insert into accounts (login, invited_by) values (${login.toLowerCase()}, 'test')
+              on conflict (login) do nothing`;
+    await sql`insert into installations_map (installation_id, account_login) values (${String(installationId)}, ${login})
+              on conflict (installation_id) do update set account_login = excluded.account_login`;
+    await sql`insert into runs (installation_id, repo_id, issue_number, trigger_event_id, status, base_branch, model, budget_cents, timeout_s)
+              values (${String(installationId)}, ${String(repoId)}, 1, ${`te-${uniq}`}, 'pr_opened', 'main', 'claude-sonnet-5', 100, 600)`;
+    // The same person, spelled differently again, on the other ledger.
+    await sql`insert into activity (account, repo, kind, ref, cost_cents, model, note)
+              values (${login.toUpperCase()}, 'a/b', 'review', '1', 0, 'claude-sonnet-5', 'reviewed')`;
+
+    const after = (await new PgAdminStore(sql).pulse(30)).activeAccounts;
+    assert.equal(after - before, 1, 'one account, not one per spelling');
+  } finally {
+    await sql.end();
+  }
+});

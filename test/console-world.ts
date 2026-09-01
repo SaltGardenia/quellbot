@@ -16,6 +16,8 @@ import { CURRENT_TERMS_VERSION } from '../src/shared/terms.ts';
 import type { ActivityKind, RunStatus } from '../src/domain/types.ts';
 import { FixedClock, StaticCredential } from './helpers.ts';
 import { fakeReq, fakeRes, makeDeps, SECRET } from './dashboard-harness.ts';
+import { MemoryAdminStore } from '../src/adapters/memory/admin-store.ts';
+import { AdminData } from '../src/server/admin-data.ts';
 
 export const DEFAULTS = { monthlyCapCents: 5000, maxModelCallsPerRun: 40 };
 export const START = new Date('2026-08-10T09:00:00.000Z');
@@ -42,7 +44,7 @@ export function world(o: WorldOptions = {}): World {
   const clock = new FixedClock(o.start ?? START);
   const store = new MemoryRunStore(clock);
   const activity = new MemoryActivityStore(clock);
-  const tenant = new TenantStore(SECRET);
+  const tenant = new TenantStore(SECRET, undefined, () => clock.now());
   const repoNames = new Map<string, string>();
   const data = createDashboardData({
     store, activity, tenant, clock, repoNames, defaults: DEFAULTS,
@@ -115,6 +117,21 @@ export async function seedActivity(w: World, o: { account: string; repo: string;
 }
 
 export const query = (over: Partial<RunsQuery> = {}): RunsQuery => ({ filter: 'all', limit: 25, ...over });
+
+/**
+ * The operator's read API over the same world, wired as main.ts wires it.
+ *
+ * Deliberately a separate object from `w.data`: the console's provider is
+ * account-scoped and this one is not, and a test that could reach one through
+ * the other would be testing the wrong thing.
+ */
+export function adminData(w: World): AdminData {
+  return new AdminData(
+    new MemoryAdminStore(w.store, w.activity, w.tenant, () => w.repoNames, () => w.clock.now()),
+    w.tenant,
+    () => w.clock.now(),
+  );
+}
 
 /** Render a console page for `login`, as the HTTP layer would. */
 export async function get(w: World, login: string, path: string, repos: string[] = []): Promise<string> {

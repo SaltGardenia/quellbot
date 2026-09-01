@@ -16,7 +16,7 @@ import { LocalClaudeRunner } from '../adapters/runner/local-claude.ts';
 import { FlyMachinesRunner } from '../adapters/runner/fly-machines.ts';
 import { SshRunner } from '../adapters/runner/ssh.ts';
 import { RunnerTaskRegistry, flyPromptEngineRun } from '../adapters/runner/prompt-runner.ts';
-import type { RunnerBackend } from '../ports/index.ts';
+import type { AdminStore, RunnerBackend } from '../ports/index.ts';
 import { mintAppJwt, loadPrivateKey, createInstallationToken, listInstallations, listInstallationRepos } from '../adapters/github/app-auth.ts';
 import { createMailer } from '../shared/email.ts';
 import { SUPPORT_EMAIL } from '../shared/terms.ts';
@@ -41,6 +41,10 @@ import { redactString } from '../shared/redact.ts';
 import { setSecurityHeaders } from './headers.ts';
 import { dodoConfigFromEnv, verifyDodoWebhook, createCheckout, createPortalSession, cancelSubscription, type DodoEvent } from '../shared/dodo.ts';
 import { checkPlanGate, gateReasonLabel, isBillingPeriod, planForStatus, type BillingPeriod } from '../tenant/plan.ts';
+import { isAdminLogin } from '../tenant/admin.ts';
+import { AdminData } from './admin-data.ts';
+import { PgAdminStore } from '../adapters/postgres/admin-stores.ts';
+import { MemoryAdminStore } from '../adapters/memory/admin-store.ts';
 import { findPlan, isQuellbotComment, renderPlanComment, PLAN_SYSTEM_PROMPT, planUserPrompt } from '../shared/plan.ts';
 import { TRIAGE_LABELS, TRIAGE_SYSTEM_PROMPT, triageUserPrompt, parseTriageLabels } from '../shared/triage.ts';
 import type { EngineCred, EngineRun } from '../shared/engine-types.ts';
@@ -133,6 +137,10 @@ let gatewayTokens: GatewayTokenStore;
 let tenant: TenantStore;
 let alerts: AlertStore;
 let activity: ActivityStore;
+// Deployment-wide reads, for the operator console only. Kept in its own binding
+// (and its own adapter) so the account-scoped stores above never grow a way to
+// read across tenants.
+let adminStore: AdminStore;
 if (DATABASE_URL) {
   const sql = postgres(DATABASE_URL);
   dbPing = () => sql`select 1`.then(() => true, () => false);
@@ -141,17 +149,22 @@ if (DATABASE_URL) {
   gatewayTokens = new PgGatewayTokenStore(sql);
   alerts = new PgAlertStore(sql);
   activity = new PgActivityStore(sql);
-  tenant = new TenantStore(SECRET_KEY, sql);
+  tenant = new TenantStore(SECRET_KEY, sql, () => clock.now());
   await tenant.load();
+  adminStore = new PgAdminStore(sql);
   console.log('  persistence: postgres');
 } else {
-  store = new MemoryRunStore(clock);
+  const memRuns = new MemoryRunStore(clock);
+  const memActivity = new MemoryActivityStore(clock);
+  store = memRuns;
   gatewayTokens = new MemoryGatewayTokenStore(clock);
   alerts = new MemoryAlertStore(clock);
-  activity = new MemoryActivityStore(clock);
-  tenant = new TenantStore(SECRET_KEY);
+  activity = memActivity;
+  tenant = new TenantStore(SECRET_KEY, undefined, () => clock.now());
+  adminStore = new MemoryAdminStore(memRuns, memActivity, tenant, () => repoNames, () => clock.now());
   console.log('  persistence: in-memory (set DATABASE_URL to persist)');
 }
+const adminData = new AdminData(adminStore, tenant, () => clock.now());
 // Hydrate the repo id -> name cache so PR links resolve after a restart.
 for (const [id, name] of Object.entries(await store.repoNameMap())) repoNames.set(id, name);
 
@@ -401,6 +414,7 @@ const dashboardDeps = {
   publicUrl: PUBLIC_URL,
   installUrl: process.env['INSTALL_URL'] ?? `https://github.com/apps/${APP_SLUG}/installations/new`,
   adminLogins,
+  admin: adminData,
   verifyInstall,
   flyDefaults: {
     app: process.env['DEFAULT_SANDBOX_APP'] ?? process.env['FLY_SANDBOX_APP'] ?? 'quellbot-sandbox',
@@ -669,7 +683,7 @@ async function labelNewIssue(payload: IssuesPayload): Promise<void> {
     billingEnabled: !!dodo,
     repoIsPrivate: payload.repository?.private === true,
     subscriptionStatus: tenant.subscriptionStatus(accountLogin),
-    isAdmin: adminLogins.has(accountLogin.toLowerCase()) || tenant.isAdmin(accountLogin),
+    isAdmin: isAdminLogin(adminLogins, tenant, accountLogin),
   }).allowed) return;
   try {
     const jwt = mintAppJwt(APP_ID, PRIVATE_KEY, Math.floor(clock.now().getTime() / 1000));
@@ -741,7 +755,7 @@ async function runPlan(opts: {
   conventions?: string | undefined;
 }): Promise<{ text: string; costUsd?: number } | null> {
   const flyConfig = tenant.resolveFly(opts.accountLogin, opts.repoFullName);
-  const flyDefaultAllowed = !REQUIRE_OWN_FLY || adminLogins.has(opts.accountLogin.toLowerCase()) || tenant.isAdmin(opts.accountLogin);
+  const flyDefaultAllowed = !REQUIRE_OWN_FLY || isAdminLogin(adminLogins, tenant, opts.accountLogin);
   const flyApiToken = flyConfig?.apiToken ?? (flyDefaultAllowed ? process.env['FLY_API_TOKEN'] : undefined);
   const app = flyConfig?.app ?? (flyDefaultAllowed ? process.env['FLY_SANDBOX_APP'] : undefined);
   const image = flyConfig?.image ?? (flyDefaultAllowed ? process.env['SANDBOX_IMAGE_DIGEST'] : undefined);
@@ -848,7 +862,7 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
     let runnerForRun: RunnerBackend = runner;
     // SaaS: each account brings its own Fly runner. The deployment default Fly
     // is allowed only for admin accounts (and when REQUIRE_OWN_FLY is off).
-    const flyDefaultAllowed = !REQUIRE_OWN_FLY || adminLogins.has(accountLogin.toLowerCase()) || tenant.isAdmin(accountLogin);
+    const flyDefaultAllowed = !REQUIRE_OWN_FLY || isAdminLogin(adminLogins, tenant, accountLogin);
     if (backend === 'fly-machines' && !flyConfig && !flyDefaultAllowed) {
       await github.createIssueComment(issueNumber, "### quellbot\n\nThis account hasn't connected a **Fly.io runner** yet, so I can't run fixes here. Fixes run in your own ephemeral Fly Machines \u2014 connect yours in the console under **Connections \u2192 Fly.io** (API token, sandbox app, and image ref), then re-trigger.\n\nSetup guide: https://quellbot.dev/#guide").catch(() => {});
       console.log(`[process] ${owner}/${repo}#${issueNumber} refused: no Fly runner for @${accountLogin}`);
@@ -1107,7 +1121,7 @@ async function editOrComment(github: RestGitHubClient, prNumber: number, id: num
 function resolveFlyPromptRun(accountLogin: string, repoFullName: string, lane: LaneId): EngineRun | null {
   if (!REVIEW_ON_RUNNER || RUNNER_BACKEND !== 'fly-machines') return null;
   const flyConfig = tenant.resolveFly(accountLogin, repoFullName);
-  const flyDefaultAllowed = !REQUIRE_OWN_FLY || adminLogins.has(accountLogin.toLowerCase()) || tenant.isAdmin(accountLogin);
+  const flyDefaultAllowed = !REQUIRE_OWN_FLY || isAdminLogin(adminLogins, tenant, accountLogin);
   const flyApiToken = flyConfig?.apiToken ?? (flyDefaultAllowed ? process.env['FLY_API_TOKEN'] : undefined);
   const app = flyConfig?.app ?? (flyDefaultAllowed ? process.env['FLY_SANDBOX_APP'] : undefined);
   const image = flyConfig?.image ?? (flyDefaultAllowed ? process.env['SANDBOX_IMAGE_DIGEST'] : undefined);
@@ -2028,7 +2042,7 @@ function planBlocked(accountLogin: string, repoFullName: string, repo: { private
     billingEnabled: !!dodo,
     repoIsPrivate: repo?.private === true,
     subscriptionStatus: tenant.subscriptionStatus(accountLogin),
-    isAdmin: adminLogins.has(accountLogin.toLowerCase()) || tenant.isAdmin(accountLogin),
+    isAdmin: isAdminLogin(adminLogins, tenant, accountLogin),
   });
   if (gate.allowed) return false;
   console.log(`[plan] ${repoFullName} ${kind} skipped: ${gate.reason} for @${accountLogin}`);

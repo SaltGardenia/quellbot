@@ -35,6 +35,10 @@ import {
   type FeedbackReport,
 } from '../shared/feedback.ts';
 import { planForStatus, planNeedsAttention, subscriptionIsBillable } from '../tenant/plan.ts';
+import { isAdminLogin } from '../tenant/admin.ts';
+import { AdminData, PULSE_DAYS } from './admin-data.ts';
+import { ADMIN_RUNS_PAGE_SIZE, viewAdminPulse, viewAdminRuns } from './admin-views.ts';
+import { asAdminRunFilter, decodeRunCursor, encodeRunCursor, type AdminRunsQuery } from '../domain/admin.ts';
 import type { TenantStore, RepoSettings } from '../tenant/store.ts';
 import { DEFAULT_ACCOUNT_TRIGGERS } from '../tenant/store.ts';
 import type { Alert, AlertStore } from '../ports/index.ts';
@@ -157,6 +161,13 @@ export interface DashboardDeps {
   publicUrl: string;
   installUrl: string;
   adminLogins: Set<string>;
+  /**
+   * Deployment-wide reads for the operator console. Absent means this
+   * deployment has no admin surface at all, and the routes 404 through to the
+   * usual redirect; present does NOT mean the caller may use it, which is what
+   * the isAdmin check at the route is for.
+   */
+  admin?: AdminData;
   verifyInstall: (login: string) => Promise<InstallStatus>;
   listModels: () => Promise<ModelInfo[]>;
   /** Whether each lane can actually run for this account, so the UI never
@@ -233,7 +244,7 @@ const THEME = 'qb_theme';
 /** Where to land after sign-in; set by /auth/github?next=, honored once. */
 const NEXT = 'qb_next';
 
-type View = 'overview' | 'setup' | 'runs' | 'run' | 'repos' | 'conn' | 'triggers' | 'usage' | 'billing' | 'alerts';
+type View = 'overview' | 'setup' | 'runs' | 'run' | 'repos' | 'conn' | 'triggers' | 'usage' | 'billing' | 'alerts' | 'admin' | 'adminRuns';
 
 // ------------------------------- plumbing -------------------------------
 
@@ -540,6 +551,9 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       const login = user.login;
       const email = await primaryVerifiedEmail(tok.access_token, user.email ?? null);
 
+      // The allowlist alone, deliberately: this decides whether to SEED the
+      // admin role, and the durable half of isAdminLogin reads the very role
+      // the next line is about to write.
       const isAdmin = deps.adminLogins.has(login.toLowerCase());
       const isNewAccount = !deps.tenant.getAccount(login);
       // A soft-deleted account that signs in before the purge is reactivated;
@@ -678,7 +692,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       return true;
     }
 
-    const isAdmin = deps.adminLogins.has(login.toLowerCase()) || deps.tenant.isAdmin(login);
+    const isAdmin = isAdminLogin(deps.adminLogins, deps.tenant, login);
 
     // live test endpoints. POST tests the value typed into the form (before
     // saving, nothing is stored); with no typed value it falls back to the
@@ -1018,6 +1032,15 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     else if (path === '/app/billing') view = 'billing';
     else if (path === '/app/alerts') view = 'alerts';
     else if (path === '/app/setup') view = 'setup';
+    // The operator surface. Cross-tenant data sits behind these two paths, so
+    // the check is here, at the routes, and a non-admin is sent back to their
+    // own console rather than shown a 403 that confirms the page exists.
+    else if (path === '/app/admin' || path === '/app/admin/runs') {
+      // The dependency is part of the gate: with no operator console configured
+      // these paths do not exist, and saying so to an admin is still saying it.
+      if (!isAdmin || !deps.admin) { redirect(res, '/app'); return true; }
+      view = path === '/app/admin/runs' ? 'adminRuns' : 'admin';
+    }
     else if (path !== '/app') { redirect(res, '/app'); return true; }
 
     html(res, 200, await renderConsole(view, { login, isAdmin, theme, deps, url, runId }));
@@ -1025,6 +1048,27 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
   }
 
   return false;
+}
+
+/**
+ * Read the admin run list's narrowing out of the URL.
+ *
+ * Every value is length-capped before it reaches a SQL predicate, and anything
+ * unrecognised falls back to the widest sane default rather than erroring: a
+ * hand-edited or stale link should land on page one, not on a 500.
+ */
+export function adminRunsQueryFrom(url: URL): AdminRunsQuery {
+  const p = url.searchParams;
+  const repo = (p.get('repo') ?? '').trim().slice(0, 140);
+  const lane = p.get('lane');
+  const before = decodeRunCursor((p.get('before') ?? '').slice(0, 200));
+  return {
+    limit: ADMIN_RUNS_PAGE_SIZE,
+    filter: asAdminRunFilter(p.get('filter')),
+    ...(lane === 'claude' || lane === 'codex' ? { lane } : {}),
+    ...(repo ? { repo } : {}),
+    ...(before ? { before } : {}),
+  };
 }
 
 // ------------------------------- console render -------------------------------
@@ -1070,6 +1114,26 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
       deps.listCodexModels(login).catch((): ModelInfo[] => []),
     ]);
     body = viewRepos(deps, login, ctx.url, snap, inst, models, codexModels);
+  } else if (view === 'admin' || view === 'adminRuns') {
+    // Unreachable without the isAdmin gate at the route, and belt-and-braces
+    // here too: a view that reads every tenant must never render off a stale
+    // assumption about who asked for it.
+    if (!isAdmin || !deps.admin) body = emptyState('Not available', 'This deployment has no operator console.');
+    else if (view === 'admin') {
+      const [pulse, plans] = [await deps.admin.pulse(), deps.admin.plans()];
+      body = viewAdminPulse(pulse, plans, PULSE_DAYS);
+    } else {
+      const q = adminRunsQueryFrom(ctx.url);
+      // The view is told about `before` only when it actually narrowed the
+      // query. Handing it the raw parameter meant a junk cursor rendered as
+      // page two, with a Newer link, over page one's rows.
+      const before = q.before ? encodeRunCursor(q.before) : null;
+      body = viewAdminRuns(
+        await deps.admin.runs(q),
+        { filter: q.filter, ...(q.lane ? { lane: q.lane } : {}), ...(q.repo ? { repo: q.repo } : {}), ...(before ? { before } : {}) },
+        ctx.url,
+      );
+    }
   } else if (view === 'conn') body = await viewConnections(deps, login, ctx.url);
   else if (view === 'triggers') body = viewTriggers(deps, login, ctx.url);
   else if (view === 'usage') body = viewUsage(snap, ctx.url);
@@ -1094,6 +1158,8 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
     billing: ['Profile & billing', planLabel(deps, login)],
     alerts: ['Alerts', ''],
     setup: ['Get started', 'first run in minutes'],
+    admin: ['Admin', `deployment-wide · last ${PULSE_DAYS} days`],
+    adminRuns: ['Admin', 'every run, every tenant'],
   };
   const [title, sub] = titles[view];
   return shell({ view, title, sub, ctx, activeCount, snap, body, unread, alerts });
@@ -1377,8 +1443,14 @@ function shell(o: { view: View; title: string; sub: string; ctx: Ctx; activeCoun
     (!ctx.deps.tenant.accountCredentialInfo(login) && !ctx.deps.tenant.accountCodexCredentialInfo(login)) ||
     !ctx.deps.tenant.accountFlyInfo(login) || snap.counts.all === 0;
   const spendPct = o.snap.monthlyCapCents > 0 ? Math.min(100, Math.round((o.snap.spendCents / o.snap.monthlyCapCents) * 100)) : 0;
+  // The rail's spend card is the signed-in account's OWN month. On the operator
+  // pages every other number is deployment-wide, so leaving it there invites
+  // reading one personal figure as a company one.
+  const ownSpend = o.view !== 'admin' && o.view !== 'adminRuns';
   const nav = (v: View | 'run', href: string, label: string, icon: string, extra = '') => {
-    const on = o.view === v || (v === 'runs' && o.view === 'run');
+    // A detail page keeps its list's entry lit: /app/run/:id belongs to Runs,
+    // and both operator pages belong to the one Admin entry.
+    const on = o.view === v || (v === 'runs' && o.view === 'run') || (v === 'admin' && o.view === 'adminRuns');
     return `<a href="${href}" class="navlink${on ? ' on' : ''}" aria-label="${label}"${on ? ' aria-current="page"' : ''}>${icon}<span>${label}</span>${extra}</a>`;
   };
   return `<!doctype html><html lang="en" data-theme="${theme}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>quellbot &middot; ${escapeHtml(o.title)}</title>${HEAD}</head><body>
@@ -1396,14 +1468,15 @@ function shell(o: { view: View; title: string; sub: string; ctx: Ctx; activeCoun
       ${nav('triggers', '/app/triggers', 'Triggers', icon('zap'))}
       ${nav('alerts', '/app/alerts', 'Alerts', icon('bell'), o.unread ? `<span class="navbadge">${o.unread}</span>` : '')}
       ${ctx.deps.billing ? nav('billing', '/app/billing', 'Profile & billing', icon('circle-dollar-sign')) : ''}
+      ${isAdmin && ctx.deps.admin ? `<div class="navsect">Operator</div>${nav('admin', '/app/admin', 'Admin', icon('terminal'))}` : ''}
     </nav>
     <div class="side-foot">
-      <div class="spendcard">
+      ${ownSpend ? `<div class="spendcard">
         <div class="spendtop"><span class="dim">This month</span><span>${money(snap.subsidized ? snap.subsidizedCents : snap.spendCents)}</span></div>
         ${snap.subsidized
           ? `<div class="spendfoot mt4">subscription &middot; not billed</div>`
           : `<div class="track"><span style="width:${spendPct}%" class="fill-accent"></span></div><div class="spendfoot">${spendPct}% of ${money(snap.monthlyCapCents)} monthly cap</div>`}
-      </div>
+      </div>` : ''}
       <div class="acct">
         <a class="acct-link" href="/app/billing">
           <span class="avatar">${escapeHtml(initials(login))}</span>
@@ -1762,7 +1835,7 @@ function viewOverview(deps: DashboardDeps, login: string, snap: Snapshot, inst: 
 }
 
 /** One health tile: kicker, metric, optional delta, note, and a child chart. */
-function statCard(o: { kicker: string; value: string; delta?: string; deltaTone?: string; note?: string; child?: string }): string {
+export function statCard(o: { kicker: string; value: string; delta?: string; deltaTone?: string; note?: string; child?: string }): string {
   return `<div class="statcard">
     <div class="kick">${o.kicker}</div>
     <div class="statrow"><span class="statnum">${o.value}</span>${o.delta ? `<span class="delta ${o.deltaTone ?? ''}">${o.delta}</span>` : ''}</div>
@@ -1788,7 +1861,7 @@ function utcDay(ms: number): number {
  * is honest for an account with thousands of runs rather than for the newest
  * page of them.
  */
-function sparkline(days: readonly number[]): string {
+export function sparkline(days: readonly number[]): string {
   if (!days.length) return '';
   const max = Math.max(1, ...days);
   const last = days.length - 1;
@@ -3133,7 +3206,13 @@ function minimalPage(title: string, body: string, theme: 'dark' | 'light'): stri
 
 // ------------------------------- shared bits -------------------------------
 
-function pill(status: string): string {
+/*
+ * The shared console UI kit. These are exported only so the operator views in
+ * ./admin-views.ts render in the same design system rather than growing a
+ * second one beside it, which is how /ops ended up with its own palette, its
+ * own markup and an unescaped render. Not part of any public API.
+ */
+export function pill(status: string): string {
   const m = statusMeta(status);
   return `<span class="pill ${m.tone}${m.live ? ' live' : ''}"><span class="dot"></span>${m.label}</span>`;
 }
@@ -3169,7 +3248,7 @@ function isLive(status: string): boolean {
 function toneVar(t: 'ok' | 'warn' | 'bad' | 'dim'): string {
   return t === 'dim' ? 'var(--faint)' : `var(--${t})`;
 }
-function emptyState(title: string, body: string): string {
+export function emptyState(title: string, body: string): string {
   return `<div class="empty"><div class="t">${title}</div><div class="b">${body}</div></div>`;
 }
 function flash(url: URL): string {
@@ -3203,7 +3282,7 @@ function banner(tone: string, msg: string): string {
   return `<div class="banner ${tone}"><div class="msg">${msg}</div></div>`;
 }
 
-function money(cents: number): string {
+export function money(cents: number): string {
   return '$' + (Math.max(0, cents) / 100).toFixed(2);
 }
 /** Format a small USD amount, keeping sub-cent figures visible (Fly infra estimates). */
@@ -3212,14 +3291,14 @@ function usd(n: number): string {
   if (v > 0 && v < 0.01) return '$' + v.toFixed(4);
   return '$' + v.toFixed(2);
 }
-function rel(iso: string): string {
+export function rel(iso: string): string {
   const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
   if (s < 60) return `${Math.floor(s)}s ago`;
   if (s < 3600) return `${Math.floor(s / 60)}m ago`;
   if (s < 864e2) return `${Math.floor(s / 3600)}h ago`;
   return `${Math.floor(s / 864e2)}d ago`;
 }
-function dur(fromIso: string, toIso: string | null): string {
+export function dur(fromIso: string, toIso: string | null): string {
   const end = toIso ? Date.parse(toIso) : Date.now();
   const s = Math.max(0, (end - Date.parse(fromIso)) / 1000);
   if (s < 60) return `${Math.floor(s)}s`;
@@ -3229,16 +3308,16 @@ function initials(s: string): string {
   const base = s.replace(/@/g, '').split(/[^a-zA-Z0-9]/).filter(Boolean);
   return ((base[0]?.[0] ?? '') + (base[1]?.[0] ?? base[0]?.[1] ?? '')).toUpperCase() || s.slice(0, 2).toUpperCase();
 }
-function humanCount(n: number, noun: string): string {
+export function humanCount(n: number, noun: string): string {
   return `${n} ${noun}${n === 1 ? '' : 's'}`;
 }
 function monthLabel(): string {
   return new Date().toLocaleString('en-US', { month: 'long', year: 'numeric' });
 }
-function escapeHtml(s: string): string {
+export function escapeHtml(s: string): string {
   return s.replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c] as string));
 }
-function escapeAttr(s: string): string {
+export function escapeAttr(s: string): string {
   return s.replace(/["'<>&]/g, (c) => ({ '"': '&quot;', "'": '&#39;', '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c] as string));
 }
 

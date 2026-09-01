@@ -18,6 +18,7 @@ import type {
   TriggerVerdict,
 } from '../domain/types.ts';
 import type { FeedCounts, FeedFilter, FeedCursor, FeedPage, FeedUsage } from '../domain/feed.ts';
+import type { AdminPulse, AdminRunRow, AdminRunsPage, AdminRunsQuery } from '../domain/admin.ts';
 import type { RepoConfig } from '../config/schema.ts';
 import type { FileChange } from '../domain/policy.ts';
 
@@ -400,6 +401,26 @@ export interface RunnerBackend {
   cancel(runId: string): Promise<void>;
 }
 
+/**
+ * Deliberately UNSCOPED reads, for the operator's admin console only.
+ *
+ * Every other read on this page takes a FeedScope, because tenant isolation
+ * here is a predicate rather than a filter applied afterwards. This interface
+ * is the one exception and it is a separate interface on purpose: adding an
+ * "all tenants" branch to the scoped queries would put a bypass inside the
+ * isolation code path, where a future edit could reach it by accident.
+ *
+ * Nothing behind this interface may be reached without an isAdminLogin check at
+ * the route, and it is read-only by construction: there are no writes on it.
+ */
+export interface AdminStore {
+  /** Every number the Pulse page shows, over a trailing window of `days`. */
+  pulse(days: number): Promise<AdminPulse>;
+  /** One page of the system-wide run list, newest first, by keyset. */
+  runsPage(query: AdminRunsQuery): Promise<AdminRunsPage>;
+}
+
 export type { RepoConfig, FileChange };
 export type { RepoPermission, CredentialKind, RunStatus, SubPhase, TriggerSource, TriggerVerdict, CounterName, TokenUsage, ActivityKind };
 export type { FeedCounts, FeedCursor, FeedFilter, FeedPage, FeedUsage };
+export type { AdminPulse, AdminRunRow, AdminRunsPage, AdminRunsQuery };

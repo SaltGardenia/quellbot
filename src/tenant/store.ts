@@ -164,10 +164,16 @@ export class TenantStore {
    * `sql` (optional) makes the store durable: reads stay in-memory (hydrated by
    * load() at boot), writes are mirrored to Postgres write-through. Without it
    * the store is pure in-memory (tests, dev).
+   *
+   * `now` (optional) is the clock createdAt is stamped from. It matters because
+   * a caller running on a fixed clock (a test world, a replay) would otherwise
+   * mint accounts at the host's wall time and place them outside its own
+   * reporting windows.
    */
   constructor(
     private readonly encKey: string,
     private readonly sql?: Sql,
+    private readonly now: () => Date = () => new Date(),
   ) {}
 
   /** Fire-and-forget write-through; logs on failure, never blocks the caller. */
@@ -264,13 +270,33 @@ export class TenantStore {
       if (changed) this.p((sql) => sql`update accounts set role = ${existing.role ?? null}, email = ${existing.email ?? null} where login = ${key}`);
       return existing;
     }
-    const acct: Account = { login, invitedBy, createdAt: new Date(0), ...(opts.role ? { role: opts.role } : {}), ...(opts.email ? { email: opts.email } : {}) };
+    // Postgres remains authoritative for created_at (the insert below leaves it
+    // to `default now()`, and load() reads it back at boot), but the in-memory
+    // copy has to be a real instant in the meantime: it used to be the epoch,
+    // which made every account created since the last restart look like 1970 to
+    // anything reporting on it, and made the memory adapter unable to count a
+    // signup at all.
+    const acct: Account = { login, invitedBy, createdAt: this.now(), ...(opts.role ? { role: opts.role } : {}), ...(opts.email ? { email: opts.email } : {}) };
     this.accounts.set(key, acct);
     this.p((sql) => sql`insert into accounts (login, invited_by, role, email) values (${key}, ${invitedBy}, ${opts.role ?? null}, ${opts.email ?? null}) on conflict (login) do update set role = coalesce(excluded.role, accounts.role), email = coalesce(excluded.email, accounts.email)`);
     return acct;
   }
   getAccount(login: string): Account | undefined {
     return this.accounts.get(login.toLowerCase());
+  }
+  /**
+   * Every account, for the operator's admin console only.
+   *
+   * Cheap: the map is hydrated at boot and kept write-through, so this costs no
+   * query. Two caveats for anything reporting on it. For an account created
+   * since this process booted, `createdAt` comes from this store's clock, not
+   * from Postgres, which stays authoritative via `default now()` and is only
+   * read back by load(); the two agree to within the write's latency, but a
+   * report that must be exact should read the column. And deleted accounts are
+   * included: the delete is soft, and an operator counting churn needs them.
+   */
+  listAccounts(): readonly Account[] {
+    return [...this.accounts.values()];
   }
   /**
    * Soft delete: mark the account and drop every secret it holds right away, so
