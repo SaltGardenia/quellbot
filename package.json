@@ -24,7 +24,8 @@
     "docs:dev": "vitepress dev docs",
     "docs:build": "vitepress build docs",
     "docs:preview": "vitepress preview docs",
-    "migrate": "node --experimental-transform-types scripts/migrate.ts"
+    "migrate": "node --experimental-transform-types scripts/migrate.ts",
+    "indexnow": "node --experimental-transform-types scripts/indexnow.ts"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

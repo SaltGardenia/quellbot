@@ -12,7 +12,14 @@ export default withMermaid(
     cleanUrls: true,
     ignoreDeadLinks: true,
 
-    head: [['link', { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' }]],
+    sitemap: { hostname: 'https://docs.quellbot.dev' },
+
+    head: [
+      ['link', { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' }],
+      ['meta', { property: 'og:site_name', content: 'quellbot' }],
+      ['meta', { property: 'og:image', content: 'https://quellbot.dev/assets/og.png' }],
+      ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
+    ],
 
     themeConfig: {
       logo: '/logo.svg',
