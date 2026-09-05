@@ -1,6 +1,6 @@
 {
   "name": "quellbot-connect",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Connect your Claude, Codex, or Fly.io credentials to quellbot with one command. No secrets to copy.",
   "bin": {
     "quellbot-connect": "index.js"
@@ -25,10 +25,9 @@
     "anthropic"
   ],
   "license": "MIT",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/abdulmunimjemal/quellbot.git",
-    "directory": "packages/connect"
+  "bugs": {
+    "url": "https://quellbot.dev",
+    "email": "support@quellbot.dev"
   },
   "homepage": "https://quellbot.dev"
 }
