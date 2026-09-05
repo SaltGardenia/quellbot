@@ -17,8 +17,13 @@ export default withMermaid(
     head: [
       ['link', { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' }],
       ['meta', { property: 'og:site_name', content: 'quellbot' }],
-      ['meta', { property: 'og:image', content: 'https://quellbot.dev/assets/og.png' }],
+      ['meta', { property: 'og:image', content: 'https://quellbot.dev/assets/og/home.png' }],
+      ['meta', { property: 'og:image:alt', content: 'quellbot: Writing code got fast. The bottleneck moved to review.' }],
       ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
+      // X reads its own tags and ignores og:image, so the docs need both or a
+      // shared docs link keeps whatever preview X cached first.
+      ['meta', { name: 'twitter:image', content: 'https://quellbot.dev/assets/og/home.png' }],
+      ['meta', { name: 'twitter:image:alt', content: 'quellbot: Writing code got fast. The bottleneck moved to review.' }],
     ],
 
     themeConfig: {

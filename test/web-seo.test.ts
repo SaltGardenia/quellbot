@@ -11,6 +11,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { indexNowUrls } from '../scripts/indexnow-urls.ts';
+import { OG_CARDS, fileName } from '../scripts/og-cards.ts';
 
 const WEB = fileURLToPath(new URL('../web/', import.meta.url));
 const ORIGIN = 'https://quellbot.dev';
@@ -69,6 +70,52 @@ test('every post is an article with structured data, and the index links each on
     assert.match(html, /"@type":"BlogPosting"/, `${u}: BlogPosting JSON-LD`);
     assert.match(html, /<meta property="article:published_time" content="\d{4}-\d{2}-\d{2}/, `${u}: published_time`);
     assert.ok(index.includes(`href="${u.slice(ORIGIN.length)}"`), `${u} is not linked from /blog`);
+  }
+});
+
+/**
+ * A card that exists is not a card that works: a truncated or wrongly sized PNG
+ * at the expected path renders as a blank or cropped preview. Read the header
+ * and the terminal chunk instead of trusting the filename.
+ */
+function assertCardImage(file: string, why: string): void {
+  const png = readFileSync(join(WEB, file));
+  assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', `${why}: ${file} is not a PNG`);
+  assert.equal(png.subarray(12, 16).toString('latin1'), 'IHDR', `${why}: ${file} has no header chunk`);
+  assert.equal(png.readUInt32BE(16), 1200, `${why}: ${file} is not 1200 wide`);
+  assert.equal(png.readUInt32BE(20), 630, `${why}: ${file} is not 630 tall`);
+  assert.equal(png.subarray(-8, -4).toString('latin1'), 'IEND', `${why}: ${file} is truncated`);
+}
+
+test('every page points at its own social card, and every card is a real 1200x630 image', () => {
+  const expected = new Map(OG_CARDS.map((c) => [c.page, `assets/og/${fileName(c)}`]));
+  for (const u of sitemapUrls) {
+    const page = u.slice(ORIGIN.length) || '/';
+    const file = expected.get(page);
+    // Sharing /privacy must not show the home headline, so no two pages share a card.
+    assert.ok(file, `${u} has no card of its own in OG_CARDS`);
+    const html = readFileSync(join(WEB, fileFor(u)!), 'utf8');
+    assert.equal(
+      /<meta property="og:image" content="([^"]+)">/.exec(html)?.[1],
+      `${ORIGIN}/${file}`,
+      `${u}: og:image is not this page's card`,
+    );
+    // X reads its own tag and ignores og:image, so a page that updates one and
+    // not the other shows a stale card on exactly one network.
+    assert.equal(
+      /<meta name="twitter:image" content="([^"]+)">/.exec(html)?.[1],
+      `${ORIGIN}/${file}`,
+      `${u}: twitter:image`,
+    );
+    assert.match(html, /<meta property="og:image:alt" content="[^"]{10,}">/, `${u}: og:image:alt`);
+    // Without max-image-preview:large Google holds every result to a thumbnail
+    // it will not show, so the card exists and nobody ever sees it.
+    assert.match(html, /<meta name="robots" content="[^"]*max-image-preview:large[^"]*">/, `${u}: robots`);
+    assertCardImage(file, u);
+  }
+  for (const card of OG_CARDS) {
+    assert.ok(sitemapUrls.includes(card.page === '/' ? `${ORIGIN}/` : ORIGIN + card.page), `${card.page}: card has no page`);
+    assertCardImage(`assets/og/${fileName(card)}`, card.page);
   }
 });
 
