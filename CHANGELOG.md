@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.9.0 (2026-09-06)
+
+### Features
+- search presence, a blog, and IndexNow ([#99](https://github.com/abdulmunimjemal/quellbot/pull/99))
+
+### Fixes
+- quiet the connect CLI, make ctrl+c work, unbreak two dead links ([#103](https://github.com/abdulmunimjemal/quellbot/pull/103))
+- generate the console screenshots, and drop the personal byline ([#102](https://github.com/abdulmunimjemal/quellbot/pull/102))
+- give every page its own social card, and unbreak the post CTA ([#100](https://github.com/abdulmunimjemal/quellbot/pull/100))
+
+### Site and docs
+- generate the console screenshots, and drop the personal byline ([#102](https://github.com/abdulmunimjemal/quellbot/pull/102))
+- give every page its own social card, and unbreak the post CTA ([#100](https://github.com/abdulmunimjemal/quellbot/pull/100))
+- search presence, a blog, and IndexNow ([#99](https://github.com/abdulmunimjemal/quellbot/pull/99))
+
+### CI and tooling
+- correct the npm page metadata ([#101](https://github.com/abdulmunimjemal/quellbot/pull/101))
+
 ## v0.8.1 (2026-09-01)
 
 ### Fixes
