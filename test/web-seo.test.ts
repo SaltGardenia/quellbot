@@ -167,3 +167,47 @@ test('an IndexNow submission resolves paths against the site and refuses other h
   assert.throws(() => indexNowUrls(['https://example.com/'], ORIGIN), /must be on https:\/\/quellbot\.dev/);
   assert.throws(() => indexNowUrls(['/blog', 'http://quellbot.dev/'], ORIGIN), /must be on/, 'a plain-http twin is another origin');
 });
+
+test('the FAQ answers are in the page and in its structured data, in agreement', () => {
+  const html = readFileSync(join(WEB, 'faq.html'), 'utf8');
+  const ld = /<script type="application\/ld\+json">\s*(\{[\s\S]*?\})\s*<\/script>/.exec(html)?.[1];
+  assert.ok(ld, 'the FAQ carries structured data');
+  const doc = JSON.parse(ld) as { '@type': string; mainEntity: Array<{ name: string; acceptedAnswer: { text: string } }> };
+  assert.equal(doc['@type'], 'FAQPage');
+  assert.ok(doc.mainEntity.length >= 10, 'enough questions to be worth the page');
+
+  // Search the page WITHOUT its structured data: the block being checked
+  // contains every question and answer, so searching the whole document let a
+  // deleted <details> pass on the strength of its own JSON-LD entry.
+  const visible = html.replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/g, '');
+  for (const q of doc.mainEntity) {
+    // Google drops FAQ markup whose answers are not on the page, and an answer
+    // engine quoting text a reader cannot find is worse than no markup at all.
+    assert.ok(visible.includes(q.name.replace(/&/g, '&amp;')), `the page asks: ${q.name}`);
+    const opening = q.acceptedAnswer.text.slice(0, 40).replace(/&/g, '&amp;');
+    assert.ok(visible.includes(opening), `the page answers: ${q.name}`);
+  }
+});
+
+test('llms-full.txt carries the facts that are most often got wrong', () => {
+  const txt = readFileSync(join(WEB, 'llms-full.txt'), 'utf8');
+  assert.ok(txt.length > 2000, 'it is the full document, not a stub');
+  // Each of these has been stated wrongly about quellbot somewhere already.
+  assert.match(txt, /never merges/i);
+  assert.match(txt, /no self-hosted/i);
+  assert.match(txt, /never stores repository source/i);
+  assert.match(txt, /no markup on model spend|never marks up/i);
+  for (const l of [...txt.matchAll(/https:\/\/quellbot\.dev([^\s)]*)/g)].map((m) => m[1]!)) {
+    if (l === '' || l.endsWith('.txt')) continue;
+    assert.ok(fileFor(`${ORIGIN}${l}`), `llms-full.txt links ${l}, which has no page`);
+  }
+});
+
+test('robots.txt names the answer engines and still points at the sitemap', () => {
+  const txt = readFileSync(join(WEB, 'robots.txt'), 'utf8');
+  for (const bot of ['GPTBot', 'ClaudeBot', 'PerplexityBot', 'Google-Extended']) {
+    assert.match(txt, new RegExp(`User-agent: ${bot}\\nAllow: /`), `${bot} is allowed explicitly`);
+  }
+  assert.match(txt, /^Sitemap: https:\/\/quellbot\.dev\/sitemap\.xml$/m);
+  assert.doesNotMatch(txt, /^Disallow: \/$/m, 'nothing blocks the whole site');
+});

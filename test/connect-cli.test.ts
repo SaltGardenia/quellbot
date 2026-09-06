@@ -26,6 +26,23 @@ function stubBin(claudeScript: string): string {
   return dir;
 }
 
+/**
+ * Resolve once the CLI has printed something matching, so a test acts on the
+ * child actually running rather than on a guess about how long it takes to
+ * start. A fixed sleep here was flaky roughly one run in three.
+ */
+function waitForOutput(cli: ChildProcess, pattern: RegExp, ms = 10_000): Promise<string> {
+  return new Promise((resolve, reject) => {
+    let seen = '';
+    const timer = setTimeout(() => reject(new Error(`never printed ${pattern}; saw: ${seen.slice(0, 300)}`)), ms);
+    const onData = (d: Buffer) => {
+      seen += String(d);
+      if (pattern.test(seen)) { clearTimeout(timer); cli.stdout?.off('data', onData); resolve(seen); }
+    };
+    cli.stdout?.on('data', onData);
+  });
+}
+
 function runCli(bin: string): ChildProcess {
   return spawn(process.execPath, [CLI, 'claude', 'TEST-CODE', '--host', 'http://127.0.0.1:9'], {
     env: { ...process.env, PATH: `${bin}:${process.env['PATH']}` },
@@ -40,7 +57,8 @@ test('ctrl+c kills a child that ignores SIGTERM instead of orphaning it', async 
   try {
     const cli = runCli(bin);
     const exited = new Promise<number>((r) => cli.on('close', (c) => r(c ?? -1)));
-    await new Promise((r) => setTimeout(r, 1200));
+    // Only interrupt once the stub has really started and is sleeping.
+    await waitForOutput(cli, /claude\.ai\/x/);
     cli.kill('SIGINT');
     const code = await Promise.race([
       exited,

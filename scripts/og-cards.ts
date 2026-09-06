@@ -42,6 +42,12 @@ export const OG_CARDS: readonly OgCard[] = [
     sub: 'How an AI teammate reviews pull requests, explains red CI, and turns issues into pull requests without ever merging.',
   },
   {
+    page: '/faq',
+    eyebrow: 'FAQ',
+    title: 'Questions, answered plainly',
+    sub: 'What quellbot does, where it runs, what it costs, and what it will never do.',
+  },
+  {
     page: '/terms',
     eyebrow: 'Legal',
     title: 'Terms of Service',
