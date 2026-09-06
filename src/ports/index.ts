@@ -286,6 +286,11 @@ export interface Activity {
 export interface ActivityStore {
   record(a: Omit<Activity, 'id' | 'createdAt'>): Promise<void>;
   list(account: string, limit?: number): Promise<Activity[]>; // newest first, account-scoped
+  /** One row by id, scoped to its owning account so the console's detail page
+   *  can resolve a review, CI triage or reply the same way it resolves a run.
+   *  Null when it does not exist OR belongs to another account: the caller must
+   *  not be able to tell those apart. */
+  get(account: string, id: string): Promise<Activity | null>;
   /** The activity half of one feed page, with the same keyset contract as
    *  RunStore.listRunsPage so the two merge into a single stream. */
   listActivityPage(scope: FeedScope, query: FeedPageQuery): Promise<FeedPage<Activity>>;

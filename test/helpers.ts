@@ -60,7 +60,9 @@ export class FakeGitHub implements GitHubClient {
   progressViews: ProgressView[] = [];
   pushed: { branch: string; baseSha: string }[] = [];
   prs: { title: string; body: string; headBranch: string }[] = [];
-  private commentSeq = 1000;
+  /** How many comments this fake has had to create. A run that edits an
+   *  existing progress comment never increments it. */
+  commentsCreated = 1000;
 
   constructor(private readonly opts: FakeGitHubOptions = {}) {}
 
@@ -86,7 +88,7 @@ export class FakeGitHub implements GitHubClient {
     view: ProgressView,
   ): Promise<number> {
     this.progressViews.push(view);
-    return commentId ?? ++this.commentSeq;
+    return commentId ?? ++this.commentsCreated;
   }
   async openPullRequest(input: { baseBranch: string; headBranch: string; title: string; body: string }): Promise<{ number: number; url: string }> {
     this.prs.push({ title: input.title, body: input.body, headBranch: input.headBranch });

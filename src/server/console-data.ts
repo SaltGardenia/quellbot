@@ -57,6 +57,35 @@ export interface ConsoleDataDeps {
   prLookup?: (pr: { installationId: bigint; repo: string; prNumber: number }) => Promise<PrState | null>;
 }
 
+/**
+ * A review, CI triage or reply rendered as a run detail.
+ *
+ * These carry no pipeline: nothing was cloned, no diff was gated, no branch was
+ * pushed. The fields that only describe a fix run are therefore empty rather
+ * than faked, and the detail view branches on `kind` to lay them out.
+ */
+function activityDetail(a: Activity): RunDetail {
+  return {
+    id: a.id,
+    repo: a.repo,
+    issue: a.prNumber ?? 0,
+    title: a.note,
+    status: a.kind,
+    model: a.model,
+    costCents: a.costCents,
+    createdAt: a.createdAt.toISOString(),
+    finishedAt: a.createdAt.toISOString(),
+    prNumber: a.prNumber ?? null,
+    kind: a.kind,
+    ...(a.url ? { url: a.url } : {}),
+    events: [],
+    policyVerdict: null,
+    report: null,
+    baseBranch: '',
+    branchName: null,
+  };
+}
+
 export function createDashboardData(deps: ConsoleDataDeps): DashboardData {
   const { store, activity, tenant, credential, clock, repoNames, defaults } = deps;
 
@@ -296,13 +325,16 @@ export function createDashboardData(deps: ConsoleDataDeps): DashboardData {
       return { rows: page.rows, counts: addCounts(runCounts, actCounts), next: page.next };
     },
     async run(login, _isAdmin, id): Promise<RunDetail | null> {
-      // `id` may be an activity id (review/CI/reply), which is not a fix run.
-      // The store recognises an id that cannot be one of its keys and answers
-      // null, so this does NOT swallow errors: a database outage stays an
-      // error the console reports, rather than a page claiming the run does
-      // not exist.
+      // Two ledgers answer to one id space here. A fix or build run lives in
+      // `runs`; a review, CI triage or reply lives in `activity`. The store
+      // recognises an id that cannot be one of its keys and answers null, so
+      // neither lookup swallows errors: a database outage stays an error the
+      // console reports, rather than a page claiming the row does not exist.
       const r = await store.getRun(id);
-      if (!r || !ownedBy(r, login)) return null; // no cross-tenant access, ever
+      if (!r || !ownedBy(r, login)) {
+        const a = await activity.get(login, id);
+        return a ? activityDetail(a) : null;
+      }
       const events = (await store.listRunEvents(id, 50)).map((e) => ({ ts: e.ts.toISOString(), kind: e.kind, detail: e.detail }));
       const row = toRow(r);
       return {

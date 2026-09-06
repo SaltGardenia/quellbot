@@ -148,3 +148,43 @@ test('e2e: agent crash ends in error with a terminal comment', async () => {
   const { terminal } = await harness(new FakeRunner(crashed));
   assert.equal(terminal.status, 'error');
 });
+
+/**
+ * The control plane acknowledges a trigger before any machine exists, by
+ * posting the queued state and persisting the comment id on the run. This holds
+ * the property that makes that safe: every later progress update must EDIT that
+ * comment. Without the persisted id the run posts its own, and the author gets
+ * two comments on one issue.
+ */
+test('an acknowledged run edits that comment rather than opening a second one', async () => {
+  const clock = new FixedClock(new Date('2026-08-17T12:00:00Z'));
+  const store = new MemoryRunStore(clock);
+  const gatewayTokens = new MemoryGatewayTokenStore(clock);
+  const github = new FakeGitHub({ permissions: { maintainer: 'write' }, issue: ISSUE, rawConfig: null });
+  const credential = new StaticCredential(true, 'claude_oauth_token');
+
+  const decision = await evaluateTrigger(
+    {
+      deliveryGuid: 'ack-1', installationId: 1n, repoId: 100n, repoDefaultBranch: 'main',
+      installationActive: true, repoActive: true, issueNumber: 7, actorId: 9n,
+      actorLogin: 'maintainer', source: 'label', monthlyCapCents: 2000,
+      perRunCapCents: 100, maxConcurrency: 1,
+    },
+    { store, github, credential, clock },
+  );
+  const accepted = decision.accepted!;
+
+  // What the webhook path does the moment the trigger is accepted.
+  const ackId = await github.upsertProgressComment(100n, 7, null, { status: 'queued' });
+  await store.setProgressComment(accepted.runId, ackId);
+  const allocatedByAck = github.commentsCreated;
+
+  await executeRun(
+    { runId: accepted.runId, repoFullName: 'acme/repo', config: accepted.config, guidance: accepted.guidance },
+    { store, github, runner: new FakeRunner(fixedResult()), gatewayTokens, credential, clock },
+  );
+
+  assert.equal(github.commentsCreated, allocatedByAck, 'the run never allocated a second comment');
+  assert.equal(github.progressViews[0]?.status, 'queued', 'the author sees queued before anything is built');
+  assert.ok(github.progressViews.length > 1, 'and the same comment is updated as the run moves on');
+});

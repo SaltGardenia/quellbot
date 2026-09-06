@@ -478,6 +478,13 @@ export class PgActivityStore implements ActivityStore {
     const rows = await this.sql`select * from activity where account = ${account.toLowerCase()} order by created_at desc limit ${limit}`;
     return rows.map(rowToActivity);
   }
+  async get(account: string, id: string): Promise<Activity | null> {
+    // The account is part of the predicate, not a check after the read: a row
+    // belonging to someone else must be indistinguishable from one that is gone.
+    const rows = await this.sql`
+      select * from activity where id = ${id} and account = ${account.toLowerCase()} limit 1`;
+    return rows[0] ? rowToActivity(rows[0]) : null;
+  }
   async monthlySpend(account: string, month: string): Promise<number> {
     const { start, end } = monthRangeUtc(month);
     const rows = await this.sql`

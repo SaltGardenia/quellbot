@@ -1940,11 +1940,23 @@ export function sparkline(days: readonly number[]): string {
 
 /** One run in the live feed. */
 function activityRow(r: RunRow): string {
-  const href = r.url ? escapeAttr(r.url) : `/app/run/${encodeURIComponent(r.id)}`;
-  const ext = r.url ? ' target="_blank" rel="noopener"' : '';
-  return `<a class="actrow" href="${href}"${ext}>${pill(r.status)}
+  const inner = `${pill(r.status)}
     <span class="grow min0"><span class="t block">${escapeHtml(r.title || 'Run ' + r.id.slice(0, 8))}</span><span class="m block">${escapeHtml(r.repo)} &middot; ${escapeHtml(r.model.replace('claude-', ''))}</span></span>
-    <span class="r"><span class="cost block">${money(r.costCents)}</span><span class="when block">${rel(r.createdAt)}</span></span></a>`;
+    <span class="r"><span class="cost block">${money(r.costCents)}</span><span class="when block">${rel(r.createdAt)}</span></span>`;
+  return `<a class="actrow" href="${rowHref(r)}">${inner}</a>`;
+}
+
+/**
+ * Where a feed row goes when clicked.
+ *
+ * Every row in the feed has a detail page now, a review and a reply included,
+ * so this is uniform: the console is the hub and the detail page carries the
+ * link out to GitHub. Rows used to send anything that was not a fix run to a
+ * run id that could not exist, which rendered "Run not found" on activity the
+ * account plainly owns.
+ */
+function rowHref(r: RunRow): string {
+  return `/app/run/${encodeURIComponent(r.id)}`;
 }
 
 /** Spend split by repository, largest first, with the leader in the accent. */
@@ -2141,8 +2153,7 @@ function dayGroups(rows: readonly RunRow[]): Array<[string, RunRow[]]> {
 
 function streamCard(r: RunRow, snap: Snapshot): string {
   const fix = !r.kind || r.kind === 'hotfix';
-  const href = r.url ? escapeAttr(r.url) : `/app/run/${encodeURIComponent(r.id)}`;
-  const ext = r.url ? ' target="_blank" rel="noopener"' : '';
+  const href = rowHref(r);
   const kind = ({ review: 'Review', ci_triage: 'CI triage', reply: 'Reply', hotfix: 'Hotfix' } as Record<string, string>)[r.kind ?? ''] ?? 'Fix';
   const ref = r.issue ? `${escapeHtml(r.repo)}#${r.issue}` : escapeHtml(r.repo);
   const title = escapeHtml(r.title || 'Run ' + r.id.slice(0, 8));
@@ -2160,7 +2171,7 @@ function streamCard(r: RunRow, snap: Snapshot): string {
     const where = r.kind === 'review' ? 'posted as a PR review · advisory' : r.kind === 'ci_triage' ? 'comment on the failing check' : r.kind === 'reply' ? 'reply on the thread' : '';
     foot = `<span class="dim">${where}</span>${r.costCents ? `<span class="dim">${money(r.costCents)}</span>` : ''}<span class="grow"></span>${r.url ? '<span class="acc">Open on GitHub ↗</span>' : ''}`;
   }
-  return `<a href="${href}"${ext} class="card scard${live ? ' live' : ''}">
+  return `<a href="${href}" class="card scard${live ? ' live' : ''}">
     <div class="scard-h"><span class="kick${fix ? ' accent' : ''}">${kind}</span><span class="mono xs faint">${ref}</span><span class="grow"></span><span class="mono xs faint">${rel(r.createdAt)}</span>${pill(r.status)}</div>
     <div class="scard-t">${title}</div>
     ${mid}
@@ -2185,7 +2196,46 @@ function stageStrip(status: string): string {
   }).join('')}</div>`;
 }
 
+/** The detail page for a review, CI triage or reply: what it was, and where it lives. */
+function viewActivityDetail(r: RunDetail): string {
+  const label = ({ review: 'Review', ci_triage: 'CI triage', reply: 'Reply' } as Record<string, string>)[r.kind ?? ''] ?? 'Activity';
+  const blurb = ({
+    review: 'quellbot reviewed this pull request and posted its findings on GitHub.',
+    ci_triage: 'quellbot read the failed run and posted the likely root cause on GitHub.',
+    reply: 'quellbot answered a mention on this thread.',
+  } as Record<string, string>)[r.kind ?? ''] ?? '';
+  const ref = r.prNumber ? `${escapeHtml(r.repo)}#${r.prNumber}` : escapeHtml(r.repo);
+  const fact = (k: string, v: string) => `<div class="frow"><span class="t">${k}</span><span class="a mono">${v}</span></div>`;
+  return `<a href="/app/runs" class="backlink mb16"><span class="arr">&larr;</span>All runs</a>
+  <div class="runhead">
+    <div class="runpills">${pill(r.status)}<span class="kindtag mono">${label.toUpperCase()}</span></div>
+    <h1 class="runtitle">${escapeHtml(r.title || label)}</h1>
+    <div class="runmeta mono">${ref} &middot; ${rel(r.createdAt)}</div>
+  </div>
+  <div class="cards2">
+    <div class="card">
+      <div class="cardhead"><span class="cardtitle">What happened</span></div>
+      <p class="dim sm" style="margin:0 0 12px">${blurb}</p>
+      ${r.url ? `<a class="btn btns sm" href="${escapeAttr(r.url)}" target="_blank" rel="noopener">Open on GitHub${icon('external-link', 14)}</a>`
+        : `<p class="faint sm" style="margin:0">No link was recorded for this one.</p>`}
+    </div>
+    <div class="card">
+      <div class="cardhead"><span class="cardtitle">Cost</span></div>
+      <div class="bignum">${money(r.costCents)}<span class="dim sm" style="font-size:13px;font-weight:400"> this one</span></div>
+      ${fact('Model', escapeHtml(r.model))}
+      ${fact('Repository', escapeHtml(r.repo))}
+      ${fact('When', escapeHtml(new Date(r.createdAt).toISOString().replace('T', ' ').slice(0, 19) + ' UTC'))}
+    </div>
+  </div>
+  <p class="faint sm mt12">Reviews, CI triage and replies run against the diff and the logs. They never clone your repository into a sandbox and never push a branch, so there is no pipeline or policy gate to show.</p>`;
+}
+
 function viewRunDetail(r: RunDetail): string {
+  // A review, CI triage or reply has no pipeline: nothing was cloned, no diff
+  // was gated, no branch was pushed. Rendering the fix layout for one showed a
+  // page of empty cards, so these get their own, and the page resolves for
+  // every id in the feed rather than only the ones that opened a pull request.
+  if (r.kind && r.kind !== 'hotfix') return viewActivityDetail(r);
   const events = r.events.slice(-40);
   const report = (r.report ?? {}) as { changedFiles?: unknown; summary?: unknown };
   const files = Array.isArray(report.changedFiles) ? report.changedFiles.filter((f): f is string => typeof f === 'string') : [];
@@ -3044,6 +3094,9 @@ function viewSetup(deps: DashboardDeps, login: string, snap: Snapshot, inst: Ins
   // A Fly token that verifies but cannot launch machines comes back as
   // `partial`; the Fly step says so in place of the generic flash banner.
   const flyPartial = url.searchParams.get('fly') === 'partial';
+  // Pressing "I posted it" reloads this page. Without a marker the reload looks
+  // identical to the click doing nothing, which is what it did before.
+  const checkedNoRun = url.searchParams.get('checked') === '1' && !ran;
   const states = [inst.installed, brain, Boolean(fly), ran];
   const done = states.filter(Boolean).length;
   const current = states.indexOf(false); // -1 when everything is done
@@ -3114,7 +3167,8 @@ function viewSetup(deps: DashboardDeps, login: string, snap: Snapshot, inst: Ins
     `<p class="sbodyp">Open any issue on a connected repository and leave a comment that is exactly:</p>
      ${copycmd('su-build', '/build')}
      <p class="faint sm mt8">quellbot posts a plan, then a pull request. It never merges, you review everything.</p>
-     <a class="btn btnp sm mt12" href="/app/setup">I posted it</a>`);
+     <a class="btn btnp sm mt12" href="/app/setup?checked=1">I posted it</a>
+     ${checkedNoRun ? `<div class="flywarn mt12"><b>No run has arrived yet.</b> quellbot normally picks a comment up within a few seconds. If nothing shows: the comment has to be exactly <code>/build</code>, you need write access on that repository, and the repository has to be one you enabled above. You do not have to wait here, the run appears on Overview whenever it lands.</div>` : ''}`);
 
   const allDone = current === -1;
   const activation = pro
@@ -3131,7 +3185,8 @@ function viewSetup(deps: DashboardDeps, login: string, snap: Snapshot, inst: Ins
     <p class="oblead">Three connections, then one comment on an issue. Everything runs in your own accounts, quellbot keeps nothing but an encrypted credential.</p>
     <div class="obprog">${track(Math.round((done / states.length) * 100))}<span class="obprogn">${done} OF ${states.length} DONE</span></div>
     <div class="steps">${install}${brainStep}${flyStep}${runStep}</div>
-    ${allDone ? `<div class="obdone"><div class="grow min0"><div class="obdone-t">Everything is connected.</div><div class="dim" style="margin-top:4px;font-size:13px">Watch the run land on Overview, the pull request arrives as a review request.</div></div><a class="btn btnp" href="/app">Open the console${icon('arrow-right', 15)}</a></div>` : ''}
+    ${allDone ? `<div class="obdone"><div class="grow min0"><div class="obdone-t">Everything is connected.</div><div class="dim" style="margin-top:4px;font-size:13px">Watch the run land on Overview, the pull request arrives as a review request.</div></div><a class="btn btnp" href="/app">Open the console${icon('arrow-right', 15)}</a></div>`
+      : `<p class="faint sm" style="margin:18px 0 0;text-align:center">You can leave this at any time. <a href="/app">Open the console</a> and finish the rest whenever you like.</p>`}
   </div>`;
 }
 

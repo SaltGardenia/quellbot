@@ -37,6 +37,7 @@ import { analyzeCiFailure, renderCiComment } from '../shared/ci.ts';
 import { laneRunner, computePlacement, type LaneId } from '../shared/lane.ts';
 import { RateLimiter, clientIp, LIMITS, fromCloudflare, CF_ORIGIN_SECRET, CF_ORIGIN_REQUIRED } from './rate-limit.ts';
 import { readCappedBody } from './body.ts';
+import { acknowledgeRun, replyAlreadyRunning } from './trigger-ack.ts';
 import { redactString } from '../shared/redact.ts';
 import { setSecurityHeaders } from './headers.ts';
 import { dodoConfigFromEnv, verifyDodoWebhook, createCheckout, createPortalSession, cancelSubscription, type DodoEvent } from '../shared/dodo.ts';
@@ -1058,8 +1059,15 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
         await github.createIssueComment(issueNumber, `### quellbot\n\nThis account has reached its **${money(budget.monthlyCapCents)} monthly cap**, so I did not start a run. Raise the cap in the console under **Usage**, then re-trigger.`).catch(() => {});
         await notify(accountLogin, 'budget_cap_reached', `Monthly cap of ${money(budget.monthlyCapCents)} reached; a run on ${repoFullName}#${issueNumber} was refused.`, { repo: repoFullName });
       }
+      // The active-run index already stopped the duplicate. Saying nothing about
+      // it is what made one run look like two racing.
+      if (decision.verdict === 'coalesced') await replyAlreadyRunning(github, issueNumber, PUBLIC_URL);
       return;
     }
+
+    // Acknowledge before the machine exists: creating and booting an ephemeral
+    // Fly machine takes seconds, and until this lands the issue looks untouched.
+    await acknowledgeRun(github, store, BigInt(payload.repository?.id ?? 0), issueNumber, decision.accepted.runId);
 
     const terminal = await executeRun(
       { runId: decision.accepted.runId, repoFullName: `${owner}/${repo}`, config: decision.accepted.config, guidance: decision.accepted.guidance },

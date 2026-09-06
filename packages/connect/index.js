@@ -96,6 +96,91 @@ function openBrowser(url) {
  * are untouched, and `cli_auth_credentials_store = "file"` so the CLI writes the
  * chain to disk instead of the OS keyring where we could not read it.
  */
+/** Vendor CLIs colourise and redraw; match and print on the plain text. */
+const stripAnsi = (s) => s.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').replace(/\u001b[()][AB012]/g, '');
+
+/**
+ * An echo for a child CLI's output that prints each distinct line once.
+ *
+ * These tools redraw their whole screen on a timer, so echoing every chunk
+ * repeated the same banner and URL once per frame (dozens of times in a short
+ * run, far more in a real one) and leaked raw escape sequences into the frame.
+ * From the outside that reads as the command launching over and over.
+ */
+function vendorEcho(onLine) {
+  const seen = new Set();
+  const emit = (record) => {
+    // Strip ANSI only once a whole record is in hand: an escape sequence split
+    // across two chunks would otherwise leak its tail bytes into the frame.
+    const l = stripAnsi(record).trimEnd();
+    if (!l) return;
+    // Matching happens on the whole line for the same reason. Against raw
+    // chunks a URL cut in half matched its own prefix, so we opened a truncated
+    // link and then never opened the real one, and a token split the same way
+    // was missed entirely.
+    if (onLine) onLine(l);
+    // Progress lines animate by trailing dots or a spinner glyph, so key on
+    // the line without them: "Waiting..." is the same line as "Waiting.".
+    const key = l.replace(/[.\u2026\s|/\\\-]+$/, '');
+    if (seen.has(key)) return;
+    seen.add(key);
+    cont(l);
+  };
+  /**
+   * One assembler per stream. stdout and stderr interleave arbitrarily, so a
+   * single shared buffer splices a half-written stdout line onto the next
+   * stderr write and corrupts the record we match on. Dedupe state is shared,
+   * because a redraw is a redraw whichever stream it came from.
+   */
+  return () => {
+    let buf = '';
+    const push = (chunk) => {
+      buf += String(chunk);
+      const parts = buf.split(/\r\n|[\r\n]/);
+      buf = parts.pop() ?? '';
+      for (const part of parts) emit(part);
+    };
+    push.flush = () => { const rest = buf; buf = ''; if (rest) emit(rest); };
+    return push;
+  };
+}
+
+/**
+ * Ctrl+C has to take the vendor CLI down with us. Without this the parent
+ * exited and left the child holding the terminal, which is worse than not
+ * quitting at all: the prompt never comes back and the next Ctrl+C goes to an
+ * orphan. Returns a function that removes the handlers again.
+ */
+function interruptible(child) {
+  const stop = (label, code) => () => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      say('');
+      bad(label);
+      foot('nothing was connected.');
+      say('');
+      process.exit(code);
+    };
+    // Exit only once the child is actually gone. Signalling and exiting in the
+    // same tick leaves the orphan this exists to prevent whenever the child
+    // traps SIGTERM, cleans up slowly, or ignores it outright.
+    child.once('close', finish);
+    try { child.kill('SIGTERM'); } catch { finish(); return; }
+    const t = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* gone */ } finish(); }, 2000);
+    if (t.unref) t.unref();
+  };
+  const onInt = stop('cancelled.', 130);
+  const onTerm = stop('terminated.', 143);
+  process.once('SIGINT', onInt);
+  process.once('SIGTERM', onTerm);
+  return () => {
+    process.removeListener('SIGINT', onInt);
+    process.removeListener('SIGTERM', onTerm);
+  };
+}
+
 async function mintCodex() {
   if (!hasTool('codex')) {
     return {
@@ -129,27 +214,27 @@ async function mintCodex() {
           stdio: ['ignore', 'pipe', 'pipe'],
         });
       } catch { resolve(127); return; }
+      const release = interruptible(child);
       let opened = false;
       let needsSetting = false;
-      const scan = (chunk) => {
-        const raw = String(chunk);
-        // Indent vendor output into the frame so the run reads as one flow.
-        for (const l of raw.replace(/\n$/, '').split('\n')) cont(l);
-        // The CLI colourises its output, so strip ANSI before matching: an
-        // escape sequence swallowed by the URL turns it into a 404 link.
-        const clean = raw.replace(/\u001b\[[0-9;]*[A-Za-z]/g, '');
-        if (/device code authorization/i.test(clean)) needsSetting = true;
-        const m = /https:\/\/[^\s'"<>)]+/i.exec(clean);
+      // Indent vendor output into the frame so the run reads as one flow, each
+      // distinct line once rather than once per redraw, and match on the whole
+      // line the echo assembled.
+      const scan = vendorEcho((line) => {
+        if (/device code authorization/i.test(line)) needsSetting = true;
+        const m = /https:\/\/[^\s'"<>)]+/i.exec(line);
         if (m && !opened && /device|activate/i.test(m[0])) {
           opened = true;
           openBrowser(m[0]);
           cont(`${C.dim}» opened ${m[0]} in browser (paste manually if it didn't open)${C.x}`);
         }
-      };
-      child.stdout.on('data', scan);
-      child.stderr.on('data', scan);
-      child.on('error', () => resolve(127));
-      child.on('close', (c) => resolve(c ?? 1));
+      });
+      const out = scan();
+      const err = scan();
+      child.stdout.on('data', out);
+      child.stderr.on('data', err);
+      child.on('error', () => { release(); resolve(127); });
+      child.on('close', (c) => { out.flush(); err.flush(); release(); resolve(c ?? 1); });
     });
     if (code === 127) {
       return {
@@ -222,24 +307,24 @@ async function mintClaude() {
     try {
       child = spawn('claude', ['setup-token'], { stdio: ['inherit', 'pipe', 'pipe'] });
     } catch { resolve(127); return; }
+    const release = interruptible(child);
     let opened = false;
-    const scan = (chunk) => {
-      const raw = String(chunk);
-      for (const l of raw.replace(/\n$/, '').split('\n')) cont(l);
-      const clean = raw.replace(/\u001b\[[0-9;]*[A-Za-z]/g, '');
-      const t = /sk-ant-oat[\w-]+/.exec(clean);
+    const scan = vendorEcho((line) => {
+      const t = /sk-ant-oat[\w-]+/.exec(line);
       if (t) token = t[0];
-      const u = /https:\/\/[^\s'"<>)]+/i.exec(clean);
+      const u = /https:\/\/[^\s'"<>)]+/i.exec(line);
       if (u && !opened && /anthropic|claude/i.test(u[0])) {
         opened = true;
         openBrowser(u[0]);
         cont(`${C.dim}» opened ${u[0]} in browser (paste manually if it didn't open)${C.x}`);
       }
-    };
-    child.stdout.on('data', scan);
-    child.stderr.on('data', scan);
-    child.on('error', () => resolve(127));
-    child.on('close', (c) => resolve(c ?? 1));
+    });
+    const out = scan();
+    const err = scan();
+    child.stdout.on('data', out);
+    child.stderr.on('data', err);
+    child.on('error', () => { release(); resolve(127); });
+    child.on('close', (c) => { out.flush(); err.flush(); release(); resolve(c ?? 1); });
   });
   if (code === 127) {
     return { error: 'the `claude` CLI is not installed, so I cannot mint a token for you.', manual: true,
