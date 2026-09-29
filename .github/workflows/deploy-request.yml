@@ -1,8 +1,11 @@
 name: Deploy request
 
-# Publishing a release does not deploy by itself. It opens an approval issue;
-# a repository owner approves by commenting "approve" on it, which runs the
-# Deploy (Fly.io) workflow for that tag. Commenting "reject" closes it.
+# Publishing a release does not deploy by itself. When deploys are enabled
+# (repository variable DEPLOY_ENABLED is 'true', see deploy.yml) it opens an
+# approval issue; the approver (DEPLOY_APPROVER, or the repository owner)
+# approves by commenting "approve" on it, which runs the Deploy (Fly.io)
+# workflow for that tag. Commenting "reject" closes it. Without the variable
+# this workflow is skipped.
 on:
   release:
     types: [published]
@@ -16,6 +19,7 @@ jobs:
     name: Open approval issue
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    if: vars.DEPLOY_ENABLED == 'true'
     steps:
       - name: Create the approval issue
         env:
@@ -23,11 +27,23 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
           URL: ${{ github.event.release.html_url }}
           REPO: ${{ github.repository }}
+          FLY_APP: ${{ vars.DEPLOY_FLY_APP }}
+          APPROVER: ${{ vars.DEPLOY_APPROVER }}
+          OWNER: ${{ github.repository_owner }}
+          OWNER_TYPE: ${{ github.event.repository.owner.type }}
         run: |
+          # An organization cannot comment or dispatch a workflow, so it can never
+          # approve. Without DEPLOY_APPROVER the request would be a dead end.
+          if [ -z "$APPROVER" ]; then
+            if [ "$OWNER_TYPE" = Organization ]; then
+              echo "::error::this repository belongs to an organization, which cannot approve a deploy; set the DEPLOY_APPROVER repository variable to a GitHub login"; exit 1
+            fi
+            APPROVER=$OWNER
+          fi
           # Pin the commit now: what gets approved is this SHA, not a tag that
           # could be moved between the request and the approval.
           sha=$(gh api "repos/$REPO/commits/$TAG" --jq .sha)
           gh issue create --repo "$REPO" \
             --title "Deploy $TAG to production?" \
             --label deploy-approval \
-            --body "$(printf 'Release: %s\n\ntag: %s\nsha: %s\n\nComment **approve** to deploy this commit to Fly (console.quellbot.dev), or **reject** to close. Only the repository owner can approve.' "$URL" "$TAG" "$sha")"
+            --body "$(printf 'Release: %s\n\ntag: %s\nsha: %s\n\nComment **approve** to deploy this commit to the Fly app `%s`, or **reject** to close. Only @%s can approve.' "$URL" "$TAG" "$sha" "$FLY_APP" "$APPROVER")"

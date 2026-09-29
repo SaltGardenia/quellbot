@@ -7,10 +7,11 @@ name: Release
 #     package.json, prepends a CHANGELOG section, and opens a release PR.
 #     That PR gets CI and quellbot's review like any other change.
 #  2. When the release PR lands on main (squash title `chore(release): vX.Y.Z`),
-#     the tag job creates the tag and the GitHub Release, and opens the
-#     deploy-approval issue that `Deploy (Fly.io)` listens on. It opens the
-#     issue itself because releases made with GITHUB_TOKEN do not trigger
-#     other workflows.
+#     the tag job creates the tag and the GitHub Release. When deploys are
+#     enabled (repository variable DEPLOY_ENABLED is 'true', see deploy.yml)
+#     it also opens the deploy-approval issue that `Deploy (Fly.io)` listens
+#     on. It opens the issue itself because releases made with GITHUB_TOKEN do
+#     not trigger other workflows.
 on:
   workflow_dispatch:
     inputs:
@@ -118,7 +119,7 @@ jobs:
           git push -u origin "release/v$NEW"
           gh pr create --base main --head "release/v$NEW" --label release \
             --title "chore(release): v$NEW" \
-            --body "$(printf 'Release **v%s** (previous: %s). Merging this PR tags the release, publishes the notes below, and opens the deploy-approval issue.\n\n%s' "$NEW" "$LAST" "$(tail -n +3 "$SECTION")")"
+            --body "$(printf 'Release **v%s** (previous: %s). Merging this PR tags the release and publishes the notes below (and opens the deploy-approval issue when deploys are enabled).\n\n%s' "$NEW" "$LAST" "$(tail -n +3 "$SECTION")")"
           # A PR opened with GITHUB_TOKEN gets no pull_request CI run; dispatch it
           # on the branch so the required check lands on the same commit.
           gh workflow run ci.yml --ref "release/v$NEW"
@@ -133,7 +134,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
-      - name: Tag, release, and request the deploy
+      - name: Tag and release
+        id: release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
@@ -161,6 +163,29 @@ jobs:
           else
             gh release create "v$ver" --repo "$REPO" --title "v$ver" --notes-file notes.md
           fi
+          { echo "ver=$ver"; echo "sha=$sha"; } >> "$GITHUB_OUTPUT"
+      - name: Request the deploy
+        if: vars.DEPLOY_ENABLED == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          VER: ${{ steps.release.outputs.ver }}
+          SHA: ${{ steps.release.outputs.sha }}
+          FLY_APP: ${{ vars.DEPLOY_FLY_APP }}
+          APPROVER: ${{ vars.DEPLOY_APPROVER }}
+          OWNER: ${{ github.repository_owner }}
+          OWNER_TYPE: ${{ github.event.repository.owner.type }}
+        run: |
+          set -euo pipefail
+          ver=$VER; sha=$SHA
+          # An organization cannot comment or dispatch a workflow, so it can never
+          # approve. Without DEPLOY_APPROVER the request would be a dead end.
+          if [ -z "$APPROVER" ]; then
+            if [ "$OWNER_TYPE" = Organization ]; then
+              echo "::error::this repository belongs to an organization, which cannot approve a deploy; set the DEPLOY_APPROVER repository variable to a GitHub login"; exit 1
+            fi
+            APPROVER=$OWNER
+          fi
           url="https://github.com/$REPO/releases/tag/v$ver"
           if [ "$(gh issue list --repo "$REPO" --label deploy-approval --state all --search "\"Deploy v$ver to production?\" in:title" --json number --jq length)" != "0" ]; then
             echo "deploy-approval issue for v$ver already open"
@@ -168,5 +193,5 @@ jobs:
             gh issue create --repo "$REPO" \
               --title "Deploy v$ver to production?" \
               --label deploy-approval \
-              --body "$(printf 'Release: %s\n\ntag: v%s\nsha: %s\n\nComment **approve** to deploy this commit to Fly (console.quellbot.dev), or **reject** to close. Only the repository owner can approve.' "$url" "$ver" "$sha")"
+              --body "$(printf 'Release: %s\n\ntag: v%s\nsha: %s\n\nComment **approve** to deploy this commit to the Fly app `%s`, or **reject** to close. Only @%s can approve.' "$url" "$ver" "$sha" "$FLY_APP" "$APPROVER")"
           fi

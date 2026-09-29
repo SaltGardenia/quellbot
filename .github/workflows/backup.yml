@@ -4,6 +4,10 @@ name: Database backup
 # workflow artifact, and RESTORED into a throwaway Postgres in the same run so
 # the artifact is known to be restorable rather than merely present.
 #
+# Optional: it runs only when the repository variable BACKUP_ENABLED is 'true',
+# so forks and installs that back up some other way are skipped silently.
+# See docs/ops/backups.md.
+#
 # Secrets it needs:
 #   BACKUP_DATABASE_URL  a Postgres URL for the control-plane database
 #   BACKUP_PASSPHRASE    symmetric passphrase for the encrypted dump
@@ -25,6 +29,7 @@ jobs:
     name: Dump, encrypt, verify
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    if: vars.BACKUP_ENABLED == 'true'
     services:
       verify:
         image: postgres:17
@@ -64,10 +69,10 @@ jobs:
           stamp=$(date -u +%Y%m%dT%H%M%SZ)
           echo "STAMP=$stamp" >> "$GITHUB_ENV"
           # Custom format: compressed, and pg_restore can pick objects out of it.
-          # Only the app's own schema; Supabase's managed schemas are theirs to restore.
-          # Supabase's pooler occasionally answers a cold connection with
-          # "auth_query secret check timed out"; an unattended nightly should
-          # ride that out rather than page someone.
+          # Only the app's own schema; a managed provider's own schemas are
+          # theirs to restore. Hosted poolers occasionally time out a cold
+          # connection; an unattended nightly should ride that out rather than
+          # page someone.
           for attempt in 1 2 3; do
             if pg_dump "$PGURL" --format=custom --no-owner --no-privileges --schema=public \
                  --file "quellbot-$stamp.dump"; then

@@ -1,10 +1,9 @@
 # quellbot design system
 
 This is the **source of truth for every frontend in this repo** (dashboard,
-sign-in, ops, docs, emails). It was authored in Claude Design and imported here.
-When building or changing any UI, match this system exactly.
+sign-in, ops, docs, emails). When building or changing any UI, match this
+system exactly.
 
-- **Claude Design project:** https://claude.ai/design/p/c1c50e3f-24b5-4d55-90ed-40caf2809e0b
 - **Reference render:** `design/console.reference.html` (the full console, all views)
 
 ## Typeface

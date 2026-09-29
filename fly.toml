@@ -1,14 +1,24 @@
-# quellbot control plane (dashboard + webhooks + model gateway).
+# Example Fly.io config for the quellbot control plane (dashboard, webhooks and
+# model gateway). It is not tied to any one install: it names no app and no
+# public URL, so pass both when you deploy.
+#
+#   fly apps create <your-app>
+#   fly secrets set -a <your-app> PUBLIC_URL=https://<your-host> DATABASE_URL=... SECRET_KEY=...
+#   fly deploy -a <your-app> -c fly.toml
+#
+# PUBLIC_URL is set as a secret (or with `fly deploy --env PUBLIC_URL=...`) rather
+# than here, so it survives every deploy without editing this file. The optional
+# Deploy (Fly.io) workflow in .github/workflows/deploy.yml runs the same deploy
+# with the app and URL taken from repository variables.
+#
 # Always-on single machine: it receives GitHub webhooks and polls run progress,
-# so it must not scale to zero. Region iad sits next to the Supabase us-east DB.
-app = "quellbot"
+# so it must not scale to zero. Pick the region nearest your database.
 primary_region = "iad"
 
 [build]
 
 [env]
   PORT = "8080"
-  PUBLIC_URL = "https://console.quellbot.dev"
   RUNNER_BACKEND = "fly-machines"
 
 [http_service]

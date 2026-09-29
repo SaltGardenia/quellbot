@@ -17,5 +17,5 @@ docs/.vitepress/cache/
 .vercel
 .shots/
 
-# Supabase CLI scratch state (local only; the live project is in docs/ops/backups.md)
+# Supabase CLI scratch state (local only)
 supabase/.temp/

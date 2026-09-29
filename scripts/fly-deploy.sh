@@ -2,12 +2,17 @@
 # Build and push the quellbot sandbox image to your Fly registry, and make sure
 # the sandbox app exists. Run once (and again whenever the image changes).
 #
-#   FLY_SANDBOX_APP=quellbot-sandbox ./scripts/fly-deploy.sh
+#   ./scripts/fly-deploy.sh [app]
+#
+# The sandbox app name comes from the first argument, else FLY_SANDBOX_APP,
+# else defaults to "<your user name>-quellbot-sandbox". Fly app names are
+# global, so pick one that is yours.
 #
 # Prereqs: Docker running, flyctl installed and `fly auth login` done.
 set -euo pipefail
 
-APP="${FLY_SANDBOX_APP:-quellbot-sandbox}"
+DEFAULT_APP="$(printf '%s' "${USER:-me}" | tr '[:upper:]' '[:lower:]')-quellbot-sandbox"
+APP="${1:-${FLY_SANDBOX_APP:-$DEFAULT_APP}}"
 IMAGE="registry.fly.io/${APP}:latest"
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 

@@ -1,9 +1,26 @@
 name: Deploy (Fly.io)
 
-# Production deployment of the control plane. It runs when a repository owner
-# comments "approve" on a deploy-approval issue (opened by the Deploy request
-# workflow when a release is published), or on demand for a rollback or
-# redeploy of an existing tag. Merging to main no longer deploys anything.
+# Optional deployment of the control plane to Fly.io. It does nothing unless
+# the repository variable DEPLOY_ENABLED is 'true', so forks and other installs
+# are skipped silently. When enabled, it runs when the approver comments
+# "approve" on a deploy-approval issue (opened when a release is published), or
+# on demand for a rollback or redeploy of an existing tag. Merging to main never
+# deploys anything.
+#
+# Repository variables it reads:
+#   DEPLOY_ENABLED          'true' to turn deploys on
+#   DEPLOY_FLY_APP          the Fly app to deploy to (required)
+#   DEPLOY_PUBLIC_URL       the app's public URL; passed to the app as PUBLIC_URL
+#                           (optional, but set it unless PUBLIC_URL is a Fly secret)
+#   DEPLOY_HEALTHCHECK_URL  optional; defaults to DEPLOY_PUBLIC_URL/healthz, or
+#                           https://<app>.fly.dev/healthz
+#   DEPLOY_APPROVER         GitHub login allowed to approve; defaults to the
+#                           repository owner. Required when the repository
+#                           belongs to an organization, which cannot approve
+# Secret it needs: FLY_API_TOKEN (a repository or fly-production environment
+# secret). Add required reviewers to the fly-production environment for a
+# second approval gate.
+#
 # This is a CD workflow: quellbot classifies it as a deploy, so it will not
 # offer a code fix if this fails, it will only report.
 on:
@@ -30,12 +47,13 @@ jobs:
     name: Check approval
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    # Only comments on deploy-approval issues by the repository owner count.
+    # Only the approver's comments on open deploy-approval issues count.
     if: >-
-      (github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner) ||
+      vars.DEPLOY_ENABLED == 'true' && (
+      (github.event_name == 'workflow_dispatch' && github.actor == (vars.DEPLOY_APPROVER || github.repository_owner)) ||
       (contains(github.event.issue.labels.*.name, 'deploy-approval') &&
        github.event.issue.state == 'open' &&
-       github.event.comment.author_association == 'OWNER')
+       github.event.comment.user.login == (vars.DEPLOY_APPROVER || github.repository_owner)))
     outputs:
       tag: ${{ steps.decide.outputs.tag }}
       sha: ${{ steps.decide.outputs.sha }}
@@ -54,7 +72,7 @@ jobs:
         run: |
           if [ "$EVENT" = "workflow_dispatch" ]; then
             # Only a published (non-draft) release tag may be redeployed, and only
-            # by the owner (enforced by the job condition above).
+            # by the approver (enforced by the job condition above).
             if [ "$(gh release view "$INPUT_TAG" --repo "$REPO" --json isDraft --jq .isDraft 2>/dev/null)" != "false" ]; then
               echo "::error::$INPUT_TAG is not a published release"; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0
             fi
@@ -81,9 +99,12 @@ jobs:
     timeout-minutes: 15
     environment:
       name: fly-production
-      url: https://console.quellbot.dev
+      url: ${{ vars.DEPLOY_PUBLIC_URL || format('https://{0}.fly.dev', vars.DEPLOY_FLY_APP) }}
     env:
       TAG: ${{ needs.gate.outputs.tag }}
+      FLY_APP: ${{ vars.DEPLOY_FLY_APP }}
+      PUBLIC_URL: ${{ vars.DEPLOY_PUBLIC_URL }}
+      HEALTHCHECK_URL: ${{ vars.DEPLOY_HEALTHCHECK_URL }}
     steps:
       # Both third-party actions are pinned to a commit SHA (not a floating
       # tag) for supply-chain safety.
@@ -94,20 +115,29 @@ jobs:
           ref: ${{ needs.gate.outputs.sha }}
       - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1
       - name: Deploy to Fly.io
-        run: flyctl deploy --remote-only --image-label "$TAG" --build-arg APP_VERSION="$TAG"
+        run: |
+          set -euo pipefail
+          test -n "$FLY_APP" || { echo "::error::set the DEPLOY_FLY_APP repository variable"; exit 1; }
+          # The app and config are passed explicitly; fly.toml names no app.
+          args=(--remote-only --app "$FLY_APP" --config fly.toml --image-label "$TAG" --build-arg APP_VERSION="$TAG")
+          if [ -n "$PUBLIC_URL" ]; then args+=(--env "PUBLIC_URL=$PUBLIC_URL"); fi
+          flyctl deploy "${args[@]}"
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
       # Belt and suspenders: Fly already gates the deploy on machine health,
       # this also fails the run if the app is not answering after rollout.
       - name: Smoke check
         run: |
+          url=$HEALTHCHECK_URL
+          if [ -z "$url" ] && [ -n "$PUBLIC_URL" ]; then url="${PUBLIC_URL%/}/healthz"; fi
+          if [ -z "$url" ]; then url="https://$FLY_APP.fly.dev/healthz"; fi
           for i in $(seq 1 10); do
-            if curl -fsS https://console.quellbot.dev/healthz | grep -q "\"ok\":true.*\"version\":\"$TAG\""; then
+            if curl -fsS "$url" | grep -q "\"ok\":true.*\"version\":\"$TAG\""; then
               echo "healthy: $TAG"; exit 0
             fi
             sleep 6
           done
-          echo "healthz did not report ok with version $TAG after deploy"; exit 1
+          echo "$url did not report ok with version $TAG after deploy"; exit 1
       - name: Close the approval issue
         if: github.event_name == 'issue_comment' && success()
         env:
