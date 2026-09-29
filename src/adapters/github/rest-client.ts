@@ -314,7 +314,7 @@ export class RestGitHubClient implements GitHubClient {
   async resolveReviewThread(threadId: string): Promise<void> {
     await this.graphql(`mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{id}}}`, { id: threadId });
   }
-  /** Read a text file from the repo (for CLAUDE.md/AGENTS.md conventions). Null if absent. */
+  /** Read a text file from the repo (for AGENTS.md/CLAUDE.md conventions). Null if absent. */
   async getFileText(path: string, ref?: string): Promise<string | null> {
     try {
       const r = await this.api<{ content?: string; encoding?: string }>(`/repos/${this.slug}/contents/${path}${ref ? `?ref=${encodeURIComponent(ref)}` : ''}`);

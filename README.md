@@ -28,8 +28,9 @@ service and nothing to pay for; you only pay your own model and cloud bills.
 
 ## Why it is safe
 
-The security model is the product. Eight invariants (see
-[SECURITY.md](SECURITY.md)) are enforced by tests:
+The security model is the product. Nine invariants (see
+[SECURITY.md](SECURITY.md)) define the intended security boundary; SECURITY.md
+also lists where the code does not meet them yet:
 
 - **Compute runs on your own infra, with your own credential.** Every model
   run (fix, build, review, CI triage, reply) happens in an ephemeral machine in
@@ -182,4 +183,6 @@ change it and share it. If you run a modified version as a service for other
 people, the AGPL requires you to offer them your source code.
 
 The name and logos are covered by the [trademark policy](TRADEMARKS.md).
-Contributions are welcome under the [Contributor License Agreement](CLA.md).
+Contributions are welcome under the [Contributor License Agreement](CLA.md);
+start with [CONTRIBUTING.md](CONTRIBUTING.md). Questions go to
+[SUPPORT.md](SUPPORT.md), and security reports to [SECURITY.md](SECURITY.md).

@@ -54,6 +54,9 @@ are redacted from logs.
 
 ## Reporting a vulnerability
 
-Email **security@quellbot.dev** (or support@quellbot.dev). Please do not report
-security issues in a public forum. You can expect an acknowledgement within a
-few days.
+Report it privately through GitHub's
+[Report a vulnerability](https://github.com/abdulmunimjemal/quellbot/security/advisories/new)
+form on the repository's Security tab. Please do not report security issues in
+a public issue or Discussion. You can expect an acknowledgement within a few
+days. The full policy is in
+[SECURITY.md](https://github.com/abdulmunimjemal/quellbot/blob/main/SECURITY.md).

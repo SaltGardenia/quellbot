@@ -39,6 +39,7 @@ import { RateLimiter, clientIp, LIMITS } from './rate-limit.ts';
 import { readCappedBody } from './body.ts';
 import { acknowledgeRun, replyAlreadyRunning } from './trigger-ack.ts';
 import { redactString } from '../shared/redact.ts';
+import { loadConventions } from '../shared/conventions.ts';
 import { setSecurityHeaders } from './headers.ts';
 import { findPlan, isQuellbotComment, renderPlanComment, PLAN_SYSTEM_PROMPT, planUserPrompt } from '../shared/plan.ts';
 import { TRIAGE_LABELS, TRIAGE_SYSTEM_PROMPT, triageUserPrompt, parseTriageLabels } from '../shared/triage.ts';
@@ -870,7 +871,7 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
         console.log(`[process] ${planKey}: no model credential`);
         return;
       }
-      const conventions = (await github.getFileText('CLAUDE.md')) ?? (await github.getFileText('AGENTS.md')) ?? undefined;
+      const conventions = await loadConventions(github);
       const planModel = tenant.resolveLaneModel(accountLogin, repoFullName, runLane, claudePlatformDefault());
       planningNow.add(planKey);
       const planned = await runPlan({
@@ -1094,7 +1095,7 @@ async function reviewContext(github: RestGitHubClient, accountLogin: string, rep
     cred = { kind: runCred.kind(), secret };
     model = tenant.resolveLaneModel(accountLogin, repoFullName, 'claude', claudePlatformDefault());
   }
-  const conventions = (await github.getFileText('CLAUDE.md', baseRef)) ?? (await github.getFileText('AGENTS.md', baseRef)) ?? undefined;
+  const conventions = await loadConventions(github, baseRef);
   // Invariant 8: with compute relocated, no runner means the feature is OFF for
   // this account, not that we quietly run the model here. See computePlacement.
   const onRunner = resolveFlyPromptRun(accountLogin, repoFullName, lane);
