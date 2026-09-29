@@ -33,7 +33,6 @@ function sources(dir: string): string[] {
  */
 const PROCESS_STARTERS: Record<string, string> = {
   'src/adapters/github/gh-cli.ts': 'the gh and git CLIs, for `pnpm dry-run` only',
-  'src/adapters/runner/ssh.ts': 'ssh to a remote runner host',
 };
 
 test('invariant 8: the control plane never starts a model CLI, and its image does not ship one', () => {
@@ -43,9 +42,11 @@ test('invariant 8: the control plane never starts a model CLI, and its image doe
   const root = fileURLToPath(new URL('../', import.meta.url));
   const files = sources(join(root, 'src')).map((f) => ({ rel: f.slice(root.length), text: readFileSync(f, 'utf8') }));
 
-  // Only the files above may start processes at all, however the command is
-  // spelled (a variable, an absolute path, or `sh -c`) and whichever way
-  // child_process is imported.
+  // Only the files above may start processes at all, whichever way
+  // child_process is imported, so a new launch of any kind in another file
+  // fails here. Inside the allowlist the name scan below is a backstop, not a
+  // proof: a command held in a variable or an aliased spawn is caught by
+  // review of that short list, which is why each entry carries its reason.
   const starters = files.filter((f) => /['"](?:node:)?child_process['"]|\bBun\.spawn|\bDeno\.Command/.test(f.text)).map((f) => f.rel).sort();
   assert.deepEqual(starters, Object.keys(PROCESS_STARTERS).sort(), 'a new file starts processes; add it to PROCESS_STARTERS with a reason if it must');
 

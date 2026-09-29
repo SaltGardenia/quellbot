@@ -324,7 +324,7 @@ export class RestGitHubClient implements GitHubClient {
   }
 
   async pushBranch(input: { repoId: bigint; branch: string; bundlePath: string; baseSha: string }): Promise<{ headSha: string }> {
-    // The runner (Fly/SSH) already pushed the branch; just resolve its head
+    // The runner (Fly) already pushed the branch; just resolve its head
     // SHA. The control plane holds no working copy of its own to push from.
     if (!input.bundlePath.startsWith('remote://')) throw new Error(`expected a branch pushed by a runner, got ${input.bundlePath}`);
     const head = await this.branchHead(input.branch);

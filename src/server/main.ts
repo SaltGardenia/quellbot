@@ -14,7 +14,6 @@ import { verifyWebhook, routeIssueEvent, routePrOutcome } from './webhook.ts';
 import { MemoryRunStore, MemoryGatewayTokenStore, MemoryAlertStore, MemoryActivityStore, SystemClock } from '../adapters/memory/store.ts';
 import { RestGitHubClient } from '../adapters/github/rest-client.ts';
 import { FlyMachinesRunner } from '../adapters/runner/fly-machines.ts';
-import { SshRunner } from '../adapters/runner/ssh.ts';
 import { RunnerTaskRegistry, flyPromptEngineRun } from '../adapters/runner/prompt-runner.ts';
 import type { RunnerBackend } from '../ports/index.ts';
 import { mintAppJwt, loadPrivateKey, createInstallationToken, listInstallations, listInstallationRepos } from '../adapters/github/app-auth.ts';
@@ -89,7 +88,7 @@ const APP_VERSION = process.env['APP_VERSION']?.trim() || 'dev';
 // CLI itself, so when no runner resolves the feature is off, with a comment
 // or a log line saying why.
 const RUNNER_BACKEND = process.env['RUNNER_BACKEND']?.trim() || 'fly-machines';
-const KNOWN_RUNNER_BACKENDS = ['fly-machines', 'ssh'];
+const KNOWN_RUNNER_BACKENDS = ['fly-machines'];
 // In-flight review/CI/reply tasks awaiting their Fly machine's callback.
 const runnerTasks = new RunnerTaskRegistry();
 // Slots a run uses to return a rotated ChatGPT OAuth chain (feature 009).
@@ -269,7 +268,7 @@ async function reconcileInterruptedRuns(): Promise<void> {
   }
 }
 
-// Fly infra rate (USD/sec). Unset -> library default; set to 0 to disable (SSH/local runners).
+// Fly infra rate (USD/sec). Unset -> library default; set to 0 to leave infra cost out.
 const FLY_RATE = ((): number | undefined => {
   const raw = process.env['FLY_MACHINE_USD_PER_SEC'];
   if (raw === undefined || raw === '') return undefined;
@@ -681,8 +680,8 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
     const github = new RestGitHubClient({ owner, repo, token });
 
     // Choose the runner from RUNNER_BACKEND: 'fly-machines' (an ephemeral Fly
-    // Machine per run, the default) or 'ssh' (a host you own). There is no
-    // fallback: without a runner the fix does not run.
+    // Machine per run) is the only one today. There is no fallback: without a
+    // runner the fix does not run.
     const backend = RUNNER_BACKEND;
     // The codex lane needs a connected Codex account; refuse clearly rather than
     // silently falling back to a lane the user did not choose.
@@ -721,26 +720,6 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
         await github.createIssueComment(issueNumber, "### quellbot\n\nThere is no model credential available for this run, so I can't run fixes here. Connect one in the console under **Connections**, then re-trigger.").catch(() => {});
         console.log(`[process] ${owner}/${repo}#${issueNumber} refused: no model credential for @${accountLogin}`);
         return;
-      }
-    } else if (backend === 'ssh') {
-      const host = process.env['SSH_HOST'];
-      const user = process.env['SSH_USER'];
-      const keyPath = process.env['SSH_KEY_PATH'];
-      if (host && user && keyPath && modelToken) {
-        runnerForRun = new SshRunner({
-          host,
-          user,
-          keyPath,
-          ...(process.env['SSH_PORT'] ? { port: Number.parseInt(process.env['SSH_PORT'], 10) } : {}),
-          cloneToken: token,
-          modelToken,
-          modelKind,
-          ...laneOpts,
-          github,
-          ...(repoSettings.env ? { extraEnv: repoSettings.env } : {}),
-        });
-      } else {
-        console.error('[process] RUNNER_BACKEND=ssh but SSH_HOST/SSH_USER/SSH_KEY_PATH/credential missing; fixes are off');
       }
     }
     if (!runnerForRun) {

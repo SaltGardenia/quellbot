@@ -167,12 +167,11 @@ LANE="${LANE:-claude}"
 # MODEL may be empty on the codex lane (codex picks its own default); claude requires it.
 [ "$LANE" = "codex" ] || : "${MODEL:?}"
 
-# Free-text fields may arrive base64-encoded (the SSH runner does this so
-# arbitrary issue text can never be shell-injected). Env values win if set.
-ISSUE_TITLE="${ISSUE_TITLE:-$(printf '%s' "${TITLE_B64:-}" | base64 -d 2>/dev/null || true)}"
-ISSUE_BODY="${ISSUE_BODY:-$(printf '%s' "${BODY_B64:-}" | base64 -d 2>/dev/null || true)}"
-GUIDANCE="${GUIDANCE:-$(printf '%s' "${GUIDANCE_B64:-}" | base64 -d 2>/dev/null || true)}"
-PLAN="${PLAN:-$(printf '%s' "${PLAN_B64:-}" | base64 -d 2>/dev/null || true)}"
+# Free-text fields arrive in the machine env; any of them may be empty.
+ISSUE_TITLE="${ISSUE_TITLE:-}"
+ISSUE_BODY="${ISSUE_BODY:-}"
+GUIDANCE="${GUIDANCE:-}"
+PLAN="${PLAN:-}"
 
 REMOTE="https://x-access-token:${CLONE_TOKEN}@github.com/${REPO}.git"
 git clone --depth 1 --branch "$BASE_BRANCH" "$REMOTE" /work/repo 2>/dev/null || fail "clone failed"
@@ -235,9 +234,9 @@ Output only your change to the repository and a short summary of it.
 
 When finished, summarize the root cause and your fix in two or three sentences."
 
-# Run the agent on the selected lane. This Fly machine (or the deployer's own
-# SSH host) IS the sandbox, so both CLIs run with their in-CLI guards bypassed:
-# isolation comes from the machine boundary, not the CLI.
+# Run the agent on the selected lane. This Fly machine IS the sandbox, so both
+# CLIs run with their in-CLI guards bypassed: isolation comes from the machine
+# boundary, not the CLI.
 if [ "$LANE" = "codex" ]; then
   command -v codex >/dev/null 2>&1 || fail "codex lane selected but the codex CLI is not in this sandbox image; rebuild the image or switch the repo back to the claude lane"
   : "${CODEX_AUTH_SECRET:?}"

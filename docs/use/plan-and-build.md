@@ -287,7 +287,7 @@ paths:
 ```
 
 ::: warning Keys that are validated but not read by builds yet
-`trigger.slugs`, `trigger.slugTriggerEnabled` and `issues.autoBuild` pass validation, but today the slugs and auto-build come from the console settings above. `run.modelTier` is also not used: the model comes from the console. `verify.testCommands` and `verify.setupCommands` are only used by the local development runner; on a Fly runner the agent finds and runs your project's tests itself.
+`trigger.slugs`, `trigger.slugTriggerEnabled` and `issues.autoBuild` pass validation, but today the slugs and auto-build come from the console settings above. `run.modelTier` is also not used: the model comes from the console. `verify.testCommands` and `verify.setupCommands` are validated but not used yet either: the agent on the runner finds and runs your project's tests itself.
 :::
 
 ## Limits and costs
