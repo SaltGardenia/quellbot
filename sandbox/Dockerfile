@@ -33,7 +33,7 @@ RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@openai/c
   && npm cache clean --force
 
 # nftables-based egress lockdown would be added here for the hosted,
-# multi-tenant posture (deny-by-default, allow gateway + registries). For a
+# multi-tenant posture (deny-by-default, allow the model API + registries). For a
 # single-operator self-hosted deployment it is optional; documented in R11.
 
 RUN useradd -m runner

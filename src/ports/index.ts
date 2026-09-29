@@ -231,8 +231,8 @@ export interface GatewayTokenState {
   expiresAt: Date;
 }
 
-/** Per-run gateway token store. Accumulates spend + call count; the gateway's
- * enforcement policy decides when to stop (see gateway/policy.ts). */
+/** Per-run gateway token store. Runs still mint and revoke a token, but no
+ * model gateway reads it since runners call the model directly. */
 export interface GatewayTokenStore {
   mint(runId: string, budgetCents: number, expiresAt: Date): Promise<{ token: string }>;
   /** Resolve a token hash to its run + usage state (null if unknown). */

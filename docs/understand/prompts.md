@@ -71,7 +71,7 @@ flowchart LR
 
 The Claude lane passes the system prompt with `--append-system-prompt` and the user message on standard input. The Codex lane has no separate system slot in `codex exec`, so it sends the system prompt followed by the user message as one input. Either way the model reads the same words: the same prompt file, the same trust rule, the same fences.
 
-The build prompt is the one still assembled in bash, in `sandbox/entrypoint.sh`. The local runner renders `prompts/build.md` directly. The sandbox has its own copy of the fence function (the same tag format, a random id per fence, the same defusing) and quotes the same security clause. A test renders `prompts/build.md` and compares it with the bash copy, so the two cannot drift.
+The build prompt is the one still assembled in bash, in `sandbox/entrypoint.sh`. The sandbox has its own copy of the fence function (the same tag format, a random id per fence, the same defusing) and quotes the same security clause. A test renders `prompts/build.md` and compares it with the bash copy, so the two cannot drift.
 
 ## What fencing does not do
 

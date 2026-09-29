@@ -1,34 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildCodexEnv } from '../src/shared/codex-cli.ts';
-import { laneRunner, laneCredentialKinds, laneEfforts, credKindForLane, isLane, computePlacement } from '../src/shared/lane.ts';
-import { codexTimeoutMs, codexDisableFlags, CODEX_DISABLED_FEATURES } from '../src/shared/codex-cli.ts';
-import { readFileSync } from 'node:fs';
-import { runClaude } from '../src/shared/claude-cli.ts';
-import { runCodex } from '../src/shared/codex-cli.ts';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { laneCredentialKinds, laneEfforts, credKindForLane, isLane } from '../src/shared/lane.ts';
+import { codexTimeoutMs, CODEX_DISABLED_FEATURES } from '../src/shared/codex-cli.ts';
 
-test('buildCodexEnv: isolates auth to a private CODEX_HOME and scrubs stray OpenAI vars', () => {
-  const dirty = { OPENAI_API_KEY: 'sk-platform-leak', OPENAI_BASE_URL: 'https://evil', PATH: '/usr/bin' } as NodeJS.ProcessEnv;
-  const env = buildCodexEnv('/tmp/qb-codex-xyz', dirty);
-  assert.equal(env['OPENAI_API_KEY'], undefined); // a stray platform key can never win
-  assert.equal(env['OPENAI_BASE_URL'], undefined);
-  assert.equal(env['CODEX_HOME'], '/tmp/qb-codex-xyz'); // auth + state live only here
-  assert.equal(env['CI'], '1');
-  assert.equal(env['PATH'], '/usr/bin'); // safe system vars are preserved
-});
-
-test('buildCodexEnv: control-plane secrets never reach the codex subprocess', () => {
-  const base = { DATABASE_URL: 'postgres://x', SECRET_KEY: 's', FLY_API_TOKEN: 'fm2_x', PATH: '/usr/bin' } as NodeJS.ProcessEnv;
-  const env = buildCodexEnv('/tmp/qb-codex-xyz', base);
-  assert.equal(env['DATABASE_URL'], undefined);
-  assert.equal(env['SECRET_KEY'], undefined);
-  assert.equal(env['FLY_API_TOKEN'], undefined);
-  assert.equal(env['PATH'], '/usr/bin');
-});
-
-test('lane: the two lanes map to the two runners and share one call shape', () => {
-  assert.equal(laneRunner('claude'), runClaude);
-  assert.equal(laneRunner('codex'), runCodex);
+test('lane: the two lanes are the only lanes', () => {
   assert.ok(isLane('claude') && isLane('codex') && !isLane('gpt'));
 });
 
@@ -41,13 +19,50 @@ test('lane: credential kinds and effort options differ by lane', () => {
   assert.ok(laneCredentialKinds('codex').length === 2);
 });
 
-test('invariant 8: a missing runner turns the feature off, it never falls back to the control plane', () => {
-  // Relocated: the runner is the only place compute may happen.
-  assert.equal(computePlacement(true, true), 'runner');
-  assert.equal(computePlacement(false, true), 'off');
-  // Not relocated (local dev): in-process is the deliberate opt-in.
-  assert.equal(computePlacement(false, false), 'in-process');
-  assert.equal(computePlacement(true, false), 'runner');
+/** Every .ts file under a directory. */
+function sources(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const p = join(dir, name);
+    return statSync(p).isDirectory() ? sources(p) : p.endsWith('.ts') ? [p] : [];
+  });
+}
+
+/**
+ * The server files allowed to start a process, and why. Anything new that
+ * starts one has to be added here on purpose, where a reviewer sees it.
+ */
+const PROCESS_STARTERS: Record<string, string> = {
+  'src/adapters/github/gh-cli.ts': 'the gh and git CLIs, for `pnpm dry-run` only',
+  'src/adapters/runner/ssh.ts': 'ssh to a remote runner host',
+};
+
+test('invariant 8: the control plane never starts a model CLI, and its image does not ship one', () => {
+  // Agent work happens on runners only. A model CLI started by server code, or
+  // either CLI installed in the control-plane image, would put a user's
+  // credential and an agent loop next to the database URL and the App key.
+  const root = fileURLToPath(new URL('../', import.meta.url));
+  const files = sources(join(root, 'src')).map((f) => ({ rel: f.slice(root.length), text: readFileSync(f, 'utf8') }));
+
+  // Only the files above may start processes at all, however the command is
+  // spelled (a variable, an absolute path, or `sh -c`) and whichever way
+  // child_process is imported.
+  const starters = files.filter((f) => /['"](?:node:)?child_process['"]|\bBun\.spawn|\bDeno\.Command/.test(f.text)).map((f) => f.rel).sort();
+  assert.deepEqual(starters, Object.keys(PROCESS_STARTERS).sort(), 'a new file starts processes; add it to PROCESS_STARTERS with a reason if it must');
+
+  // And none of those launches a model CLI: as the command itself, by path
+  // (/usr/local/bin/codex) or inside a shell string ('codex exec ...'). Other
+  // files cannot start a process at all, and they mention the CLIs freely in
+  // prose and help text (`codex login`), so they are not scanned for names.
+  const launchesCli = [
+    /\b(?:spawn|spawnSync|exec|execSync|execFile|execFileSync)\(\s*['"`](?:claude|codex)['"`]/,
+    /\/(?:claude|codex)['"`\s]/,
+    /['"`][^'"`\n]*\b(?:claude|codex) +-{0,2}[a-z]/,
+  ];
+  const offenders = files.filter((f) => f.rel in PROCESS_STARTERS && launchesCli.some((re) => re.test(f.text))).map((f) => f.rel);
+  assert.deepEqual(offenders, [], 'a process-starting file launches a model CLI');
+
+  const dockerfile = readFileSync(join(root, 'Dockerfile'), 'utf8');
+  assert.ok(!/@anthropic-ai\/claude-code|@openai\/codex/.test(dockerfile), 'the control-plane image installs a model CLI');
 });
 
 test('codex: the time budget follows the effort, so thorough runs are not cut off', () => {
@@ -60,22 +75,15 @@ test('codex: the time budget follows the effort, so thorough runs are not cut of
   assert.ok(codexTimeoutMs(undefined) >= codexTimeoutMs('medium'));
 });
 
-test('codex: the sandbox lane disables exactly what the control plane does', () => {
+test('codex: the runner disables every feature on the lockdown list', () => {
   // The feature lockdown is what keeps a headless run from waiting on a human
-  // that is not there. It exists in two places (this module and the sandbox
-  // entrypoint), so drift would silently leave one lane able to hang.
+  // that is not there. The list lives here with its reasons and is applied in
+  // the sandbox entrypoint, so drift would silently leave a run able to hang.
   const entrypoint = readFileSync(new URL('../sandbox/entrypoint.sh', import.meta.url), 'utf8');
   const missing = CODEX_DISABLED_FEATURES.filter((f) => !entrypoint.includes(f));
   assert.deepEqual(missing, [], 'sandbox entrypoint is missing feature disables');
-});
-
-test('codex: the disable flags are well formed for the CLI', () => {
-  const flags = codexDisableFlags();
-  // Repeatable --disable <name> pairs, one per feature.
-  assert.equal(flags.length, CODEX_DISABLED_FEATURES.length * 2);
-  assert.ok(flags.filter((f) => f === '--disable').length === CODEX_DISABLED_FEATURES.length);
   // The elicitation surfaces are the ones that actually caused the hang.
   for (const f of ['auth_elicitation', 'tool_call_mcp_elicitation', 'guardian_approval']) {
-    assert.ok(flags.includes(f), `${f} must stay disabled`);
+    assert.ok((CODEX_DISABLED_FEATURES as readonly string[]).includes(f), `${f} must stay disabled`);
   }
 });

@@ -4,8 +4,7 @@
  * produces comments, it never runs code, and the diff is treated as untrusted
  * data (the system prompt tells the model to ignore any instructions inside it).
  */
-import { runClaude } from './claude-cli.ts';
-import type { EngineCred } from './engine-types.ts';
+import type { EngineCred, EngineRun } from './engine-types.ts';
 import { renderPrompt } from '../prompts/index.ts';
 import { fence } from '../prompts/fence.ts';
 
@@ -148,7 +147,7 @@ export async function reviewDiff(
   cred: ReviewCredential,
   model: string,
   pr: { title: string; body: string; diff: string; conventions?: string; ciFailures?: string },
-  run: typeof runClaude = runClaude,
+  run: EngineRun,
   extras: ReviewExtras = {},
 ): Promise<ReviewResult | null> {
   const conv = pr.conventions ? `PROJECT CONVENTIONS (from the repository):\n${fence('conventions', pr.conventions.slice(0, 8000))}\n\n` : '';
@@ -195,7 +194,7 @@ export async function reviewDiff(
 }
 
 /** One review pass over an already-assembled prompt. Returns null on failure. */
-async function reviewOnePass(cred: ReviewCredential, model: string, userContent: string, run: typeof runClaude = runClaude): Promise<ReviewResult | null> {
+async function reviewOnePass(cred: ReviewCredential, model: string, userContent: string, run: EngineRun): Promise<ReviewResult | null> {
   let res = await run(cred, model, SYSTEM_REVIEWER, userContent);
   if (!res) return null;
   let json = extractJson(res.text);
@@ -296,7 +295,7 @@ export function packBatches(segments: string[], budget: number): string[] {
 const SYSTEM_SYNTH = renderPrompt('review-synth');
 
 /** Fold per-batch verdicts into one summary; falls back to a deterministic join if the model call fails. */
-async function synthesizeSummary(cred: ReviewCredential, model: string, summaries: string[], omittedBatches: number, run: typeof runClaude = runClaude): Promise<string> {
+async function synthesizeSummary(cred: ReviewCredential, model: string, summaries: string[], omittedBatches: number, run: EngineRun): Promise<string> {
   const note = omittedBatches > 0
     ? ` Note: this PR was large, so ${omittedBatches} lower-impact file group${omittedBatches > 1 ? 's were' : ' was'} not reviewed in detail.`
     : '';
@@ -592,7 +591,7 @@ export async function decideResolvedThreads(
   cred: ReviewCredential,
   model: string,
   ctx: { diff: string; threads: OpenThread[] },
-  run: typeof runClaude = runClaude,
+  run: EngineRun,
 ): Promise<string[]> {
   if (!ctx.threads.length) return [];
   const list = ctx.threads.map((t, i) => `[${i + 1}] ${t.file}${t.line ? `:${t.line}` : ''} - ${t.note}`).join('\n');
@@ -640,7 +639,7 @@ export async function answerComment(
   cred: ReviewCredential,
   model: string,
   ctx: ReplyContext,
-  run: typeof runClaude = runClaude,
+  run: EngineRun,
 ): Promise<{ text: string; usage?: { inputTokens: number; outputTokens: number }; costUsd?: number } | null> {
   const res = await run(cred, model, SYSTEM_RESPONDER, replyUserPrompt(ctx));
   if (!res) return null;

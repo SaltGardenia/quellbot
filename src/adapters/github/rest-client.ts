@@ -5,7 +5,6 @@
  * and branch pushes re-point the clone's origin at a tokenized URL so the
  * push carries the installation's identity too.
  */
-import { execFileSync } from 'node:child_process';
 import { parse as parseYaml } from 'yaml';
 import type { GitHubClient, IssueContext, ProgressView, RepoPermission, FileChange } from '../../ports/index.ts';
 import { renderProgressComment } from '../../orchestrator/render.ts';
@@ -325,22 +324,12 @@ export class RestGitHubClient implements GitHubClient {
   }
 
   async pushBranch(input: { repoId: bigint; branch: string; bundlePath: string; baseSha: string }): Promise<{ headSha: string }> {
-    // Remote runner (Fly/SSH): the sandbox already pushed the branch; just
-    // resolve its head SHA.
-    if (input.bundlePath.startsWith('remote://')) {
-      const head = await this.branchHead(input.branch);
-      if (!head) throw new Error(`remote runner reported a branch that does not exist: ${input.branch}`);
-      return { headSha: head };
-    }
-    // Local runner: bundlePath is a clone dir. Push its HEAD using the token.
-    const url = `https://x-access-token:${this.opts.token}@github.com/${this.slug}.git`;
-    execFileSync('git', ['-C', input.bundlePath, 'push', '--force-with-lease', url, `HEAD:refs/heads/${input.branch}`], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    const headSha = execFileSync('git', ['-C', input.bundlePath, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-    this.log(`  [github] pushed ${input.branch} (${headSha.slice(0, 12)}) as installation`);
-    return { headSha };
+    // The runner (Fly/SSH) already pushed the branch; just resolve its head
+    // SHA. The control plane holds no working copy of its own to push from.
+    if (!input.bundlePath.startsWith('remote://')) throw new Error(`expected a branch pushed by a runner, got ${input.bundlePath}`);
+    const head = await this.branchHead(input.branch);
+    if (!head) throw new Error(`remote runner reported a branch that does not exist: ${input.branch}`);
+    return { headSha: head };
   }
 
   async deleteBranch(_repoId: bigint, branch: string): Promise<void> {

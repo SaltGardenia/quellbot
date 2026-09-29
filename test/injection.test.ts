@@ -17,9 +17,9 @@ import { ciUserPrompt } from '../src/shared/ci.ts';
 import { triageUserPrompt } from '../src/shared/triage.ts';
 import { planUserPrompt } from '../src/shared/plan.ts';
 import { releaseNotesUserPrompt } from '../src/shared/release-notes.ts';
-import type { CliResult } from '../src/shared/claude-cli.ts';
-import type { RunTask } from '../src/ports/index.ts';
-import { buildPrompt } from '../src/adapters/runner/local-claude.ts';
+import type { EngineResult } from '../src/shared/engine-types.ts';
+import { renderPrompt } from '../src/prompts/index.ts';
+import { fence, maintainerInstruction, PRIOR_PLAN_LABEL } from '../src/prompts/fence.ts';
 import { auditFences, onlyInsideFences } from './fence-audit.ts';
 
 const fixture = (name: string): string => readFileSync(new URL(`./fixtures/injection/${name}`, import.meta.url), 'utf8');
@@ -35,7 +35,7 @@ const LABEL = 'Maintainer instruction';
 /** A stub model that records every user message it is sent. */
 function recorder(reply = '{"summary":"ok","walkthrough":[],"findings":[]}') {
   const seen: string[] = [];
-  const run = async (_c: unknown, _m: string, _s: string, user: string): Promise<CliResult | null> => {
+  const run = async (_c: unknown, _m: string, _s: string, user: string): Promise<EngineResult | null> => {
     seen.push(user);
     return { text: reply };
   };
@@ -221,15 +221,14 @@ const BUILD_TASK = {
   guidance: 'keep the public API',
 };
 
-test('injection: a repository file that prints "Maintainer instruction" is data in the local runner build prompt', () => {
-  const prompt = buildPrompt({
-    runId: 'r1',
-    repoFullName: 'acme/repo',
-    baseBranch: 'main',
-    baseSha: 'abc',
-    config: {} as RunTask['config'],
-    model: 'm',
-    ...BUILD_TASK,
+test('injection: a repository file that prints "Maintainer instruction" is data in the build prompt template', () => {
+  // prompts/build.md, filled the way the sandbox fills its copy.
+  const prompt = renderPrompt('build', {
+    issueNumber: BUILD_TASK.issue.number,
+    issueText: `${fence('issue_title', BUILD_TASK.issue.title)}\n${fence('issue_body', BUILD_TASK.issue.body)}`,
+    planBlock: `${PRIOR_PLAN_LABEL}\n${fence('plan', BUILD_TASK.plan)}`,
+    guidanceBlock: maintainerInstruction(BUILD_TASK.guidance),
+    verifyLine: 'review your diff.',
   });
   assertBuildPrompt(prompt);
 });

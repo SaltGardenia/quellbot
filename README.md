@@ -43,8 +43,8 @@ also lists where the code does not meet them yet:
   protects it is **deny-by-default egress** (a prompt-injected agent can't send
   it anywhere) plus the per-run machine being thrown away. Pushing and PR
   creation happen on the control plane, after a deterministic policy gate.
-- **Budgets** are enforced by accounting: each run reports its cost, the per-run
-  bound is a hard gateway debit on a single run, and a monthly cap holds new work
+- **Budgets** are enforced by accounting: each run reports its cost, a run is
+  bounded by its time and turn limits, and a monthly cap holds new work
   of every kind (fixes, builds, reviews, CI triage, replies) once metered spend
   crosses it. The monthly cap is a soft stop, so for a guaranteed dollar ceiling
   set a spend limit with your model provider (Anthropic / OpenAI) as well.
@@ -136,7 +136,7 @@ GitHub --webhook--> [ingest: verify + dedup + route] --> [trigger evaluation]
                                                               |  git bundle + report
                             [policy gate] -> push branch -> open PR   |
                                    ^                                  |
-                            [model gateway: atomic budget debit] <----+
+                                   +------ changes + cost report -----+
 ```
 
 Layout:
@@ -144,16 +144,15 @@ Layout:
 - `src/domain/` — pure logic: state machine, slug detection, glob matcher, the
   policy gate, budget math. Zero dependencies, exhaustively tested.
 - `src/orchestrator/` — trigger evaluation and the run lifecycle.
-- `src/gateway/` — model-cost metering and budget enforcement.
 - `src/config/` — repo-config schema, validation, and deployment caps.
 - `src/ports/` — the interfaces every external system is reached through.
 - `src/adapters/` — implementations of those ports: Postgres stores, the REST
-  GitHub client, and the Fly Machines sandbox runners (in-memory and
-  local variants back the tests and dev).
-- `src/shared/` — the review engine, the Claude/Codex CLI wrappers, cost, and
+  GitHub client, and the Fly Machines sandbox runners (in-memory variants
+  back the tests).
+- `src/shared/`: the review engine, lanes and model lists, cost, and
   credential verification.
 - `src/server/` — the control plane: webhook ingest, the SSR dashboard, and the
-  model gateway.
+  runner callbacks.
 - `packages/connect/` — the `quellbot-connect` CLI users run to connect
   credentials without pasting secrets.
 - `test/` — unit, contract, integration, and red-team suites.
@@ -169,8 +168,8 @@ The full spec, plan, data model, and interface contracts live in
 - **Review config in the dashboard**: expose `review.verdicts`/`profile`/
   `instructions`/`ignore` in the Repositories → Configure modal, not only in
   `.github/quellbot.yml`.
-- **Stricter isolation**: keep the model credential in the gateway for the Fly
-  path too, and gate-before-push via a returned bundle rather than a quarantine
+- **Stricter isolation**: keep an API key off the runner behind a metering
+  proxy, and gate-before-push via a returned bundle rather than a quarantine
   branch.
 - **Org / team installs** reflected in the dashboard (today it binds to the
   account you sign in as).

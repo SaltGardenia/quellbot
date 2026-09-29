@@ -190,8 +190,8 @@ stateDiagram-v2
 | **pull request opened** | The change passed the policy gate and the pull request is linked. |
 | **No confident fix found** | The agent made no change it could stand behind. quellbot says what it investigated rather than open a weak pull request. |
 | **Blocked by policy** | The change broke a rule in the policy gate. The branch was deleted and no pull request was opened. |
-| **Budget exceeded** | The run was stopped by the per-run safety limit or the runaway guard. |
-| **Model provider error** | The model credential was rejected, or the provider's rate or usage limit was hit. |
+| **Budget exceeded** | The run was stopped by a per-run limit. |
+| **Model provider error** | The model credential was rejected, or the provider's rate or usage limit was hit. Runners do not report these back yet, so today such a run usually ends as **Errored** or **No confident fix found**. |
 | **Errored** | The runner failed, timed out, or the server restarted mid-run. |
 
 ## The pull request
@@ -333,7 +333,7 @@ paths:
 
 **The run ends in "Errored" with "interrupted by a restart/deploy".** The server restarted while the run was going. Comment `/build` to start it again.
 
-**The run ends in "Model provider error".** Either the credential is no longer valid (reconnect it under **Connections**; an alert is raised in the console) or the provider's rate or usage limit was hit (wait for it to reset, then `/build`).
+**The run ends in "Model provider error" or "Errored" soon after it starts.** Either the credential is no longer valid (reconnect it under **Connections**) or the provider's rate or usage limit was hit (wait for it to reset, then `/build`). Runners do not yet say which, so check the provider's usage page too.
 
 **The run ends in "No confident fix found" with "The sandbox produced no changes."** The agent finished without committing anything. Read the plan's **Risks** line: the issue may be ambiguous. Add detail to the issue, then `/build` with guidance.
 :::

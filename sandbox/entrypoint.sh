@@ -19,8 +19,8 @@
 #   LANE            model lane: claude (default) or codex
 #   EFFORT          codex reasoning effort (low|medium|high); codex lane only
 #   Model auth (claude lane), one of:
-#     ANTHROPIC_BASE_URL + ANTHROPIC_AUTH_TOKEN   (via the quellbot gateway)
-#     CLAUDE_CODE_OAUTH_TOKEN                     (direct, subscription OAuth)
+#     ANTHROPIC_API_KEY                           (API key)
+#     CLAUDE_CODE_OAUTH_TOKEN                     (subscription OAuth)
 #   Model auth (codex lane):
 #     CODEX_AUTH_KIND (openai_api_key|chatgpt_token) + CODEX_AUTH_SECRET
 #
@@ -251,8 +251,7 @@ if [ "$LANE" = "codex" ]; then
   printf '%s' "$PROMPT" | codex "${CODEX_ARGS[@]}" - || fail "agent run failed"
   codex_writeback "$CODEX_HOME"
 else
-  # Auth comes from the gateway (ANTHROPIC_BASE_URL + ANTHROPIC_AUTH_TOKEN) or a
-  # direct subscription token, whichever the control plane provided in the env.
+  # Auth is the API key or subscription token the control plane put in the env.
   claude -p "$PROMPT" --permission-mode bypassPermissions --max-turns 40 --model "$MODEL" \
     || fail "agent run failed"
 fi

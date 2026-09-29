@@ -51,7 +51,10 @@ node --experimental-transform-types --test test/pg.integration.test.ts
 
 `pnpm demo` walks the whole pipeline with in-memory stores, and `pnpm dev`
 starts the HTTP server on port 8788. The README shows how to send it a signed
-test webhook.
+test webhook. A local server never runs agent work itself: plans, builds,
+reviews, CI triage and replies need a Fly.io runner and an `https` `PUBLIC_URL`
+(a tunnel works), exactly as in production. Without one those features are off
+and the log says why.
 
 ## Run the checks
 
@@ -151,12 +154,11 @@ more depth.
 
 | Path | What it holds |
 |---|---|
-| `src/server/` | The control plane: `main.ts` (the HTTP entry), the webhook handler, the console, the model gateway, runner callbacks. |
+| `src/server/` | The control plane: `main.ts` (the HTTP entry), the webhook handler, the console, runner callbacks. |
 | `src/orchestrator/` | Trigger evaluation and the run lifecycle for plan, build and fix. |
 | `src/domain/` | Pure logic with no I/O: the policy gate, glob matching, slugs, budget math, the run state machine. The safest place to start. |
-| `src/shared/` | The review engine, CI triage, planning, the Claude and Codex CLI wrappers, model lists, crypto and redaction. |
+| `src/shared/` | The review engine, CI triage, planning, lanes, model lists, cost, crypto and redaction. |
 | `src/adapters/` | Implementations of the interfaces in `src/ports/`: the GitHub REST client, Postgres and in-memory stores, the runners. |
-| `src/gateway/` | Model-cost metering and budget enforcement. |
 | `src/config/` | The `quellbot.yml` schema and validation, and deployment caps. |
 | `src/tenant/` | Accounts, repository settings, stored credentials. |
 | `src/db/` | The migration runner and the schema as numbered migrations in `src/db/migrations/`. |

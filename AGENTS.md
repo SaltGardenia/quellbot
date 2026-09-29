@@ -51,7 +51,7 @@ dependency needs a maintainer's agreement first.
   `--experimental-transform-types`. There is no build step.
 - **Runtime dependencies: `postgres` and `yaml`. That is the whole list.**
 - `node:http` for the control plane: webhook ingest, the server-rendered
-  console, the model gateway. Not Hono, not Express.
+  console, runner callbacks. Not Hono, not Express.
 - `node:test` + `node:assert/strict` for the tests. Not Vitest or Jest.
 - `node:crypto` for JWTs, HMAC cookies and credential encryption. Not
   libsodium.
@@ -72,7 +72,7 @@ dependency needs a maintainer's agreement first.
 ## Layout
 
 - `src/server/`: the HTTP entry (`main.ts`), console, webhook handler, runner
-  callbacks, model gateway.
+  callbacks.
 - `src/orchestrator/`: trigger evaluation and the plan, build and fix run flow.
 - `src/domain/`: pure logic (policy gate, globs, slugs, budget math, run state
   machine). No I/O.
@@ -80,9 +80,9 @@ dependency needs a maintainer's agreement first.
   in-memory stores, runners.
 - `src/tenant/`: accounts, repository settings, credentials, Codex token
   refresh.
-- `src/shared/`: lane runners, model lists, review, CI triage and planning,
+- `src/shared/`: lanes, model lists, review, CI triage and planning, cost,
   crypto, redaction.
-- `src/config/`, `src/gateway/`: repository config, cost metering.
+- `src/config/`: repository config.
 - `src/db/`: the migration runner and `migrations/`.
 - `prompts/`: every model prompt as a Markdown file, rendered by `src/prompts/`
   (see `prompts/README.md`). Never write a prompt inline in code.

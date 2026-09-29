@@ -1,8 +1,8 @@
 /**
  * The shared shape every model "lane" (claude, codex) speaks. Keeping the
- * credential and result types loose (string kind) lets runClaude and runCodex
- * have the exact same signature, so the review / CI / reply paths take either
- * lane's runner without knowing which one it is.
+ * credential and result types loose (string kind) gives both lanes the exact
+ * same call shape, so the plan, review, CI and reply paths take a runner-backed
+ * EngineRun without knowing which lane it is.
  */
 export interface EngineCred {
   kind: string; // claude: claude_oauth_token|anthropic_api_key ; codex: openai_api_key|chatgpt_token

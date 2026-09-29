@@ -40,9 +40,7 @@ deleted.
 
 ## Where your credential lives
 
-- **API key** — injected upstream by the gateway only; the sandbox sees a
-  single-run gateway token, never the key.
-- **Subscription OAuth token** — passed to *your own* runner (a Fly Machine in
+- **API key or subscription token**: passed to *your own* runner (a Fly Machine in
   your own account) so the agent can authenticate. That machine is your
   infrastructure, and it is destroyed when the run ends.
 

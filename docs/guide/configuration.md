@@ -33,9 +33,8 @@ An API key is a plain secret with no session to expire, so pasting is fine.
 
 ::: tip Which should I use?
 A **subscription token** is flat-rate, covered by your Claude plan:
-predictable cost, no per-token billing, so quellbot applies only a runaway
-guard. An **API key** is billed per token, so quellbot enforces a hard cents
-budget per run. See [Budgets and alerts](/use/budgets).
+predictable cost, no per-token billing. An **API key** is billed per token and
+counts toward the monthly cap. See [Budgets and alerts](/use/budgets).
 :::
 
 ### Codex
@@ -65,12 +64,12 @@ Under **Console → Usage & budget**:
 
 - **Monthly cap** — a soft stop: once metered spend crosses it, new work of
   every kind holds until the month rolls over. This is the only cap you set.
-- Subscription credentials are flat-rate, so runs carry a **runaway guard** on
-  model calls instead of a dollar cap.
+- Subscription credentials are flat-rate, so the monthly cap does not hold
+  them.
 
-There is no per-run cap to size. Every run is bounded by a deployment safety
-limit so one runaway can never spend without end, and what each run actually
-cost is shown on its card and on its run page.
+There is no per-run cap to size. Every run is bounded by its time limit and
+the agent's turn limit, and what each run actually cost is shown on its card
+and on its run page.
 
 ## Per-repo file
 

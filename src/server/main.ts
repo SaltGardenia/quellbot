@@ -2,8 +2,9 @@
  * The HTTP edge (node:http only). Verifies the webhook signature, dedupes the
  * delivery, routes the event, acknowledges with 202 immediately, then runs the
  * fix pipeline in the background: mint an installation token, build the REST
- * GitHub client, and drive evaluateTrigger -> executeRun with the local Claude
- * runner. Point a smee tunnel at POST /webhooks/github.
+ * GitHub client, and drive evaluateTrigger -> executeRun on a runner. Every
+ * model call happens on a runner; this process never runs a model or a CLI.
+ * Point a smee tunnel at POST /webhooks/github.
  *
  * Run: `pnpm dev`  (after `.env` is populated and a tunnel is forwarding).
  */
@@ -12,7 +13,6 @@ import { readFileSync } from 'node:fs';
 import { verifyWebhook, routeIssueEvent, routePrOutcome } from './webhook.ts';
 import { MemoryRunStore, MemoryGatewayTokenStore, MemoryAlertStore, MemoryActivityStore, SystemClock } from '../adapters/memory/store.ts';
 import { RestGitHubClient } from '../adapters/github/rest-client.ts';
-import { LocalClaudeRunner } from '../adapters/runner/local-claude.ts';
 import { FlyMachinesRunner } from '../adapters/runner/fly-machines.ts';
 import { SshRunner } from '../adapters/runner/ssh.ts';
 import { RunnerTaskRegistry, flyPromptEngineRun } from '../adapters/runner/prompt-runner.ts';
@@ -34,7 +34,7 @@ import { matchAny } from '../domain/glob.ts';
 import { listModels, listCodexModels } from '../shared/models.ts';
 import { reviewDiff, renderProgress, renderSummaryComment, renderReReviewDelta, renderReviewStub, inlineBody, answerComment, decideResolvedThreads, parseLinkedIssues, verdictFor, verdictEvent, REVIEW_MARKER, type Finding, type OpenThread, type ReviewExtras, type ReviewVerdict } from '../shared/review.ts';
 import { analyzeCiFailure, renderCiComment } from '../shared/ci.ts';
-import { laneRunner, computePlacement, type LaneId } from '../shared/lane.ts';
+import type { LaneId } from '../shared/lane.ts';
 import { RateLimiter, clientIp, LIMITS } from './rate-limit.ts';
 import { readCappedBody } from './body.ts';
 import { acknowledgeRun, replyAlreadyRunning } from './trigger-ack.ts';
@@ -48,7 +48,6 @@ import { renderPrompt } from '../prompts/index.ts';
 import type { EngineCred, EngineRun } from '../shared/engine-types.ts';
 import { computeCostCents, isPriced, flyRunCostUsd, overCap } from '../shared/cost.ts';
 import { envCredentialProvider, loadEnv } from '../shared/env.ts';
-import { handleGatewayProxy } from '../gateway/proxy.ts';
 import { handleDashboard, setSecureCookies } from './dashboard.ts';
 import { TenantStore } from '../tenant/store.ts';
 import postgres from 'postgres';
@@ -86,13 +85,11 @@ const PRIVATE_KEY = process.env['GITHUB_APP_PRIVATE_KEY']?.trim()
     : '';
 /** Release tag baked into the image by the deploy workflow; 'dev' outside a release build. */
 const APP_VERSION = process.env['APP_VERSION']?.trim() || 'dev';
-const RUNNER_BACKEND = process.env['RUNNER_BACKEND'] ?? 'local-claude';
-// Feature 008: run review/CI/reply model calls on the user's Fly runner instead
-// of in-process on the control plane. Rollout flag so the cutover is a secret
-// flip (and an instant off-switch), not an all-or-nothing deploy.
-// Invariant 8: on Fly this is unconditionally on; the in-process lane exists
-// for local development only and cannot be selected in production.
-const REVIEW_ON_RUNNER = process.env['FLY_APP_NAME'] ? true : process.env['REVIEW_ON_RUNNER'] !== 'false';
+// Where agent work runs. Invariant 8: this process never runs a model or a
+// CLI itself, so when no runner resolves the feature is off, with a comment
+// or a log line saying why.
+const RUNNER_BACKEND = process.env['RUNNER_BACKEND']?.trim() || 'fly-machines';
+const KNOWN_RUNNER_BACKENDS = ['fly-machines', 'ssh'];
 // In-flight review/CI/reply tasks awaiting their Fly machine's callback.
 const runnerTasks = new RunnerTaskRegistry();
 // Slots a run uses to return a rotated ChatGPT OAuth chain (feature 009).
@@ -117,7 +114,6 @@ const defaults = deploymentDefaults();
 const DATABASE_URL = process.env['DATABASE_URL'];
 
 const clock = new SystemClock();
-const runner = new LocalClaudeRunner();
 const credential = envCredentialProvider(loadEnv(process.env, false));
 
 // repoId -> "owner/repo", populated as webhooks arrive, for the console.
@@ -399,6 +395,8 @@ const dashboardDeps = {
   log: (m: string) => console.log(m),
 };
 console.log(`  alert email: ${mailer.summary}`);
+if (KNOWN_RUNNER_BACKENDS.includes(RUNNER_BACKEND)) console.log(`  runner: ${RUNNER_BACKEND}`);
+else console.error(`[runner] RUNNER_BACKEND=${RUNNER_BACKEND} is not a runner quellbot knows (${KNOWN_RUNNER_BACKENDS.join(', ')}); builds, reviews, CI triage and replies are off`);
 console.log(`  model credential: ${credential.isConfigured() ? credential.kind() : 'UNSET (runs will be refused)'}`);
 
 function json(res: ServerResponse, status: number, body: unknown): void {
@@ -682,11 +680,10 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
     const { token } = await createInstallationToken(jwt, installationId);
     const github = new RestGitHubClient({ owner, repo, token });
 
-    // Choose the runner from RUNNER_BACKEND. The two production paths are
-    // 'fly-machines' (ephemeral Fly Machine per run) and 'ssh' (a host you
-    // own). 'local-claude' is the dev fallback (runs on this control-plane
-    // host through the gateway). All three run the same agent flow.
-    const backend = process.env['RUNNER_BACKEND'] ?? 'local-claude';
+    // Choose the runner from RUNNER_BACKEND: 'fly-machines' (an ephemeral Fly
+    // Machine per run, the default) or 'ssh' (a host you own). There is no
+    // fallback: without a runner the fix does not run.
+    const backend = RUNNER_BACKEND;
     // The codex lane needs a connected Codex account; refuse clearly rather than
     // silently falling back to a lane the user did not choose.
     if (runLane === 'codex' && !codexCred) {
@@ -702,7 +699,7 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
     const modelToken = runLane === 'codex' ? codexCred!.secret : runCredential.secret();
     const modelKind = runLane === 'codex' ? codexCred!.kind : runCredential.kind();
     const laneOpts = runLane === 'codex' ? { lane: 'codex' as const, ...(runEffort ? { effort: runEffort } : {}) } : {};
-    let runnerForRun: RunnerBackend = runner;
+    let runnerForRun: RunnerBackend | null = null;
     // No runner from the repo, the account, or the deployment: say so rather
     // than run the fix anywhere else.
     if (backend === 'fly-machines' && (!fly.apiToken || !fly.app || !fly.image)) {
@@ -743,8 +740,14 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
           ...(repoSettings.env ? { extraEnv: repoSettings.env } : {}),
         });
       } else {
-        console.error('[process] RUNNER_BACKEND=ssh but SSH_HOST/SSH_USER/SSH_KEY_PATH/credential missing; falling back to local');
+        console.error('[process] RUNNER_BACKEND=ssh but SSH_HOST/SSH_USER/SSH_KEY_PATH/credential missing; fixes are off');
       }
+    }
+    if (!runnerForRun) {
+      // Never run the fix on the control plane instead.
+      await github.createIssueComment(issueNumber, "### quellbot\n\nThis deployment has no working **runner**, so I can't run fixes here. Whoever runs this quellbot needs to finish its runner setup (see the server log), then re-trigger.").catch(() => {});
+      console.log(`[process] ${owner}/${repo}#${issueNumber} refused: no runner (RUNNER_BACKEND=${backend})`);
+      return;
     }
 
     const defaultBranch = await github.getDefaultBranch();
@@ -957,14 +960,12 @@ async function editOrComment(github: RestGitHubClient, prNumber: number, id: num
 }
 
 /**
- * Resolve an EngineRun that runs on a Fly runner, or null when
- * none resolves. The caller treats null as "feature off" (see computePlacement);
- * only the dev-only REVIEW_ON_RUNNER=false runs in-process. Mirrors the fix path's Fly resolution
- * (repo override -> account -> deployment default). Gated by
- * REVIEW_ON_RUNNER so the cutover is a deliberate flip.
+ * Resolve an EngineRun that runs on a Fly runner, or null when none resolves.
+ * The caller treats null as "feature off". Mirrors the fix path's Fly
+ * resolution (repo override -> account -> deployment default).
  */
 function resolveFlyPromptRun(accountLogin: string, repoFullName: string, lane: LaneId): EngineRun | null {
-  if (!REVIEW_ON_RUNNER || RUNNER_BACKEND !== 'fly-machines') return null;
+  if (RUNNER_BACKEND !== 'fly-machines') return null;
   const { apiToken: flyApiToken, app, image } = resolveFlyRunner(accountLogin, repoFullName);
   // Require an https origin: the machine reaches PUBLIC_URL over the internet to
   // fetch the prompt and post the result (both carry the per-task token), and a
@@ -1022,20 +1023,17 @@ async function reviewContext(github: RestGitHubClient, accountLogin: string, rep
     model = tenant.resolveLaneModel(accountLogin, repoFullName, 'claude', claudePlatformDefault());
   }
   const conventions = await loadConventions(github, baseRef);
-  // Invariant 8: with compute relocated, no runner means the feature is OFF for
-  // this account, not that we quietly run the model here. See computePlacement.
+  // Invariant 8: no runner means the feature is OFF for this account, never
+  // that the model runs here instead.
   const onRunner = resolveFlyPromptRun(accountLogin, repoFullName, lane);
-  const placement = computePlacement(!!onRunner, REVIEW_ON_RUNNER);
-  if (placement !== 'runner') {
-    // Loud on purpose: either the feature is silently off for this account, or
-    // (only with REVIEW_ON_RUNNER=false) model compute is about to run on the
-    // control plane. Both need to be visible in the logs to be fixed.
+  if (!onRunner) {
+    // Loud on purpose: a feature that is silently off has to be visible in the
+    // logs to be fixed.
     const why = RUNNER_BACKEND !== 'fly-machines' ? `runner backend is ${RUNNER_BACKEND}` : tenant.resolveFly(accountLogin, repoFullName) ? 'runner config incomplete (image or public url)' : 'no Fly runner connected';
-    console.error(`[placement] ${placement === 'off' ? 'OFF' : 'IN-PROCESS ON THE CONTROL PLANE'} account=@${accountLogin} repo=${repoFullName} lane=${lane} reason=${why} review_on_runner=${REVIEW_ON_RUNNER}`);
+    console.error(`[placement] OFF account=@${accountLogin} repo=${repoFullName} lane=${lane} reason=${why}`);
+    return null;
   }
-  if (placement === 'off') return null;
-  const base = placement === 'runner' ? onRunner! : laneRunner(lane);
-  const run: EngineRun = (c, m, sys, usr, opts) => base(c, m, sys, usr, { ...opts, ...(effort ? { effort } : {}) });
+  const run: EngineRun = (c, m, sys, usr, opts) => onRunner(c, m, sys, usr, { ...opts, ...(effort ? { effort } : {}) });
   return { cred, model, run, lane, ...(conventions ? { conventions } : {}) };
 }
 
@@ -1739,12 +1737,11 @@ const server = createServer((req, res) => {
   const path = url.split('?')[0] ?? '/';
   // A stray hostname (the raw fly.dev one, an old bookmark) is not the console:
   // send browsers to the canonical host. Machine callers are untouched: only
-  // GET and HEAD redirect, and webhooks, runner callbacks, the gateway and the
-  // health check are exempt so nothing configured against another hostname
-  // breaks.
+  // GET and HEAD redirect, and webhooks, runner callbacks and the health check
+  // are exempt so nothing configured against another hostname breaks.
   const host = req.headers.host ?? '';
   if (HTTPS && CANONICAL_HOST && host && host !== CANONICAL_HOST && (req.method === 'GET' || req.method === 'HEAD')
-      && path !== '/healthz' && !path.startsWith('/webhooks') && !path.startsWith('/runner') && !path.startsWith('/gateway')) {
+      && path !== '/healthz' && !path.startsWith('/webhooks') && !path.startsWith('/runner')) {
     res.writeHead(301, { location: `${PUBLIC_URL.replace(/\/+$/, '')}${url}` });
     res.end();
     return;
@@ -1770,15 +1767,6 @@ const server = createServer((req, res) => {
     // A machine that cannot reach Postgres must not pass the deploy smoke check.
     void Promise.race([dbPing(), new Promise<boolean>((r) => setTimeout(() => r(false), 2000))])
       .then((db) => json(res, db ? 200 : 503, { ok: db, service: 'quellbot', version: APP_VERSION, db, appConfigured: Boolean(APP_ID && PRIVATE_KEY), credential: credential.isConfigured() }));
-    return;
-  }
-  if (url.startsWith('/gateway/')) {
-    if (rateLimited(req, res, 'runner')) return;
-    const subpath = url.slice('/gateway'.length); // e.g. /v1/messages
-    handleGatewayProxy(req, res, subpath, { gatewayTokens, store, credential, maxCalls: defaults.maxModelCallsPerRun, log: (m) => console.log(m) }).catch((err) => {
-      console.error('[gateway] error', err);
-      if (!res.headersSent) json(res, 500, { error: 'internal' });
-    });
     return;
   }
   if (req.method === 'POST' && url === '/webhooks/github') {

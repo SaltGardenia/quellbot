@@ -19,7 +19,6 @@
     "dev": "node --experimental-transform-types src/server/main.ts",
     "demo": "node --experimental-transform-types scripts/demo.ts",
     "dry-run": "node --experimental-transform-types scripts/dry-run.ts",
-    "run-once": "node --experimental-transform-types scripts/run-once.ts",
     "verify-app": "node --experimental-transform-types scripts/verify-app.ts",
     "docs:dev": "vitepress dev docs",
     "docs:build": "vitepress build docs",

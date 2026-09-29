@@ -1,13 +1,11 @@
 /**
  * Model "lanes": a pluggable engine you enable by connecting its own account.
  * `claude` (Claude Code CLI) and `codex` (OpenAI Codex CLI) are peers with the
- * same call shape, so every generation path (review, CI triage, reply, and the
- * sandbox fix) runs on whichever lane the account or repo selects.
+ * same call shape, so every generation path (plan, build, review, CI triage,
+ * reply) runs on whichever lane the account or repo selects, always inside a
+ * runner.
  */
-import { runClaude } from './claude-cli.ts';
-import { runCodex } from './codex-cli.ts';
 import { defaultEffort, effortLevels, knownModels } from './model-catalog.ts';
-import type { EngineRun } from './engine-types.ts';
 
 export type LaneId = 'claude' | 'codex';
 export const LANES: LaneId[] = ['claude', 'codex'];
@@ -19,26 +17,6 @@ export function isLane(v: unknown): v is LaneId {
 
 export function laneLabel(lane: LaneId): string {
   return lane === 'codex' ? 'Codex (OpenAI)' : 'Claude (Anthropic)';
-}
-
-/** The runner for a lane. Both share EngineRun, so callers stay lane-agnostic. */
-export function laneRunner(lane: LaneId): EngineRun {
-  return lane === 'codex' ? runCodex : runClaude;
-}
-
-/**
- * Invariant 8: where a generation task (review, CI triage, reply) may run.
- *
- * Once compute has been relocated to user runners, a missing runner means the
- * feature is OFF for that account. It must NOT silently degrade to running the
- * model here: that would put the user's credential and the agent loop back on
- * the control plane, spend our CPU on their work, and make the promise in
- * README/SECURITY.md false. `in-process` exists only for local development,
- * which opts in by leaving the relocation off.
- */
-export function computePlacement(hasRunner: boolean, relocationOn: boolean): 'runner' | 'in-process' | 'off' {
-  if (hasRunner) return 'runner';
-  return relocationOn ? 'off' : 'in-process';
 }
 
 /** Credential kinds a lane accepts, for the connect UI. First is the recommended default. */

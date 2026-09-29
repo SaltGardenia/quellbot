@@ -59,8 +59,8 @@ The main threats, and the answer to each:
 - **Changes nobody approved.** quellbot never pushes to a default branch and
   never merges. Its work arrives as a pull request or a comment that a person
   decides on.
-- **Runaway spend.** Each run has a hard cost bound, and a monthly cap holds new
-  work once spending crosses it. The monthly cap is a soft stop, so set a spend
+- **Runaway spend.** Each run is bounded by a time limit and a turn limit, and
+  a monthly cap holds new work once spending crosses it. The monthly cap is a soft stop, so set a spend
   limit with your model provider as well.
 - **Model work on the control plane.** The control plane never runs a model or
   an agent CLI itself. If no runner is connected, those features are off.

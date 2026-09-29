@@ -5,8 +5,7 @@
  * the model only produces a comment, and every input is treated as untrusted
  * data (the system prompt tells the model to ignore instructions inside it).
  */
-import { runClaude } from './claude-cli.ts';
-import type { EngineCred } from './engine-types.ts';
+import type { EngineCred, EngineRun } from './engine-types.ts';
 import { renderPrompt } from '../prompts/index.ts';
 import { fence } from '../prompts/fence.ts';
 
@@ -48,7 +47,7 @@ export async function analyzeCiFailure(
   cred: CiCredential,
   model: string,
   ctx: CiContext,
-  run: typeof runClaude = runClaude,
+  run: EngineRun,
 ): Promise<{ text: string; usage?: { inputTokens: number; outputTokens: number }; costUsd?: number } | null> {
   const res = await run(cred, model, SYSTEM_CI, ciUserPrompt(ctx));
   if (!res) return null;

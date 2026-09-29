@@ -163,7 +163,7 @@ export class GhCliGitHubClient implements GitHubClient {
       this.log(`  [github] push branch ${input.branch} (dry-run: not pushed)`);
       return { headSha: 'd'.repeat(40) };
     }
-    // bundlePath is the local clone directory (LocalClaudeRunner). Push its HEAD
+    // bundlePath is a local clone directory. Push its HEAD
     // to the target branch name on the origin.
     gh(['api', 'user', '--jq', '.login']); // ensure auth is live before pushing
     execFileSync('git', ['-C', input.bundlePath, 'push', '--force-with-lease', 'origin', `HEAD:refs/heads/${input.branch}`], {

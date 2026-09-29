@@ -142,9 +142,9 @@ async function flyApi<T>(cfg: FlyPromptConfig, path: string, method: string, bod
 }
 
 /**
- * An {@link EngineRun} (drop-in for `laneRunner(lane)`) that runs each model call
- * on an ephemeral Fly Machine in the user's own app, via the task registry. The
- * lane is fixed per review context; the per-call credential is injected into the
+ * An {@link EngineRun} that runs each model call on an ephemeral Fly Machine
+ * in the user's own app, via the task registry. The lane is fixed per review
+ * context; the per-call credential is injected into the
  * machine env. Returns null on any failure so existing null-handling applies.
  */
 export function flyPromptEngineRun(registry: RunnerTaskRegistry, cfg: FlyPromptConfig, lane: LaneId): EngineRun {

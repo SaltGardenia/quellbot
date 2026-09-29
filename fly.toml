@@ -1,5 +1,5 @@
-# Example Fly.io config for the quellbot control plane (dashboard, webhooks and
-# model gateway). It is not tied to any one install: it names no app and no
+# Example Fly.io config for the quellbot control plane (console, webhooks and
+# runner callbacks). It is not tied to any one install: it names no app and no
 # public URL, so pass both when you deploy.
 #
 #   fly apps create <your-app>
@@ -37,8 +37,7 @@ primary_region = "iad"
     soft_limit = 200
 
 [[vm]]
-  # The control plane spawns the Claude Code CLI (a heavy Node runtime) for
-  # every review, CI triage, and reply. 512MB starved it into GC thrashing
-  # (reviews took minutes); this gives the CLI room and CPU to run promptly.
+  # Agent work runs on runner machines, never here, so the control plane itself
+  # is light. This size leaves plenty of headroom; a small team can go smaller.
   size = "shared-cpu-2x"
   memory = "2048mb"
