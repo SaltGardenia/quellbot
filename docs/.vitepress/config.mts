@@ -104,12 +104,9 @@ const sidebar: DefaultTheme.SidebarItem[] = [
     collapsed: true,
     items: [
       { text: 'What is quellbot?', link: '/guide/getting-started' },
-      { text: 'How it works', link: '/guide/how-it-works' },
       { text: 'Settings & configuration', link: '/guide/configuration' },
       { text: 'Where runs happen', link: '/guide/runners' },
-      { text: 'Per-repo config file', link: '/guide/repo-config' },
       { text: 'Security model', link: '/guide/security' },
-      { text: 'Triggers & budgets', link: '/guide/triggers' },
     ],
   },
 ];
@@ -171,6 +168,11 @@ export default withMermaid(
     mermaid: {
       theme: 'base',
       fontFamily: 'Geist, ui-sans-serif, system-ui, sans-serif',
+      // Sequence diagrams read top to bottom; repeating the participants at
+      // the foot only makes them taller. Narrower boxes and margins keep a
+      // five-participant flow close to the content width, so the text is not
+      // scaled down to fit.
+      sequence: { mirrorActors: false, width: 118, actorMargin: 26, diagramMarginX: 12, messageMargin: 32 },
     },
 
     themeConfig: {

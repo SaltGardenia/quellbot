@@ -10,7 +10,7 @@ quellbot has exactly two configuration surfaces:
 Nothing secret ever lives in a repository. Credentials are connected in the
 console, encrypted at rest, and decrypted only to start a run in your own
 cloud. The only thing inside your repos is the optional `.github/quellbot.yml`
-(which holds no secrets) — see [per-repo config](/guide/repo-config).
+(which holds no secrets) — see [per-repo config](/configure/quellbot-yml).
 
 ## Connections
 
@@ -35,7 +35,7 @@ An API key is a plain secret with no session to expire, so pasting is fine.
 A **subscription token** is flat-rate, covered by your Claude plan:
 predictable cost, no per-token billing, so quellbot applies only a runaway
 guard. An **API key** is billed per token, so quellbot enforces a hard cents
-budget per run. See [Triggers & budgets](/guide/triggers).
+budget per run. See [Budgets and alerts](/use/budgets).
 :::
 
 ### Codex
@@ -75,7 +75,7 @@ cost is shown on its card and on its run page.
 ## Per-repo file
 
 Everything a repository can override lives in
-[`.github/quellbot.yml`](/guide/repo-config), validated on every run; an
+[`.github/quellbot.yml`](/configure/quellbot-yml), validated on every run; an
 invalid file fails safe with a comment, never a silent ignore.
 
 ## Reporting a problem

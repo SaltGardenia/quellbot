@@ -36,7 +36,7 @@ flowchart LR
    PR review and CI triage start working on their own.
 
 Per-repo behavior is tuned in `.github/quellbot.yml` — see
-[Per-repo config](/guide/repo-config).
+[Per-repo config](/configure/quellbot-yml).
 
 ::: info What you need
 A GitHub account, a Claude or OpenAI credential, and a free

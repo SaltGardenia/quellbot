@@ -489,6 +489,163 @@ body {
   padding-top: 0;
 }
 
+/* ── Example comments ──────────────────────────────────────────────────── */
+/* What quellbot posts on GitHub, shown as a comment card on the "Use it"
+   pages. Written as raw HTML around ordinary Markdown:
+
+     <div class="qb-comment">
+     <div class="qb-comment-head"><b>quellbot</b><span class="qb-comment-bot">bot</span>commented<span class="qb-comment-where">issue #42</span></div>
+     <div class="qb-comment-body">
+
+     ...the Markdown quellbot posts...
+
+     </div>
+     </div>
+
+   Headings inside a card are raw HTML (no id), so they stay out of the
+   page outline. */
+.vp-doc .qb-comment {
+  margin: 24px 0 28px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 14px;
+  background: var(--vp-c-bg-elv);
+  box-shadow: var(--qb-shadow);
+  overflow: hidden;
+}
+.vp-doc .qb-comment-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--vp-c-divider);
+  background: var(--vp-c-bg-alt);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--vp-c-text-3);
+}
+.vp-doc .qb-comment-head::before {
+  content: '';
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background:
+    radial-gradient(circle at 50% 50%, var(--qb-on-accent) 0 3px, transparent 3.5px),
+    var(--qb-accent);
+}
+.vp-doc .qb-comment-head b {
+  color: var(--vp-c-text-1);
+  font-weight: 650;
+}
+.vp-doc .qb-comment-bot {
+  padding: 0 7px;
+  border: 1px solid var(--vp-c-border);
+  border-radius: 999px;
+  font: 500 11px/18px var(--vp-font-family-mono);
+  color: var(--vp-c-text-2);
+}
+.vp-doc .qb-comment-where {
+  margin-left: auto;
+  font: 500 12px/1.5 var(--vp-font-family-mono);
+  color: var(--vp-c-text-3);
+}
+.vp-doc .qb-comment-body {
+  padding: 6px 22px 16px;
+  font-size: 14.5px;
+  line-height: 1.7;
+}
+.vp-doc .qb-comment-body h2,
+.vp-doc .qb-comment-body h3,
+.vp-doc .qb-comment-body h4 {
+  margin: 14px 0 6px;
+  padding: 0;
+  border: 0;
+  font-size: 16px;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+}
+.vp-doc .qb-comment-body h2 {
+  font-size: 19px;
+}
+.vp-doc .qb-comment-body p,
+.vp-doc .qb-comment-body ul,
+.vp-doc .qb-comment-body ol {
+  margin: 8px 0;
+}
+.vp-doc .qb-comment-body li + li {
+  margin-top: 2px;
+}
+.vp-doc .qb-comment-body sub {
+  display: block;
+  margin-top: 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  vertical-align: baseline;
+  color: var(--vp-c-text-3);
+}
+.vp-doc .qb-comment-body hr {
+  margin: 16px 0 12px;
+}
+.vp-doc .qb-comment-body details {
+  margin: 8px 0;
+  padding: 7px 14px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 10px;
+  background: var(--vp-c-bg-alt);
+}
+.vp-doc .qb-comment-body details > summary {
+  margin: 0;
+  cursor: pointer;
+  font-weight: 600;
+  line-height: 1.6;
+  color: var(--vp-c-text-1);
+}
+.vp-doc .qb-comment-body details > :last-child {
+  margin-bottom: 4px;
+}
+.vp-doc .qb-comment-body blockquote {
+  margin: 10px 0;
+}
+.vp-doc .qb-comment-body table {
+  margin: 8px 0;
+}
+.vp-doc .qb-comment-body div[class*='language-'] {
+  margin: 10px 0;
+}
+/* GitHub renders "- [x] step" as a checklist; VitePress does not, so the
+   progress comment is written as a plain list with this class. */
+.vp-doc .qb-comment-body ul.qb-tasks {
+  padding-left: 0;
+  list-style: none;
+}
+.vp-doc .qb-comment-body ul.qb-tasks input {
+  margin-right: 8px;
+  vertical-align: -1px;
+  accent-color: var(--qb-accent);
+}
+/* A committable GitHub suggestion inside an inline review comment. */
+.vp-doc .qb-suggest {
+  margin: 10px 0;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.vp-doc .qb-suggest-head {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--vp-c-divider);
+  font: 600 11.5px/1.5 var(--vp-font-family-mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--qb-ok);
+}
+.vp-doc .qb-suggest div[class*='language-'] {
+  margin: 0 !important;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
 /* ── Mermaid ───────────────────────────────────────────────────────────── */
 /* Mermaid bakes colours into each SVG. These rules re-point the parts that
    carry meaning at the theme's tokens, so a diagram follows light and dark. */
