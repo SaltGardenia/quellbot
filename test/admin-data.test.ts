@@ -9,7 +9,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { adminData, install, seedActivity, seedRun, world } from './console-world.ts';
-import { mrrCents, bucketErrorCode, fillDays, decodeRunCursor, encodeRunCursor } from '../src/domain/admin.ts';
+import { bucketErrorCode, fillDays, decodeRunCursor, encodeRunCursor } from '../src/domain/admin.ts';
 
 /** Two accounts, an install each, one repo each. */
 async function twoTenants() {
@@ -160,44 +160,6 @@ test('runs: restricting to one account excludes the other, and no account exclud
   assert.equal(none.rows.length, 0);
 });
 
-test('plans: subscribers, MRR and the states worth looking at', async () => {
-  const w = await twoTenants();
-  w.tenant.ensureAccount('paid-monthly');
-  w.tenant.setSubscription('paid-monthly', { status: 'active', plan: 'pro' });
-  w.tenant.ensureAccount('paid-yearly');
-  w.tenant.setSubscription('paid-yearly', { status: 'active', plan: 'pro-yearly' });
-  w.tenant.ensureAccount('dunning');
-  w.tenant.setSubscription('dunning', { status: 'on_hold', plan: 'pro' });
-  w.tenant.ensureAccount('leaving');
-  w.tenant.setSubscription('leaving', { status: 'cancelled', plan: 'pro' });
-  w.tenant.ensureAccount('gone');
-  w.tenant.setSubscription('gone', { status: 'expired', plan: 'pro' });
-
-  const p = adminData(w).plans();
-  // active + on_hold + cancelled are all still entitled; expired is not.
-  assert.equal(p.pro, 4);
-  assert.equal(p.needsAttention, 1, 'on_hold');
-  assert.equal(p.cancelling, 1);
-  assert.equal(p.mrrCents, mrrCents({ pro: 3, 'pro-yearly': 1 }));
-});
-
-test('plans: a deleted account stops counting toward revenue', async () => {
-  const w = await twoTenants();
-  w.tenant.ensureAccount('paid');
-  w.tenant.setSubscription('paid', { status: 'active', plan: 'pro' });
-  assert.equal(adminData(w).plans().pro, 1);
-
-  w.tenant.softDeleteAccount('paid');
-  assert.equal(adminData(w).plans().pro, 0);
-  assert.equal(adminData(w).plans().mrrCents, 0);
-});
-
-test('mrr: a yearly subscription contributes a twelfth of its price each month', () => {
-  assert.equal(mrrCents({ pro: 1 }), 2900);
-  assert.equal(mrrCents({ 'pro-yearly': 12 }), 29000);
-  assert.equal(mrrCents({}), 0);
-});
-
 test('error codes: the known set survives, raw exception text folds into one bucket', () => {
   assert.equal(bucketErrorCode('budget_exceeded'), 'budget_exceeded');
   assert.equal(bucketErrorCode('ECONNRESET reading from 10.0.0.4:5432 while...'), 'other');
@@ -256,29 +218,6 @@ test('pulse: an account created before the window counts in total but not in it'
   assert.equal(p.signups.window, 1);
 });
 
-test('plans: a cancelled subscription is not counted as renewing', async () => {
-  const w = world();
-  const soon = new Date(w.clock.now().getTime() + 3 * 86_400_000);
-  w.tenant.ensureAccount('leaving');
-  w.tenant.setSubscription('leaving', { status: 'cancelled', plan: 'pro', renewsAt: soon });
-
-  const p = adminData(w).plans();
-  assert.equal(p.cancelling, 1);
-  assert.equal(p.renewingSoon, 0, 'entitled to the period end, but it will not renew');
-});
-
-test('plans: a renewal date in the past is not "soon"', async () => {
-  const w = world();
-  const stale = new Date(w.clock.now().getTime() - 60 * 86_400_000);
-  w.tenant.ensureAccount('stale');
-  w.tenant.setSubscription('stale', { status: 'active', plan: 'pro', renewsAt: stale });
-  assert.equal(adminData(w).plans().renewingSoon, 0);
-
-  const upcoming = new Date(w.clock.now().getTime() + 3 * 86_400_000);
-  w.tenant.setSubscription('stale', { status: 'active', plan: 'pro', renewsAt: upcoming });
-  assert.equal(adminData(w).plans().renewingSoon, 1);
-});
-
 test('accounts: the list spans tenants and carries each one totals', async () => {
   const w = await twoTenants();
   await seedRun(w, { installationId: 11, repoId: 501, issue: 1, title: 'a', end: 'pr', costCents: 30 });
@@ -298,15 +237,14 @@ test('accounts: the list spans tenants and carries each one totals', async () =>
   assert.equal(omar?.ledger.costCents, 5);
 });
 
-test('accounts: the chips split by plan, and a deleted account leaves every other bucket', async () => {
+test('accounts: a deleted account leaves every other bucket', async () => {
   const w = await twoTenants();
-  w.tenant.setSubscription('nina', { status: 'active', plan: 'pro' });
   w.tenant.softDeleteAccount('omar');
   const d = adminData(w);
 
   const all = await d.accounts({ filter: 'all', sort: 'recent', page: 1, limit: 25 });
   assert.deepEqual(all.rows.map((r) => r.login), ['nina'], 'deleted accounts are their own bucket');
-  assert.equal(all.counts.pro, 1);
+  assert.equal(all.counts.all, 1);
   assert.equal(all.counts.deleted, 1);
 
   const gone = await d.accounts({ filter: 'deleted', sort: 'recent', page: 1, limit: 25 });
@@ -357,21 +295,6 @@ test('accounts: an account that has connected nothing is stalled, not at fault',
   const w = world();
   w.tenant.ensureAccount('stuck');
   assert.deepEqual(await flagsOf(w, 'stuck'), ['no_model_credential', 'no_runner']);
-});
-
-test('accounts: a failed payment and a retrying one are different flags', async () => {
-  const w = world();
-  w.tenant.ensureAccount('dead');
-  w.tenant.setSubscription('dead', { status: 'failed', plan: 'pro' });
-  const dead = await flagsOf(w, 'dead');
-  assert.ok(dead.includes('payment_failed'));
-  assert.ok(!dead.includes('payment_retrying'), 'a dead card is not a retrying one');
-
-  w.tenant.ensureAccount('dunning');
-  w.tenant.setSubscription('dunning', { status: 'on_hold', plan: 'pro' });
-  const dunning = await flagsOf(w, 'dunning');
-  assert.ok(dunning.includes('payment_retrying'));
-  assert.ok(!dunning.includes('payment_failed'), 'still entitled, still being retried');
 });
 
 test('accounts: a latched codex rejection is its own flag', async () => {

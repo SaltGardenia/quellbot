@@ -7,8 +7,8 @@
  * The widget collects the same thing everywhere, attaches the context we
  * already know, and states what happens next.
  *
- * The promise differs by plan and MUST be accurate: telling a free account
- * someone will be in touch within 24 hours is a commitment nobody made.
+ * The promise MUST be accurate: it says we reply, and puts no clock on it,
+ * because nobody has committed to one.
  *
  * This module holds the rules rather than the transport, so the panel, the
  * endpoint and the email all read the same words and the same limits.
@@ -20,7 +20,7 @@ export type FeedbackCategory = 'feature' | 'bug' | 'account' | 'other';
 export const FEEDBACK_CATEGORIES: ReadonlyArray<{ id: FeedbackCategory; label: string }> = [
   { id: 'feature', label: 'Feature request' },
   { id: 'bug', label: 'Bug report' },
-  { id: 'account', label: 'Account or billing' },
+  { id: 'account', label: 'Account' },
   { id: 'other', label: 'Something else' },
 ];
 
@@ -50,7 +50,6 @@ export interface FeedbackReport {
   message: string;
   /** Who sent it. */
   login: string;
-  plan: 'free' | 'pro';
   /** The address on the account, when there is one, so a reply can reach them. */
   email?: string | undefined;
   /** The console path they were on. */
@@ -60,16 +59,9 @@ export interface FeedbackReport {
   images: FeedbackImage[];
 }
 
-/**
- * What we tell them happens next.
- *
- * Pro is a paid commitment; free is a promise to reply with no clock on it.
- * Never say 24 hours to a free account.
- */
-export function feedbackPromise(plan: 'free' | 'pro'): string {
-  return plan === 'pro'
-    ? 'You are on Pro, so someone from the team will be in touch within 24 hours.'
-    : 'We read every report, and we will reply.';
+/** What we tell them happens next: a reply, with no clock on it. */
+export function feedbackPromise(): string {
+  return 'We read every report, and we will reply.';
 }
 
 export function feedbackCategoryLabel(id: FeedbackCategory): string {

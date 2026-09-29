@@ -157,20 +157,20 @@ test('admin: a deployment with no mailer still offers a way to reach support', a
   const tenant = consented('nina');
   const res = fakeRes();
   // makeDeps configures no sendFeedback, which is a real configuration (local,
-  // CI, a deployment with no Resend key). Removing the billing card must not
-  // leave that console with no support route at all.
-  await handleDashboard(fakeReq('GET', '/app/billing', { login: 'nina' }), res, deps(tenant, []));
+  // CI, a deployment with no Resend key), and it must not leave that console
+  // with no support route at all.
+  await handleDashboard(fakeReq('GET', '/app/profile', { login: 'nina' }), res, deps(tenant, []));
   assert.equal(res.statusCode, 200);
   assert.match(res.body, /mailto:support@quellbot\.dev/);
 });
 
-test('admin: the billing page no longer carries a second feedback door', async () => {
+test('admin: the profile page carries no second feedback door', async () => {
   const tenant = consented('nina');
   const res = fakeRes();
   // A deployment with a mailer, so the floating widget actually renders: the
   // point is that it is the ONE way in, not that neither exists.
   const withMailer = { ...deps(tenant, []), sendFeedback: async () => ({ ok: true }) };
-  await handleDashboard(fakeReq('GET', '/app/billing', { login: 'nina' }), res, withMailer);
+  await handleDashboard(fakeReq('GET', '/app/profile', { login: 'nina' }), res, withMailer);
   assert.equal(res.statusCode, 200);
   assert.doesNotMatch(res.body, /Support &amp; feedback/);
   assert.match(res.body, /id="fbopen"/);

@@ -10,7 +10,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { viewAdminPulse } from '../src/server/admin-views.ts';
 import type { AdminPulse } from '../src/domain/admin.ts';
-import type { AdminPlans } from '../src/server/admin-data.ts';
 import { fillDays } from '../src/domain/admin.ts';
 
 const NOW = new Date('2026-09-01T12:00:00Z');
@@ -34,10 +33,6 @@ function pulse(over: {
   };
 }
 
-const PLANS: AdminPlans = {
-  byPlan: {}, pro: 0, free: 0, mrrCents: 0, needsAttention: 0, cancelling: 0, renewingSoon: 0,
-};
-
 /** The delta chip that follows a tile's value, if it has one. */
 function deltaAfter(html: string, value: string): string | null {
   const i = html.indexOf(`<span class="statnum">${value}</span>`);
@@ -51,7 +46,6 @@ test('pulse: a steady failure rate on doubled volume is not a doubling', () => {
   // +100% and send the operator looking for a regression that is not there.
   const html = viewAdminPulse(
     pulse({ runs: { window: 200, prevWindow: 100, failedWindow: 20, failedPrevWindow: 10 } }),
-    PLANS,
     30,
   );
   assert.match(html, /<span class="statnum">10%<\/span>/);
@@ -61,7 +55,6 @@ test('pulse: a steady failure rate on doubled volume is not a doubling', () => {
 test('pulse: a rate that really worsened says so', () => {
   const html = viewAdminPulse(
     pulse({ runs: { window: 100, prevWindow: 100, failedWindow: 20, failedPrevWindow: 10 } }),
-    PLANS,
     30,
   );
   assert.match(html, /<span class="statnum">20%<\/span>/);
@@ -75,7 +68,6 @@ test('pulse: Work counts both ledgers, and so does its delta', () => {
   // so the delta has to move with it rather than reporting the runs alone.
   const html = viewAdminPulse(
     pulse({ runs: { window: 20, prevWindow: 20 }, activity: { window: 20, prevWindow: 10 } }),
-    PLANS,
     30,
   );
   assert.match(html, /<span class="statnum">40<\/span>/);
@@ -83,12 +75,12 @@ test('pulse: Work counts both ledgers, and so does its delta', () => {
 });
 
 test('pulse: a first window with nothing before it shows the change, not an infinite one', () => {
-  const html = viewAdminPulse(pulse({ signups: { window: 5, prevWindow: 0, total: 5 } }), PLANS, 30);
+  const html = viewAdminPulse(pulse({ signups: { window: 5, prevWindow: 0, total: 5 } }), 30);
   assert.equal(deltaAfter(html, '5'), '+5');
 });
 
 test('pulse: an empty deployment renders without dividing by zero', () => {
-  const html = viewAdminPulse(pulse(), PLANS, 30);
+  const html = viewAdminPulse(pulse(), 30);
   assert.match(html, /<span class="statnum">0%<\/span>/);
   assert.doesNotMatch(html, /NaN|Infinity/);
 });
@@ -101,7 +93,7 @@ test('pulse: another tenant\'s repository name cannot inject markup', () => {
     prNumber: null, prState: null, errorCode: '<script>alert(2)</script>',
     createdAt: NOW, finishedAt: NOW,
   };
-  const html = viewAdminPulse({ ...p, recentFailures: [hostile] }, PLANS, 30);
+  const html = viewAdminPulse({ ...p, recentFailures: [hostile] }, 30);
   assert.doesNotMatch(html, /<img src=x/);
   assert.doesNotMatch(html, /<script>alert\(2\)/);
   assert.match(html, /&lt;img src=x/);
@@ -110,7 +102,6 @@ test('pulse: another tenant\'s repository name cannot inject markup', () => {
 test('pulse: a rate with no previous window says how many points, not just a number', () => {
   const html = viewAdminPulse(
     pulse({ runs: { window: 20, prevWindow: 0, failedWindow: 3, failedPrevWindow: 0 } }),
-    PLANS,
     30,
   );
   // "+15" beside "15%" could be fifteen points or fifteen runs.
@@ -121,13 +112,13 @@ test('pulse: both lists are bounded scrollers rather than cards that grow foreve
   const many = Array.from({ length: 20 }, (_, i) => ({
     login: `user-${i}`, createdAt: NOW, invitedBy: 'oauth',
   }));
-  const html = viewAdminPulse({ ...pulse(), recentSignups: many }, PLANS, 30);
+  const html = viewAdminPulse({ ...pulse(), recentSignups: many }, 30);
   assert.equal((html.match(/class="admscroll"/g) ?? []).length, 2, 'signups and failures both');
   assert.equal((html.match(/@user-/g) ?? []).length, 20);
 });
 
 test('pulse: failures sit under the chart that explains them, not across the page', () => {
-  const html = viewAdminPulse(pulse(), PLANS, 30);
+  const html = viewAdminPulse(pulse(), 30);
   const grid = html.indexOf('<div class="grid2">');
   const failures = html.indexOf('Recent failures');
   const gridEnd = html.indexOf('<p class="dim xs mt12">');

@@ -18,9 +18,8 @@ import {
   encodeRunCursor,
   laneOf,
 } from '../domain/admin.ts';
-import type { AccountDetail, AccountFlag, AccountsPage, AccountsQuery, AdminPlans, AdminRunsView } from './admin-data.ts';
+import type { AccountDetail, AccountFlag, AccountsPage, AccountsQuery, AdminRunsView } from './admin-data.ts';
 import { ACCOUNTS_PAGE_SIZE, ACCOUNT_FLAG_LABELS, ACCOUNT_PAGE_SIZES } from './admin-data.ts';
-import { planNeedsAttention } from '../tenant/plan.ts';
 import {
   escapeAttr,
   escapeHtml,
@@ -93,7 +92,7 @@ function since(at: Date | null | undefined, now: Date): string {
   return `${Math.floor(s / 864e2)}d ago`;
 }
 
-export function viewAdminPulse(p: AdminPulse, plans: AdminPlans, days: number): string {
+export function viewAdminPulse(p: AdminPulse, days: number): string {
   const pct = (n: number, of: number) => (of > 0 ? Math.round((n / of) * 100) : 0);
   const runFailPct = pct(p.runs.failedWindow, p.runs.window);
   const prevFailPct = pct(p.runs.failedPrevWindow, p.runs.prevWindow);
@@ -114,11 +113,6 @@ export function viewAdminPulse(p: AdminPulse, plans: AdminPlans, days: number): 
       kicker: `Active accounts &middot; ${days}d`,
       value: String(p.activeAccounts),
       note: p.signups.total > 0 ? `${pct(p.activeAccounts, p.signups.total)}% of all accounts` : 'no accounts yet',
-    })}
-    ${statCard({
-      kicker: 'Pro subscribers',
-      value: String(plans.pro),
-      note: `${money(plans.mrrCents)} MRR, derived from list prices`,
     })}
     ${statWithDelta({
       kicker: `Work &middot; ${days}d`,
@@ -157,11 +151,6 @@ export function viewAdminPulse(p: AdminPulse, plans: AdminPlans, days: number): 
       kicker: `Customer model spend &middot; ${days}d`,
       value: money(spend),
       note: 'billed to their provider, never to us',
-    })}
-    ${statCard({
-      kicker: 'Needs attention',
-      value: String(plans.needsAttention + plans.cancelling),
-      note: `${plans.needsAttention} payment problem, ${plans.cancelling} cancelling, ${plans.renewingSoon} renewing in 14d`,
     })}
   </div>`;
 
@@ -210,7 +199,7 @@ export function viewAdminPulse(p: AdminPulse, plans: AdminPlans, days: number): 
     </div>
     <div class="card p0"><div class="cardpad bb"><div class="cardhead" style="margin-bottom:0"><div class="cardtitle">Newest accounts</div><a href="/app/admin/accounts?sort=newest">All accounts</a></div></div><div class="admscroll">${signups}</div></div>
   </div>
-  <p class="dim xs mt12">Every figure is deployment-wide and read-only. MRR multiplies live subscriptions by list price: it knows nothing about discounts, refunds, proration or tax.</p>`;
+  <p class="dim xs mt12">Every figure is deployment-wide and read-only.</p>`;
 }
 
 /**
@@ -339,7 +328,7 @@ export function viewAdminAccounts(page: AccountsPage, q: AccountsQuery): string 
 
   const head = `<div role="row" class="admrow admhead">
     ${th('Account', null, 'c-who')}
-    ${th('Plan', null, 'c-plan')}
+    ${th('Status', null, 'c-plan')}
     ${th('Attention', null, 'c-flags')}
     ${th('Runs', 'runs', 'c-n')}
     ${th('Spend', 'spend', 'c-n')}
@@ -350,11 +339,9 @@ export function viewAdminAccounts(page: AccountsPage, q: AccountsQuery): string 
   const rows = page.rows.length
     ? page.rows
         .map((r) => {
-          const plan = r.deletedAt
+          const state = r.deletedAt
             ? '<span class="pill dim"><span class="dot"></span>Deleted</span>'
-            : r.plan === 'pro'
-              ? `<span class="pill ok"><span class="dot"></span>${escapeHtml(r.planId === 'pro-yearly' ? 'Yearly' : 'Pro')}</span>`
-              : '<span class="pill dim"><span class="dot"></span>Free</span>';
+            : '<span class="pill ok"><span class="dot"></span>Active</span>';
           const flags = r.flags.length
             ? r.flags.map(flagPill).join('')
             : '<span class="faint xs">&mdash;</span>';
@@ -367,7 +354,7 @@ export function viewAdminAccounts(page: AccountsPage, q: AccountsQuery): string 
           return `<div role="row" class="admrow">
       <span role="rowheader" class="c-who min0"><span class="who block"><a class="rowlink" href="/app/admin/accounts/${encodeURIComponent(r.login)}">@${escapeHtml(r.login)}</a>${r.isAdmin ? ' <span class="mono xs faint">admin</span>' : ''}</span>
       <span class="sub block mono">${escapeHtml(r.email ?? r.invitedBy)}</span></span>
-      <span role="cell" class="c-plan">${plan}</span>
+      <span role="cell" class="c-plan">${state}</span>
       <span role="cell" class="c-flags">${flags}</span>
       <span role="cell" class="c-n"><span class="num">${r.ledger.runs}</span><span class="sub block mono">${r.installations} inst &middot; ${r.repos} ovr</span></span>
       <span role="cell" class="c-n"><span class="num">${money(r.ledger.costCents)}</span><span class="sub block mono">${r.ledger.prs} PR &middot; ${r.ledger.failed} bad</span></span>
@@ -422,12 +409,11 @@ export function viewAdminAccounts(page: AccountsPage, q: AccountsQuery): string 
  * One account, for when someone emails support.
  *
  * Everything that answers "why is it not working for them": what they have
- * connected, what state their subscription is in, what their last runs did.
+ * connected, what budget they run under, what their last runs did.
  * Read-only, like the rest of this surface.
  */
 export function viewAdminAccount(d: AccountDetail, now: Date): string {
   const a = d.account;
-  const status = a.subscriptionStatus;
   const kv = (k: string, v: string) => `<div class="kv sans"><span class="k">${k}</span><span class="v">${v}</span></div>`;
   const yesNo = (ok: boolean, yes: string, no: string) =>
     ok ? `<span class="ok">${escapeHtml(yes)}</span>` : `<span class="faint">${escapeHtml(no)}</span>`;
@@ -442,12 +428,7 @@ export function viewAdminAccount(d: AccountDetail, now: Date): string {
     ${kv('Installations', String(d.installationIds.length))}
   </div>`;
 
-  const billing = `<div class="card"><div class="cardhead"><div class="cardtitle">Billing</div></div>
-    ${kv('Plan', status ? escapeHtml(a.planId === 'pro-yearly' ? 'Pro yearly' : a.planId ?? 'pro') : '<span class="faint">Free, never subscribed</span>')}
-    ${kv('Status', status ? `<span class="${planNeedsAttention(status) ? 'bad' : ''}">${escapeHtml(status)}</span>` : '&mdash;')}
-    ${kv('Renews', a.subscriptionRenewsAt ? escapeHtml(a.subscriptionRenewsAt.toISOString().slice(0, 10)) : '&mdash;')}
-    ${kv('Dodo customer', a.dodoCustomerId ? `<span class="mono">${escapeHtml(a.dodoCustomerId)}</span>` : '&mdash;')}
-    ${kv('Dodo subscription', a.dodoSubscriptionId ? `<span class="mono">${escapeHtml(a.dodoSubscriptionId)}</span>` : '&mdash;')}
+  const budget = `<div class="card"><div class="cardhead"><div class="cardtitle">Budget</div></div>
     ${kv('Monthly cap', d.monthlyCapCents == null ? '<span class="faint">deployment default</span>' : money(d.monthlyCapCents))}
   </div>`;
 
@@ -490,7 +471,7 @@ export function viewAdminAccount(d: AccountDetail, now: Date): string {
     ${statCard({ kicker: 'Repo overrides', value: String(d.repos.length), note: humanCount(d.installationIds.length, 'installation') })}
     ${statCard({ kicker: 'Last active', value: since(d.ledger.lastActiveAt, now), note: 'either ledger' })}
   </div>
-  <div class="grid2">${identity}${billing}</div>
+  <div class="grid2">${identity}${budget}</div>
   <div class="grid2 mt16">${connections}
     <div class="card p0"><div class="cardpad bb"><div class="cardtitle">Repositories</div></div><div>${repos}</div></div>
   </div>

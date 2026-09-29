@@ -136,15 +136,6 @@ export interface Account {
   termsAcceptedAt?: Date;
   /** Soft delete: the account asked to be removed; a scheduled purge follows. */
   deletedAt?: Date;
-  /** Billing. Absent = never subscribed, which reads as the free plan. */
-  dodoCustomerId?: string;
-  dodoSubscriptionId?: string;
-  subscriptionStatus?: string;
-  subscriptionRenewsAt?: Date;
-  /** Which plan the subscription bought ('pro' | 'team'). */
-  planId?: string;
-  /** Provider timestamp of the event behind subscriptionStatus. */
-  subscriptionEventAt?: Date;
   /** Lifecycle mail already sent. Undefined = never. */
   welcomeEmailAt?: Date;
   firstResultEmailAt?: Date;
@@ -186,7 +177,7 @@ export class TenantStore {
   async load(): Promise<void> {
     if (!this.sql) return;
     const sql = this.sql;
-    for (const r of await sql`select login, invited_by, created_at, role, email, default_model, default_lane, codex_model, codex_effort, pr_review_on, pr_review_max_adds, ci_triage_on, monthly_cap_cents, max_model_calls_per_run, terms_accepted_at, terms_version, dodo_customer_id, dodo_subscription_id, subscription_status, subscription_renews_at, subscription_event_at, plan_id, welcome_email_at, first_result_email_at, deleted_at from accounts`)
+    for (const r of await sql`select login, invited_by, created_at, role, email, default_model, default_lane, codex_model, codex_effort, pr_review_on, pr_review_max_adds, ci_triage_on, monthly_cap_cents, max_model_calls_per_run, terms_accepted_at, terms_version, welcome_email_at, first_result_email_at, deleted_at from accounts`)
       this.accounts.set(String(r['login']).toLowerCase(), {
         login: r['login'] as string,
         invitedBy: r['invited_by'] as string,
@@ -205,12 +196,6 @@ export class TenantStore {
         ...(r['terms_version'] ? { termsVersion: r['terms_version'] as string } : {}),
         ...(r['terms_accepted_at'] ? { termsAcceptedAt: new Date(r['terms_accepted_at'] as string) } : {}),
         ...(r['deleted_at'] ? { deletedAt: new Date(r['deleted_at'] as string) } : {}),
-        ...(r['dodo_customer_id'] ? { dodoCustomerId: r['dodo_customer_id'] as string } : {}),
-        ...(r['dodo_subscription_id'] ? { dodoSubscriptionId: r['dodo_subscription_id'] as string } : {}),
-        ...(r['subscription_status'] ? { subscriptionStatus: r['subscription_status'] as string } : {}),
-        ...(r['subscription_renews_at'] ? { subscriptionRenewsAt: new Date(r['subscription_renews_at'] as string) } : {}),
-        ...(r['subscription_event_at'] ? { subscriptionEventAt: new Date(r['subscription_event_at'] as string) } : {}),
-        ...(r['plan_id'] ? { planId: r['plan_id'] as string } : {}),
         ...(r['welcome_email_at'] ? { welcomeEmailAt: new Date(r['welcome_email_at'] as string) } : {}),
         ...(r['first_result_email_at'] ? { firstResultEmailAt: new Date(r['first_result_email_at'] as string) } : {}),
       });
@@ -349,53 +334,6 @@ export class TenantStore {
     return this.accounts.get(login.toLowerCase())?.termsVersion;
   }
 
-  // --- billing ---
-
-  /**
-   * Apply a subscription state learned from a Dodo webhook.
-   *
-   * Fields are only overwritten when the event actually carries them, because
-   * the events are not uniform: `subscription.renewed` moves the billing date
-   * without restating the customer, and clearing an id we already hold would
-   * lose the handle we need for the customer portal.
-   */
-  setSubscription(login: string, next: { status: string; plan?: string; subscriptionId?: string; customerId?: string; renewsAt?: Date; eventAt?: Date }): boolean {
-    const acct = this.ensureAccount(login);
-    // Webhook delivery order is NOT guaranteed and Dodo retries, so a delayed
-    // or replayed `subscription.active` can arrive after `expired`. Without
-    // this guard that older event would silently re-grant a plan the customer
-    // no longer has. Equal timestamps are allowed through so a retry of the
-    // SAME event stays idempotent rather than being dropped.
-    if (next.eventAt && acct.subscriptionEventAt && next.eventAt < acct.subscriptionEventAt) {
-      return false;
-    }
-    if (next.eventAt) acct.subscriptionEventAt = next.eventAt;
-    acct.subscriptionStatus = next.status;
-    if (next.plan) acct.planId = next.plan;
-    if (next.subscriptionId) acct.dodoSubscriptionId = next.subscriptionId;
-    if (next.customerId) acct.dodoCustomerId = next.customerId;
-    if (next.renewsAt) acct.subscriptionRenewsAt = next.renewsAt;
-    this.p((sql) => sql`update accounts set
-      subscription_status = ${acct.subscriptionStatus ?? null},
-      dodo_subscription_id = ${acct.dodoSubscriptionId ?? null},
-      dodo_customer_id = ${acct.dodoCustomerId ?? null},
-      subscription_renews_at = ${acct.subscriptionRenewsAt?.toISOString() ?? null},
-      subscription_event_at = ${acct.subscriptionEventAt?.toISOString() ?? null},
-      plan_id = ${acct.planId ?? null}
-      where login = ${login.toLowerCase()}`);
-    return true;
-  }
-
-  /** The account's subscription state, or undefined if it never subscribed. */
-  subscriptionStatus(login: string): string | undefined {
-    return this.accounts.get(login.toLowerCase())?.subscriptionStatus;
-  }
-
-  /** Which plan the subscription bought ('pro' | 'team'), if recorded. */
-  subscriptionPlan(login: string): string | undefined {
-    return this.accounts.get(login.toLowerCase())?.planId;
-  }
-
   /**
    * Claim a one-time lifecycle email, atomically in memory.
    *
@@ -413,11 +351,6 @@ export class TenantStore {
     const col = which === 'welcome' ? 'welcome_email_at' : 'first_result_email_at';
     this.p((sql) => sql`update accounts set ${sql(col)} = ${at.toISOString()} where login = ${login.toLowerCase()}`);
     return true;
-  }
-
-  /** The Dodo customer id, needed to open the customer portal. */
-  dodoCustomerId(login: string): string | undefined {
-    return this.accounts.get(login.toLowerCase())?.dodoCustomerId;
   }
 
   // --- installation ownership ---

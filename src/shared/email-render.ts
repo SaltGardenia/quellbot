@@ -396,7 +396,6 @@ export function feedbackEmail(opts: {
   categoryLabel: string;
   message: string;
   login: string;
-  plan: 'free' | 'pro';
   email?: string | undefined;
   page: string;
   version: string;
@@ -404,12 +403,11 @@ export function feedbackEmail(opts: {
   promise: string;
   consoleUrl: string;
 }): { subject: string; html: string } {
-  const pro = opts.plan === 'pro';
   return {
-    subject: `quellbot feedback${pro ? ' (Pro)' : ''}: ${opts.categoryLabel.toLowerCase()} from @${opts.login}`,
+    subject: `quellbot feedback: ${opts.categoryLabel.toLowerCase()} from @${opts.login}`,
     html: shell({
       kicker: `Feedback · ${opts.categoryLabel}`,
-      tone: pro ? 'warn' : 'accent',
+      tone: 'accent',
       heading: `${opts.categoryLabel} from @${opts.login}`,
       preheader: opts.message.slice(0, 140),
       body:
@@ -417,7 +415,6 @@ export function feedbackEmail(opts: {
         p(escapeHtml(opts.promise)),
       data: [
         ['Account', mono('@' + opts.login)],
-        ['Plan', mono(pro ? 'Pro' : 'Free')],
         ...(opts.email ? [['Email', mono(opts.email)] as [string, string]] : []),
         ['Page', mono(opts.page)],
         ['Console version', mono(opts.version)],

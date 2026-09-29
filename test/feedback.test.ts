@@ -2,10 +2,8 @@
  * The console's feedback widget, driven the way a browser drives it.
  *
  * The two things that must never go wrong: a report we said we sent must
- * actually have been sent, and the answer time we promise must match the plan
- * the account is really on. Telling a free account someone will be in touch
- * within 24 hours is a commitment nobody made, so the promise is asserted on
- * both plans rather than assumed to follow from the code that renders it.
+ * actually have been sent, and the promise we make back must not put a clock
+ * on the reply, because nobody has committed to one.
  *
  * Attachments are checked by their bytes, not their name: an endpoint that
  * trusts a filename ending in .png is an endpoint that mails anything at all
@@ -52,11 +50,10 @@ interface World {
   sent: FeedbackReport[];
 }
 
-function world(o: { pro?: boolean; email?: string; mailFails?: string; noMailer?: boolean } = {}): World {
+function world(o: { email?: string; mailFails?: string; noMailer?: boolean } = {}): World {
   const tenant = new TenantStore('test-session-secret');
   tenant.recordTermsAcceptance(LOGIN, CURRENT_TERMS_VERSION);
   tenant.ensureAccount(LOGIN, 'test', o.email === undefined ? {} : { email: o.email });
-  if (o.pro) tenant.setSubscription(LOGIN, { status: 'active', plan: 'pro-monthly' });
   const sent: FeedbackReport[] = [];
   const deps = makeDeps(tenant, { install: { installed: true, repos: [], detail: '' } });
   deps.appVersion = '9.9.9';
@@ -131,19 +128,12 @@ test('feedback: images over the total budget are refused, and say the budget', a
   assert.deepEqual(w.sent, []);
 });
 
-test('feedback: a Pro account is promised 24 hours, a free account is not', async () => {
-  const pro = world({ pro: true });
-  const proSent = await send(pro.deps, multipart([['category', 'account'], ['message', 'billing question']]));
-  assert.equal(proSent.status, 200);
-  assert.match(proSent.body.promise ?? '', /within 24 hours/);
-  assert.equal(pro.sent[0]?.plan, 'pro');
-
-  const free = world();
-  const freeSent = await send(free.deps, multipart([['category', 'account'], ['message', 'billing question']]));
-  assert.equal(freeSent.status, 200);
-  assert.doesNotMatch(freeSent.body.promise ?? '', /24 hours/, 'a free account is never given a clock');
-  assert.match(freeSent.body.promise ?? '', /we will reply/i);
-  assert.equal(free.sent[0]?.plan, 'free');
+test('feedback: the promise is a reply, never a clock', async () => {
+  const w = world();
+  const sent = await send(w.deps, multipart([['category', 'account'], ['message', 'account question']]));
+  assert.equal(sent.status, 200);
+  assert.doesNotMatch(sent.body.promise ?? '', /24 hours/, 'nobody committed to a response time');
+  assert.match(sent.body.promise ?? '', /we will reply/i);
 });
 
 test('feedback: the report carries the context nobody should have to be asked for', async () => {
@@ -193,10 +183,8 @@ test('feedback: the widget is on every page, closed, and states the right promis
     assert.match(html, /<div class="fbpanel" id="fbpanel"[^>]*hidden>/, `${path} starts with the panel closed`);
   }
   const overview = await page(free.deps);
-  assert.doesNotMatch(overview, /within 24 hours/, 'a free account is not shown a 24 hour promise');
-
-  const pro = world({ pro: true });
-  assert.match(await page(pro.deps), /within 24 hours/, 'a Pro account is');
+  assert.doesNotMatch(overview, /within 24 hours/, 'no page promises a response time');
+  assert.match(overview, /we will reply/i);
 });
 
 test('feedback: the panel names what it attaches before anything is sent', async () => {

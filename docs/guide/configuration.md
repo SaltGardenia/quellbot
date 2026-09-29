@@ -80,16 +80,14 @@ invalid file fails safe with a comment, never a silent ignore.
 
 Every console page carries a **Feedback** button in the bottom-right corner.
 It opens a small panel: pick whether it is a feature request, a bug report, an
-account or billing question, or something else, say what happened, and attach
+account question, or something else, say what happened, and attach
 screenshots by picking files or pasting straight from the clipboard (up to 4
 images, 4 MB in all).
 
-The report is emailed to the team with the page you were on, your login, your
-plan, and the app version already attached, so nobody has to ask you for
-any of it. The panel names exactly what it sends before you send it.
-
-- **Pro**: someone from the team is in touch within 24 hours.
-- **Free**: we read every report and reply, with no promise on how soon.
+The report is emailed to the team with the page you were on, your login, and
+the app version already attached, so nobody has to ask you for any of it. The
+panel names exactly what it sends before you send it. We read every report and
+reply, with no promise on how soon.
 
 If the send fails the panel says so and gives you
 [support@quellbot.dev](mailto:support@quellbot.dev), which also reaches us

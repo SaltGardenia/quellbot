@@ -1,13 +1,12 @@
 /**
  * The Get started flow: a fresh account is guided from nothing to a first
- * run, and a fresh payment lands on the same page with a live activation pill
- * instead of "refresh and hope".
+ * run.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { handleDashboard } from '../src/server/dashboard.ts';
 import { TenantStore } from '../src/tenant/store.ts';
-import { fakeReq, fakeRes, makeDeps, consented, BILLING, SECRET } from './dashboard-harness.ts';
+import { fakeReq, fakeRes, makeDeps, consented, SECRET } from './dashboard-harness.ts';
 
 test('setup: a fresh account sees the guided steps, install first, later steps gated', async () => {
   const res = fakeRes();
@@ -28,33 +27,6 @@ test('setup: steps read done from live state, and the Fly step offers both lanes
   // The now-active Fly step carries the browser path and the CLI path.
   assert.ok(res.body.includes('personal_access_tokens'));
   assert.ok(res.body.includes('Get the connect command'));
-});
-
-test('setup: arriving from checkout shows the activation pill that polls plan-state', async () => {
-  const res = fakeRes();
-  await handleDashboard(fakeReq('GET', '/app/setup?status=success', { login: 'buyer' }), res, makeDeps(consented('buyer'), { billing: BILLING }));
-  assert.ok(res.body.includes('activating'));
-  assert.ok(res.body.includes('/app/api/plan-state'));
-});
-
-test('setup: an already-active subscription shows Pro active with no poll', async () => {
-  const tenant = consented('paid');
-  tenant.setSubscription('paid', { status: 'active' });
-  const res = fakeRes();
-  await handleDashboard(fakeReq('GET', '/app/setup?status=success', { login: 'paid' }), res, makeDeps(tenant, { billing: BILLING }));
-  assert.ok(res.body.includes('Pro active'));
-  assert.ok(!res.body.includes('/app/api/plan-state'));
-});
-
-test('setup: plan-state answers with the live plan for the signed-in account', async () => {
-  const tenant = consented('watcher');
-  const free = fakeRes();
-  await handleDashboard(fakeReq('GET', '/app/api/plan-state', { login: 'watcher' }), free, makeDeps(tenant));
-  assert.deepEqual(JSON.parse(free.body), { plan: 'free', status: null });
-  tenant.setSubscription('watcher', { status: 'active' });
-  const pro = fakeRes();
-  await handleDashboard(fakeReq('GET', '/app/api/plan-state', { login: 'watcher' }), pro, makeDeps(tenant));
-  assert.equal(JSON.parse(pro.body).plan, 'pro');
 });
 
 test('setup: a brand-new consent lands on the guided setup; a veteran goes back to work', async () => {

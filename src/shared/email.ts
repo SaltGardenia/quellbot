@@ -124,12 +124,11 @@ export function createMailer(opts: MailerOptions): Mailer {
       categoryLabel: feedbackCategoryLabel(r.category),
       message: r.message,
       login: r.login,
-      plan: r.plan,
       email: r.email,
       page: r.page,
       version: r.version,
       imageCount: r.images.length,
-      promise: feedbackPromise(r.plan),
+      promise: feedbackPromise(),
       consoleUrl,
     });
     return sendTemplate(to, tpl, {

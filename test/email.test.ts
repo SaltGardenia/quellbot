@@ -44,7 +44,7 @@ test('every template carries a subject, a preheader, and a plain-text alternativ
     accountDeletedEmail({ login: 'alice', subscriptionCancelled: false, consoleUrl: 'https://c.example/app', privacyUrl: 'https://q.example/privacy' }),
     subscriptionCancelledEmail({ login: 'alice', accessEndsOn: '2026-09-27', consoleUrl: 'https://c.example/app/billing', refundUrl: 'https://q.example/refunds' }),
     subscriptionCancelledEmail({ login: 'alice', consoleUrl: 'https://c.example/app/billing', refundUrl: 'https://q.example/refunds' }),
-    feedbackEmail({ categoryLabel: 'Bug report', message: 'the runs page is blank', login: 'alice', plan: 'pro', email: 'alice@example.com', page: '/app/runs', version: '1.2.3', imageCount: 2, promise: 'Someone will be in touch.', consoleUrl: 'https://c.example/app' }),
+    feedbackEmail({ categoryLabel: 'Bug report', message: 'the runs page is blank', login: 'alice', email: 'alice@example.com', page: '/app/runs', version: '1.2.3', imageCount: 2, promise: 'Someone will be in touch.', consoleUrl: 'https://c.example/app' }),
   ];
   for (const t of templates) {
     assert.ok(t.subject.length > 0 && t.subject.length < 90, `subject sane: ${t.subject}`);
@@ -144,7 +144,7 @@ test('a feedback message is escaped, never interpolated raw', () => {
   // The one template whose whole body is text a user typed.
   const t = feedbackEmail({
     categoryLabel: 'Bug report', message: '<script>alert(1)</script>', login: '<b>alice</b>',
-    plan: 'free', page: '/app', version: 'dev', imageCount: 0,
+    page: '/app', version: 'dev', imageCount: 0,
     promise: 'We will reply.', consoleUrl: 'https://c.example/app',
   });
   assert.ok(!t.html.includes('<script>'), 'no raw script tag survives into the body');
@@ -163,7 +163,7 @@ test('a feedback report reaches support with its screenshots attached and the se
     const mailer = createMailer({ apiKey: 'k', from: 'quellbot <q@x.example>' });
     const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
     const r = await mailer.sendFeedback('support@quellbot.dev', {
-      category: 'bug', message: 'the runs page is blank', login: 'alice', plan: 'pro',
+      category: 'bug', message: 'the runs page is blank', login: 'alice',
       email: 'alice@example.com', page: '/app/runs', version: '1.2.3',
       images: [{ filename: 'shot.png', contentType: 'image/png', bytes }],
     }, 'https://c.example/app');
@@ -190,7 +190,7 @@ test('a report with no screenshots sends no attachments field at all', async () 
   try {
     const mailer = createMailer({ apiKey: 'k' });
     await mailer.sendFeedback('support@quellbot.dev', {
-      category: 'other', message: 'hello', login: 'alice', plan: 'free',
+      category: 'other', message: 'hello', login: 'alice',
       page: '/app', version: 'dev', images: [],
     }, 'https://c.example/app');
     assert.equal('attachments' in posted[0]!, false);

@@ -11,37 +11,19 @@
  * by isAdminLogin (see handleDashboard).
  *
  * Facts come from whichever store actually owns them: time series and ledger
- * aggregates from AdminStore (SQL in production), and subscription state from
+ * aggregates from AdminStore (SQL in production), and account state from
  * TenantStore, whose account map is hydrated at boot and kept write-through, so
- * plan counts cost no query.
+ * it costs no query.
  */
 import type { AdminStore } from '../ports/index.ts';
 import type { TenantStore } from '../tenant/store.ts';
 import type { AccountFilter, AccountLedger, AccountSort, AdminPulse, AdminRunRow, AdminRunsQuery } from '../domain/admin.ts';
-import { ZERO_LEDGER, mrrCents } from '../domain/admin.ts';
+import { ZERO_LEDGER } from '../domain/admin.ts';
 import type { Account, RepoSettings } from '../tenant/store.ts';
-import type { PlanId } from '../tenant/plan.ts';
 import type { CredentialKind } from '../domain/types.ts';
-import { planForStatus, planNeedsAttention, statusEntitlesPro } from '../tenant/plan.ts';
 
 /** The window every Pulse tile and chart is drawn against. */
 export const PULSE_DAYS = 30;
-
-/** Subscription state across the whole deployment. */
-export interface AdminPlans {
-  /** Accounts entitled to Pro right now, by billing period. */
-  byPlan: Record<string, number>;
-  pro: number;
-  free: number;
-  /** Derived from list prices, never from a billed amount. See mrrCents. */
-  mrrCents: number;
-  /** Subscriptions in a state the operator should look at (on_hold, failed). */
-  needsAttention: number;
-  /** Entitled today but will not renew. */
-  cancelling: number;
-  /** Renewals falling inside the next 14 days. */
-  renewingSoon: number;
-}
 
 /** How many accounts one page of the list shows by default. */
 export const ACCOUNTS_PAGE_SIZE = 25;
@@ -52,15 +34,11 @@ export const ACCOUNT_PAGE_SIZES = [25, 50, 100] as const;
 
 /** Something about an account that wants a person to look at it. */
 export type AccountFlag =
-  | 'payment_failed'
-  | 'payment_retrying'
   | 'codex_rejected'
   | 'no_model_credential'
   | 'no_runner';
 
 export const ACCOUNT_FLAG_LABELS: Record<AccountFlag, { label: string; tone: 'bad' | 'warn' | 'dim' }> = {
-  payment_failed: { label: 'Payment failed', tone: 'bad' },
-  payment_retrying: { label: 'Payment retrying', tone: 'warn' },
   codex_rejected: { label: 'Codex disconnected', tone: 'bad' },
   no_model_credential: { label: 'No model', tone: 'dim' },
   no_runner: { label: 'No runner', tone: 'dim' },
@@ -79,10 +57,6 @@ export interface AccountRow {
   createdAt: Date;
   invitedBy: string;
   email?: string;
-  plan: PlanId;
-  subscriptionStatus?: string;
-  planId?: string;
-  renewsAt?: Date;
   deletedAt?: Date;
   isAdmin: boolean;
   ledger: AccountLedger;
@@ -140,53 +114,6 @@ export class AdminData {
   }
 
   /**
-   * Live subscription state, counted off the in-memory account map.
-   *
-   * "Entitled" is statusEntitlesPro, which deliberately includes `on_hold` (the
-   * dunning window) and `cancelled` (paid through the end of the period), so
-   * this counts who can use Pro today, not who will pay next month. The MRR
-   * beside it uses the same set, which makes it an optimistic figure; the
-   * cancelling and needsAttention counts are what qualify it.
-   */
-  plans(): AdminPlans {
-    const byPlan: Record<string, number> = {};
-    let pro = 0;
-    let free = 0;
-    let needsAttention = 0;
-    let cancelling = 0;
-    let renewingSoon = 0;
-    const now = this.now();
-    const soon = new Date(now.getTime() + 14 * 86_400_000);
-    for (const acct of this.tenant.listAccounts()) {
-      if (acct.deletedAt) continue;
-      const status = acct.subscriptionStatus;
-      if (planForStatus(status) === 'pro') {
-        pro += 1;
-        // planId distinguishes the billing period; an entitled account that
-        // never recorded one is counted as monthly, the cheaper assumption.
-        const plan = acct.planId === 'pro-yearly' ? 'pro-yearly' : 'pro';
-        byPlan[plan] = (byPlan[plan] ?? 0) + 1;
-      } else {
-        free += 1;
-      }
-      if (planNeedsAttention(status)) needsAttention += 1;
-      if (status === 'cancelled' && statusEntitlesPro(status)) cancelling += 1;
-      // A renewal that is actually going to happen, inside the window, in the
-      // future. `cancelled` is entitled to the end of the period but will never
-      // renew, and without a lower bound a stale timestamp from six months ago
-      // counts as "renewing soon" forever.
-      if (
-        acct.subscriptionRenewsAt &&
-        acct.subscriptionRenewsAt > now &&
-        acct.subscriptionRenewsAt <= soon &&
-        status !== 'cancelled' &&
-        statusEntitlesPro(status)
-      ) renewingSoon += 1;
-    }
-    return { byPlan, pro, free, mrrCents: mrrCents(byPlan), needsAttention, cancelling, renewingSoon };
-  }
-
-  /**
    * One page of the accounts list.
    *
    * Paged by slicing a sorted array rather than by keyset, unlike the run feed.
@@ -203,23 +130,18 @@ export class AdminData {
 
     const all: AccountRow[] = this.tenant.listAccounts().map((a) => {
       const key = a.login.toLowerCase();
-      const status = a.subscriptionStatus;
       const ledger = ledgers.get(key) ?? { ...ZERO_LEDGER };
       return {
         login: a.login,
         createdAt: a.createdAt,
         invitedBy: a.invitedBy,
         ...(a.email ? { email: a.email } : {}),
-        plan: planForStatus(status),
-        ...(status ? { subscriptionStatus: status } : {}),
-        ...(a.planId ? { planId: a.planId } : {}),
-        ...(a.subscriptionRenewsAt ? { renewsAt: a.subscriptionRenewsAt } : {}),
         ...(a.deletedAt ? { deletedAt: a.deletedAt } : {}),
         isAdmin: a.role === 'admin',
         ledger,
         installations: this.tenant.installationsForAccount(key).length,
         repos: this.tenant.listRepoSettingsForAccount(key).length,
-        flags: this.flagsFor(key, a.deletedAt ? undefined : status),
+        flags: this.flagsFor(key),
       };
     });
 
@@ -229,8 +151,6 @@ export class AdminData {
         // Deleted accounts are their own bucket rather than a badge in every
         // other one: an operator counting customers is not counting them.
         case 'deleted': return Boolean(r.deletedAt);
-        case 'pro': return !r.deletedAt && r.plan === 'pro';
-        case 'free': return !r.deletedAt && r.plan === 'free';
         case 'attention': return !r.deletedAt && r.flags.length > 0;
         default: return !r.deletedAt;
       }
@@ -259,8 +179,6 @@ export class AdminData {
       pages,
       counts: {
         all: all.filter((r) => !r.deletedAt).length,
-        pro: all.filter((r) => !r.deletedAt && r.plan === 'pro').length,
-        free: all.filter((r) => !r.deletedAt && r.plan === 'free').length,
         attention: all.filter((r) => !r.deletedAt && r.flags.length > 0).length,
         deleted: all.filter((r) => Boolean(r.deletedAt)).length,
       },
@@ -276,9 +194,8 @@ export class AdminData {
    * account that has connected nothing at all, which is the stalled-onboarding
    * signal, not a fault.
    */
-  private flagsFor(login: string, status: string | undefined): AccountFlag[] {
+  private flagsFor(login: string): AccountFlag[] {
     const flags: AccountFlag[] = [];
-    if (planNeedsAttention(status)) flags.push(status === 'failed' ? 'payment_failed' : 'payment_retrying');
     if (this.tenant.codexRejectedAt(login)) flags.push('codex_rejected');
     const hasModel = Boolean(this.tenant.accountCredentialInfo(login) ?? this.tenant.accountCodexCredentialInfo(login));
     if (!hasModel) flags.push('no_model_credential');
@@ -299,7 +216,7 @@ export class AdminData {
     return {
       account: acct,
       ledger: ledgers.get(key) ?? { ...ZERO_LEDGER },
-      flags: this.flagsFor(key, acct.deletedAt ? undefined : acct.subscriptionStatus),
+      flags: this.flagsFor(key),
       claude: this.tenant.accountCredentialInfo(key),
       codex: this.tenant.accountCodexCredentialInfo(key),
       codexRejectedAt: this.tenant.codexRejectedAt(key),

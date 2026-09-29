@@ -40,8 +40,6 @@ import { readCappedBody } from './body.ts';
 import { acknowledgeRun, replyAlreadyRunning } from './trigger-ack.ts';
 import { redactString } from '../shared/redact.ts';
 import { setSecurityHeaders } from './headers.ts';
-import { dodoConfigFromEnv, verifyDodoWebhook, createCheckout, createPortalSession, cancelSubscription, type DodoEvent } from '../shared/dodo.ts';
-import { checkPlanGate, gateReasonLabel, isBillingPeriod, planForStatus, type BillingPeriod } from '../tenant/plan.ts';
 import { isAdminLogin } from '../tenant/admin.ts';
 import { AdminData } from './admin-data.ts';
 import { PgAdminStore } from '../adapters/postgres/admin-stores.ts';
@@ -248,7 +246,6 @@ async function verifyInstallUncached(login: string): Promise<InstallStatus> {
       installed: true,
       repoCount: mine.repository_selection === 'all' ? names.length : names.length,
       repos: names,
-      // The console uses this to show which repos the plan gate is holding.
       privateRepos: ordered.filter((r) => r.private).map((r) => r.full_name.toLowerCase()),
       detail: mine.repository_selection === 'all'
         ? `Installed on @${login} with access to all repositories.`
@@ -402,9 +399,6 @@ const dashboardData = createDashboardData({
   ...(FLY_RATE === undefined ? {} : { flyRate: FLY_RATE }),
 });
 
-/** Dodo billing config, or null when billing is not configured (local dev, CI). */
-const dodo = dodoConfigFromEnv();
-
 const dashboardDeps = {
   tenant,
   alerts,
@@ -429,43 +423,7 @@ const dashboardDeps = {
     ? { sendFeedback: (report: FeedbackReport) => mailer.sendFeedback(SUPPORT_EMAIL, report, `${PUBLIC_URL.replace(/\/+$/, '')}/app`) }
     : {}),
   onAccountCreated: (login: string) => sendWelcomeEmail(login),
-  onAccountDeleted: (login: string, o: { email?: string; subscriptionCancelled: boolean }) => sendAccountDeletedEmail(login, o),
-  // Omitted entirely when Dodo is not configured, so a local instance shows no
-  // plan, no upsell, and gates nothing.
-  ...(dodo
-    ? {
-        billing: {
-          proLabel: process.env['DODO_PRO_PRICE_LABEL'] ?? '$29/mo',
-          yearlyLabel: process.env['DODO_PRO_YEARLY_PRICE_LABEL'] ?? '$290/yr',
-          startCheckout: async (login: string, period: BillingPeriod) => {
-            const email = tenant.getAccount(login)?.email;
-            const r = await createCheckout(dodo, {
-              period,
-              githubLogin: login,
-              ...(email ? { email } : {}),
-              // Land on the guided setup, which greets the payment and walks
-              // straight into putting Pro to work; Dodo appends ?status=success.
-              returnUrl: `${PUBLIC_URL.replace(/\/+$/, '')}/app/setup`,
-            });
-            return r.checkoutUrl;
-          },
-          portalLink: async (login: string) => {
-            const customerId = tenant.dodoCustomerId(login);
-            if (!customerId) return null;
-            return createPortalSession(dodo, customerId, `${PUBLIC_URL.replace(/\/+$/, '')}/app/billing`);
-          },
-          cancelSubscription: async (login: string) => {
-            const subscriptionId = tenant.getAccount(login)?.dodoSubscriptionId;
-            // Throwing rather than returning quietly: the caller reads a
-            // failure as "still billing" and refuses the deletion, and an
-            // account whose status says billable with no id recorded is
-            // exactly the case that must not be waved through.
-            if (!subscriptionId) throw new Error('no Dodo subscription id recorded for this account');
-            await cancelSubscription(dodo, subscriptionId);
-          },
-        },
-      }
-    : {}),
+  onAccountDeleted: (login: string, o: { email?: string }) => sendAccountDeletedEmail(login, o),
   listModels: () => {
     const s = credential.isConfigured() ? credential.secret() : null;
     return listModels(s ? { kind: credential.kind(), secret: s } : undefined);
@@ -574,35 +532,17 @@ function sendWelcomeEmail(login: string): void {
  * best effort, like every other send here. The account is gone whether or not
  * the mail lands, and nothing about it is allowed to undo that.
  */
-function sendAccountDeletedEmail(login: string, o: { email?: string; subscriptionCancelled: boolean }): void {
+function sendAccountDeletedEmail(login: string, o: { email?: string }): void {
   if (!mailer.configured || !o.email) return;
-  const endsOn = tenant.getAccount(login)?.subscriptionRenewsAt;
   void mailer
     .sendAccountDeleted(o.email, {
       login,
-      subscriptionCancelled: o.subscriptionCancelled,
-      ...(o.subscriptionCancelled && endsOn ? { accessEndsOn: endsOn.toISOString().slice(0, 10) } : {}),
+      subscriptionCancelled: false,
       consoleUrl: `${PUBLIC_URL}/app`,
       privacyUrl: 'https://quellbot.dev/privacy',
     })
     .then((r) => console.log(`[email] account deleted -> @${login}: ${r.ok ? 'sent' : r.error}`))
     .catch((e) => console.error('[email] account deleted failed:', (e as Error).message));
-}
-
-/** Best-effort, after the cancellation is already durable. */
-function sendCancellationEmail(login: string, providerEmail?: string): void {
-  const acct = tenant.getAccount(login);
-  const email = acct?.email || providerEmail?.trim();
-  if (!email || !mailer.configured) return;
-  void mailer
-    .sendSubscriptionCancelled(email, {
-      login,
-      ...(acct?.subscriptionRenewsAt ? { accessEndsOn: acct.subscriptionRenewsAt.toISOString().slice(0, 10) } : {}),
-      consoleUrl: `${PUBLIC_URL}/app/billing`,
-      refundUrl: 'https://quellbot.dev/refunds',
-    })
-    .then((r) => { if (!r.ok) console.log(`[cancelled] @${login}: ${r.error ?? 'send failed'}`); })
-    .catch((e: unknown) => console.log(`[cancelled] @${login}: ${(e as Error).message}`));
 }
 
 /**
@@ -678,14 +618,6 @@ async function labelNewIssue(payload: IssuesPayload): Promise<void> {
   const accountLogin = tenant.accountForInstallation(installationId) ?? owner;
   if (!tenant.isRepoEnabled(repoFullName)) return;
   if (!tenant.labelingEnabled(accountLogin)) return;
-  // The plan gate applies, but silently: labelling every opened issue would
-  // otherwise write a "skipped" activity row per issue and drown the feed.
-  if (!checkPlanGate({
-    billingEnabled: !!dodo,
-    repoIsPrivate: payload.repository?.private === true,
-    subscriptionStatus: tenant.subscriptionStatus(accountLogin),
-    isAdmin: isAdminLogin(adminLogins, tenant, accountLogin),
-  }).allowed) return;
   try {
     const jwt = mintAppJwt(APP_ID, PRIVATE_KEY, Math.floor(clock.now().getTime() / 1000));
     const { token } = await createInstallationToken(jwt, installationId);
@@ -815,7 +747,6 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
   const repoFullName = `${owner}/${repo}`;
   const accountLogin = tenant.accountForInstallation(installationId) ?? owner;
   if (!tenant.isRepoEnabled(repoFullName)) { console.log(`[process] ${repoFullName} is disabled; skipping`); return; }
-  if (planBlocked(accountLogin, repoFullName, payload.repository, 'hotfix')) return;
   const budget = tenant.getBudget(accountLogin, defaults);
   const resolved = resolveRunCredential(tenant, credential, accountLogin, repoFullName);
   const runCredential: CredentialProvider = resolved ? resolved.provider : credential;
@@ -1294,7 +1225,6 @@ async function processPrReview(payload: IssuesPayload, reReview = false): Promis
   const cfg = tenant.getPrReview(accountLogin);
   if (!cfg.on) return;
   if (!tenant.isRepoEnabled(repoFullName)) return;
-  if (planBlocked(accountLogin, repoFullName, payload.repository, 'review')) return;
   // Never review our own fix PRs or other bots.
   if ((pr?.head?.ref ?? '').startsWith('quellbot/') || pr?.user?.type === 'Bot') return;
   // Budget cap: a metered (API-key) account over its monthly cap skips the
@@ -1510,7 +1440,6 @@ async function processPrCommentReply(payload: IssuesPayload, questionOverride?: 
   const accountLogin = tenant.accountForInstallation(installationId) ?? owner;
   if (!tenant.getPrReview(accountLogin).on) return;
   if (!tenant.isRepoEnabled(repoFullName)) return;
-  if (planBlocked(accountLogin, repoFullName, payload.repository, 'reply')) return;
   try {
     const jwt = mintAppJwt(APP_ID, PRIVATE_KEY, Math.floor(clock.now().getTime() / 1000));
     const { token } = await createInstallationToken(jwt, installationId);
@@ -1557,7 +1486,6 @@ async function processReviewCommentReply(payload: IssuesPayload): Promise<void> 
   const accountLogin = tenant.accountForInstallation(installationId) ?? owner;
   if (!tenant.getPrReview(accountLogin).on) return;
   if (!tenant.isRepoEnabled(repoFullName)) return;
-  if (planBlocked(accountLogin, repoFullName, payload.repository, 'reply')) return;
   try {
     const jwt = mintAppJwt(APP_ID, PRIVATE_KEY, Math.floor(clock.now().getTime() / 1000));
     const { token } = await createInstallationToken(jwt, installationId);
@@ -1608,7 +1536,6 @@ async function processRelease(payload: IssuesPayload): Promise<void> {
   const repoFullName = `${owner}/${repo}`;
   const accountLogin = tenant.accountForInstallation(installationId) ?? owner;
   if (!tenant.isRepoEnabled(repoFullName)) return;
-  if (planBlocked(accountLogin, repoFullName, payload.repository, 'reply')) return;
   try {
     const jwt = mintAppJwt(APP_ID, PRIVATE_KEY, Math.floor(clock.now().getTime() / 1000));
     const { token } = await createInstallationToken(jwt, installationId);
@@ -1654,7 +1581,6 @@ async function processCiFailure(payload: IssuesPayload): Promise<void> {
   const accountLogin = tenant.accountForInstallation(installationId) ?? owner;
   if (!tenant.getCiTriage(accountLogin).on) return;
   if (!tenant.isRepoEnabled(repoFullName)) return;
-  if (planBlocked(accountLogin, repoFullName, payload.repository, 'ci_triage')) return;
   // Budget cap: skip triage for a metered account over its monthly cap.
   if (await overMonthlyCap(accountLogin, installationId, repoFullName)) {
     console.log(`[ci] ${repoFullName} triage skipped: monthly budget cap reached for ${accountLogin}`);
@@ -1722,110 +1648,6 @@ async function processCiFailure(payload: IssuesPayload): Promise<void> {
   } catch (err) {
     console.error('[ci] error:', (err as Error).message);
   }
-}
-
-/**
- * Handle a Dodo billing webhook.
- *
- * The account is found via `metadata.github_login`, set when the checkout was
- * created. Email is deliberately not used as the link: a GitHub account need
- * not expose one, and people pay with a different address than they sign in
- * with, so matching on it would silently attach a subscription to the wrong
- * account or to none.
- */
-async function handleDodoWebhook(req: IncomingMessage, res: ServerResponse): Promise<void> {
-  const cfg = dodo!;
-  const h = {
-    id: req.headers['webhook-id'] as string | undefined,
-    timestamp: req.headers['webhook-timestamp'] as string | undefined,
-    signature: req.headers['webhook-signature'] as string | undefined,
-  };
-  // The EXACT bytes: parsing and re-serialising changes them and the signature
-  // would never match again.
-  const raw = await readRawBody(req, 1_000_000);
-  if (!verifyDodoWebhook(cfg.webhookKey, raw, h)) {
-    console.log('[dodo] rejected a delivery with a bad or stale signature');
-    return json(res, 401, { error: 'bad_signature' });
-  }
-  let event: DodoEvent;
-  try { event = JSON.parse(raw) as DodoEvent; } catch { return json(res, 400, { error: 'bad_body' }); }
-  if (!event.type?.startsWith('subscription.')) return json(res, 200, { ok: true, ignored: event.type ?? '' });
-
-  const d = event.data ?? {};
-  const login = d.metadata?.['github_login'];
-  if (!login) {
-    // Loud: a subscription nobody can be credited for is a paying customer with
-    // no access, and it will arrive as a support ticket rather than a log line.
-    console.error(`[dodo] ${event.type} carried no github_login metadata; cannot attribute it (subscription ${d.subscription_id ?? '?'})`);
-    return json(res, 200, { ok: true, unattributed: true });
-  }
-  // `subscription.cancelled` and `.expired` don't restate a status, so derive
-  // it from the event name; otherwise trust the payload.
-  const status = d.status
-    ?? (event.type === 'subscription.cancelled' ? 'cancelled' : event.type === 'subscription.expired' ? 'expired' : 'active');
-  const eventAt = event.timestamp ? new Date(event.timestamp) : undefined;
-
-  // Apply FIRST, claim second. Claiming first meant a crash or a database error
-  // between the two lost the event permanently: Dodo's retry would see the id
-  // already claimed, report a duplicate, and return 200 without ever granting
-  // or revoking access. Applying first makes a retry re-apply instead, which is
-  // safe because setSubscription ignores an event older than the one already
-  // recorded, so re-delivery and out-of-order delivery both settle correctly.
-  // metadata.period was stamped at checkout. Bookkeeping only, never a gate:
-  // monthly and yearly are the same entitlement. When an event arrives WITHOUT
-  // a valid period (renewals need not restate it), the plan field is omitted so
-  // setSubscription keeps whatever is recorded, rather than a defaulted
-  // 'monthly' silently relabeling a yearly subscription.
-  const period = isBillingPeriod(d.metadata?.['period']) ? d.metadata!['period'] : null;
-  const wasPro = planForStatus(tenant.subscriptionStatus(login)) === 'pro';
-  const wasCancelled = tenant.subscriptionStatus(login) === 'cancelled';
-  const applied = tenant.setSubscription(login, {
-    status,
-    ...(period ? { plan: period === 'yearly' ? 'pro-yearly' : 'pro' } : {}),
-    ...(d.subscription_id ? { subscriptionId: d.subscription_id } : {}),
-    ...(d.customer?.customer_id ? { customerId: d.customer.customer_id } : {}),
-    ...(d.next_billing_date ? { renewsAt: new Date(d.next_billing_date) } : {}),
-    ...(eventAt && !Number.isNaN(eventAt.getTime()) ? { eventAt } : {}),
-  });
-  if (!applied) {
-    console.log(`[dodo] ${event.type} for @${login} is older than the recorded state; ignored`);
-    return json(res, 200, { ok: true, stale: true });
-  }
-  // Best-effort bookkeeping only, now that the state is already durable.
-  const fresh = await store.claimDelivery(`dodo:${h.id}`).catch(() => true);
-  console.log(`[dodo] ${event.type} -> @${login} is now ${status}${fresh ? '' : ' (redelivery)'}`);
-  // The receipt goes out on the transition INTO Pro only: renewals and
-  // redeliveries of an already-active subscription stay quiet.
-  if (status === 'active' && !wasPro && fresh) sendProReceiptEmail(login, period ?? 'monthly', d.customer?.email);
-  // Likewise on the transition INTO cancelled. A cancellation quellbot started
-  // during an account deletion already recorded that status and already said so
-  // in the deletion email, so the webhook that follows it stays quiet instead of
-  // sending a second notice to someone whose account is gone.
-  if (status === 'cancelled' && !wasCancelled && fresh) sendCancellationEmail(login, d.customer?.email);
-  return json(res, 200, { ok: true });
-}
-
-/** Best-effort, after the entitlement is already durable. */
-function sendProReceiptEmail(login: string, period: 'monthly' | 'yearly', checkoutEmail?: string): void {
-  const acct = tenant.getAccount(login);
-  // Most accounts never set an email in the console; the one they paid with is
-  // the next best address for the confirmation.
-  const email = acct?.email || checkoutEmail?.trim();
-  if (!email || !mailer.configured) return;
-  const priceLabel = period === 'yearly'
-    ? (process.env['DODO_PRO_YEARLY_PRICE_LABEL'] ?? '$290/yr')
-    : (process.env['DODO_PRO_PRICE_LABEL'] ?? '$29/mo');
-  mailer
-    .sendProReceipt(email, {
-      login,
-      plan: period,
-      priceLabel,
-      renewsAt: acct?.subscriptionRenewsAt ? acct.subscriptionRenewsAt.toISOString().slice(0, 10) : undefined,
-      consoleUrl: `${PUBLIC_URL}/app/setup?status=success`,
-      refundUrl: 'https://quellbot.dev/refunds',
-    })
-    .then((r) => { if (!r.ok) console.log(`[receipt] @${login}: ${r.error ?? 'send failed'}`); })
-    .catch((e: unknown) => console.log(`[receipt] @${login}: ${(e as Error).message}`));
 }
 
 /**
@@ -2036,30 +1858,6 @@ async function buildOpsState(): Promise<OpsState> {
   };
 }
 
-/**
- * The billing gate: public repositories are free, private ones need an active
- * plan. Returns true when the run must NOT proceed.
- *
- * Deliberately SILENT on GitHub. A "your plan expired" comment on someone's
- * pull request is a bad way to learn about it, and on a private repo it would
- * be visible to their whole team. The skip is recorded as activity instead, so
- * it is legible in the console, where the fix also lives.
- */
-function planBlocked(accountLogin: string, repoFullName: string, repo: { private?: boolean; owner?: { type?: string } } | undefined, kind: ActivityKind): boolean {
-  const gate = checkPlanGate({
-    billingEnabled: !!dodo,
-    repoIsPrivate: repo?.private === true,
-    subscriptionStatus: tenant.subscriptionStatus(accountLogin),
-    isAdmin: isAdminLogin(adminLogins, tenant, accountLogin),
-  });
-  if (gate.allowed) return false;
-  console.log(`[plan] ${repoFullName} ${kind} skipped: ${gate.reason} for @${accountLogin}`);
-  void activity
-    .record({ account: accountLogin.toLowerCase(), repo: repoFullName, kind, ref: '', costCents: 0, model: '', note: gateReasonLabel(gate.reason) })
-    .catch((e) => console.error('[plan] recording the skip failed:', (e as Error).message));
-  return true;
-}
-
 const limiter = new RateLimiter();
 
 /**
@@ -2149,18 +1947,6 @@ const server = createServer((req, res) => {
     const subpath = url.slice('/gateway'.length); // e.g. /v1/messages
     handleGatewayProxy(req, res, subpath, { gatewayTokens, store, credential, maxCalls: defaults.maxModelCallsPerRun, log: (m) => console.log(m) }).catch((err) => {
       console.error('[gateway] error', err);
-      if (!res.headersSent) json(res, 500, { error: 'internal' });
-    });
-    return;
-  }
-  // Billing events from Dodo. This is the ONLY thing that grants or revokes a
-  // plan: the browser's return_url redirect proves nothing (anyone can visit
-  // it), so entitlement is never derived from it.
-  if (req.method === 'POST' && url === '/webhooks/dodo') {
-    if (rateLimited(req, res, 'webhook')) return;
-    if (!dodo) return json(res, 404, { error: 'billing_not_configured' });
-    handleDodoWebhook(req, res).catch((err) => {
-      console.error('[dodo] error', err);
       if (!res.headersSent) json(res, 500, { error: 'internal' });
     });
     return;

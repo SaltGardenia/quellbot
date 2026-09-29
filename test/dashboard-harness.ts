@@ -60,16 +60,7 @@ export function fakeRes(): TestRes {
   return res as unknown as TestRes;
 }
 
-export const BILLING: NonNullable<DashboardDeps['billing']> = {
-  proLabel: '$29/mo',
-  yearlyLabel: '$290/yr',
-  startCheckout: async (_login, period) => `https://test.checkout.dodopayments.com/session/cks_${period}`,
-  portalLink: async () => null,
-  cancelSubscription: async () => {},
-};
-
 export interface DepsOverrides {
-  billing?: DashboardDeps['billing'];
   install?: InstallStatus;
   /** Rows the fake feed serves: the Overview's recent list and the Runs page. */
   runs?: RunRow[];
@@ -159,7 +150,6 @@ export function makeDeps(tenant: TenantStore, o: DepsOverrides = {}): DashboardD
     laneStatus: () => ({ claude: true, codex: false }),
     data: fakeData(o.runs ?? [], o.snapshot ?? {}),
     alerts: { unreadCount: async () => 0, list: async () => [] } as unknown as DashboardDeps['alerts'],
-    ...(o.billing ? { billing: o.billing } : {}),
     ...(o.admin ? { admin: o.admin } : {}),
   };
 }

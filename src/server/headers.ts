@@ -12,18 +12,14 @@ import type { ServerResponse } from 'node:http';
  * `unsafe-inline` for scripts and styles is a real weakening and is called out
  * rather than hidden: the console is server-rendered with inline `<style>` and
  * inline `onclick` handlers, so a nonce-based policy would need the whole
- * renderer reworked. What the policy still buys, and what actually matters for
- * a page with a payment button on it:
+ * renderer reworked. What the policy still buys:
  *
  *  - `frame-ancestors 'none'` stops the console being framed, which is the
- *    clickjacking path to "Upgrade to Pro" and "Manage subscription".
- *  - `form-action` stops an injected form posting a session-authenticated
- *    request to somebody else's server. One sharp edge, learned the hard way:
- *    Chrome checks this directive against the REDIRECT TARGET of a form
- *    submission too, so `'self'` alone makes the browser silently drop a
- *    POST-then-302-to-Dodo checkout handoff. The billing buttons are plain GET
- *    links for that reason; the Dodo checkout hosts are still allow-listed here
- *    so any future form-based handoff cannot die the same silent death.
+ *    clickjacking path to its settings and delete buttons.
+ *  - `form-action 'self'` stops an injected form posting a session-authenticated
+ *    request to somebody else's server. Chrome checks this directive against
+ *    the REDIRECT TARGET of a form submission too, so a form that should land
+ *    on another host has to be a plain GET link instead.
  *  - `object-src 'none'` and `base-uri 'self'` close two classic injection paths.
  *  - `connect-src 'self'` means an injected script cannot beacon data out.
  *
@@ -36,7 +32,7 @@ const CSP = [
   "font-src 'self' https://fonts.gstatic.com data:",
   "img-src 'self' data: https://avatars.githubusercontent.com",
   "connect-src 'self'",
-  "form-action 'self' https://checkout.dodopayments.com https://test.checkout.dodopayments.com",
+  "form-action 'self'",
   "frame-ancestors 'none'",
   "object-src 'none'",
   "base-uri 'self'",

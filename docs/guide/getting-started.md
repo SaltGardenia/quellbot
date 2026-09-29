@@ -44,7 +44,3 @@ A GitHub account, a Claude or OpenAI credential, and a free
 machines; runs cost you their per-second machine pricing, typically about a
 minute each).
 :::
-
-**Public repositories are free, unlimited, forever.** Private repositories,
-personal and organization alike, are part of
-[quellbot Pro](https://quellbot.dev/pricing).

@@ -11,34 +11,6 @@
 import { BLOCKED_STATUSES } from './feed.ts';
 
 
-/** How Pro is priced, in cents. The only place a price appears in the code. */
-export const PLAN_PRICE_CENTS = {
-  /** Pro, billed monthly. */
-  pro: 2900,
-  /** Pro, billed yearly: ten months for twelve. */
-  'pro-yearly': 29000,
-} as const;
-
-export type PricedPlan = keyof typeof PLAN_PRICE_CENTS;
-
-/**
- * Monthly recurring revenue, in cents, from a count of live subscriptions per
- * plan.
- *
- * DERIVED, not billed. Nothing in the schema stores an amount: there is no
- * price, invoice, charge or refund column anywhere, so this multiplies a plan
- * count by the list price above. It is therefore blind to discounts, refunds,
- * proration, tax and currency conversion, and it is only as right as our
- * subscription rows are. That is what the reconciliation panel is for; label
- * this figure as derived wherever it is shown.
- */
-export function mrrCents(counts: Readonly<Record<string, number>>): number {
-  const monthly = (counts['pro'] ?? 0) * PLAN_PRICE_CENTS.pro;
-  // A yearly subscription contributes a twelfth of its price to each month.
-  const yearly = Math.round(((counts['pro-yearly'] ?? 0) * PLAN_PRICE_CENTS['pro-yearly']) / 12);
-  return monthly + yearly;
-}
-
 /**
  * The reasons a run can end badly that we chose deliberately.
  *
@@ -215,7 +187,7 @@ export interface AccountLedger {
 export const ZERO_LEDGER: AccountLedger = { runs: 0, prs: 0, failed: 0, costCents: 0, lastActiveAt: null };
 
 /** The chips on the admin accounts list. */
-export const ACCOUNT_FILTERS = ['all', 'pro', 'free', 'attention', 'deleted'] as const;
+export const ACCOUNT_FILTERS = ['all', 'attention', 'deleted'] as const;
 export type AccountFilter = (typeof ACCOUNT_FILTERS)[number];
 
 export function asAccountFilter(v: string | null | undefined): AccountFilter {
@@ -224,8 +196,6 @@ export function asAccountFilter(v: string | null | undefined): AccountFilter {
 
 export const ACCOUNT_FILTER_LABELS: Record<AccountFilter, string> = {
   all: 'All',
-  pro: 'Pro',
-  free: 'Free',
   attention: 'Needs attention',
   deleted: 'Deleted',
 };

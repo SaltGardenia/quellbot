@@ -34,7 +34,6 @@ import {
   validateFeedback,
   type FeedbackReport,
 } from '../shared/feedback.ts';
-import { planForStatus, planNeedsAttention, subscriptionIsBillable } from '../tenant/plan.ts';
 import { isAdminLogin } from '../tenant/admin.ts';
 import { AdminData, PULSE_DAYS } from './admin-data.ts';
 import { ADMIN_RUNS_PAGE_SIZE, viewAdminAccount, viewAdminAccounts, viewAdminPulse, viewAdminRuns } from './admin-views.ts';
@@ -59,8 +58,7 @@ export interface InstallStatus {
   installed: boolean;
   repoCount?: number;
   repos?: string[];
-  /** Lowercased full names of the PRIVATE repos, so the console can show which
-   *  ones the plan gate is holding. */
+  /** Lowercased full names of the PRIVATE repos, so the console can mark them. */
   privateRepos?: string[];
   detail: string;
 }
@@ -195,26 +193,7 @@ export interface DashboardDeps {
    * the soft delete cleared it. Best effort, like the welcome mail: the account
    * is already gone by the time this runs and a failed send must not undo that.
    */
-  onAccountDeleted?: (login: string, o: { email?: string; subscriptionCancelled: boolean }) => void;
-  /**
-   * Absent when Dodo is not configured (local dev, CI), which is why it is
-   * optional rather than a disabled object: with no billing there is no plan,
-   * no upsell, and nothing gated, so the UI omits the whole surface.
-   */
-  billing?: {
-    /** Where a fresh checkout sends the user; the plan is granted by webhook. */
-    startCheckout: (login: string, period: 'monthly' | 'yearly') => Promise<string>;
-    /** Hosted portal to change or cancel; null before anyone has ever paid. */
-    portalLink: (login: string) => Promise<string | null>;
-    /**
-     * Stop the account's subscription renewing. Throws when it could not be
-     * cancelled, and the caller must treat that as "still billing": deleting
-     * anyway would leave someone charged with no console left to stop it from.
-     */
-    cancelSubscription: (login: string) => Promise<void>;
-    proLabel: string;
-    yearlyLabel: string;
-  };
+  onAccountDeleted?: (login: string, o: { email?: string }) => void;
   log?: (m: string) => void;
 }
 
@@ -245,7 +224,7 @@ const THEME = 'qb_theme';
 /** Where to land after sign-in; set by /auth/github?next=, honored once. */
 const NEXT = 'qb_next';
 
-type View = 'overview' | 'setup' | 'runs' | 'run' | 'repos' | 'conn' | 'triggers' | 'usage' | 'billing' | 'alerts' | 'admin' | 'adminRuns' | 'adminAccounts' | 'adminAccount';
+type View = 'overview' | 'setup' | 'runs' | 'run' | 'repos' | 'conn' | 'triggers' | 'usage' | 'profile' | 'alerts' | 'admin' | 'adminRuns' | 'adminAccounts' | 'adminAccount';
 
 // ------------------------------- plumbing -------------------------------
 
@@ -336,9 +315,6 @@ export const FEEDBACK_PATH = '/app/api/feedback';
  * is this handler's own job: read a BOUNDED body (the widget's multipart form
  * is the one body the generic reader skips), trust nothing in it, and answer
  * with a sentence the panel can show the user as-is.
- *
- * The plan comes from the account, never from the request, because the plan is
- * what decides the promise we make back.
  */
 async function handleFeedback(
   req: IncomingMessage,
@@ -371,14 +347,12 @@ async function handleFeedback(
   });
   if (!valid.ok) return { status: 400, body: { ok: false, detail: valid.detail } };
 
-  const plan = planForStatus(deps.tenant.subscriptionStatus(login));
   const account = deps.tenant.getAccount(login);
   const sent = await deps.sendFeedback({
     category: valid.category,
     message: valid.message,
     images: valid.images,
     login,
-    plan,
     ...(account?.email ? { email: account.email } : {}),
     // Only ever a console path of our own: the widget reports where the user
     // was, and an arbitrary string from the request has no business landing in
@@ -390,8 +364,8 @@ async function handleFeedback(
     deps.log?.(`[feedback] @${login} report could not be sent: ${sent.error ?? 'unknown'}`);
     return { status: 502, body: { ok: false, detail: 'We could not send that just now.' } };
   }
-  deps.log?.(`[feedback] @${login} (${plan}) sent a ${valid.category} report with ${valid.images.length} image(s)`);
-  return { status: 200, body: { ok: true, promise: feedbackPromise(plan) } };
+  deps.log?.(`[feedback] @${login} sent a ${valid.category} report with ${valid.images.length} image(s)`);
+  return { status: 200, body: { ok: true, promise: feedbackPromise() } };
 }
 
 /** A client fetch sends this header so the endpoint answers 204 instead of a redirect (no page reload). */
@@ -508,7 +482,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     }
     const state = generateToken().slice(0, 24);
     const setCookies = [cookie(STATE, state, 600)];
-    // Where to land after sign-in (e.g. checkout, from a pricing-page CTA).
+    // Where to land after sign-in (a deep link into the console).
     // Only console-local paths are ever honored, or this is an open redirect.
     // It rides a short-lived cookie because GitHub owns the query string for
     // the whole OAuth round-trip.
@@ -578,7 +552,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       }
       // The /app guard would redirect here anyway; going straight there saves a
       // hop and makes the consent step the first thing a new account sees. A
-      // destination captured at /auth/github (checkout, from a pricing CTA)
+      // destination captured at /auth/github (a deep link into the console)
       // beats the overview; consent still interposes first and then forwards
       // to the same place, so NEXT is only cleared when consent won't need it.
       const needConsent = needsConsent(deps.tenant.acceptedTermsVersion(login));
@@ -658,9 +632,9 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       // 200 carrying it reads as success: the feedback panel would say "sent"
       // for a report nobody received.
       if (isXhr(req)) return json(res, 401, { ok: false, detail: 'Your session has ended. Reload the page and sign in again.' }), true;
-      // Remember where the visitor was headed (a pricing CTA deep-links to
-      // /app/billing/checkout) so the GitHub button resumes there instead of
-      // dumping a would-be buyer on the overview to hunt for the page again.
+      // Remember where the visitor was headed (a deep link into the console)
+      // so the GitHub button resumes there instead of dumping them on the
+      // overview to hunt for the page again.
       const wanted = req.method === 'GET' ? safeAppPath(url.pathname + url.search) : null;
       html(res, 200, signinPage(deps, theme, wanted));
       return true;
@@ -671,9 +645,9 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     // bump cannot walk past it. /app/consent itself is exempt or it would
     // redirect to itself forever.
     const accepted = deps.tenant.acceptedTermsVersion(login);
-    // A destination captured before sign-in (a pricing CTA deep-links straight
-    // to checkout) survives the consent step, so a brand-new buyer agrees once
-    // and lands on the payment page, not back on the overview.
+    // A destination captured before sign-in (a deep link into the console)
+    // survives the consent step, so a brand-new account agrees once and lands
+    // where it was headed, not back on the overview.
     const consentNext = safeAppPath(cookies(req)[NEXT]);
     const clearNext = `${NEXT}=; Path=/; Max-Age=0`;
     if (path === '/app/consent') {
@@ -793,42 +767,14 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     if (path === '/app/api/account/delete' && req.method === 'POST') {
       const body = postBody;
       if ((body['confirm'] ?? '').trim().toLowerCase() !== login.toLowerCase()) {
-        redirect(res, '/app/billing?err=confirm_login');
-        return true;
-      }
-      // Money first. Deleting an account that is still renewing at Dodo bills
-      // someone who no longer has a console to stop it from, so a cancellation
-      // that did not succeed refuses the deletion rather than proceeding.
-      const acct = deps.tenant.getAccount(login);
-      const billable = subscriptionIsBillable(deps.tenant.subscriptionStatus(login));
-      let subscriptionCancelled = false;
-      if (billable && deps.billing) {
-        try {
-          await deps.billing.cancelSubscription(login);
-        } catch (e) {
-          deps.log?.(`[account] @${login} NOT deleted: cancelling Dodo subscription ${acct?.dodoSubscriptionId ?? 'unknown'} failed: ${(e as Error).message}`);
-          redirect(res, '/app/billing?err=cancel_failed');
-          return true;
-        }
-        // Recorded here rather than left to the webhook that follows. It makes
-        // a retried delete a no-op, and it is what tells that webhook the
-        // cancellation is already accounted for, so it does not send a second
-        // notice on top of the deletion email.
-        deps.tenant.setSubscription(login, { status: 'cancelled' });
-        subscriptionCancelled = true;
-      } else if (billable) {
-        // Deleting here would leave the subscription renewing with no console
-        // left to cancel it from, which is the exact outcome cancel-first
-        // exists to prevent. Refuse instead.
-        deps.log?.(`[account] @${login} NOT deleted: a billable subscription and no payment provider configured on this deployment`);
-        redirect(res, '/app/billing?err=cancel_failed');
+        redirect(res, '/app/profile?err=confirm_login');
         return true;
       }
       // Captured before the soft delete, which clears the address.
-      const email = acct?.email;
+      const email = deps.tenant.getAccount(login)?.email;
       deps.tenant.softDeleteAccount(login);
-      deps.onAccountDeleted?.(login, { ...(email ? { email } : {}), subscriptionCancelled });
-      deps.log?.(`[account] @${login} requested deletion; secrets cleared, purge scheduled${subscriptionCancelled ? ', subscription cancelled' : ''}`);
+      deps.onAccountDeleted?.(login, { ...(email ? { email } : {}) });
+      deps.log?.(`[account] @${login} requested deletion; secrets cleared, purge scheduled`);
       redirect(res, '/auth/logout?deleted=1', `${COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${secureCookies ? '; Secure' : ''}`);
       return true;
     }
@@ -944,44 +890,6 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       redirect(res, '/app/triggers?saved=1');
       return true;
     }
-    // The activation pill on /app/setup polls this after checkout until the
-    // Dodo webhook lands, replacing "refresh and hope" with a visible flip.
-    // Read-only, session-gated; it reveals nothing the billing page doesn't.
-    if (req.method === 'GET' && path === '/app/api/plan-state') {
-      const status = deps.tenant.subscriptionStatus(login);
-      return json(res, 200, { plan: planForStatus(status), status: status ?? null }), true;
-    }
-    // Billing. Both of these hand the user off to a Dodo-hosted page: no card
-    // details ever reach quellbot, and nothing here grants a plan. Entitlement
-    // is only ever set by the verified webhook, never by the user coming back
-    // from checkout, which anyone could do by visiting the return URL.
-    // They are GET navigations, not form POSTs, deliberately: our CSP's
-    // `form-action` makes Chrome check the redirect target of a form
-    // submission, so a POST answered with a 302 to Dodo was silently dropped
-    // and the Upgrade button read as dead. A GET link has no such rule, and
-    // nothing state-changing happens on our side, so a cross-site GET can at
-    // worst show someone their own payment page. The old POST endpoints stay
-    // routed for anything that still submits them.
-    const handoff =
-      path === '/app/billing/checkout' || path === '/app/api/billing/checkout' ? 'checkout'
-      : path === '/app/billing/portal' || path === '/app/api/billing/portal' ? 'portal'
-      : null;
-    if (handoff && (req.method === 'GET' || req.method === 'POST')) {
-      if (!deps.billing) { redirect(res, '/app/billing'); return true; }
-      // Anything other than an explicit 'yearly' buys monthly, so a tampered
-      // value cannot select a product that does not exist.
-      const period = (url.searchParams.get('period') ?? postBody['period']) === 'yearly' ? 'yearly' as const : 'monthly' as const;
-      try {
-        const to = handoff === 'portal' ? await deps.billing.portalLink(login) : await deps.billing.startCheckout(login, period);
-        if (!to) { redirect(res, '/app/billing?err=no_subscription'); return true; }
-        deps.log?.(`[billing] @${login} -> ${handoff}${handoff === 'checkout' ? ` (${period})` : ''}`);
-        redirect(res, to);
-      } catch (e) {
-        deps.log?.(`[billing] ${handoff} failed for @${login}: ${(e as Error).message}`);
-        redirect(res, '/app/billing?err=billing_unavailable');
-      }
-      return true;
-    }
     if (req.method === 'POST' && path === '/app/api/budget') {
       const body = postBody;
       const toCents = (v?: string): number | null | undefined => {
@@ -1041,7 +949,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     else if (path === '/app/connections') view = 'conn';
     else if (path === '/app/triggers') view = 'triggers';
     else if (path === '/app/usage') view = 'usage';
-    else if (path === '/app/billing') view = 'billing';
+    else if (path === '/app/profile') view = 'profile';
     else if (path === '/app/alerts') view = 'alerts';
     else if (path === '/app/setup') view = 'setup';
     // The operator surface. Cross-tenant data sits behind these two paths, so
@@ -1173,8 +1081,7 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
     // assumption about who asked for it.
     if (!isAdmin || !deps.admin) body = emptyState('Not available', 'This deployment has no operator console.');
     else if (view === 'admin') {
-      const [pulse, plans] = [await deps.admin.pulse(), deps.admin.plans()];
-      body = viewAdminPulse(pulse, plans, PULSE_DAYS);
+      body = viewAdminPulse(await deps.admin.pulse(), PULSE_DAYS);
     } else if (view === 'adminAccounts') {
       const q = accountsQueryFrom(ctx.url);
       body = viewAdminAccounts(await deps.admin.accounts(q), q);
@@ -1198,7 +1105,7 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
   } else if (view === 'conn') body = await viewConnections(deps, login, ctx.url);
   else if (view === 'triggers') body = viewTriggers(deps, login, ctx.url);
   else if (view === 'usage') body = viewUsage(snap, ctx.url);
-  else if (view === 'billing') body = viewBilling(deps, login, isAdmin, ctx.url);
+  else if (view === 'profile') body = viewProfile(deps, login, isAdmin, ctx.url);
   else if (view === 'alerts') body = viewAlerts(await deps.alerts.list(login).catch(() => []), ctx.url);
   else if (view === 'setup') {
     const inst = await deps.verifyInstall(login).catch((): InstallStatus => ({ installed: false, repos: [], privateRepos: [], detail: '' }));
@@ -1216,7 +1123,7 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
     conn: ['Connections', 'verified live'],
     triggers: ['Triggers', 'account defaults'],
     usage: ['Usage & budget', monthLabel()],
-    billing: ['Profile & billing', planLabel(deps, login)],
+    profile: ['Profile', ''],
     alerts: ['Alerts', ''],
     setup: ['Get started', 'first run in minutes'],
     admin: ['Admin', `deployment-wide · last ${PULSE_DAYS} days`],
@@ -1530,7 +1437,6 @@ function shell(o: { view: View; title: string; sub: string; ctx: Ctx; activeCoun
       ${nav('conn', '/app/connections', 'Connections', icon('link-2'))}
       ${nav('triggers', '/app/triggers', 'Triggers', icon('zap'))}
       ${nav('alerts', '/app/alerts', 'Alerts', icon('bell'), o.unread ? `<span class="navbadge">${o.unread}</span>` : '')}
-      ${ctx.deps.billing ? nav('billing', '/app/billing', 'Profile & billing', icon('circle-dollar-sign')) : ''}
       ${isAdmin && ctx.deps.admin ? `<div class="navsect">Operator</div>${nav('admin', '/app/admin', 'Admin', icon('terminal'))}` : ''}
     </nav>
     <div class="side-foot">
@@ -1541,13 +1447,13 @@ function shell(o: { view: View; title: string; sub: string; ctx: Ctx; activeCoun
           : `<div class="track"><span style="width:${spendPct}%" class="fill-accent"></span></div><div class="spendfoot">${spendPct}% of ${money(snap.monthlyCapCents)} monthly cap</div>`}
       </div>` : ''}
       <div class="acct">
-        <a class="acct-link" href="/app/billing">
+        <a class="acct-link" href="/app/profile">
           <span class="avatar">${escapeHtml(initials(login))}</span>
           <span class="acct-id"><span class="acct-login block">@${escapeHtml(login)}</span><span class="acct-role block">${isAdmin ? 'Admin' : 'Member'}</span></span>
         </a>
         <a href="/auth/logout" class="signout">Sign out</a>
       </div>
-      <div class="legalrow"><a href="https://quellbot.dev/privacy" target="_blank" rel="noopener">Privacy</a><span>&middot;</span><a href="https://quellbot.dev/terms" target="_blank" rel="noopener">Terms</a><span>&middot;</span><a href="https://quellbot.dev/refunds" target="_blank" rel="noopener">Refunds</a><span>&middot;</span><a href="mailto:support@quellbot.dev">Support</a></div>
+      <div class="legalrow"><a href="https://quellbot.dev/privacy" target="_blank" rel="noopener">Privacy</a><span>&middot;</span><a href="https://quellbot.dev/terms" target="_blank" rel="noopener">Terms</a><span>&middot;</span><a href="mailto:support@quellbot.dev">Support</a></div>
     </div>
   </aside>
   <div class="main">
@@ -1614,7 +1520,7 @@ ${SELECT_SCRIPT}
  * while a modal is up so it can never sit on top of one.
  *
  * The context we already know is attached automatically and SAID on the panel:
- * a report that has to be followed by "which page? what plan?" costs the person
+ * a report that has to be followed by "which page? which version?" costs the person
  * who sent it another round trip, and collecting anything silently is not ours
  * to do.
  *
@@ -1626,20 +1532,17 @@ function feedbackWidget(ctx: Ctx): string {
   const { deps, login } = ctx;
   // No mailer on this deployment, so there is nothing to submit a form to. The
   // button stays, as a mailto: every page keeps one way to reach us, and the
-  // alternative is a console with no support route at all. This is also why the
-  // billing page no longer carries its own card, and it must keep being true.
+  // alternative is a console with no support route at all.
   if (!deps.sendFeedback) {
     return `<a class="fab" href="mailto:${SUPPORT_EMAIL}">${icon('mail', 16)}<span>Email support</span></a>`;
   }
-  const plan = planForStatus(deps.tenant.subscriptionStatus(login));
   const email = deps.tenant.getAccount(login)?.email ?? '';
-  const promise = feedbackPromise(plan);
+  const promise = feedbackPromise();
   const page = safeAppPath(ctx.url.pathname) ?? '/app';
   const version = deps.appVersion ?? 'dev';
   const attached = [
     `the page you are on (<span class="mono">${escapeHtml(page)}</span>)`,
     `your login <span class="mono">@${escapeHtml(login)}</span>`,
-    `your plan (${plan === 'pro' ? 'Pro' : 'Free'})`,
     ...(email ? [`your email <span class="mono">${escapeHtml(email)}</span>`] : []),
     `the app version <span class="mono">${escapeHtml(version)}</span>`,
   ];
@@ -1875,7 +1778,7 @@ function viewOverview(deps: DashboardDeps, login: string, snap: Snapshot, inst: 
     ? snap.recent.map((r) => activityRow(r)).join('')
     : emptyState('Nothing yet', 'Trigger an issue in an installed repository, or mention quellbot on a pull request. Every run lands here as it happens.');
 
-  return `${planGateBanner(deps, login, inst)}${setup}
+  return `${setup}
   <div class="stats">${tiles}</div>
   <div class="card p0 mb16 waitcard">
     <div class="cardhead"><span class="cardtitle">Waiting on your review${snap.waitingTotal ? ` <span class="mono sm faint">${snap.waitingTotal}</span>` : ''}</span><a href="/app/runs">All runs &rarr;</a></div>
@@ -2354,7 +2257,6 @@ function checkRow(name: string, val: string, tone: string): string {
 }
 
 function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot, inst: InstallStatus, models: ModelInfo[], liveCodexModels: ModelInfo[] = []): string {
-  const gateBanner = planGateBanner(deps, login, inst);
   const overrides = deps.tenant.listRepoSettingsForAccount(login);
   const names = new Set<string>();
   (inst.repos ?? []).forEach((n) => names.add(n));
@@ -2603,7 +2505,6 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
 
   return `
   ${flash(url)}
-  ${gateBanner}
   <div class="repogrid">
     <div class="repomain">
       ${listCard}
@@ -2922,14 +2823,9 @@ function numStep(n: number, title: string, detail: string, last = false): string
 
 export function signinPage(deps: DashboardDeps, theme: 'dark' | 'light', next: string | null = null): string {
   const misconfigured = !deps.clientId || !deps.clientSecret;
-  // A visitor headed for checkout gets told sign-in leads straight there, so
-  // the extra step reads as part of buying rather than as losing the thread.
-  const buying = !!next && next.startsWith('/app/billing');
   const ghHref = `/auth/github${next ? `?next=${encodeURIComponent(next)}` : ''}`;
-  const left = `<h1>${buying ? 'Sign in to continue to checkout' : 'Sign in to quellbot'}</h1>
-    <p class="lead">${buying
-      ? 'One GitHub sign-in and you go straight to secure checkout. New here? Signing in creates your account on the way.'
-      : 'Signing in with GitHub creates your account. No password, no invitation to wait for.'}</p>
+  const left = `<h1>Sign in to quellbot</h1>
+    <p class="lead">Signing in with GitHub creates your account. No password, no invitation to wait for.</p>
     ${misconfigured
       ? `<div class="card bad-note">This deployment hasn't finished OAuth setup yet - an operator must set the GitHub App client secret.</div>`
       : `<a class="ghbtn" href="${ghHref}">${icon('github', 20)} Continue with GitHub</a>`}
@@ -2937,9 +2833,7 @@ export function signinPage(deps: DashboardDeps, theme: 'dark' | 'light', next: s
     <div class="numsteps">
       ${numStep(1, 'Install the GitHub App', 'Pick the repositories quellbot may work on.')}
       ${numStep(2, 'Connect a model credential', 'Claude or Codex, your own account, verified live.')}
-      ${buying
-        ? numStep(3, 'Checkout', 'Handled by Dodo Payments, our merchant of record. Card details never touch quellbot.', true)
-        : numStep(3, 'Connect your Fly.io account', 'Runs happen in an ephemeral machine you own.', true)}
+      ${numStep(3, 'Connect your Fly.io account', 'Runs happen in an ephemeral machine you own.', true)}
     </div>`;
   return `<!doctype html><html lang="en" data-theme="${theme}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in · quellbot</title>${HEAD}</head><body>
 <div class="signin">
@@ -3048,38 +2942,8 @@ export function consentPage(theme: 'dark' | 'light', login: string, again: boole
 }
 
 /**
- * The banner shown when the plan gate is actually holding something back.
- *
- * The gate is deliberately silent on GitHub: a "your plan expired" comment on a
- * pull request is a bad way to find out, and on a private repo the whole team
- * would see it. That silence is only defensible if the console is loud, which
- * is this. Renders nothing when billing is off, when there is a plan, or when
- * the account has no private repos, so nobody is nagged about a limit they are
- * not hitting.
- */
-function planGateBanner(deps: DashboardDeps, login: string, inst: InstallStatus): string {
-  if (!deps.billing) return '';
-  if (planForStatus(deps.tenant.subscriptionStatus(login)) === 'pro') return '';
-  const gated = inst.privateRepos ?? [];
-  if (!gated.length) return '';
-  const shown = gated.slice(0, 3).map((r) => `<code>${escapeHtml(r)}</code>`).join(', ');
-  const more = gated.length > 3 ? ` and ${gated.length - 3} more` : '';
-  return `<div class="banner warn"><div class="msg">
-    <b>${gated.length} private ${gated.length === 1 ? 'repository is' : 'repositories are'} being skipped.</b>
-    quellbot is installed on ${shown}${more}, but private repositories need a plan, so nothing runs on them.
-    Public repositories are unaffected and stay free.
-    <a href="/app/billing">See plans &rarr;</a>
-  </div></div>`;
-}
-
-function planLabel(deps: DashboardDeps, login: string): string {
-  return planForStatus(deps.tenant.subscriptionStatus(login)) === 'pro' ? 'Pro' : 'Free';
-}
-
-/**
- * Get started: one guided path from a fresh account (or a fresh payment) to a
- * first run. Every step is computed from live state rather than stored
- * progress, so the page is always honest: connect Fly from your terminal and
+ * Get started: one guided path from a fresh account to a first run. Every
+ * step is computed from live state rather than stored progress, so the page is always honest: connect Fly from your terminal and
  * the step reads done on the next load, no matter where you did it.
  */
 function viewSetup(deps: DashboardDeps, login: string, snap: Snapshot, inst: InstallStatus, url: URL): string {
@@ -3088,8 +2952,6 @@ function viewSetup(deps: DashboardDeps, login: string, snap: Snapshot, inst: Ins
   const fly = deps.tenant.accountFlyInfo(login);
   const brain = Boolean(cred || codex);
   const ran = snap.counts.all > 0;
-  const pro = planForStatus(deps.tenant.subscriptionStatus(login)) === 'pro';
-  const fromCheckout = url.searchParams.get('status') === 'success';
   const connectCode = (url.searchParams.get('code') ?? '').replace(/[^A-Z0-9-]/gi, '').slice(0, 16);
   // A Fly token that verifies but cannot launch machines comes back as
   // `partial`; the Fly step says so in place of the generic flash banner.
@@ -3122,7 +2984,7 @@ function viewSetup(deps: DashboardDeps, login: string, snap: Snapshot, inst: Ins
   const install = step(0, 'Install the GitHub App',
     'quellbot only ever sees the repositories you pick, and you can change the set on GitHub at any time.',
     `${repoN} ${repoN === 1 ? 'repository' : 'repositories'} connected${privN ? ` &middot; ${privN} private` : ''}.`,
-    `<p class="sbodyp">Pick the repositories quellbot may watch. ${pro ? 'Your plan covers <b>private repositories</b> too, personal and organization alike.' : 'Public repositories are free forever.'}</p>
+    `<p class="sbodyp">Pick the repositories quellbot may watch, public or private.</p>
      <a class="btn btnp sm mt12" href="${escapeAttr(deps.installUrl)}">${icon('github', 15)}Install on GitHub</a>`);
 
   const brainStep = step(1, 'Connect a model',
@@ -3171,14 +3033,7 @@ function viewSetup(deps: DashboardDeps, login: string, snap: Snapshot, inst: Ins
      ${checkedNoRun ? `<div class="flywarn mt12"><b>No run has arrived yet.</b> quellbot normally picks a comment up within a few seconds. If nothing shows: the comment has to be exactly <code>/build</code>, you need write access on that repository, and the repository has to be one you enabled above. You do not have to wait here, the run appears on Overview whenever it lands.</div>` : ''}`);
 
   const allDone = current === -1;
-  const activation = pro
-    ? `<span class="pill ok"><span class="dot"></span>Pro active</span>`
-    : `<span class="pill warn" id="plan-pill"><span class="dot"></span>Payment received &middot; activating&hellip;</span>`;
-  const hero = fromCheckout
-    ? `<div class="proclaim"><div class="grow min0"><h2>${pro ? "You're Pro. Let's put it to work." : 'Payment received. Activating Pro.'}</h2><p class="dim sm" style="margin:6px 0 0">Private repositories are unlocked for your whole account, personal and organization alike.</p></div>${activation}</div>${pro ? '' : PLAN_POLL}`
-    : '';
-
-  return `${planGateBanner(deps, login, inst)}${fromCheckout ? hero : flyPartial ? '' : flash(url)}
+  return `${flyPartial ? '' : flash(url)}
   <div class="ob">
     <div class="kick accent">Setup</div>
     <h1 class="obh1">${allDone ? 'All set.' : "Let's get your first run out."}</h1>
@@ -3190,53 +3045,23 @@ function viewSetup(deps: DashboardDeps, login: string, snap: Snapshot, inst: Ins
   </div>`;
 }
 
-/** Poll the plan state after checkout until the webhook flips it to Pro. */
-const PLAN_POLL = `<script>(function(){var p=document.getElementById('plan-pill');if(!p)return;var n=0,t=setInterval(function(){if(++n>45){clearInterval(t);p.className='pill warn';p.innerHTML='<span class=\\"dot\\"></span>Not active yet. Email support@quellbot.dev';return;}fetch('/app/api/plan-state',{headers:{'x-requested-with':'fetch'}}).then(function(r){return r.json()}).then(function(d){if(d&&d.plan==='pro'){clearInterval(t);p.className='pill ok';p.innerHTML='<span class=\\"dot\\"></span>Pro active';}}).catch(function(){});},2000);})();</script>`;
-
 /**
- * Plan & billing.
- *
- * The framing is deliberate: quellbot charges for the product, not for compute,
- * because the user is already paying their own model and infrastructure bills.
- * Saying so plainly is what makes an unlimited-runs plan believable rather than
- * suspicious.
+ * Profile: who is signed in, and the way out.
  */
-function viewBilling(deps: DashboardDeps, login: string, isAdmin: boolean, url: URL): string {
-  const billing = deps.billing;
-  // Deleting the account is an account-lifecycle action, not a billing one, so
-  // it is built before the billing bail-out and shown either way. A deployment
-  // with no payment provider still has accounts, and they still have to be
-  // deletable.
-  const deleteCard = `<div class="card" id="delete-account">
-    <div class="cardhead"><span class="cardtitle">Delete account</span></div>
-    <p class="dim sm mw62" style="margin:0 0 12px">Disconnects every credential and runner immediately and schedules the account, its run history, and activity for removal. Uninstall the GitHub App separately to revoke repository access. Signing in again before the purge cancels it. A Pro subscription is cancelled with the account: it stops renewing, and the plan runs to the end of the period you already paid for.</p>
-    <form class="mw62" method="POST" action="/app/api/account/delete" onsubmit="return confirm(&quot;Delete this account? Credentials are removed now and the account is purged later.&quot;)">
-      <div class="field"><label for="del-confirm">Type <span class="mono">${escapeHtml(login)}</span> to confirm</label><input id="del-confirm" name="confirm" autocomplete="off" class="mono" required></div>
-      <div class="formactions mt12"><button class="btn btnd sm" type="submit">Delete my account</button></div>
-    </form>
-  </div>`;
-  if (!billing) return `${flash(url)}<div class="col"><div class="card"><p class="dim">Billing is not configured on this deployment.</p></div>${deleteCard}</div>`;
-  const status = deps.tenant.subscriptionStatus(login);
-  const plan = planForStatus(status);
+function viewProfile(deps: DashboardDeps, login: string, isAdmin: boolean, url: URL): string {
   const acct = deps.tenant.getAccount(login);
-  const renews = acct?.subscriptionRenewsAt;
-  const yearly = acct?.planId === 'pro-yearly';
-  const attention = planNeedsAttention(status);
-  const pro = plan === 'pro';
   // An in-memory account has no real creation date, so the row is only shown
   // once the store has one to show.
   const since = acct && acct.createdAt.getTime() > 0 ? acct.createdAt.toISOString().slice(0, 10) : '';
   let host = deps.publicUrl;
   try { host = new URL(deps.publicUrl).host; } catch { /* a malformed public URL is not worth a 500 */ }
 
-  const planRow = (text: string) => `<div class="planrow"><span class="tick">&#10003;</span><span>${text}</span></div>`;
   const kv = (k: string, v: string) => `<div class="kv"><span>${k}</span><span>${v}</span></div>`;
 
   const accountCard = `<div class="card p0">
     <div class="row-c gap12" style="padding:20px 22px">
       <span class="avatar">${escapeHtml(initials(login))}</span>
       <span class="grow min0"><span class="acctname block">@${escapeHtml(login)}</span><span class="acctsub block">${isAdmin ? 'Admin' : 'Member'} &middot; signed in with GitHub</span></span>
-      <span class="pill ${pro ? 'ok' : 'dim'}">${pro ? 'Pro' : 'Free'}</span>
     </div>
     <div class="acctkv">
       ${kv('GitHub', '@' + escapeHtml(login))}
@@ -3251,63 +3076,19 @@ function viewBilling(deps: DashboardDeps, login: string, isAdmin: boolean, url: 
     </div>
   </div>`;
 
-  const planCards = pro
-    ? `<div class="card">
-        <div class="row-c gap12" style="align-items:flex-start">
-          <div class="grow min0">
-            <div class="kick">Current plan</div>
-            <div class="row-c gap8" style="align-items:baseline;margin-top:12px"><span class="statnum">Pro</span><span class="dim" style="font-size:13px">${escapeHtml(yearly ? billing.yearlyLabel : billing.proLabel)}</span></div>
-            ${renews ? `<div class="faint" style="margin-top:10px;font-size:12.5px">${status === 'cancelled' ? 'Access ends' : 'Renews'} ${escapeHtml(renews.toISOString().slice(0, 10))} &middot; handled by Dodo Payments, our merchant of record</div>` : ''}
-          </div>
-          <a class="btn btns sm" href="/app/billing/portal">Manage subscription</a>
-        </div>
-        <div class="hair mt16 mb14"></div>
-        <div class="col" style="gap:9px">
-          ${planRow('<b>Private repositories</b>, personal and organization alike')}
-          ${planRow('Unlimited runs. No seats, no metering, no credits')}
-          ${planRow('Feedback from the console answered within <b>24 hours</b>')}
-        </div>
-      </div>`
-    : `<div class="card">
-        <div class="kick">Current plan</div>
-        <div class="row-c gap8" style="align-items:baseline;margin-top:12px"><span class="statnum">Free</span><span class="dim" style="font-size:13px">public repositories, unlimited, forever</span></div>
-        <p class="dim" style="margin:10px 0 0;font-size:13px;line-height:1.6">Everything quellbot does is included on public repos, on your own credential and your own Fly. Pro adds <b>private repositories</b>, personal and organization alike, at one flat price.</p>
-      </div>
-      <div class="plangrid">
-        <div class="card accentline">
-          <div class="kick accent">Pro</div>
-          <div class="planprice">${escapeHtml(billing.proLabel)}</div>
-          <p class="dim" style="margin:0 0 14px;font-size:13px">Flat. Your whole account, your whole org. No seats.</p>
-          <div class="col" style="gap:9px;margin-bottom:18px">
-            ${planRow('<b>Private repositories</b>, personal and organization')}
-            ${planRow('Unlimited runs, no metering')}
-            ${planRow('Feedback answered within 24 hours')}
-          </div>
-          <a class="btn btnp sm" href="/app/billing/checkout?period=monthly">Upgrade to Pro</a>
-        </div>
-        <div class="card">
-          <div class="kick">Pro yearly</div>
-          <div class="planprice">${escapeHtml(billing.yearlyLabel)}</div>
-          <p class="dim" style="margin:0 0 14px;font-size:13px">The same Pro, paid yearly. <b>Two months free.</b></p>
-          <div class="col" style="gap:9px;margin-bottom:18px">
-            ${planRow('Everything in Pro')}
-            ${planRow('One charge, one receipt')}
-            ${planRow('Launch price locked in')}
-          </div>
-          <a class="btn btns sm" href="/app/billing/checkout?period=yearly">Get two months free</a>
-        </div>
-      </div>`;
+  const deleteCard = `<div class="card" id="delete-account">
+    <div class="cardhead"><span class="cardtitle">Delete account</span></div>
+    <p class="dim sm mw62" style="margin:0 0 12px">Disconnects every credential and runner immediately and schedules the account, its run history, and activity for removal. Uninstall the GitHub App separately to revoke repository access. Signing in again before the purge cancels it.</p>
+    <form class="mw62" method="POST" action="/app/api/account/delete" onsubmit="return confirm(&quot;Delete this account? Credentials are removed now and the account is purged later.&quot;)">
+      <div class="field"><label for="del-confirm">Type <span class="mono">${escapeHtml(login)}</span> to confirm</label><input id="del-confirm" name="confirm" autocomplete="off" class="mono" required></div>
+      <div class="formactions mt12"><button class="btn btnd sm" type="submit">Delete my account</button></div>
+    </form>
+  </div>`;
 
   return `
   ${flash(url)}
   <div class="col">
-    ${attention ? `<div class="banner bad"><div class="ico">${icon('circle-alert', 16)}</div><div class="msg">Your last payment did not go through, so the subscription is on hold. Private repositories keep working while the card is retried. Update your payment method to clear it.</div></div>` : ''}
-    ${status === 'cancelled' ? `<div class="banner"><div class="msg">Cancelled. Private repositories keep working until ${renews ? escapeHtml(renews.toISOString().slice(0, 10)) : 'the end of the paid period'}, then the account drops to Free. Nothing is deleted.</div></div>` : ''}
-    <div class="profilegrid">
-      <div class="col">${accountCard}</div>
-      <div class="col">${planCards}</div>
-    </div>
-    <p class="footnote">There is no usage metering because there is nothing to meter: you connect <b>your own</b> model credential and <b>your own</b> Fly account, so every run is already billed to you by those providers at their prices. Payments are handled by <b>Dodo Payments</b>, our merchant of record; card details never reach quellbot. Cancel any time; full refund within 14 days of your first payment. <a href="https://quellbot.dev/refunds" target="_blank" rel="noopener">Refund policy</a>.</p>
+    ${accountCard}
     ${deleteCard}
   </div>`;
 }
@@ -3381,14 +3162,7 @@ function flash(url: URL): string {
   if (q.get('lane') === 'ok') return banner('ok', 'Model defaults saved.');
   if (q.get('repo') === 'ok') return banner('ok', 'Repository settings saved.');
   if (q.get('repo') === 'bad') return banner('bad', m);
-  // Dodo appends status=success to the return URL. It is acknowledged, never
-  // acted on: the plan is granted by the verified webhook, which may land a
-  // moment after the redirect.
-  if (q.get('status') === 'success') return banner('ok', 'Payment received. Your plan activates within a few seconds, refresh if it still says Free.');
-  if (q.get('err') === 'billing_unavailable') return banner('bad', "Couldn't reach the payment provider. Try again in a moment.");
   if (q.get('err') === 'confirm_login') return banner('bad', 'Type your GitHub login exactly to confirm account deletion.');
-  if (q.get('err') === 'cancel_failed') return banner('bad', 'Your subscription could not be cancelled, so the account was <b>not</b> deleted and nothing was disconnected. Try again in a moment, or email <a href="mailto:support@quellbot.dev">support@quellbot.dev</a> and we will cancel it and delete the account for you.');
-  if (q.get('err') === 'no_subscription') return banner('warn', 'We could not find a billing record for this account. To cancel or change your plan, email <a href="mailto:support@quellbot.dev">support@quellbot.dev</a> and we will do it the same day.');
   return '';
 }
 function banner(tone: string, msg: string): string {
@@ -3461,7 +3235,6 @@ const ICONS: Record<string, { d: string; fill?: true }> = {
   check: { d: `<path d="M20 6 9 17l-5-5"/>` },
   'circle-alert': { d: `<circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/>` },
   'circle-check': { d: `<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>` },
-  'circle-dollar-sign': { d: `<circle cx="12" cy="12" r="10"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"/><path d="M12 18V6"/>` },
   copy: { d: `<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>` },
   'external-link': { d: `<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>` },
   'git-pull-request': { d: `<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><line x1="6" x2="6" y1="9" y2="21"/>` },
@@ -3839,8 +3612,6 @@ span.refchip .v{color:var(--faint)}
 
 /* overview */
 .setupbar{display:flex;align-items:center;gap:16px;border:1px solid var(--accent-line);background:var(--accent-soft);border-radius:var(--r-3xl);padding:16px 18px;margin-bottom:22px}
-.proclaim{display:flex;align-items:center;gap:16px;flex-wrap:wrap;border:1px solid var(--accent-line);background:linear-gradient(135deg,var(--accent-soft),transparent 62%);border-radius:var(--r-4xl);padding:20px 22px;margin-bottom:20px}
-.proclaim h2{margin:0;font-size:19px;font-weight:750;letter-spacing:-.025em}
 .ob{max-width:720px;margin:0 auto}
 .obh1{margin:14px 0 8px;font:700 30px/1.15 var(--sans);letter-spacing:-.035em}
 .oblead{margin:0 0 22px;font-size:14.5px;color:var(--dim);line-height:1.6;max-width:52ch}
@@ -4150,18 +3921,10 @@ details>summary::-webkit-details-marker{display:none}
 .toggle .lbl{display:block;font-size:14px;font-weight:600;color:var(--ink)}
 .toggle .desc{display:block;margin-top:3px;font-size:13px;line-height:1.55;color:var(--dim)}
 
-/* profile & billing */
-.profilegrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:16px;align-items:start}
-.plangrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:16px;align-items:stretch}
-.plangrid>.card{display:flex;flex-direction:column}
-.plangrid>.card>a.btn{margin-top:auto;align-self:flex-start}
-.card.accentline{border-color:var(--accent-line);box-shadow:0 0 0 1px var(--accent-soft),var(--shadow)}
+/* profile */
 .acctname{font-size:15px;font-weight:700}
 .acctsub{margin-top:3px;font-size:12.5px;color:var(--faint)}
 .acctkv{padding:0 22px 18px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:0 24px}
-.planprice{margin:12px 0 6px;font:700 28px/1 var(--sans);letter-spacing:-.03em}
-.planrow{display:flex;align-items:center;gap:11px;font-size:13px}
-.planrow .tick{color:var(--ok);font:600 12px/1 var(--mono);flex:none}
 
 /* alerts */
 .alertrow{display:flex;align-items:center;gap:13px;padding:14px 0;border-bottom:1px solid var(--line);transition:opacity var(--dur-1) var(--ease-out)}

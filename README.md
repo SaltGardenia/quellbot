@@ -22,9 +22,7 @@ quellbot is a **hosted service**: sign in at
 connect a model credential and your Fly.io account, and it works on its own.
 We run the control plane and hold your credential encrypted at rest, so we can
 hand it to a machine in **your own** Fly account for the duration of a run. The
-control plane itself runs no agent compute. Public repositories are free,
-unlimited, forever; private repositories are part of
-[quellbot Pro](https://quellbot.dev/pricing).
+control plane itself runs no agent compute.
 
 This repository is the service's source code. It is **proprietary** (see
 [LICENSE](LICENSE)) and is not offered for self-hosting; there is no supported
@@ -121,35 +119,6 @@ review:                    # automatic PR review
 The model **lane** (Claude or Codex), model, and reasoning effort are set per
 account and can be overridden per repo from the dashboard (**Connections →
 Model lane**, **Repositories → Configure**).
-
-### Billing
-
-Billing is **off unless configured**, so a development instance has no plans,
-no upsell, and gates nothing. Setting all of these turns it on:
-
-```bash
-DODO_PAYMENTS_API_KEY=dodo_test_...     # or dodo_live_...
-DODO_PAYMENTS_WEBHOOK_KEY=whsec_...     # from Developer -> Webhooks
-DODO_PRO_PRODUCT_ID=pdt_...             # the Pro subscription product
-DODO_PAYMENTS_ENVIRONMENT=live_mode     # optional; ANY other value means test
-DODO_PRO_YEARLY_PRODUCT_ID=pdt_...      # the yearly Pro product
-DODO_PRO_PRICE_LABEL="$29/mo"           # optional, display only
-DODO_PRO_YEARLY_PRICE_LABEL="$290/yr"   # optional, display only
-```
-
-`DODO_PAYMENTS_ENVIRONMENT` defaults to **test**, unlike Dodo's own SDK, which
-defaults to live: only the exact string `live_mode` charges real cards, so a
-missing or misspelled value can never do it by accident.
-
-Point a Dodo webhook at `https://<host>/webhooks/dodo` and subscribe it to
-the `subscription.*` events. That endpoint is the only thing that grants or
-revokes a plan; returning from checkout proves nothing, since anyone can visit
-the return URL.
-
-With billing on: **public repositories are free for everyone, unlimited**, and
-private repositories need an active plan. A run on a private repo without one is
-skipped silently on GitHub and recorded in the console, so nobody's pull request
-carries a billing notice.
 
 ## Architecture
 

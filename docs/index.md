@@ -34,7 +34,7 @@ features:
     details: "Every run happens in an ephemeral machine in your own Fly.io account, destroyed when the run ends. Our control plane runs no agent compute."
   - icon: 💳
     title: Bring your own credential
-    details: "Claude or Codex, subscription or API key. You pay your provider directly and quellbot never marks it up. Public repos are free forever."
+    details: "Claude or Codex, subscription or API key. You pay your provider directly and quellbot never marks it up."
 ---
 
 ## In one minute
