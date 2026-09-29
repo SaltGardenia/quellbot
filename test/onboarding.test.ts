@@ -32,14 +32,14 @@ test('setup: steps read done from live state, and the Fly step offers both lanes
 
 test('setup: a brand-new consent lands on the guided setup; a veteran goes back to work', async () => {
   const freshT = new TenantStore(SECRET);
-  freshT.ensureAccount('fresh', 'oauth');
+  freshT.ensureAccount('fresh');
   const a = fakeRes();
   await handleDashboard(fakeReq('POST', '/app/consent', { login: 'fresh', body: 'agree=yes' }), a, makeDeps(freshT));
   assert.equal(a.statusCode, 302);
   assert.equal(a.headers['location'], '/app/setup');
 
   const vetT = new TenantStore(SECRET);
-  vetT.ensureAccount('vet', 'oauth');
+  vetT.ensureAccount('vet');
   vetT.setAccountCredential('vet', 'anthropic_api_key', 'sk-ant-test');
   vetT.setAccountFly('vet', 'tok', 'app', 'img');
   const b = fakeRes();

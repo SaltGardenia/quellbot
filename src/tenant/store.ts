@@ -104,13 +104,6 @@ export interface RepoSettings {
 
 export interface Account {
   login: string;
-  /**
-   * How the account came into being ('oauth', 'system'). Named
-   * for the `accounts.invited_by` column it maps onto, which predates the
-   * removal of invitations; migrations here are additive, so the column and
-   * this field stay.
-   */
-  invitedBy: string;
   createdAt: Date;
   email?: string;
   /** Account-wide default model id for the claude lane (applies to all repos). */
@@ -176,10 +169,9 @@ export class TenantStore {
   async load(): Promise<void> {
     if (!this.sql) return;
     const sql = this.sql;
-    for (const r of await sql`select login, invited_by, created_at, email, default_model, default_lane, codex_model, codex_effort, pr_review_on, pr_review_max_adds, ci_triage_on, monthly_cap_cents, max_model_calls_per_run, terms_accepted_at, terms_version, welcome_email_at, first_result_email_at, deleted_at from accounts`)
+    for (const r of await sql`select login, created_at, email, default_model, default_lane, codex_model, codex_effort, pr_review_on, pr_review_max_adds, ci_triage_on, monthly_cap_cents, max_model_calls_per_run, terms_accepted_at, terms_version, welcome_email_at, first_result_email_at, deleted_at from accounts`)
       this.accounts.set(String(r['login']).toLowerCase(), {
         login: r['login'] as string,
-        invitedBy: r['invited_by'] as string,
         createdAt: new Date(r['created_at'] as string),
         ...(r['email'] ? { email: r['email'] as string } : {}),
         ...(r['default_model'] ? { defaultModel: r['default_model'] as string } : {}),
@@ -214,9 +206,7 @@ export class TenantStore {
     for (const r of await sql`select * from account_triggers`)
       this.accountTriggers.set(String(r['account_login']).toLowerCase(), {
         slugOn: (r['slug_on'] as boolean) ?? true,
-        // Rows written before feature 005 carry a single `slug`; read it as a
-        // one-entry list so an existing account keeps the trigger it had configured.
-        slugs: parseSlugs(r['slugs'] as string | null) ?? (r['slug'] ? [r['slug'] as string] : [...DEFAULT_ACCOUNT_TRIGGERS.slugs]),
+        slugs: parseSlugs(r['slugs'] as string | null) ?? [...DEFAULT_ACCOUNT_TRIGGERS.slugs],
         autoBuild: (r['auto_build'] as boolean) ?? true,
         labelingOn: (r['labeling_on'] as boolean) ?? true,
       });
@@ -226,10 +216,7 @@ export class TenantStore {
       if (r['cred_ciphertext']) s.credential = { kind: r['cred_kind'] as CredentialKind, ciphertext: r['cred_ciphertext'] as string, lastFour: r['cred_last_four'] as string, updatedAt: new Date(0) };
       if (r['fly_api_token_ciphertext']) s.fly = { apiTokenCiphertext: r['fly_api_token_ciphertext'] as string, app: r['fly_app'] as string, image: r['fly_image'] as string, lastFour: r['fly_last_four'] as string };
       if (r['env']) s.env = r['env'] as Record<string, string>;
-      // trigger_slugs is the feature-005 list; trigger_slug is the single-slug
-      // column it replaced, read so a repo configured before the upgrade keeps
-      // the trigger it had. trigger_label/trigger_command are dead columns.
-      const repoSlugs = parseSlugs(r['trigger_slugs'] as string | null) ?? (r['trigger_slug'] ? [r['trigger_slug'] as string] : null);
+      const repoSlugs = parseSlugs(r['trigger_slugs'] as string | null);
       if (repoSlugs) s.trigger = { slugs: repoSlugs };
       if (r['auto_build'] != null) s.autoBuild = r['auto_build'] as boolean;
       if (r['account_login']) s.accountLogin = r['account_login'] as string;
@@ -243,7 +230,7 @@ export class TenantStore {
   }
 
   // --- accounts (created on first successful sign-in) ---
-  ensureAccount(login: string, invitedBy = 'system', opts: { email?: string } = {}): Account {
+  ensureAccount(login: string, opts: { email?: string } = {}): Account {
     const key = login.toLowerCase();
     const existing = this.accounts.get(key);
     if (existing) {
@@ -259,9 +246,9 @@ export class TenantStore {
     // which made every account created since the last restart look like 1970 to
     // anything reporting on it, and made the memory adapter unable to count a
     // signup at all.
-    const acct: Account = { login, invitedBy, createdAt: this.now(), ...(opts.email ? { email: opts.email } : {}) };
+    const acct: Account = { login, createdAt: this.now(), ...(opts.email ? { email: opts.email } : {}) };
     this.accounts.set(key, acct);
-    this.p((sql) => sql`insert into accounts (login, invited_by, email) values (${key}, ${invitedBy}, ${opts.email ?? null}) on conflict (login) do update set email = coalesce(excluded.email, accounts.email)`);
+    this.p((sql) => sql`insert into accounts (login, email) values (${key}, ${opts.email ?? null}) on conflict (login) do update set email = coalesce(excluded.email, accounts.email)`);
     return acct;
   }
   getAccount(login: string): Account | undefined {

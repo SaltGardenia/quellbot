@@ -63,6 +63,17 @@ pnpm demo            # watch the pipeline end to end with in-memory stores
 pnpm dev             # boot the HTTP edge on :8788
 ```
 
+With `DATABASE_URL` set, the server keeps its state in Postgres and brings the
+schema up to date at boot from the numbered migrations in `src/db/migrations/`
+(`pnpm migrate` does the same by hand). To run the Postgres integration tests
+against a throwaway database:
+
+```bash
+docker compose up -d postgres
+DATABASE_URL=postgres://quellbot:quellbot@localhost:5433/quellbot pnpm migrate
+DATABASE_URL=postgres://quellbot:quellbot@localhost:5433/quellbot pnpm test
+```
+
 Try the running server:
 
 ```bash

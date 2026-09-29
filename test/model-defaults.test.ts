@@ -22,7 +22,7 @@ const CLAUDE = [{ id: 'claude-opus-5', name: 'opus-5' }, { id: 'claude-sonnet-5'
 function account(o: { lane?: 'claude' | 'codex'; lanes?: { claude: boolean; codex: boolean } } = {}): { tenant: TenantStore; deps: DashboardDeps } {
   const tenant = new TenantStore('test-session-secret');
   tenant.recordTermsAcceptance('alice', CURRENT_TERMS_VERSION);
-  tenant.ensureAccount('alice', 'test', {});
+  tenant.ensureAccount('alice');
   if (o.lane) tenant.setDefaultLane('alice', o.lane);
   const deps = makeDeps(tenant, { install: { installed: true, repos: ['alice/api'], detail: '' } });
   deps.listModels = async () => CLAUDE;

@@ -25,6 +25,26 @@ jobs:
     name: typecheck + tests
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # A throwaway Postgres, so the integration tests (test/pg.integration.test.ts,
+    # skipped without DATABASE_URL) run here too: the migration runner, the
+    # legacy-schema upgrade, and the Postgres stores against a real database.
+    services:
+      postgres:
+        # postgres:16-alpine, pinned by digest
+        image: postgres@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea
+        env:
+          POSTGRES_USER: quellbot
+          POSTGRES_PASSWORD: quellbot
+          POSTGRES_DB: quellbot
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U quellbot"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+    env:
+      DATABASE_URL: postgres://quellbot:quellbot@localhost:5432/quellbot
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -35,6 +55,8 @@ jobs:
       # this sidesteps pnpm 11 blocking esbuild's postinstall (docs tooling only).
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm run -s typecheck
+      # The store tests expect a migrated database, as the server would leave it.
+      - run: pnpm run -s migrate
       - run: node --test --experimental-transform-types
 
   docs:

@@ -13,7 +13,7 @@ import { TenantStore } from '../src/tenant/store.ts';
 
 test('consent: a brand-new account is prompted, and is not prompted again after accepting', () => {
   const tenant = new TenantStore('test-enc-key');
-  tenant.ensureAccount('newbie', 'oauth');
+  tenant.ensureAccount('newbie');
   assert.equal(needsConsent(tenant.acceptedTermsVersion('newbie')), true);
 
   tenant.recordTermsAcceptance('newbie', CURRENT_TERMS_VERSION);
@@ -22,7 +22,7 @@ test('consent: a brand-new account is prompted, and is not prompted again after 
 
 test('consent: an account that predates the gate is prompted, never grandfathered', () => {
   const tenant = new TenantStore('test-enc-key');
-  tenant.ensureAccount('oldtimer', 'oauth'); // no acceptance ever recorded
+  tenant.ensureAccount('oldtimer'); // no acceptance ever recorded
   assert.equal(needsConsent(tenant.acceptedTermsVersion('oldtimer')), true);
 });
 

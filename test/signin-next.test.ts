@@ -41,7 +41,7 @@ test('next: /auth/github keeps a console-local next and drops an off-site one', 
 
 test('next: accepting the terms forwards to the pending page, not the overview', async () => {
   const tenant = new TenantStore(SECRET);
-  tenant.ensureAccount('newcomer', 'oauth');
+  tenant.ensureAccount('newcomer');
   const res = fakeRes();
   const req = fakeReq('POST', '/app/consent', {
     login: 'newcomer',

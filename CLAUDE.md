@@ -42,8 +42,10 @@ whether the standard library or an existing helper already covers it.
   into `docs/schemas/quellbot-config.schema.json`. Not Zod.
 - Claude Code CLI and OpenAI Codex CLI are the two **lanes**, spawned as child
   processes inside the runner machine. Not the Agent SDK.
-- PostgreSQL 16 (Neon) — all state. `src/db/schema.sql` is applied idempotently
-  at boot; migrations are additive.
+- PostgreSQL 16+, all state. The schema is numbered migrations in
+  `src/db/migrations/` (`0001_initial.sql`, then `0002_...`), applied once each
+  by `src/db/migrate.ts` at boot and by `pnpm migrate`. Never edit an applied
+  migration; add the next number. A failed migration stops the server.
 - Fly Machines API (`api.machines.dev/v1`) — ephemeral `auto_destroy` runners.
 
 ## Layout

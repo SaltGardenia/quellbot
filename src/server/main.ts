@@ -49,6 +49,7 @@ import { handleGatewayProxy } from '../gateway/proxy.ts';
 import { handleDashboard, setSecureCookies } from './dashboard.ts';
 import { TenantStore } from '../tenant/store.ts';
 import postgres from 'postgres';
+import { migrate } from '../db/migrate.ts';
 import { PgRunStore, PgGatewayTokenStore, PgAlertStore, PgActivityStore } from '../adapters/postgres/stores.ts';
 import { resolveRunCredential, isMeteredKind } from '../tenant/credentials.ts';
 import { resolveFreshCodexCredential } from '../tenant/codex-refresh.ts';
@@ -131,7 +132,16 @@ let activity: ActivityStore;
 if (DATABASE_URL) {
   const sql = postgres(DATABASE_URL);
   dbPing = () => sql`select 1`.then(() => true, () => false);
-  await applyMigrations(sql);
+  // Bring the schema up to date before anything reads it. A database that
+  // cannot be migrated is fatal: serving on a half-shaped schema would fail
+  // later, and less clearly.
+  try {
+    const { applied } = await migrate(sql, (line) => console.log(line));
+    console.log(`  migrations: ${applied.length ? `applied ${applied.length}` : 'up to date'}`);
+  } catch (e) {
+    console.error(`[fatal] database migration failed: ${(e as Error).message}`);
+    process.exit(1);
+  }
   store = new PgRunStore(sql);
   gatewayTokens = new PgGatewayTokenStore(sql);
   alerts = new PgAlertStore(sql);
@@ -170,28 +180,11 @@ function mentionsBot(text: string | undefined): boolean {
   return !!text && new RegExp('@' + BOT_HANDLE + '\\b', 'i').test(text);
 }
 
-/** Live check that the quellbot App is installed for a user's account. */
-async function applyMigrations(sql: ReturnType<typeof postgres>): Promise<void> {
-  try {
-    const text = readFileSync(new URL('../db/schema.sql', import.meta.url), 'utf8');
-    // Strip full-line comments first so a semicolon inside a comment can't split a statement.
-    const sqlOnly = text.split('\n').filter((l) => !l.trim().startsWith('--')).join('\n');
-    const stmts = sqlOnly.split(';').map((c) => c.trim()).filter(Boolean);
-    let ok = 0;
-    for (const stmt of stmts) {
-      try { await sql.unsafe(stmt); ok++; }
-      catch (e) { console.warn(`  [migrate] skipped: ${(e as Error).message.slice(0, 120)}`); }
-    }
-    console.log(`  migrations: applied ${ok}/${stmts.length} statements`);
-  } catch (e) {
-    console.warn(`  [migrate] could not read schema: ${(e as Error).message.slice(0, 120)}`);
-  }
-}
-
 // Every console page that needs the install state asks for it, and each check
 // costs three GitHub calls; a short memo keeps a page-refresh storm from
 // burning the App's rate limit for every tenant at once.
 const installMemo = new Map<string, { at: number; p: Promise<InstallStatus> }>();
+/** Live check that the quellbot App is installed for a user's account. */
 function verifyInstall(login: string): Promise<InstallStatus> {
   const key = login.toLowerCase();
   const hit = installMemo.get(key);

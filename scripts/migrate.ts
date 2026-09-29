@@ -1,12 +1,12 @@
 /**
- * Apply src/db/schema.sql to the database in DATABASE_URL. Idempotent.
- *   DATABASE_URL=postgres://… pnpm migrate
- * Works against local docker Postgres or a personal Supabase connection string.
+ * Apply any pending database migrations (src/db/migrations) to the database in
+ * DATABASE_URL. Safe to run repeatedly, and safe alongside a booting server:
+ * both use the same runner and the same advisory lock. The server also runs
+ * this at boot, so this script is for preparing a database ahead of a deploy.
+ *   DATABASE_URL=postgres://... pnpm migrate
  */
 import postgres from 'postgres';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
+import { migrate } from '../src/db/migrate.ts';
 
 const url = process.env['DATABASE_URL'];
 if (!url) {
@@ -14,13 +14,14 @@ if (!url) {
   process.exit(1);
 }
 
-const schema = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../src/db/schema.sql'), 'utf8');
 const sql = postgres(url, { onnotice: () => {} });
 
 try {
-  await sql.unsafe(schema);
-  const tables = await sql`select count(*)::int as n from information_schema.tables where table_schema = 'public'`;
-  console.log(`schema applied. public tables: ${tables[0]!['n']}`);
+  const { applied } = await migrate(sql, (line) => console.log(line));
+  console.log(applied.length ? `migrations applied: ${applied.join(', ')}` : 'database is up to date');
+} catch (e) {
+  console.error(`migration failed: ${(e as Error).message}`);
+  process.exitCode = 1;
 } finally {
   await sql.end();
 }

@@ -21,7 +21,7 @@ interface Row { subtitle: string; pill: string }
 async function row(settings: Partial<RepoSettings>, lane: 'claude' | 'codex' = 'claude'): Promise<Row> {
   const tenant = new TenantStore('test-session-secret');
   tenant.recordTermsAcceptance('alice', CURRENT_TERMS_VERSION);
-  tenant.ensureAccount('alice', 'test', {});
+  tenant.ensureAccount('alice');
   tenant.setDefaultLane('alice', lane);
   tenant.setRepoSettings('alice/api', { accountLogin: 'alice', ...settings });
   const deps: DashboardDeps = makeDeps(tenant, { install: { installed: true, repos: ['alice/api'], detail: '' } });

@@ -522,7 +522,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       // A soft-deleted account that signs in before the purge is reactivated;
       // its secrets are gone, so setup starts over.
       const reactivated = deps.tenant.reactivateAccount(login);
-      deps.tenant.ensureAccount(login, 'oauth', email ? { email } : {});
+      deps.tenant.ensureAccount(login, email ? { email } : {});
       // Isolated: this is optional mail running INSIDE the OAuth callback. A
       // synchronous throw would fail sign-in after the account already exists,
       // and the retry would see an existing account and skip the welcome

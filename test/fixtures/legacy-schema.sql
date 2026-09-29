@@ -1,3 +1,7 @@
+-- Test fixture: the boot-time schema.sql as it last stood before numbered
+-- migrations (commit 790be87). Frozen: test/pg.integration.test.ts builds a
+-- legacy database from it to prove src/db/legacy-baseline.sql. Do not edit.
+
 -- quellbot persistence schema. Idempotent; safe to run repeatedly.
 -- Works on any Postgres 14+ (local docker, Supabase, RDS, ...).
 

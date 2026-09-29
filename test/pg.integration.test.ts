@@ -333,3 +333,150 @@ test('postgres: pull-request state narrows the waiting list, per tenant', opts, 
     await sql.end();
   }
 });
+
+// ---------- migrations ----------
+// Each case runs in its own throwaway schema (via search_path), so it never
+// touches the tables the tests above use and needs no CREATE DATABASE right.
+
+type Sql = import('postgres').Sql;
+
+async function inScratchSchema(tag: string, fn: (sql: Sql, schema: string) => Promise<void>): Promise<void> {
+  const postgres = (await import('postgres')).default;
+  const schema = `mig_${tag}_${Number(process.hrtime.bigint() % 1_000_000_000n)}`;
+  const admin = postgres(URL!, { onnotice: () => {} });
+  await admin.unsafe(`create schema ${schema}`);
+  const sql = postgres(URL!, { onnotice: () => {}, connection: { search_path: schema } });
+  try {
+    await fn(sql, schema);
+  } finally {
+    await sql.end();
+    await admin.unsafe(`drop schema ${schema} cascade`);
+    await admin.end();
+  }
+}
+
+/**
+ * The old boot-time runner, same behaviour: strip comment lines, split on `;`,
+ * run each statement and skip any that fails. One call is one boot.
+ */
+async function oldBoot(sql: Sql): Promise<void> {
+  const { readFileSync } = await import('node:fs');
+  const text = readFileSync(new globalThis.URL('./fixtures/legacy-schema.sql', import.meta.url), 'utf8');
+  const stmts = text.split('\n').filter((l) => !l.trim().startsWith('--')).join('\n').split(';').map((c) => c.trim()).filter(Boolean);
+  for (const stmt of stmts) await sql.unsafe(stmt).catch(() => {});
+}
+
+/** Tables, columns, indexes and constraints of one schema, comparable across schemas. */
+async function shape(sql: Sql, schema: string): Promise<string[]> {
+  const strip = (s: unknown) => String(s).split(`${schema}.`).join('');
+  const cols = await sql`select table_name, column_name, data_type, is_nullable, column_default
+    from information_schema.columns where table_schema = ${schema}`;
+  const idx = await sql`select indexname, indexdef from pg_indexes where schemaname = ${schema}`;
+  const cons = await sql`select c.conrelid::regclass::text as tbl, c.conname, pg_get_constraintdef(c.oid) as def
+    from pg_constraint c join pg_namespace n on n.oid = c.connamespace where n.nspname = ${schema}`;
+  return [
+    ...cols.map((r) => `col ${r['table_name']}.${r['column_name']} ${r['data_type']} null=${r['is_nullable']} default=${strip(r['column_default'])}`),
+    ...idx.map((r) => `idx ${r['indexname']} ${strip(r['indexdef'])}`),
+    ...cons.map((r) => `con ${strip(r['tbl'])}.${r['conname']} ${strip(r['def'])}`),
+  ].sort();
+}
+
+async function recorded(sql: Sql): Promise<number[]> {
+  return (await sql`select version from schema_migrations order by version`).map((r) => Number(r['version']));
+}
+
+async function until(check: () => Promise<boolean>): Promise<void> {
+  for (let i = 0; i < 50 && !(await check()); i++) await new Promise((r) => setTimeout(r, 40));
+}
+
+test('postgres migrations: a fresh database gets the whole schema in one boot', opts, async () => {
+  const { migrate } = await import('../src/db/migrate.ts');
+  const { TenantStore } = await import('../src/tenant/store.ts');
+  await inScratchSchema('fresh', async (sql, schema) => {
+    assert.deepEqual(await migrate(sql), { applied: ['0001_initial'], fromLegacy: false });
+    assert.deepEqual(await recorded(sql), [1]);
+
+    const s = await shape(sql, schema);
+    // The first-boot bug: repo_settings.lane/effort were altered in before the
+    // table existed, so a fresh database lacked them until its second boot.
+    assert.ok(s.some((l) => l.startsWith('col repo_settings.lane ')));
+    assert.ok(s.some((l) => l.startsWith('col repo_settings.effort ')));
+    assert.ok(s.some((l) => l.startsWith('col runs.pr_state ')));
+    assert.ok(!s.some((l) => /^col (invites|email_invites)\./.test(l)));
+    assert.ok(!s.some((l) => l.startsWith('col repo_settings.budget_cents ')));
+    assert.ok(!s.some((l) => /^col accounts\.(role|invited_by|plan_id|dodo_customer_id) /.test(l)));
+
+    // The app's stores work against it straight away.
+    const t = new TenantStore('enc-key', sql);
+    await t.load();
+    t.setRepoSettings('o/r', { lane: 'codex', effort: 'high' });
+    await until(async () => (await sql`select 1 from repo_settings where repo_full_name = 'o/r'`).length > 0);
+    const t2 = new TenantStore('enc-key', sql);
+    await t2.load();
+    assert.equal(t2.getRepoSettings('o/r').lane, 'codex');
+
+    assert.deepEqual((await migrate(sql)).applied, [], 'a second boot is a no-op');
+  });
+});
+
+test('postgres migrations: two instances booting at once apply 0001 exactly once', opts, async () => {
+  const { migrate } = await import('../src/db/migrate.ts');
+  await inScratchSchema('race', async (sql) => {
+    const [a, b] = await Promise.all([migrate(sql), migrate(sql)]);
+    assert.deepEqual([...a.applied, ...b.applied], ['0001_initial']);
+    assert.deepEqual(await recorded(sql), [1]);
+  });
+});
+
+test('postgres migrations: a database from the old schema.sql converges to the fresh shape and keeps its data', opts, async () => {
+  const { migrate } = await import('../src/db/migrate.ts');
+  const { TenantStore } = await import('../src/tenant/store.ts');
+  let fresh: string[] = [];
+  await inScratchSchema('ref', async (sql, schema) => {
+    await migrate(sql);
+    fresh = await shape(sql, schema);
+  });
+
+  for (const boots of [1, 2]) {
+    await inScratchSchema(`legacy${boots}`, async (sql, schema) => {
+      // One boot of the old runner leaves repo_settings without lane/effort
+      // (the first-boot bug); two boots is what a long-lived instance has.
+      for (let i = 0; i < boots; i++) await oldBoot(sql);
+      await sql`insert into accounts (login, invited_by, role, email, default_model, monthly_cap_cents, terms_version, terms_accepted_at, dodo_customer_id, plan_id, per_run_cap_cents)
+                values ('alice', 'admin-seed', 'admin', 'a@example.com', 'claude-opus-5', 5000, 'v1', now(), 'cus_1', 'pro', 300)`;
+      await sql`insert into account_triggers (account_login, slug) values ('alice', 'quell:')`;
+      await sql`insert into account_triggers (account_login, slug, slugs) values ('bob', 'fix:', '["build:"]')`;
+      await sql`insert into repo_settings (repo_full_name, budget_cents, trigger_slug, trigger_label, account_login, model)
+                values ('alice/one', 200, 'go:', 'fix-me', 'alice', 'claude-sonnet-5')`;
+      await sql`insert into repo_settings (repo_full_name, trigger_slug, trigger_slugs) values ('alice/two', 'old:', '["new:"]')`;
+      const [run] = await sql`insert into runs (installation_id, repo_id, issue_number, base_branch, model, budget_cents, timeout_s, status)
+                values (1, 2, 3, 'main', 'claude-sonnet-5', 100, 600, 'pr_opened') returning id`;
+      await sql`insert into run_events (run_id, kind) values (${run!['id']}, 'state_change')`;
+      await sql`insert into invites (login) values ('carol')`;
+
+      assert.deepEqual(await migrate(sql), { applied: ['legacy-baseline', '0001_initial'], fromLegacy: true });
+      assert.deepEqual(await recorded(sql), [0, 1]);
+      assert.deepEqual(await shape(sql, schema), fresh);
+
+      // Kept columns keep their data.
+      const [alice] = await sql`select * from accounts where login = 'alice'`;
+      assert.ok(!('role' in alice!) && !('invited_by' in alice!), 'the admin role and invited_by are dropped');
+      assert.equal(alice!['email'], 'a@example.com');
+      assert.equal(alice!['monthly_cap_cents'], 5000);
+      assert.equal(alice!['terms_version'], 'v1');
+      assert.equal((await sql`select count(*)::int as n from run_events where run_id = ${run!['id']}`)[0]!['n'], 1);
+      assert.equal((await sql`select pr_state from runs where id = ${run!['id']}`)[0]!['pr_state'], 'open');
+
+      // A single legacy slug became a one-entry list; an existing list won.
+      const t = new TenantStore('enc-key', sql);
+      await t.load();
+      assert.deepEqual(t.getAccountTriggers('alice').slugs, ['quell:']);
+      assert.deepEqual(t.getAccountTriggers('bob').slugs, ['build:']);
+      assert.deepEqual(t.getRepoSettings('alice/one').trigger?.slugs, ['go:']);
+      assert.equal(t.getRepoSettings('alice/one').model, 'claude-sonnet-5');
+      assert.deepEqual(t.getRepoSettings('alice/two').trigger?.slugs, ['new:']);
+
+      assert.deepEqual((await migrate(sql)).applied, [], 'a second boot is a no-op');
+    });
+  }
+});

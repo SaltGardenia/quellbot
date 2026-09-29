@@ -6,7 +6,7 @@ import { fakeData } from './dashboard-harness.ts';
 
 function ctx(lanes: { claude: boolean; codex: boolean }, urlStr = 'http://x/app/connections') {
   const tenant = new TenantStore('k');
-  tenant.ensureAccount('acme', 'test', {});
+  tenant.ensureAccount('acme');
   return {
     login: 'acme', theme: 'dark' as const,
     url: new URL(urlStr),

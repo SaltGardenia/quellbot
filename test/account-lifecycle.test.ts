@@ -81,7 +81,7 @@ test('deleting an account is offered on Profile, not on Connections', async () =
 
 test('the deletion notice goes to the address the account held, before it is wiped', async () => {
   const tenant = consented('octocat');
-  tenant.ensureAccount('octocat', 'oauth', { email: 'octo@example.com' });
+  tenant.ensureAccount('octocat', { email: 'octo@example.com' });
   const seen: Array<{ login: string; email?: string }> = [];
   const deps = {
     ...makeDeps(tenant),

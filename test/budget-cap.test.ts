@@ -22,7 +22,7 @@ const DEFAULTS = { monthlyCapCents: 2000, maxModelCallsPerRun: 40 };
 function account(): { tenant: TenantStore; deps: DashboardDeps } {
   const tenant = new TenantStore('test-session-secret');
   tenant.recordTermsAcceptance(LOGIN, CURRENT_TERMS_VERSION);
-  tenant.ensureAccount(LOGIN, 'test', {});
+  tenant.ensureAccount(LOGIN);
   const deps = makeDeps(tenant, { install: { installed: true, repos: ['octocat/api'], detail: '' } });
   return { tenant, deps };
 }

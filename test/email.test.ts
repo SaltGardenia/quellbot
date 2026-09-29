@@ -13,7 +13,7 @@ import { TenantStore } from '../src/tenant/store.ts';
 
 test('lifecycle email is claimed exactly once, even under concurrent triggers', () => {
   const tenant = new TenantStore('k');
-  tenant.ensureAccount('alice', 'oauth', { email: 'alice@example.com' });
+  tenant.ensureAccount('alice', { email: 'alice@example.com' });
 
   assert.equal(tenant.claimLifecycleEmail('alice', 'welcome'), true, 'first caller wins');
   assert.equal(tenant.claimLifecycleEmail('alice', 'welcome'), false, 'second caller must not also send');

@@ -53,7 +53,7 @@ interface World {
 function world(o: { email?: string; mailFails?: string; noMailer?: boolean } = {}): World {
   const tenant = new TenantStore('test-session-secret');
   tenant.recordTermsAcceptance(LOGIN, CURRENT_TERMS_VERSION);
-  tenant.ensureAccount(LOGIN, 'test', o.email === undefined ? {} : { email: o.email });
+  tenant.ensureAccount(LOGIN, o.email === undefined ? {} : { email: o.email });
   const sent: FeedbackReport[] = [];
   const deps = makeDeps(tenant, { install: { installed: true, repos: [], detail: '' } });
   deps.appVersion = '9.9.9';
