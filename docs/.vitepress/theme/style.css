@@ -1,0 +1,792 @@
+/* quellbot docs theme.
+ *
+ * Colours, type and motion come from the console's design tokens in
+ * src/server/assets/tokens.css. Values are copied here rather than imported
+ * because the docs build must not depend on the server's assets. When a token
+ * changes there, change it here too.
+ *
+ * VitePress puts light values on :root and dark ones on .dark. The site opens
+ * dark, like the console.
+ */
+
+/* ── Light (paper) ──────────────────────────────────────────────────────── */
+:root {
+  --qb-accent: #5c7d08;
+  --qb-on-accent: #ffffff;
+  --qb-accent-ink: color-mix(in srgb, var(--qb-accent) 85%, black);
+  --qb-accent-line: color-mix(in srgb, var(--qb-accent) 30%, transparent);
+  --qb-accent-glow: color-mix(in srgb, var(--qb-accent) 30%, transparent);
+
+  --qb-ok: #1f9573;
+  --qb-ok-soft: rgba(31, 149, 115, 0.09);
+  --qb-ok-line: rgba(31, 149, 115, 0.28);
+  --qb-warn: #a3760f;
+  --qb-warn-soft: rgba(163, 118, 15, 0.09);
+  --qb-warn-line: rgba(163, 118, 15, 0.28);
+  --qb-bad: #c9392a;
+  --qb-bad-soft: rgba(201, 57, 42, 0.08);
+  --qb-bad-line: rgba(201, 57, 42, 0.26);
+
+  --qb-shadow: 0 1px 2px rgba(23, 22, 20, 0.04), 0 14px 32px -26px rgba(23, 22, 20, 0.5);
+  --qb-shadow-lift: 0 2px 4px rgba(23, 22, 20, 0.05), 0 18px 38px -28px rgba(23, 22, 20, 0.55);
+  --qb-shadow-hero: 0 26px 60px -40px rgba(23, 22, 20, 0.42);
+  --qb-grid-line: rgba(20, 20, 18, 0.07);
+  --qb-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  --vp-c-bg: #fafaf7;
+  --vp-c-bg-alt: #f4f4f0;
+  --vp-c-bg-elv: #ffffff;
+  --vp-c-bg-soft: #ecece6;
+
+  --vp-c-border: #c4c4b9;
+  --vp-c-divider: #e2e2da;
+  --vp-c-gutter: #e2e2da;
+
+  --vp-c-text-1: #141412;
+  --vp-c-text-2: #4a4a43;
+  --vp-c-text-3: #6e6e66;
+
+  --vp-c-default-1: #a3a396;
+  --vp-c-default-2: #c4c4b9;
+  --vp-c-default-3: #d8d8cf;
+  --vp-c-default-soft: #ecece6;
+
+  --vp-c-brand-1: #4f6b07;
+  --vp-c-brand-2: #5c7d08;
+  --vp-c-brand-3: #5c7d08;
+  --vp-c-brand-soft: color-mix(in srgb, var(--qb-accent) 9%, transparent);
+
+  --vp-c-tip-1: var(--vp-c-brand-1);
+  --vp-c-tip-2: var(--vp-c-brand-2);
+  --vp-c-tip-3: var(--vp-c-brand-3);
+  --vp-c-tip-soft: var(--vp-c-brand-soft);
+  --vp-c-success-1: var(--qb-ok);
+  --vp-c-success-soft: var(--qb-ok-soft);
+  --vp-c-warning-1: var(--qb-warn);
+  --vp-c-warning-2: var(--qb-warn);
+  --vp-c-warning-soft: var(--qb-warn-soft);
+  --vp-c-danger-1: var(--qb-bad);
+  --vp-c-danger-2: var(--qb-bad);
+  --vp-c-danger-soft: var(--qb-bad-soft);
+
+  --vp-code-block-bg: #f4f4f0;
+  --vp-code-block-divider-color: #e2e2da;
+  --vp-code-tab-bg: #ecece6;
+  --vp-code-copy-code-bg: #ffffff;
+  --vp-code-copy-code-border-color: #d8d8cf;
+  --vp-code-line-highlight-color: color-mix(in srgb, var(--qb-accent) 10%, transparent);
+  --vp-code-color: #33332e;
+  --vp-code-bg: #ecece6;
+
+  --vp-home-hero-name-color: var(--vp-c-text-1);
+  --vp-home-hero-image-background-image: radial-gradient(circle, var(--qb-accent-glow), transparent 68%);
+  --vp-home-hero-image-filter: blur(56px);
+
+  --vp-button-brand-bg: var(--qb-accent);
+  --vp-button-brand-text: var(--qb-on-accent);
+  --vp-button-brand-border: transparent;
+  --vp-button-brand-hover-bg: color-mix(in srgb, var(--qb-accent) 88%, black);
+  --vp-button-brand-hover-text: var(--qb-on-accent);
+  --vp-button-brand-hover-border: transparent;
+  --vp-button-brand-active-bg: color-mix(in srgb, var(--qb-accent) 80%, black);
+  --vp-button-brand-active-text: var(--qb-on-accent);
+  --vp-button-alt-bg: #ffffff;
+  --vp-button-alt-border: #d8d8cf;
+  --vp-button-alt-hover-bg: #f4f4f0;
+  --vp-button-alt-hover-border: #c4c4b9;
+
+  --vp-nav-bg-color: color-mix(in srgb, #fafaf7 82%, transparent);
+  --vp-local-search-highlight-bg: var(--vp-c-brand-soft);
+  --vp-local-search-highlight-text: var(--vp-c-brand-1);
+}
+
+/* ── Dark (default) ─────────────────────────────────────────────────────── */
+.dark {
+  --qb-accent: #c6f232;
+  --qb-on-accent: #101601;
+  --qb-accent-ink: color-mix(in srgb, var(--qb-accent) 82%, white);
+  --qb-accent-line: color-mix(in srgb, var(--qb-accent) 32%, transparent);
+  --qb-accent-glow: color-mix(in srgb, var(--qb-accent) 50%, transparent);
+
+  --qb-ok: #45d4a8;
+  --qb-ok-soft: rgba(69, 212, 168, 0.11);
+  --qb-ok-line: rgba(69, 212, 168, 0.32);
+  --qb-warn: #f2b83b;
+  --qb-warn-soft: rgba(242, 184, 59, 0.11);
+  --qb-warn-line: rgba(242, 184, 59, 0.32);
+  --qb-bad: #ff5d54;
+  --qb-bad-soft: rgba(255, 93, 84, 0.11);
+  --qb-bad-line: rgba(255, 93, 84, 0.32);
+
+  --qb-shadow: 0 1px 0 rgba(255, 255, 255, 0.02) inset, 0 18px 40px -28px rgba(0, 0, 0, 0.9);
+  --qb-shadow-lift: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 22px 46px -30px rgba(0, 0, 0, 0.95);
+  --qb-shadow-hero: 0 30px 70px -45px rgba(0, 0, 0, 0.9);
+  --qb-grid-line: rgba(242, 242, 238, 0.045);
+
+  --vp-c-bg: #0a0a0c;
+  --vp-c-bg-alt: #060607;
+  --vp-c-bg-elv: #101012;
+  --vp-c-bg-soft: #16161a;
+
+  --vp-c-border: #2c2c33;
+  --vp-c-divider: #1f1f24;
+  --vp-c-gutter: #060607;
+
+  --vp-c-text-1: #f2f2ee;
+  --vp-c-text-2: #b4b4ad;
+  --vp-c-text-3: #7b7b74;
+
+  --vp-c-default-1: #45454d;
+  --vp-c-default-2: #2c2c33;
+  --vp-c-default-3: #1f1f24;
+  --vp-c-default-soft: #1d1d22;
+
+  --vp-c-brand-1: color-mix(in srgb, #c6f232 82%, white);
+  --vp-c-brand-2: #c6f232;
+  --vp-c-brand-3: #c6f232;
+  --vp-c-brand-soft: color-mix(in srgb, #c6f232 9%, transparent);
+
+  --vp-code-block-bg: #101012;
+  --vp-code-block-divider-color: #1f1f24;
+  --vp-code-tab-bg: #0c0c0e;
+  --vp-code-copy-code-bg: #16161a;
+  --vp-code-copy-code-border-color: #2c2c33;
+  --vp-code-color: #e3f7a0;
+  --vp-code-bg: #16161a;
+
+  --vp-button-alt-bg: #16161a;
+  --vp-button-alt-text: #f2f2ee;
+  --vp-button-alt-border: #2c2c33;
+  --vp-button-alt-hover-bg: #1d1d22;
+  --vp-button-alt-hover-text: #f2f2ee;
+  --vp-button-alt-hover-border: #45454d;
+
+  --vp-nav-bg-color: color-mix(in srgb, #060607 78%, transparent);
+}
+
+/* ── Type ───────────────────────────────────────────────────────────────── */
+:root {
+  --vp-font-family-base: 'Geist', ui-sans-serif, -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --vp-font-family-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --vp-code-font-size: 0.86em;
+  --vp-code-line-height: 1.75;
+  --vp-sidebar-width: 280px;
+}
+
+body {
+  letter-spacing: -0.006em;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--qb-accent) 30%, transparent);
+}
+
+.vp-doc {
+  font-size: 15.5px;
+  line-height: 1.75;
+}
+.vp-doc h1 {
+  font-size: 38px;
+  line-height: 1.12;
+  font-weight: 800;
+  letter-spacing: -0.04em;
+}
+.vp-doc h2 {
+  margin-top: 56px;
+  padding-top: 28px;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.028em;
+}
+.vp-doc h3 {
+  font-size: 18.5px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.vp-doc h1 + p {
+  font-size: 17.5px;
+  line-height: 1.65;
+  color: var(--vp-c-text-2);
+}
+.vp-doc p,
+.vp-doc li {
+  text-wrap: pretty;
+}
+.vp-doc a {
+  text-decoration-color: var(--qb-accent-line);
+  text-underline-offset: 3px;
+  transition: color 120ms var(--qb-ease), text-decoration-color 120ms var(--qb-ease);
+}
+.vp-doc a:hover {
+  text-decoration-color: currentColor;
+}
+.vp-doc strong {
+  font-weight: 650;
+  color: var(--vp-c-text-1);
+}
+.vp-doc hr {
+  margin: 48px 0;
+}
+
+/* Tables: a card with a mono header, not a spreadsheet. */
+/* Block layout keeps a wide table scrollable on a phone instead of clipped. */
+.vp-doc table {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 12px;
+  overflow-x: auto;
+  font-size: 14px;
+}
+.vp-doc tr {
+  border: 0;
+  background: transparent;
+}
+.vp-doc tr:nth-child(2n) {
+  background: transparent;
+}
+.vp-doc th,
+.vp-doc td {
+  border: 0;
+  border-bottom: 1px solid var(--vp-c-divider);
+  padding: 10px 16px;
+  vertical-align: top;
+}
+.vp-doc tbody tr:last-child td {
+  border-bottom: 0;
+}
+.vp-doc th {
+  background: var(--vp-c-bg-alt);
+  font: 600 11px/1.4 var(--vp-font-family-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--vp-c-text-3);
+}
+
+/* ── Nav, sidebar, outline ─────────────────────────────────────────────── */
+.VPNavBarTitle a.title {
+  font-weight: 800;
+  letter-spacing: -0.035em;
+  font-size: 17px;
+}
+.VPNavBarTitle a.title::after {
+  content: 'docs';
+  margin-left: 10px;
+  padding: 3px 7px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 999px;
+  font: 600 10.5px/1 var(--vp-font-family-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--vp-c-text-3);
+}
+.VPNavBar .logo {
+  height: 26px;
+}
+.VPNavBarMenuLink,
+.VPNavBarMenuGroup .button {
+  font-size: 13.5px !important;
+  font-weight: 500 !important;
+}
+
+.VPSidebarItem.level-0 > .item > .text,
+.VPSidebarItem.level-0 > .item > .caret ~ .text,
+.VPSidebar .group .VPSidebarItem.level-0 > .item h2.text {
+  font: 600 11px/1.4 var(--vp-font-family-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--vp-c-text-3);
+}
+.VPSidebarItem.level-1 .link {
+  position: relative;
+}
+.VPSidebarItem.level-1 .text {
+  font-size: 14px;
+  font-weight: 450;
+}
+.VPSidebarItem.level-1.is-active > .item .link > .text {
+  font-weight: 600;
+  color: var(--vp-c-text-1);
+}
+.VPSidebarItem.level-1.is-active > .item > .indicator {
+  width: 2px;
+  background: var(--vp-c-brand-2);
+  box-shadow: 0 0 10px var(--qb-accent-glow);
+}
+.VPSidebar .group + .group {
+  border-top: 1px dashed var(--vp-c-divider);
+}
+
+.VPDocAsideOutline .outline-title {
+  font: 600 11px/1.4 var(--vp-font-family-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--vp-c-text-3);
+}
+.VPDocAsideOutline .outline-marker {
+  background: var(--vp-c-brand-2);
+}
+
+/* ── Code ──────────────────────────────────────────────────────────────── */
+.vp-doc :not(pre) > code {
+  padding: 2px 6px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 5px;
+  font-size: 0.84em;
+}
+.vp-doc a > code {
+  color: var(--vp-c-brand-1);
+}
+
+.vp-doc div[class*='language-'],
+.vp-code-group {
+  border: 1px solid var(--vp-code-block-divider-color);
+  border-radius: 12px !important;
+  box-shadow: var(--qb-shadow);
+}
+.vp-doc div[class*='language-'] {
+  margin: 20px 0;
+}
+.vp-code-group div[class*='language-'] {
+  border: 0;
+  box-shadow: none;
+  border-radius: 0 0 12px 12px !important;
+}
+.vp-code-group .tabs {
+  border-radius: 12px 12px 0 0;
+  border-bottom: 1px solid var(--vp-code-block-divider-color);
+  box-shadow: none;
+}
+.vp-code-group .tabs label {
+  font-family: var(--vp-font-family-mono);
+  font-size: 12.5px;
+}
+.vp-doc [class*='language-'] > span.lang {
+  font: 500 10.5px/1 var(--vp-font-family-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  top: 10px;
+}
+.vp-doc [class*='language-'] pre {
+  padding: 18px 0;
+}
+
+/* ── Callouts ──────────────────────────────────────────────────────────── */
+.vp-doc .custom-block {
+  border-radius: 12px;
+  padding: 14px 18px;
+  font-size: 14.5px;
+  line-height: 1.7;
+}
+.vp-doc .custom-block .custom-block-title {
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+.vp-doc .custom-block.tip {
+  border: 1px solid var(--qb-accent-line);
+}
+.vp-doc .custom-block.info {
+  border: 1px solid var(--vp-c-divider);
+  background: var(--vp-c-bg-alt);
+}
+.vp-doc .custom-block.warning {
+  border: 1px solid var(--qb-warn-line);
+}
+.vp-doc .custom-block.danger {
+  border: 1px solid var(--qb-bad-line);
+}
+.vp-doc .custom-block.details {
+  border: 1px solid var(--vp-c-divider);
+  background: var(--vp-c-bg-alt);
+}
+
+/* "Check it worked" and "Troubleshooting": the two boxes every guide ends
+   with. Written as `::: check` and `::: trouble` (see ../callouts.ts). */
+.vp-doc .qb-callout {
+  --qb-callout-fg: var(--qb-ok);
+  --qb-callout-soft: var(--qb-ok-soft);
+  --qb-callout-line: var(--qb-ok-line);
+  position: relative;
+  margin: 28px 0;
+  padding: 18px 22px 16px 22px;
+  border: 1px solid var(--qb-callout-line);
+  border-radius: 14px;
+  background:
+    linear-gradient(180deg, var(--qb-callout-soft), transparent 70%),
+    var(--vp-c-bg-elv);
+  box-shadow: var(--qb-shadow);
+  font-size: 14.5px;
+  line-height: 1.7;
+}
+.vp-doc .qb-callout::before {
+  content: '';
+  position: absolute;
+  left: -1px;
+  top: 18px;
+  bottom: 18px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--qb-callout-fg);
+}
+.vp-doc .qb-callout-trouble {
+  --qb-callout-fg: var(--qb-warn);
+  --qb-callout-soft: var(--qb-warn-soft);
+  --qb-callout-line: var(--qb-warn-line);
+}
+.vp-doc .qb-callout-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 10px !important;
+  font: 600 11.5px/1.4 var(--vp-font-family-mono);
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--qb-callout-fg);
+}
+.vp-doc .qb-callout-icon {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  background: var(--qb-callout-fg);
+  -webkit-mask: var(--qb-callout-mask) center / 14px 14px no-repeat, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: var(--qb-callout-mask) center / 14px 14px no-repeat exclude, linear-gradient(#000 0 0);
+  --qb-callout-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
+}
+.vp-doc .qb-callout-trouble .qb-callout-icon {
+  --qb-callout-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z'/%3E%3C/svg%3E");
+}
+.vp-doc .qb-callout > :last-child {
+  margin-bottom: 0;
+}
+.vp-doc .qb-callout p,
+.vp-doc .qb-callout li {
+  color: var(--vp-c-text-2);
+}
+.vp-doc .qb-callout ul,
+.vp-doc .qb-callout ol {
+  margin: 8px 0;
+}
+/* In a troubleshooting box each paragraph is "**Symptom.** What to do", so
+   the symptom reads as a heading and the fixes stack cleanly. */
+.vp-doc .qb-callout-trouble > p:not(.qb-callout-title) {
+  margin: 0;
+  padding: 10px 0;
+  border-top: 1px dashed var(--vp-c-divider);
+}
+.vp-doc .qb-callout-trouble > p:not(.qb-callout-title) > strong:first-child {
+  display: block;
+  color: var(--vp-c-text-1);
+}
+.vp-doc .qb-callout-trouble > .qb-callout-title + p {
+  border-top: 0;
+  padding-top: 0;
+}
+
+/* ── Mermaid ───────────────────────────────────────────────────────────── */
+/* Mermaid bakes colours into each SVG. These rules re-point the parts that
+   carry meaning at the theme's tokens, so a diagram follows light and dark. */
+.vp-doc .mermaid {
+  display: flex;
+  justify-content: center;
+  margin: 28px 0;
+  padding: 28px 20px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 14px;
+  background:
+    linear-gradient(var(--qb-grid-line) 1px, transparent 1px) 0 0 / 24px 24px,
+    linear-gradient(90deg, var(--qb-grid-line) 1px, transparent 1px) 0 0 / 24px 24px,
+    var(--vp-c-bg-alt);
+  overflow-x: auto;
+  /* Mermaid sizes each box for its own line height; the prose one is taller
+     and would clip the last line of a label. */
+  line-height: 1.5;
+}
+.vp-doc .mermaid p {
+  margin: 0;
+  line-height: 1.5;
+}
+.vp-doc .mermaid svg {
+  max-width: 100%;
+  height: auto;
+}
+.vp-doc .mermaid .node rect,
+.vp-doc .mermaid .node circle,
+.vp-doc .mermaid .node ellipse,
+.vp-doc .mermaid .node polygon,
+.vp-doc .mermaid .node path,
+.vp-doc .mermaid rect.actor,
+.vp-doc .mermaid .labelBox,
+.vp-doc .mermaid .stateGroup rect,
+.vp-doc .mermaid g.stateGroup rect {
+  fill: var(--vp-c-bg-elv) !important;
+  stroke: var(--vp-c-border) !important;
+  stroke-width: 1px !important;
+}
+.vp-doc .mermaid .node.accent rect,
+.vp-doc .mermaid .node.accent polygon {
+  fill: var(--vp-c-brand-soft) !important;
+  stroke: var(--vp-c-brand-2) !important;
+}
+.vp-doc .mermaid .cluster rect {
+  fill: transparent !important;
+  stroke: var(--vp-c-border) !important;
+  stroke-dasharray: 4 4;
+  rx: 12px;
+}
+.vp-doc .mermaid .nodeLabel,
+.vp-doc .mermaid .label,
+.vp-doc .mermaid .cluster-label .nodeLabel,
+.vp-doc .mermaid text.actor,
+.vp-doc .mermaid .actor > tspan,
+.vp-doc .mermaid .messageText,
+.vp-doc .mermaid .labelText,
+.vp-doc .mermaid .loopText,
+.vp-doc .mermaid .noteText {
+  fill: var(--vp-c-text-1) !important;
+  color: var(--vp-c-text-1) !important;
+}
+.vp-doc .mermaid .cluster-label .nodeLabel {
+  color: var(--vp-c-text-3) !important;
+}
+.vp-doc .mermaid .edgeLabel,
+.vp-doc .mermaid .edgeLabel rect,
+.vp-doc .mermaid .edgeLabel p,
+.vp-doc .mermaid .labelBkg {
+  background: var(--vp-c-bg-alt) !important;
+  background-color: var(--vp-c-bg-alt) !important;
+  fill: var(--vp-c-bg-alt) !important;
+  color: var(--vp-c-text-2) !important;
+  font-size: 12.5px;
+}
+.vp-doc .mermaid .flowchart-link,
+.vp-doc .mermaid .messageLine0,
+.vp-doc .mermaid .messageLine1,
+.vp-doc .mermaid .actor-line,
+.vp-doc .mermaid .relation,
+.vp-doc .mermaid .transition {
+  stroke: var(--vp-c-text-3) !important;
+}
+.vp-doc .mermaid .marker,
+.vp-doc .mermaid marker path,
+.vp-doc .mermaid #arrowhead path,
+.vp-doc .mermaid .arrowheadPath {
+  fill: var(--vp-c-text-3) !important;
+  stroke: var(--vp-c-text-3) !important;
+}
+.vp-doc .mermaid .note {
+  fill: var(--vp-c-brand-soft) !important;
+  stroke: var(--qb-accent-line) !important;
+}
+.vp-doc .mermaid .activation0,
+.vp-doc .mermaid .activation1,
+.vp-doc .mermaid .activation2 {
+  fill: var(--vp-c-bg-soft) !important;
+  stroke: var(--vp-c-border) !important;
+}
+.vp-doc .mermaid .loopLine {
+  stroke: var(--vp-c-border) !important;
+}
+
+/* ── Home ──────────────────────────────────────────────────────────────── */
+.VPHome {
+  position: relative;
+}
+.VPHome::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 820px;
+  pointer-events: none;
+  background-image:
+    linear-gradient(var(--qb-grid-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--qb-grid-line) 1px, transparent 1px);
+  background-size: 56px 56px;
+  -webkit-mask-image: radial-gradient(1000px 560px at 70% 20%, #000 0%, transparent 72%);
+  mask-image: radial-gradient(1000px 560px at 70% 20%, #000 0%, transparent 72%);
+}
+.VPHero .name,
+.VPHero .text {
+  font-weight: 800;
+  letter-spacing: -0.045em;
+}
+.VPHero .name {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 18px;
+  font: 600 12px/1 var(--vp-font-family-mono) !important;
+  letter-spacing: 0.1em !important;
+  text-transform: uppercase;
+  color: var(--vp-c-brand-1) !important;
+}
+.VPHero .name::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 12px var(--qb-accent-glow);
+}
+.VPHero .text {
+  max-width: 620px;
+  line-height: 1.06;
+  text-wrap: balance;
+}
+.VPHero .tagline {
+  max-width: 540px;
+  margin-top: 22px;
+  font-size: 18px;
+  line-height: 1.6;
+  color: var(--vp-c-text-2);
+  text-wrap: pretty;
+}
+.VPHero .actions {
+  padding-top: 30px;
+}
+.VPHero .VPButton.medium {
+  border-radius: 10px;
+  padding: 0 22px;
+  line-height: 44px;
+  font-size: 14.5px;
+  font-weight: 650;
+}
+.VPHero .image-container {
+  transform: none;
+  width: auto;
+  height: auto;
+}
+.VPHero .image-bg {
+  width: 360px;
+  height: 360px;
+  opacity: 0.35;
+}
+/* On small screens the thread follows the words instead of sitting on them. */
+@media (max-width: 959px) {
+  .VPHero .main {
+    order: 1;
+  }
+  .VPHero .image {
+    order: 2;
+    margin: 40px 0 0;
+  }
+  .VPHero .image-bg {
+    display: none;
+  }
+}
+@media (min-width: 960px) {
+  .VPHero .text {
+    font-size: 52px;
+  }
+  .VPHero .image-container {
+    width: 460px;
+    height: auto;
+  }
+}
+
+/* The feature grid under the paths. */
+.VPFeatures {
+  padding-bottom: 32px;
+}
+.VPFeatures::before {
+  content: 'What it does';
+  display: block;
+  max-width: 1152px;
+  margin: 0 auto 16px;
+  font: 600 11px/1 var(--vp-font-family-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--vp-c-text-3);
+}
+.VPFeature {
+  border: 1px solid var(--vp-c-divider) !important;
+  border-radius: 16px !important;
+  background: var(--vp-c-bg-elv) !important;
+  box-shadow: var(--qb-shadow);
+  transition: border-color 160ms var(--qb-ease), transform 180ms var(--qb-ease);
+}
+.VPFeature:hover {
+  border-color: var(--qb-accent-line) !important;
+}
+.VPFeature .box {
+  padding: 22px !important;
+}
+.VPFeature .icon {
+  width: 38px !important;
+  height: 38px !important;
+  margin-bottom: 18px !important;
+  border: 1px solid var(--qb-accent-line) !important;
+  border-radius: 10px !important;
+  background: var(--vp-c-brand-soft) !important;
+  color: var(--vp-c-brand-1);
+}
+.VPFeature .icon svg {
+  width: 19px;
+  height: 19px;
+}
+.VPFeature .title {
+  font-size: 15.5px !important;
+  font-weight: 650 !important;
+  letter-spacing: -0.015em;
+}
+.VPFeature .details {
+  font-size: 14px !important;
+  line-height: 1.65 !important;
+}
+.VPHome .vp-doc {
+  max-width: 1152px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.001ms !important;
+    animation-duration: 0.001ms !important;
+  }
+}
+
+/* ── Reference pages ───────────────────────────────────────────────────── */
+/* The facts row under each generated setting: type, default, limits. */
+.vp-doc .qb-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  margin: 10px 0 12px;
+}
+.vp-doc .qb-key > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px 4px 4px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 8px;
+  background: var(--vp-c-bg-alt);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--vp-c-text-2);
+}
+.vp-doc .qb-key b {
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--vp-c-bg-soft);
+  font: 600 10.5px/1.5 var(--vp-font-family-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--vp-c-text-3);
+}
+.vp-doc .qb-key code {
+  border: 0 !important;
+  padding: 0 !important;
+  background: transparent !important;
+}
+.vp-doc h3 > code:first-child {
+  font-size: 0.92em;
+  padding: 3px 8px;
+}

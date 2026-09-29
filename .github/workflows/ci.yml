@@ -36,3 +36,26 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm run -s typecheck
       - run: node --test --experimental-transform-types
+
+  docs:
+    name: docs build + links
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          # the pages show a "last updated" date read from git history
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - run: corepack enable
+      # --ignore-scripts: esbuild ships its binary as an optional platform
+      # package, so the site builds without its postinstall (which pnpm 11
+      # refuses to run on a frozen install).
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      # The generated references must match the code they describe.
+      - run: pnpm run -s docs:config-reference --check
+      # VitePress fails the build on any internal link that does not resolve
+      # (ignoreDeadLinks is off in docs/.vitepress/config.mts).
+      - run: pnpm docs:build

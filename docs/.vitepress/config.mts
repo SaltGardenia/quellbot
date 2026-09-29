@@ -1,22 +1,149 @@
-import { defineConfig } from 'vitepress';
+import { defineConfig, type DefaultTheme } from 'vitepress';
 import { withMermaid } from 'vitepress-plugin-mermaid';
+import { calloutContainers } from './callouts.ts';
+
+const SITE = 'https://docs.quellbot.dev';
+const REPO = 'https://github.com/abdulmunimjemal/quellbot';
+
+// One sidebar for the whole site, in the order a new reader needs it: try it,
+// deploy it, connect a model, use it, tune it, understand it, get help, and
+// finally work on it.
+const sidebar: DefaultTheme.SidebarItem[] = [
+  {
+    text: 'Get started',
+    items: [
+      { text: 'What is quellbot?', link: '/start/' },
+      { text: 'Quickstart in 15 minutes', link: '/start/quickstart' },
+    ],
+  },
+  {
+    text: 'Deploy',
+    collapsed: false,
+    items: [
+      { text: 'Create the GitHub App', link: '/deploy/github-app' },
+      { text: 'Fly.io (recommended)', link: '/deploy/fly' },
+      { text: 'Docker', link: '/deploy/docker' },
+      { text: 'Database', link: '/deploy/database' },
+      { text: 'Domains and HTTPS', link: '/deploy/domains' },
+      { text: 'Upgrading', link: '/deploy/upgrading' },
+      { text: 'Backups', link: '/deploy/backups' },
+    ],
+  },
+  {
+    text: 'Connect a model',
+    collapsed: false,
+    items: [
+      { text: 'Claude subscription', link: '/connect/claude-subscription' },
+      { text: 'ChatGPT subscription', link: '/connect/chatgpt-subscription' },
+      { text: 'Anthropic API key', link: '/connect/anthropic-api-key' },
+      { text: 'OpenAI API key', link: '/connect/openai-api-key' },
+      { text: 'Models and effort', link: '/connect/models' },
+      { text: 'The connect CLI', link: '/connect/cli' },
+    ],
+  },
+  {
+    text: 'Use it',
+    collapsed: false,
+    items: [
+      { text: 'Plan and build', link: '/use/plan-and-build' },
+      { text: 'PR review', link: '/use/pr-review' },
+      { text: 'Replies', link: '/use/replies' },
+      { text: 'CI triage', link: '/use/ci-triage' },
+      { text: 'Release notes', link: '/use/release-notes' },
+      { text: 'Issue labels', link: '/use/issue-labels' },
+      { text: 'Commands', link: '/use/commands' },
+      { text: 'Budgets and alerts', link: '/use/budgets' },
+      { text: 'The console', link: '/use/console' },
+    ],
+  },
+  {
+    text: 'Configure',
+    collapsed: false,
+    items: [
+      { text: 'quellbot.yml reference', link: '/configure/quellbot-yml' },
+      { text: 'Environment reference', link: '/configure/environment' },
+      { text: 'Examples', link: '/configure/examples' },
+    ],
+  },
+  {
+    text: 'Understand it',
+    collapsed: false,
+    items: [
+      { text: 'Architecture', link: '/understand/architecture' },
+      { text: 'How a run works', link: '/understand/how-a-run-works' },
+      { text: 'Security model', link: '/understand/security' },
+      { text: 'Prompt design', link: '/understand/prompts' },
+      { text: 'Known limitations', link: '/understand/limitations' },
+    ],
+  },
+  {
+    text: 'Help',
+    collapsed: false,
+    items: [
+      { text: 'Troubleshooting', link: '/help/troubleshooting' },
+      { text: 'FAQ', link: '/help/faq' },
+      { text: 'Support', link: '/help/support' },
+    ],
+  },
+  {
+    text: 'Contribute',
+    collapsed: false,
+    items: [
+      { text: 'Development setup', link: '/contribute/' },
+      { text: 'Code tour', link: '/contribute/code-tour' },
+      { text: 'Testing', link: '/contribute/testing' },
+      { text: 'Writing prompts', link: '/contribute/prompts' },
+      { text: 'Releasing', link: '/contribute/releasing' },
+      { text: 'Design decisions', link: '/contribute/decisions' },
+    ],
+  },
+  // The pages written before this structure existed. They stay reachable
+  // until their content has moved into the sections above.
+  {
+    text: 'Guide (legacy)',
+    collapsed: true,
+    items: [
+      { text: 'What is quellbot?', link: '/guide/getting-started' },
+      { text: 'How it works', link: '/guide/how-it-works' },
+      { text: 'Settings & configuration', link: '/guide/configuration' },
+      { text: 'Where runs happen', link: '/guide/runners' },
+      { text: 'Per-repo config file', link: '/guide/repo-config' },
+      { text: 'Security model', link: '/guide/security' },
+      { text: 'Triggers & budgets', link: '/guide/triggers' },
+    ],
+  },
+];
 
 // https://vitepress.dev/reference/site-config
 export default withMermaid(
   defineConfig({
     title: 'quellbot',
+    titleTemplate: ':title · quellbot docs',
     description:
-      'The AI dev teammate that turns issues into pull requests, reviews PRs, and triages CI. Hosted at console.quellbot.dev; every run happens on your own credential in your own cloud.',
+      'Documentation for quellbot, the open-source AI teammate for GitHub: it turns issues into pull requests, reviews PRs, and triages CI, on your own servers with your own model credential.',
     lang: 'en-US',
     lastUpdated: true,
     cleanUrls: true,
-    ignoreDeadLinks: true,
+    // Every internal link must resolve. A broken link fails the build, and CI
+    // builds the site on every pull request.
+    ignoreDeadLinks: false,
+    appearance: 'dark',
 
-    sitemap: { hostname: 'https://docs.quellbot.dev' },
+    sitemap: { hostname: SITE },
 
     head: [
       ['link', { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' }],
-      ['meta', { property: 'og:site_name', content: 'quellbot' }],
+      ['link', { rel: 'preconnect', href: 'https://fonts.googleapis.com' }],
+      ['link', { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' }],
+      [
+        'link',
+        {
+          rel: 'stylesheet',
+          href: 'https://fonts.googleapis.com/css2?family=Geist:wght@300..800&family=Geist+Mono:wght@400;500;600&display=swap',
+        },
+      ],
+      ['meta', { name: 'theme-color', content: '#060607' }],
+      ['meta', { property: 'og:site_name', content: 'quellbot docs' }],
       ['meta', { property: 'og:image', content: 'https://quellbot.dev/assets/og/home.png' }],
       ['meta', { property: 'og:image:alt', content: 'quellbot: Writing code got fast. The bottleneck moved to review.' }],
       ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
@@ -26,43 +153,60 @@ export default withMermaid(
       ['meta', { name: 'twitter:image:alt', content: 'quellbot: Writing code got fast. The bottleneck moved to review.' }],
     ],
 
-    themeConfig: {
-      logo: '/logo.svg',
-      nav: [
-        { text: 'Guide', link: '/guide/getting-started' },
-        { text: 'Settings', link: '/guide/configuration' },
-        { text: 'Console', link: 'https://console.quellbot.dev' },
-      ],
+    // Each page gets a canonical URL on the docs host, so a copy served from a
+    // preview deploy never competes with the real page in search.
+    transformPageData(pageData) {
+      const path = pageData.relativePath.replace(/(^|\/)index\.md$/, '$1').replace(/\.md$/, '');
+      pageData.frontmatter.head ??= [];
+      pageData.frontmatter.head.push(['link', { rel: 'canonical', href: `${SITE}/${path}` }]);
+    },
 
-      sidebar: [
-        {
-          text: 'Introduction',
-          items: [
-            { text: 'What is quellbot?', link: '/guide/getting-started' },
-            { text: 'How it works', link: '/guide/how-it-works' },
-          ],
-        },
-        {
-          text: 'Setup',
-          items: [
-            { text: 'Settings & configuration', link: '/guide/configuration' },
-            { text: 'Where runs happen', link: '/guide/runners' },
-            { text: 'Per-repo config file', link: '/guide/repo-config' },
-          ],
-        },
+    markdown: {
+      theme: { light: 'vitesse-light', dark: 'vitesse-dark' },
+      config: (md) => {
+        md.use(calloutContainers);
+      },
+    },
+
+    mermaid: {
+      theme: 'base',
+      fontFamily: 'Geist, ui-sans-serif, system-ui, sans-serif',
+    },
+
+    themeConfig: {
+      logo: { light: '/logo-light.svg', dark: '/logo.svg', alt: 'quellbot' },
+      siteTitle: 'quellbot',
+
+      nav: [
+        { text: 'Get started', link: '/start/quickstart', activeMatch: '^/start/' },
+        { text: 'Deploy', link: '/deploy/fly', activeMatch: '^/deploy/' },
         {
           text: 'Reference',
+          activeMatch: '^/configure/',
           items: [
-            { text: 'Security model', link: '/guide/security' },
-            { text: 'Triggers & budgets', link: '/guide/triggers' },
+            { text: 'quellbot.yml', link: '/configure/quellbot-yml' },
+            { text: 'Environment', link: '/configure/environment' },
+            { text: 'Examples', link: '/configure/examples' },
           ],
         },
+        { text: 'Contribute', link: '/contribute/', activeMatch: '^/contribute/' },
       ],
+
+      sidebar,
+
+      socialLinks: [{ icon: 'github', link: REPO }],
+
+      editLink: {
+        pattern: `${REPO}/edit/main/docs/:path`,
+        text: 'Suggest a change to this page',
+      },
+
+      outline: { level: [2, 3], label: 'On this page' },
 
       search: { provider: 'local' },
 
       footer: {
-        message: 'Your keys, your repos, your cloud.',
+        message: 'Released under the AGPL-3.0. Your keys, your repos, your servers.',
         copyright: 'quellbot',
       },
     },
