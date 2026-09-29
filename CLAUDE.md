@@ -55,6 +55,8 @@ whether the standard library or an existing helper already covers it.
 - `src/adapters/runner/` — Fly machine runners (fix + prompt), SSH, local.
 - `src/tenant/` — accounts, repo settings, credentials, codex token refresh.
 - `src/shared/` — lane runners, model lists, review prompts, crypto, redaction.
+- `prompts/`: every model prompt as a Markdown file, rendered by `src/prompts/`
+  (see `prompts/README.md`). Never write a prompt inline in code.
 - `packages/connect/` — the `quellbot-connect` npm CLI users run to connect.
 
 ## Invariants to never break in code

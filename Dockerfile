@@ -29,6 +29,8 @@ RUN pnpm install --prod
 # App source (no .env / no .pem — see .dockerignore).
 COPY src ./src
 COPY scripts ./scripts
+# Every model prompt, read at boot by src/prompts (a missing file fails the boot).
+COPY prompts ./prompts
 
 # Codex refuses to install helper binaries under a temp dir and then runs
 # degraded, so each run's CODEX_HOME is created under here instead.

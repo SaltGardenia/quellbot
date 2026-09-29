@@ -9,3 +9,5 @@ sandbox
 *.md
 .devcycle
 test
+# The prompts are Markdown but they are code: keep them in the image.
+!prompts/**
