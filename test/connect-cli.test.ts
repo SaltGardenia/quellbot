@@ -9,6 +9,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
+import { createServer } from 'node:http';
 import { mkdtempSync, writeFileSync, chmodSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -126,5 +127,69 @@ test('an unterminated stdout line is not spliced onto a stderr write', async () 
     assert.match(out, /warming up/, 'stderr is still shown');
   } finally {
     rmSync(bin, { recursive: true, force: true });
+  }
+});
+
+/**
+ * Run the CLI to completion with a Fly token in the env, so nothing is minted.
+ * `live.out` holds the output so far, for checks made while it is running.
+ */
+function runToEnd(args: string[], env: Record<string, string> = {}, live = { out: '' }): Promise<{ code: number; out: string }> {
+  const { QUELLBOT_HOST: _drop, ...base } = process.env;
+  const cli = spawn(process.execPath, [CLI, 'fly', 'TEST-CODE', ...args], {
+    env: { ...base, FLY_API_TOKEN: 'FlyV1 stub', ...env },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  cli.stdout!.on('data', (d) => { live.out += String(d); });
+  return new Promise((r) => cli.on('close', (c) => r({ code: c ?? -1, out: live.out })));
+}
+
+test('with no --host and no QUELLBOT_HOST it stops and says where to find the command', async () => {
+  const { code, out } = await runToEnd([]);
+  assert.equal(code, 1);
+  assert.match(out, /no quellbot host given/);
+  assert.match(out, /quellbot console, under Connections/);
+  assert.doesNotMatch(out, /sending the credential/, 'nothing is sent anywhere');
+  assert.doesNotMatch(out, /quellbot\.dev/, 'there is no fallback host');
+});
+
+test('a plain http host that is not this machine is refused before anything is sent', async () => {
+  const { code, out } = await runToEnd(['--host', 'http://quellbot.example.com']);
+  assert.equal(code, 1);
+  assert.match(out, /refusing to send a credential to http:\/\/quellbot\.example\.com/);
+  assert.doesNotMatch(out, /sending the credential/);
+});
+
+test('the credential goes only to the named host, which is printed before it is sent', async () => {
+  const live = { out: '' };
+  const seen: Array<{ auth: string | undefined; body: string; announced: boolean }> = [];
+  let announce = '';
+  const server = createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => { body += String(d); });
+    req.on('end', async () => {
+      // Withhold the response until the destination has been printed. A CLI
+      // that only printed it after hearing back would never print it here, so
+      // this proves the line came before the send, not before the reply. (The
+      // wait covers stdout and the socket reaching this process in either order.)
+      const until = Date.now() + 5000;
+      while (!live.out.includes(announce) && Date.now() < until) await new Promise((r) => setTimeout(r, 20));
+      seen.push({ auth: req.headers['authorization'], body, announced: live.out.includes(announce) });
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ account: 'octocat' }));
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const port = (server.address() as { port: number }).port;
+  announce = `sending the credential to http://127.0.0.1:${port}`;
+  try {
+    // Through the environment variable this time, with a trailing slash to tidy.
+    const { code, out } = await runToEnd([], { QUELLBOT_HOST: `http://127.0.0.1:${port}/` }, live);
+    assert.equal(code, 0, out);
+    assert.equal(seen.length, 1);
+    assert.ok(seen[0]!.announced, 'the destination was printed before the server replied');
+    assert.equal(seen[0]!.auth, 'Bearer TEST-CODE');
+    assert.deepEqual(JSON.parse(seen[0]!.body), { kind: 'fly', secret: 'FlyV1 stub' });
+  } finally {
+    server.close();
   }
 });

@@ -23,7 +23,7 @@ page walks new accounts through them in order).
 ```bash [Subscription token — recommended]
 # On a machine where you use Claude, mint a long-lived token
 # tied to your subscription, then connect it with one command:
-npx quellbot-connect claude <code-from-the-console>
+npx quellbot-connect claude <code-from-the-console> --host https://<your-server>
 ```
 ```text [Anthropic API key]
 From console.anthropic.com. Paste it under Connections -> Claude.
@@ -40,7 +40,7 @@ counts toward the monthly cap. See [Budgets and alerts](/use/budgets).
 ### Codex
 
 A **ChatGPT subscription** connects through the same CLI
-(`npx quellbot-connect codex <code>`): it mints an independent credential via
+(`npx quellbot-connect codex <code> --host <your-server>`): it mints an independent credential via
 the device-code flow, so your local Codex login is never touched. An **OpenAI
 API key** can simply be pasted. The default lane, the model on that lane, and
 the reasoning effort are set under **Connections → Model lane**, or under
@@ -55,7 +55,7 @@ runner by default. To use your own instead, connect it either way:
 
 - **Browser**: create a token at Fly.io → Account → Access Tokens and paste it
   under Connections (the sandbox app and image default automatically).
-- **CLI**: signed in to `flyctl`? `npx quellbot-connect fly <code>` reads a
+- **CLI**: signed in to `flyctl`? `npx quellbot-connect fly <code> --host <your-server>` reads a
   token and connects it.
 
 ## Budgets

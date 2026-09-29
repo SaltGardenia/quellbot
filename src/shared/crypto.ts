@@ -2,10 +2,11 @@
  * Cryptographic helpers, built on node:crypto only (zero external deps,
  * portable anywhere).
  *
- * Post-D7 quellbot stores no third-party credentials, so this module needs
- * only: SHA-256 hashing (gateway token lookup), timing-safe comparison
- * (webhook HMAC), random token generation, and a small
- * HMAC-signed cookie for the console session.
+ * It covers: SHA-256 hashing (gateway token lookup), timing-safe comparison
+ * (webhook HMAC), random token generation, a small HMAC-signed cookie for the
+ * console session, and AES-256-GCM encryption of the model and runner
+ * credentials each account connects, which are stored encrypted at rest under
+ * the deployment's SECRET_KEY.
  */
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
@@ -78,7 +79,7 @@ function keyFrom(secret: string): Buffer {
 }
 
 /**
- * Encrypt a tenant secret (Claude token) at rest with AES-256-GCM. Returns
+ * Encrypt a tenant secret (a model or runner credential) at rest with AES-256-GCM. Returns
  * `iv.tag.ciphertext`, all base64url. The key is derived from the deployment
  * SECRET_KEY; only the control plane can decrypt.
  */

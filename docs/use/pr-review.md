@@ -237,7 +237,7 @@ If the file is invalid, the review still runs with the defaults. A broken config
 
 **"I could not reach the model to review this time, so nothing was posted."** The model call failed or returned something that was not a review twice in a row. Test the credential under **Connections**; the next push or a `/review` tries again.
 
-**"I couldn't review: ..." with a `quellbot-connect codex` command.** The repository uses the Codex lane and OpenAI rejected the ChatGPT connection. Run the command shown, or reconnect under **Connections, Codex**.
+**"I couldn't review: ... needs reconnecting rather than a key rotation".** The repository uses the Codex lane and OpenAI rejected the ChatGPT connection. Get the connect command under **Connections, Codex** (the comment links there) and run it.
 
 **"Nothing textual to review in this diff."** Every changed file was binary, had no patch, or matched `review.ignore`.
 

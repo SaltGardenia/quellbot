@@ -3,14 +3,18 @@
  * quellbot connect: attach a model or runner credential to your quellbot
  * account from the terminal.
  *
- *   npx quellbot-connect codex  <CODE>   # ChatGPT/Codex, via a browser approval
- *   npx quellbot-connect claude <CODE>   # Claude subscription token
- *   npx quellbot-connect fly    <CODE>   # Fly.io runner token
+ *   npx quellbot-connect codex  <CODE> --host <URL>   # ChatGPT/Codex, via a browser approval
+ *   npx quellbot-connect claude <CODE> --host <URL>   # Claude subscription token
+ *   npx quellbot-connect fly    <CODE> --host <URL>   # Fly.io runner token
  *
- * <CODE> comes from the console (Connections -> "Get my connect command"), which
- * shows the whole line ready to paste. The code is the identity: it was minted
- * for one signed-in account and expires in minutes, so there is nothing to
- * install, no separate login, and no redirect.
+ * <CODE> and <URL> come from your quellbot instance's console (Connections),
+ * which shows the whole line ready to paste. The code is the identity: it was
+ * minted for one signed-in account and expires in minutes, so there is nothing
+ * to install, no separate login, and no redirect.
+ *
+ * There is deliberately no default host. A credential is only ever sent to the
+ * instance named on the command line (or in QUELLBOT_HOST), over https unless
+ * that instance is on this machine, and the host is printed before it is sent.
  *
  * Codex specifically mints a NEW credential through the device-code flow into a
  * throwaway CODEX_HOME. It deliberately does not read ~/.codex/auth.json: that
@@ -19,13 +23,12 @@
  *
  * Zero dependencies. Nothing is written outside a temp dir that is removed.
  */
-import { readFileSync, existsSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { readFileSync, existsSync, mkdtempSync, writeFileSync, rmSync, realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { createInterface } from 'node:readline/promises';
-
-const DEFAULT_HOST = 'https://console.quellbot.dev';
+import { fileURLToPath } from 'node:url';
 
 /** What each target is called in the log. */
 const LANES = { codex: 'Codex (OpenAI)', claude: 'Claude (Anthropic)', fly: 'Fly.io runner' };
@@ -55,13 +58,14 @@ const ok = (m) => say(`${C.g}✓${C.x} ${m}`);
 function usage(code = 0) {
   say(`${C.b}quellbot connect${C.x} - attach a credential to your quellbot account
 
-  ${C.b}npx quellbot-connect codex  <CODE>${C.x}   ChatGPT / Codex  (one browser approval)
-  ${C.b}npx quellbot-connect claude <CODE>${C.x}   Claude subscription  (one browser approval)
-  ${C.b}npx quellbot-connect fly    <CODE>${C.x}   Fly.io runner token
+  ${C.b}npx quellbot-connect codex  <CODE> --host <URL>${C.x}   ChatGPT / Codex  (one browser approval)
+  ${C.b}npx quellbot-connect claude <CODE> --host <URL>${C.x}   Claude subscription  (one browser approval)
+  ${C.b}npx quellbot-connect fly    <CODE> --host <URL>${C.x}   Fly.io runner token
 
-Get your code (and the whole command, ready to paste) in the console under
-${C.b}Connections${C.x}. It expires in 10 minutes.
-Another host? ${C.b}--host <url>${C.x} or QUELLBOT_HOST.`);
+Copy the whole command, ready to paste, from your quellbot instance's console
+under ${C.b}Connections${C.x}. The code expires in 10 minutes.
+${C.b}--host${C.x} (or QUELLBOT_HOST) is required: it is your instance's address, and
+the only place your credential is sent. It must be https unless it is localhost.`);
   process.exit(code);
 }
 
@@ -187,7 +191,7 @@ async function mintCodex() {
       error: 'the `codex` CLI is not installed, so there is nothing to authorize.',
       hint: [
         'install it:   npm i -g @openai/codex',
-        'or skip it:   OPENAI_API_KEY=sk-... npx quellbot-connect codex <CODE>',
+        'or skip it:   set OPENAI_API_KEY=sk-... and run the same command again',
       ].join('\n'),
     };
   }
@@ -241,7 +245,7 @@ async function mintCodex() {
         error: 'the `codex` CLI is not installed, so there is nothing to authorize.',
         hint: [
           'install it:   npm i -g @openai/codex',
-          'or skip it:   OPENAI_API_KEY=sk-... npx quellbot-connect codex <CODE>',
+          'or skip it:   set OPENAI_API_KEY=sk-... and run the same command again',
         ].join('\n'),
       };
     }
@@ -251,7 +255,7 @@ async function mintCodex() {
           error: 'ChatGPT needs device-code authorization enabled before this can work.',
           hint: [
             'Turn it on once at https://chatgpt.com/#settings/Security ("device code authorization"), then re-run this command.',
-            'Or skip it with an API key:  OPENAI_API_KEY=sk-... npx quellbot-connect codex <CODE>',
+            'Or skip it with an API key: set OPENAI_API_KEY=sk-... and run the same command again.',
           ].join('\n'),
         };
       }
@@ -428,18 +432,54 @@ async function gather(what) {
     } catch { /* nothing usable */ }
     return {
       error: 'could not get a Fly token from this machine.',
-      hint: ['sign in first:  fly auth login', 'or pass one in:  FLY_API_TOKEN=... npx quellbot-connect fly <CODE>'].join('\n'),
+      hint: ['sign in first:  fly auth login', 'or pass one in:  set FLY_API_TOKEN=... and run the same command again'].join('\n'),
     };
   }
 
   return { error: `Unknown target "${what}". Try codex, claude, or fly.` };
 }
 
+/** Hosts that are this machine, where plain http never leaves it. */
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
+
+/**
+ * Check the host a credential is about to be sent to. Returns the base URL to
+ * post to, or an error. There is no default: guessing a host is exactly how a
+ * self-hosted user's credential would end up on someone else's server.
+ */
+export function checkHost(raw) {
+  if (!raw) {
+    return {
+      error: 'no quellbot host given, so there is nowhere safe to send the credential.',
+      hint: [
+        'copy the whole command from your quellbot console, under Connections.',
+        'it ends in --host <your instance>, the only server your credential goes to.',
+        'or pass it yourself:  --host https://quellbot.example.com  (or set QUELLBOT_HOST)',
+      ].join('\n'),
+    };
+  }
+  let url;
+  try { url = new URL(raw); } catch {
+    return { error: `"${raw}" is not a URL.`, hint: 'pass your instance address, for example --host https://quellbot.example.com' };
+  }
+  const local = LOCAL_HOSTS.has(url.hostname) || url.hostname.endsWith('.localhost');
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && local)) {
+    return {
+      error: `refusing to send a credential to ${url.protocol}//${url.host}: it is not https.`,
+      hint: 'use your instance\'s https address. plain http is only allowed for localhost.',
+    };
+  }
+  if (url.username || url.password || url.search || url.hash) {
+    return { error: 'the host must be a plain address, without credentials, a query or a fragment.', hint: 'for example --host https://quellbot.example.com' };
+  }
+  return { base: `${url.origin}${url.pathname}`.replace(/\/+$/, '') };
+}
+
 async function main() {
   const argv = process.argv.slice(2);
   if (argv.includes('-h') || argv.includes('--help')) usage(0);
   const valueOf = (n) => { const i = argv.indexOf(`--${n}`); return i >= 0 ? argv[i + 1] : undefined; };
-  const host = valueOf('host') || process.env.QUELLBOT_HOST || DEFAULT_HOST;
+  const rawHost = valueOf('host') || process.env.QUELLBOT_HOST || '';
   const positional = argv.filter((a) => !a.startsWith('--') && a !== valueOf('host'));
   const what = positional[0];
   const connectCode = positional[1] || valueOf('code') || process.env.QUELLBOT_CODE;
@@ -451,16 +491,27 @@ async function main() {
 
   head(`quellbot connect ${what}`);
 
-  if (!connectCode) {
-    bad('missing your connect code.');
+  const checked = checkHost(rawHost);
+  if (checked.error) {
+    bad(checked.error);
     cont();
-    cont(`${C.dim}open the console under Connections, hit "Get my connect command",${C.x}`);
-    cont(`${C.dim}and paste the line it shows. the code is what identifies you.${C.x}`);
+    for (const l of checked.hint.split('\n')) cont(`${C.dim}${l}${C.x}`);
     foot('nothing was connected.');
     say('');
     process.exit(1);
   }
-  step(`connecting ${LANES[what]} to ${host.replace(/^https?:\/\//, '')}`);
+  const host = checked.base;
+
+  if (!connectCode) {
+    bad('missing your connect code.');
+    cont();
+    cont(`${C.dim}open your quellbot console under Connections, get the connect command,${C.x}`);
+    cont(`${C.dim}and paste the whole line it shows. the code is what identifies you.${C.x}`);
+    foot('nothing was connected.');
+    say('');
+    process.exit(1);
+  }
+  step(`connecting ${LANES[what]} to ${host}`);
 
   const cred = await gather(what);
   if (cred.error) {
@@ -472,6 +523,9 @@ async function main() {
   }
   step(cred.label);
 
+  // Say where the secret is going immediately before it goes, so a wrong or
+  // unexpected host is visible in the log of the very run that used it.
+  step(`sending the credential to ${C.b}${host}${C.x}`);
   try {
     const { status, body } = await post(host, connectCode, { kind: cred.kind, secret: cred.secret });
     if (status === 200) {
@@ -493,4 +547,8 @@ async function main() {
   }
 }
 
-main().catch((e) => { bad(e.message); process.exit(1); });
+// Run only as a command, so a test can import checkHost without starting a run.
+const invoked = process.argv[1] ? realpathSync(process.argv[1]) : '';
+if (invoked === fileURLToPath(import.meta.url)) {
+  main().catch((e) => { bad(e.message); process.exit(1); });
+}

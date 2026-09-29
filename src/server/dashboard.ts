@@ -20,6 +20,7 @@ const TOKENS_CSS = readFileSync(new URL('./assets/tokens.css', import.meta.url),
 import { signCookie, verifyCookie, generateToken, timingSafeEqualStr } from '../shared/crypto.ts';
 import { verifyClaudeCredential, verifyCodexCredential, verifyFly } from '../shared/verify.ts';
 import { connectCredential, type ConnectKind } from '../tenant/connect-credential.ts';
+import { resolveFreshCodexCredential } from '../tenant/codex-refresh.ts';
 import { laneStaticModels, laneEfforts, DEFAULT_CODEX_EFFORT } from '../shared/lane.ts';
 import { DEFAULT_REPO_URL, issuesUrl } from '../shared/project.ts';
 import { readCappedBody } from './body.ts';
@@ -165,6 +166,30 @@ export interface DashboardDeps {
    */
   deploymentRunner?: boolean;
   log?: (m: string) => void;
+}
+
+/**
+ * Test a stored ChatGPT connection the way a run would use it: through the
+ * shared refresh path, with its per-account lock and compare-and-swap
+ * writeback, so a test never spends the rotating refresh token behind a run's
+ * back. The id_token's expiry says nothing here: it lapses within hours while
+ * the refresh token keeps the connection alive, so reading it reported healthy
+ * connections as expired.
+ */
+async function testStoredChatgpt(tenant: TenantStore, login: string): Promise<{ ok: boolean; detail: string }> {
+  const r = await resolveFreshCodexCredential(tenant, login);
+  if (r.status === 'none') return { ok: false, detail: 'No ChatGPT connection is stored for this account.' };
+  if (r.status === 'rejected') {
+    return { ok: false, detail: `${r.detail} Get a fresh connect command above and run it to reconnect.` };
+  }
+  switch (r.check?.status) {
+    case 'refreshed':
+      return { ok: true, detail: 'OpenAI accepted a refresh of this ChatGPT connection just now.' };
+    case 'unavailable':
+      return { ok: false, detail: `Could not check with OpenAI: ${r.check.detail} The connection is kept and is checked again before the next run.` };
+    default:
+      return { ok: true, detail: 'This ChatGPT connection is current. It is refreshed with OpenAI when needed, before a run uses it.' };
+  }
 }
 
 /** The account-credential forms on the Connections page. */
@@ -556,8 +581,8 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       if (secret) return json(res, 200, await verifyCodexCredential(kind, secret)), true;
       const c = deps.tenant.resolveCodexCredential(login);
       if (!c) return json(res, 200, { ok: false, detail: 'Enter a key or token above, or connect one, then test.' }), true;
-      const ckind = c.kind === 'chatgpt_token' ? 'chatgpt_token' : 'openai_api_key';
-      return json(res, 200, await verifyCodexCredential(ckind, c.secret)), true;
+      if (c.kind === 'chatgpt_token') return json(res, 200, await testStoredChatgpt(deps.tenant, login)), true;
+      return json(res, 200, await verifyCodexCredential('openai_api_key', c.secret)), true;
     }
 
     // connect actions
@@ -2035,6 +2060,19 @@ function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot,
   ${reposScript}`;
 }
 
+/**
+ * The connect command exactly as a user should paste it, escaped for HTML.
+ *
+ * It always names this instance with `--host`, taken from the server's own
+ * PUBLIC_URL. The CLI has no default host, and a command without one would
+ * either fail or be completed by hand with the wrong server, sending the
+ * credential somewhere other than this deployment.
+ */
+export function connectCommand(publicUrl: string, target: 'claude' | 'codex' | 'fly', code: string): string {
+  const host = publicUrl.replace(/\/+$/, '');
+  return escapeHtml(`npx quellbot-connect ${target} ${code} --host ${host}`);
+}
+
 async function viewConnections(deps: DashboardDeps, login: string, url: URL): Promise<string> {
   const cred = deps.tenant.accountCredentialInfo(login);
   const fly = deps.tenant.accountFlyInfo(login);
@@ -2069,7 +2107,7 @@ async function viewConnections(deps: DashboardDeps, login: string, url: URL): Pr
     ${cred ? `<div class="credchip mb18"><span class="mono sm ok">${escapeHtml(cred.kind)}</span><span class="mono sm dim">&bull;&bull;&bull;&bull;${escapeHtml(cred.lastFour.replace(/^…/, ''))}</span><span class="ml-a dim sm">${cred.kind === 'claude_oauth_token' ? 'Subscription · flat rate' : 'API key · metered'}</span></div>` : ''}
     <p class="sm">Run one command on the machine where you use Claude Code. It runs <code>claude setup-token</code> for you, you approve in the browser, and the token is connected automatically.</p>
     ${connectCode
-      ? `${copycmd('cl-cmd', `npx quellbot-connect claude ${escapeHtml(connectCode)}`)}<p class="faint sm mt6">Valid for 10 minutes.</p>`
+      ? `${copycmd('cl-cmd', connectCommand(deps.publicUrl, 'claude', connectCode))}<p class="faint sm mt6">Valid for 10 minutes.</p>`
       : mint(cred ? 'Reconnect Claude' : 'Connect Claude')}
     <p class="testline mt10" id="claude-line"></p>
     <details class="mt18"><summary>Paste a token or API key instead</summary>
@@ -2093,7 +2131,7 @@ async function viewConnections(deps: DashboardDeps, login: string, url: URL): Pr
     ${codexRejectedAt ? `<div class="banner bad"><div class="ico">${icon('circle-alert', 16)}</div><div class="msg">OpenAI rejected this ChatGPT connection on ${escapeHtml(codexRejectedAt.toISOString().slice(0, 10))}, so Codex runs are paused. ChatGPT sessions rotate and expire, so reconnect below to resume.</div></div>` : ''}
     <p class="sm">Run one command on the machine where you use Codex. It approves in your browser and connects this account. Nothing to paste back, and your own <code>codex</code> login is untouched.</p>
     ${connectCode
-      ? `${copycmd('cc-cmd', `npx quellbot-connect codex ${escapeHtml(connectCode)}`)}
+      ? `${copycmd('cc-cmd', connectCommand(deps.publicUrl, 'codex', connectCode))}
          <p class="faint sm mt6">Valid for 10 minutes. Swap <code>codex</code> for <code>claude</code> or <code>fly</code> to connect those with the same code.</p>
          <p class="faint sm mt6">On a ChatGPT subscription this uses device-code sign-in, which ChatGPT requires you to enable once under <a href="https://chatgpt.com/#settings/Security" target="_blank" rel="noopener">Settings &rarr; Security</a>. To skip it, set <code>OPENAI_API_KEY</code> before the command and it connects an API key instead.</p>`
       : mint(codex ? 'Reconnect Codex' : 'Connect Codex')}
@@ -2139,7 +2177,7 @@ async function viewConnections(deps: DashboardDeps, login: string, url: URL): Pr
       <div class="callout wide mb16"><b>Why an org token?</b><span>quellbot creates the sandbox app in your org and destroys each machine after about a minute. Your compute, your isolation.</span></div>
       <p class="sm">Run one command on a machine signed in to flyctl. It reads your token and connects this account.</p>
       ${connectCode
-        ? `${copycmd('fly-cmd', `npx quellbot-connect fly ${escapeHtml(connectCode)}`)}<p class="faint sm mt6">Valid for 10 minutes.</p>`
+        ? `${copycmd('fly-cmd', connectCommand(deps.publicUrl, 'fly', connectCode))}<p class="faint sm mt6">Valid for 10 minutes.</p>`
         : mint(fly ? 'Reconnect Fly.io' : 'Connect Fly.io')}
       <details class="mt18"><summary>Paste a token instead</summary>
       <form method="POST" action="/app/api/fly" class="mt10">
@@ -2436,9 +2474,9 @@ function viewSetup(deps: DashboardDeps, login: string, snap: Snapshot, inst: Ins
      ${connectCode
       ? `<input type="radio" name="setuplane" id="sl-claude" class="lanepick" checked><input type="radio" name="setuplane" id="sl-codex" class="lanepick">
          <span class="lanetabs mt12" role="group" aria-label="Model lane"><label for="sl-claude">Claude</label><label for="sl-codex">Codex</label><span class="ind"></span></span>
-         <div class="lanepane" id="pane-su-claude">${copycmd('su-claude', `npx quellbot-connect claude ${escapeHtml(connectCode)}`)}
+         <div class="lanepane" id="pane-su-claude">${copycmd('su-claude', connectCommand(deps.publicUrl, 'claude', connectCode))}
            <p class="faint sm mt6">Run it where you're signed in to Claude. Valid for 10 minutes. Prefer pasting a key? <a href="/app/connections">Connections</a> has that too.</p></div>
-         <div class="lanepane" id="pane-su-codex">${copycmd('su-codex', `npx quellbot-connect codex ${escapeHtml(connectCode)}`)}
+         <div class="lanepane" id="pane-su-codex">${copycmd('su-codex', connectCommand(deps.publicUrl, 'codex', connectCode))}
            <p class="faint sm mt6">Run it where you're signed in to Codex. Valid for 10 minutes. Prefer pasting a key? <a href="/app/connections">Connections</a> has that too.</p></div>
          <a class="btn btnp sm mt12" href="/app/setup">I ran it &middot; verify</a>`
       : `${mint('Get the connect command')}<p class="faint sm mt8">Or paste a key on <a href="/app/connections">Connections</a>.</p>`}`);
@@ -2460,7 +2498,7 @@ function viewSetup(deps: DashboardDeps, login: string, snap: Snapshot, inst: Ins
      ${flyPartial ? `<div class="flywarn"><b>Token valid, but no payment method is linked.</b> Fly won't launch machines without a card on file. Add one under Fly &rarr; Billing, then verify again, nothing is stored until the check passes.</div>` : ''}
      <div class="hr-label tight"><span></span><span class="mono">Or with the Fly CLI</span><span></span></div>
      ${connectCode
-       ? `${copycmd('su-fly', `npx quellbot-connect fly ${escapeHtml(connectCode)}`)}<p class="faint sm mt6">runs where flyctl is signed in &middot; valid for 10 minutes</p>`
+       ? `${copycmd('su-fly', connectCommand(deps.publicUrl, 'fly', connectCode))}<p class="faint sm mt6">runs where flyctl is signed in &middot; valid for 10 minutes</p>`
        : mint('Get the connect command')}`);
 
   const runStep = step(3, 'Fire your first run',

@@ -71,11 +71,13 @@ export async function verifyClaudeCredential(
 /**
  * Verify a Codex (OpenAI) credential is live.
  *  - openai_api_key: GET /v1/models with a Bearer key (no token spend).
- *  - chatgpt_token: a ChatGPT subscription. Codex authenticates headlessly from
- *    the auth.json that `codex login` writes (~/.codex/auth.json), NOT from a
- *    raw token (`codex login --with-access-token` wants an "agent identity JWT"
- *    and rejects a session token). So we validate the auth.json shape here and
- *    check the embedded token's expiry.
+ *  - chatgpt_token: a ChatGPT subscription chain, as the connect CLI mints it
+ *    (`npx quellbot-connect codex`). Codex authenticates headlessly from an
+ *    auth.json holding id_token, access_token and refresh_token, NOT from a raw
+ *    token, so the shape is checked here. Expiry is deliberately not: the
+ *    id_token lapses within hours while the refresh token keeps the chain
+ *    alive, and the chain is refreshed before every run that uses it (see
+ *    tenant/codex-refresh.ts), which is where OpenAI actually decides.
  */
 export async function verifyCodexCredential(
   kind: 'openai_api_key' | 'chatgpt_token',
@@ -83,24 +85,14 @@ export async function verifyCodexCredential(
 ): Promise<VerifyResult> {
   if (!secret) return { ok: false, detail: 'No key or token provided.' };
   if (kind === 'chatgpt_token') {
-    const PASTE = 'Run `codex login` on your machine, then paste the whole contents of ~/.codex/auth.json here (it must include tokens.id_token). Or use an OpenAI API key instead.';
-    const authJson = normalizeCodexAuthJson(secret);
-    if (!authJson) return { ok: false, detail: `This is not a usable codex auth.json. ${PASTE}` };
-    const tokens = (JSON.parse(authJson) as { tokens?: Record<string, unknown> }).tokens ?? {};
-    // id_token is the JWT codex parses; fall back to access_token if it's a JWT.
-    const jwt = typeof tokens['id_token'] === 'string' ? tokens['id_token']
-      : typeof tokens['access_token'] === 'string' ? tokens['access_token'] : '';
-    const parts = jwt.split('.');
-    if (parts.length !== 3) return { ok: true, detail: 'auth.json accepted. It will be confirmed on the first run.' };
-    try {
-      const payload = JSON.parse(Buffer.from(parts[1]!, 'base64url').toString('utf8')) as { exp?: number };
-      if (typeof payload.exp === 'number' && payload.exp < Math.floor(Date.now() / 1000)) {
-        return { ok: false, detail: `This ChatGPT session has expired. Re-run \`codex login\` and paste the refreshed auth.json.` };
-      }
-      return { ok: true, detail: 'ChatGPT (auth.json) looks valid. It will be confirmed on the first run.' };
-    } catch {
-      return { ok: true, detail: 'auth.json accepted. It will be confirmed on the first run.' };
+    if (!normalizeCodexAuthJson(secret)) {
+      return {
+        ok: false,
+        detail: 'This is not a usable ChatGPT credential (a codex auth.json with id_token, access_token and refresh_token). '
+          + 'Connect a ChatGPT subscription by running the connect command the console shows under Connections, Codex, or use an OpenAI API key instead.',
+      };
     }
+    return { ok: true, detail: 'ChatGPT connection accepted. It is refreshed with OpenAI when needed, before a run uses it.' };
   }
   try {
     const res = await fetch(`${OPENAI}/v1/models`, { headers: { Authorization: `Bearer ${secret}` } });

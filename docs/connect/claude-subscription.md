@@ -39,7 +39,7 @@ sequenceDiagram
 
   You->>CP: Connections, Connect Claude
   CP-->>You: command with a code (10 min)
-  You->>CLI: run it with --host
+  You->>CLI: run it
   CLI->>CC: start
   CC->>A: browser sign-in
   You->>A: approve
@@ -55,16 +55,10 @@ sequenceDiagram
 1. **Get a connect code.** Open the console, go to **Connections**, select the **Claude** tab and press **Connect Claude**. The page shows a command like this, valid for 10 minutes:
 
    ```sh
-   npx quellbot-connect claude ABCD-2345
-   ```
-
-2. **Run it on the machine where you use Claude, pointed at your server.** The command the console shows does not include your server's address, and without one the CLI posts to an old hosted address that does not apply to a self-hosted install. Always add `--host`:
-
-   ```sh
    npx quellbot-connect claude ABCD-2345 --host https://quellbot.example.com
    ```
 
-   Or set it once for your shell:
+2. **Run it on the machine where you use Claude.** `--host` is your server's address, filled in by the console, and the only place the token is sent. The CLI refuses to run without it. To give it yourself instead, set it once for your shell:
 
    ```sh
    export QUELLBOT_HOST=https://quellbot.example.com
@@ -177,7 +171,7 @@ Every stored credential is encrypted with `SECRET_KEY`. If it changes, quellbot 
 
 **"That code is expired or wrong."** Codes last 10 minutes, and pressing **Connect Claude** again replaces the previous one. Get a fresh command from **Connections**.
 
-**The CLI connects to a server that is not yours, or cannot reach it.** The CLI was not told where your server is. Add `--host https://<your-server>` or set `QUELLBOT_HOST`. See [The connect CLI](/connect/cli#point-it-at-your-server).
+**The CLI stops with "no quellbot host given", or prints a server that is not yours.** Paste the whole command from the console, which ends in `--host` with your server's address, and check `QUELLBOT_HOST` in your shell. See [The connect CLI](/connect/cli#point-it-at-your-server).
 
 **Connections shows Connected, but runs say no model credential is available.** The server's `SECRET_KEY` changed since the token was saved, so it can no longer be decrypted. Put the old `SECRET_KEY` back, or reconnect.
 :::

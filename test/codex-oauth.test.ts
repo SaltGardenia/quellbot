@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { jwtExpiryMs, needsRefresh, isRefreshable, refreshCodexAuth, parseCodexAuth } from '../src/shared/codex-oauth.ts';
 import { resolveFreshCodexCredential, _resetInFlight } from '../src/tenant/codex-refresh.ts';
 import { TenantStore } from '../src/tenant/store.ts';
+import { handleDashboard } from '../src/server/dashboard.ts';
+import { fakeReq, fakeRes, makeDeps, withAccount } from './dashboard-harness.ts';
 
 const jwt = (payload: Record<string, unknown>): string =>
   `x.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.y`;
@@ -205,4 +207,61 @@ test('codex-refresh: a chain missing refresh_token is rejected rather than half-
   // codex itself refuses to load a chain without the full token set, so we must
   // not hand it one and call it success.
   assert.equal(r.status, 'rejected');
+});
+
+/**
+ * The console's Test connection on a stored ChatGPT chain. It goes through the
+ * same refresh path a run uses (lock plus compare-and-swap writeback) rather
+ * than reading the id_token's expiry, which lapses within hours and used to
+ * report healthy connections as expired.
+ */
+async function testConnection(tenant: TenantStore, reply: { status: number; body: string }) {
+  _resetInFlight();
+  const calls: string[] = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (_u: string | URL, init?: { body?: string }) => {
+    calls.push(String(init?.body ?? ''));
+    return new Response(reply.body, { status: reply.status });
+  }) as unknown as typeof fetch;
+  try {
+    const res = fakeRes();
+    await handleDashboard(fakeReq('GET', '/app/api/test/codex', { login: 'acme' }), res, makeDeps(tenant));
+    return { result: JSON.parse(res.body) as { ok: boolean; detail: string }, calls };
+  } finally {
+    globalThis.fetch = real;
+  }
+}
+
+const nowSec = (): number => Math.floor(Date.now() / 1000);
+const chain = (accessExp: number): string => JSON.stringify({
+  OPENAI_API_KEY: null,
+  tokens: { id_token: jwt({ exp: 1_000_000 }), access_token: jwt({ exp: accessExp }), refresh_token: 'r1', account_id: 'acct_1' },
+});
+
+test('test connection: a chain due for refresh is refreshed with OpenAI and the rotation is stored', async () => {
+  const t = withAccount('acme');
+  t.setCodexCredential('acme', 'chatgpt_token', chain(nowSec() - 60));
+  const { result, calls } = await testConnection(t, { status: 200, body: JSON.stringify({ access_token: jwt({ exp: nowSec() + 3600 }), refresh_token: 'r2' }) });
+  assert.equal(calls.length, 1, 'OpenAI was actually asked');
+  assert.equal(result.ok, true);
+  assert.match(result.detail, /accepted a refresh/);
+  assert.equal(parseCodexAuth(t.resolveCodexCredential('acme')!.secret)!.tokens?.refresh_token, 'r2', 'the rotated chain is written back');
+});
+
+test('test connection: a lapsed id_token with a live access token is current, not expired', async () => {
+  const t = withAccount('acme');
+  t.setCodexCredential('acme', 'chatgpt_token', chain(nowSec() + 3600));
+  const { result, calls } = await testConnection(t, { status: 500, body: '' });
+  assert.equal(calls.length, 0, 'no refresh is spent while the access token is valid');
+  assert.equal(result.ok, true);
+  assert.doesNotMatch(result.detail, /expired/i);
+});
+
+test('test connection: a refresh token OpenAI rejects says to run the connect command again', async () => {
+  const t = withAccount('acme');
+  t.setCodexCredential('acme', 'chatgpt_token', chain(nowSec() - 60));
+  const { result } = await testConnection(t, { status: 400, body: '{"error":"invalid_grant"}' });
+  assert.equal(result.ok, false);
+  assert.match(result.detail, /connect command/);
+  assert.ok(t.codexRejectedAt('acme'), 'the rejection is latched like a run would latch it');
 });

@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { renderConsole } from '../src/server/dashboard.ts';
+import { renderConsole, handleDashboard } from '../src/server/dashboard.ts';
 import { TenantStore } from '../src/tenant/store.ts';
-import { fakeData } from './dashboard-harness.ts';
+import { fakeData, fakeReq, fakeRes, makeDeps, withAccount } from './dashboard-harness.ts';
 
 function ctx(lanes: { claude: boolean; codex: boolean }, urlStr = 'http://x/app/connections') {
   const tenant = new TenantStore('k');
@@ -30,11 +30,43 @@ test('render: an unconnected lane is not selectable', async () => {
   assert.doesNotMatch(html, /<option value="claude"[^>]*disabled/, 'claude is connected, so selectable');
 });
 
-test('render: once a code is issued, each lane shows a command ready to run', async () => {
-  const html = await renderConsole('conn', ctx({ claude: true, codex: true }, 'http://x/app/connections?code=ABCD-2345') as never);
-  assert.ok(html.includes('npx quellbot-connect codex ABCD-2345'));
-  assert.ok(html.includes('npx quellbot-connect claude ABCD-2345'));
-  assert.ok(html.includes('npx quellbot-connect fly ABCD-2345'));
+/** Every connect command a page shows, as the text inside its copy box. */
+function connectCommands(html: string): string[] {
+  return [...html.matchAll(/<code id="[^"]+">(npx quellbot-connect [^<]*)<\/code>/g)].map((m) => m[1]!);
+}
+
+test('render: once a code is issued, each lane shows a command ready to run, naming this instance', async () => {
+  const c = ctx({ claude: true, codex: true }, 'http://x/app/connections?code=ABCD-2345');
+  // A trailing slash on PUBLIC_URL must not leak into the pasted command.
+  (c.deps as { publicUrl: string }).publicUrl = 'https://quellbot.example.com/';
+  const cmds = connectCommands(await renderConsole('conn', c as never));
+  assert.deepEqual(cmds.sort(), [
+    'npx quellbot-connect claude ABCD-2345 --host https://quellbot.example.com',
+    'npx quellbot-connect codex ABCD-2345 --host https://quellbot.example.com',
+    'npx quellbot-connect fly ABCD-2345 --host https://quellbot.example.com',
+  ]);
+});
+
+test('setup: every connect command on Get started names this instance', async () => {
+  // The model step shows Claude and Codex commands; once a model is connected
+  // the Fly step shows its own. Render both states so no command is missed.
+  const host = 'https://quellbot.example.com';
+  const render = async (tenant: TenantStore): Promise<string[]> => {
+    const deps = makeDeps(tenant);
+    deps.publicUrl = host;
+    const res = fakeRes();
+    await handleDashboard(fakeReq('GET', '/app/setup?code=ABCD-2345', { login: 'acme' }), res, deps);
+    return connectCommands(res.body);
+  };
+  const fresh = await render(withAccount('acme'));
+  const withModel = withAccount('acme');
+  withModel.setAccountCredential('acme', 'anthropic_api_key', 'sk-ant-test');
+  const later = await render(withModel);
+  assert.deepEqual(fresh.sort(), [
+    `npx quellbot-connect claude ABCD-2345 --host ${host}`,
+    `npx quellbot-connect codex ABCD-2345 --host ${host}`,
+  ]);
+  assert.deepEqual(later, [`npx quellbot-connect fly ABCD-2345 --host ${host}`]);
 });
 
 test('render: connecting a lane is the primary action, pasting is not', async () => {

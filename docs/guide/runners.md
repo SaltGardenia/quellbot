@@ -40,7 +40,8 @@ Two ways, both under **Console → Connections** (or the Get started page):
 ```
 ```bash [With the Fly CLI]
 # Signed in to flyctl on your machine? One command connects it:
-npx quellbot-connect fly <code-from-the-console>
+# Paste the command the console shows; it names your server with --host.
+npx quellbot-connect fly <code-from-the-console> --host https://<your-server>
 ```
 :::
 

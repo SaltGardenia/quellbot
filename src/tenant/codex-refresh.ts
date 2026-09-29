@@ -22,8 +22,18 @@ export interface FreshCodexCredential {
   kind: string;
 }
 
+/**
+ * What the refresh step found for a ChatGPT chain, so a caller that wants to
+ * report on the connection (the console's Test connection) can say whether
+ * OpenAI was actually asked. Absent for API keys, which never refresh.
+ */
+export type CodexRefreshCheck =
+  | { status: 'refreshed' } // OpenAI accepted the refresh token just now
+  | { status: 'current' } // the access token is still valid, no call needed
+  | { status: 'unavailable'; detail: string }; // OpenAI could not be reached
+
 export type CodexResolveResult =
-  | { status: 'ok'; cred: FreshCodexCredential }
+  | { status: 'ok'; cred: FreshCodexCredential; check?: CodexRefreshCheck }
   | { status: 'none' } // nothing connected
   | { status: 'rejected'; detail: string }; // needs reconnect (latched)
 
@@ -91,12 +101,12 @@ async function doResolve(tenant: TenantStore, login: string, deps: RefreshDeps):
       // CAS: only persist if nobody rotated the chain while we were away.
       if (tenant.updateCodexSecretIfUnchanged(login, cred.secret, next)) {
         log(`[codex] refreshed OAuth chain for @${login}`);
-        return { status: 'ok', cred: { secret: next, kind: cred.kind } };
+        return { status: 'ok', cred: { secret: next, kind: cred.kind }, check: { status: 'refreshed' } };
       }
       // Someone else won; their chain is newer than ours, so use it.
       log(`[codex] refresh raced for @${login}; using the newer stored chain`);
       const reread = tenant.resolveCodexCredential(login);
-      return reread ? { status: 'ok', cred: reread } : { status: 'none' };
+      return reread ? { status: 'ok', cred: reread, check: { status: 'refreshed' } } : { status: 'none' };
     }
     case 'rejected':
       tenant.markCodexRejected(login);
@@ -105,8 +115,9 @@ async function doResolve(tenant: TenantStore, login: string, deps: RefreshDeps):
     case 'unavailable':
       // Transient: keep the current credential rather than failing the run.
       log(`[codex] refresh unavailable for @${login} (${outcome.detail}); using the current chain`);
-      return { status: 'ok', cred };
+      return { status: 'ok', cred, check: { status: 'unavailable', detail: outcome.detail } };
     case 'not_needed':
+      return { status: 'ok', cred, check: { status: 'current' } };
     case 'not_refreshable':
     default:
       return { status: 'ok', cred };

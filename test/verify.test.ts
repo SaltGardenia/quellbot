@@ -14,16 +14,18 @@ test('verifyCodexCredential: rejects an empty secret', async () => {
   assert.equal(r.ok, false);
 });
 
-// ChatGPT auth is the auth.json `codex login` writes, NOT a raw token: the CLI's
-// --with-access-token wants an "agent identity JWT" and rejects a session token.
-// codex hard-requires tokens.id_token and parses it as a JWT.
+// ChatGPT auth is a codex auth.json chain (what the connect CLI mints), NOT a raw
+// token: the CLI's --with-access-token wants an "agent identity JWT" and rejects
+// a session token. codex hard-requires tokens.id_token and parses it as a JWT.
 const authJson = (idToken: string): string =>
   JSON.stringify({ OPENAI_API_KEY: null, tokens: { id_token: idToken, access_token: 'acc', refresh_token: 'r', account_id: 'acct_1' }, last_refresh: '2026-01-01T00:00:00Z' });
 
-test('verifyCodexCredential: a raw token (not auth.json) is rejected with paste guidance', async () => {
+test('verifyCodexCredential: a raw token (not auth.json) is rejected, pointing at the connect command', async () => {
   const r = await verifyCodexCredential('chatgpt_token', jwt({ exp: 4_000_000_000 }));
   assert.equal(r.ok, false);
   assert.match(r.detail, /auth\.json/i);
+  assert.match(r.detail, /connect command/);
+  assert.doesNotMatch(r.detail, /codex login|paste/i, 'no longer sends people to copy their own chain');
 });
 
 test('verifyCodexCredential: junk is rejected', async () => {
@@ -32,10 +34,13 @@ test('verifyCodexCredential: junk is rejected', async () => {
   assert.match(r.detail, /auth\.json/i);
 });
 
-test('verifyCodexCredential: auth.json with an expired session is rejected', async () => {
+test('verifyCodexCredential: a lapsed id_token is not "expired" while a refresh token can renew it', async () => {
+  // The id_token lasts hours; the refresh token keeps the chain alive, and the
+  // chain is refreshed before use. Reading the id_token alone called healthy
+  // connections dead.
   const r = await verifyCodexCredential('chatgpt_token', authJson(jwt({ exp: 1_000_000 }))); // long past
-  assert.equal(r.ok, false);
-  assert.match(r.detail, /expired/i);
+  assert.equal(r.ok, true);
+  assert.doesNotMatch(r.detail, /expired/i);
 });
 
 test('verifyCodexCredential: auth.json with a live session is accepted', async () => {

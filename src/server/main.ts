@@ -690,7 +690,7 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
       // Key the remedy off WHICH credential is in play: a rejected subscription
       // has no API-key dashboard to rotate in, it needs reconnecting.
       const body = codexResolved.status === 'rejected'
-        ? `### quellbot\n\nOpenAI rejected this account's **ChatGPT connection**, so the Codex lane can't run. ChatGPT sessions expire and their refresh token rotates, so this one needs reconnecting: run \`codex login\` and reconnect under **Connections → Codex**, then re-trigger.`
+        ? `### quellbot\n\nOpenAI rejected this account's **ChatGPT connection**, so the Codex lane can't run. ChatGPT sessions expire and their refresh token rotates, so this one needs reconnecting: get the connect command under **Connections → Codex** in the console (${PUBLIC_URL.replace(/\/+$/, '')}/app/connections), run it, then re-trigger.`
         : '### quellbot\n\nThis repository is set to the **Codex lane**, but no Codex (OpenAI) account is connected. Connect one in the console under **Connections → Codex**, or switch the repo back to the Claude lane, then re-trigger.';
       await github.createIssueComment(issueNumber, body).catch(() => {});
       console.log(`[process] ${owner}/${repo}#${issueNumber} refused: codex ${codexResolved.status} for @${accountLogin}`);
@@ -1219,7 +1219,7 @@ async function processPrReview(payload: IssuesPayload, reReview = false): Promis
     if (tenant.getLane(accountLogin, repoFullName) === 'codex') {
       const health = await resolveFreshCodexCredential(tenant, accountLogin);
       if (health.status === 'rejected') {
-        const msg = `### quellbot\n\nI couldn't review: ${health.detail}\n\nChatGPT sessions rotate and expire, so this needs reconnecting rather than a key rotation:\n\n\`\`\`bash\nnpx quellbot-connect codex\n\`\`\`\n\nOr reconnect under **Connections → Codex** in the console.\n\n<sub>quellbot · advisory.</sub>`;
+        const msg = `### quellbot\n\nI couldn't review: ${health.detail}\n\nChatGPT sessions rotate and expire, so this needs reconnecting rather than a key rotation: get the connect command under **Connections → Codex** in the console (${PUBLIC_URL.replace(/\/+$/, '')}/app/connections) and run it. It names this instance with \`--host\`, so the new credential comes straight back here.\n\n<sub>quellbot · advisory.</sub>`;
         await editOrComment(github, prNumber, progressId, msg);
         console.log(`[review] ${repoFullName}#${prNumber} skipped: codex credential rejected for @${accountLogin}`);
         return;
@@ -1842,11 +1842,10 @@ const server = createServer((req, res) => {
       .catch(() => json(res, 400, { error: 'bad_body' }));
     return;
   }
-  // Feature 009: `npx quellbot connect` delivers a credential it minted locally.
-  // Identity is the user's OWN GitHub CLI token (`gh auth token`) sent as the
-  // bearer: they are already authenticated to GitHub, so there is no pairing
-  // code, no callback server, and no second login. The token is used once here
-  // to learn the login and is never stored.
+  // `npx quellbot-connect <target> <CODE> --host <PUBLIC_URL>` delivers a
+  // credential it minted on the user's machine. The bearer is the short-lived
+  // connect code the console issued to one signed-in account: it names the
+  // account and is checked here, and nothing else identifies the caller.
   if (req.method === 'POST' && path === '/api/connect') {
     // Unauthenticated until the code is checked, and every attempt verifies the
     // submitted credential upstream, so this is both the costliest anonymous

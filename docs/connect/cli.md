@@ -2,7 +2,7 @@
 
 `quellbot-connect` is a small command-line tool that moves a credential from your machine into your quellbot server without pasting secrets into a browser. It runs the provider's own sign-in where you already use Claude, Codex or Fly, and sends the result to your server with a short-lived code from the console.
 
-This page covers pointing it at your own server, getting a code, each of its commands, every flag and variable it reads, and exactly what it sends.
+This page covers how it finds your server, getting a code, each of its commands, every flag and variable it reads, and exactly what it sends.
 
 ## How it works
 
@@ -16,7 +16,7 @@ sequenceDiagram
 
   You->>CP: Connections, Connect ...
   CP-->>You: code, 10 minutes
-  You->>CLI: npx quellbot-connect <target> <CODE> --host ...
+  You->>CLI: npx quellbot-connect <target> <CODE> --host <your server>
   CLI->>P: sign in or mint a token
   P-->>CLI: credential
   CLI->>CP: POST /api/connect<br/>Bearer CODE, {kind, secret}
@@ -40,9 +40,7 @@ npx quellbot-connect <target> <CODE> --host https://<your-server>
 
 ## Point it at your server
 
-::: warning Always pass your server's address
-The CLI's built-in default host is the address of a hosted console that is no longer offered. On a self-hosted install that default is always wrong, and the command the console shows you does not include your address. Add `--host`, or set `QUELLBOT_HOST`, every time.
-:::
+The host is required and has no default: the CLI only ever sends a credential to the server you name. The command the console shows already ends in `--host` with your server's address, taken from the server's own `PUBLIC_URL`, so pasting it whole is enough. To give the host yourself:
 
 ```sh
 # one command
@@ -53,21 +51,32 @@ export QUELLBOT_HOST=https://quellbot.example.com
 npx quellbot-connect claude ABCD-2345
 ```
 
-`--host` wins over `QUELLBOT_HOST`. Write it as `--host <url>` with a space: the `--host=<url>` form is not read. Use your server's `https://` address; `http://` is only sensible for a server on your own machine during development, for example `--host http://localhost:8788`.
+`--host` wins over `QUELLBOT_HOST`. Write it as `--host <url>` with a space: the `--host=<url>` form is not read.
 
-The CLI prints the host it is sending to on its second line, so you can check it before anything is sent:
+| Host | What the CLI does |
+| --- | --- |
+| Neither `--host` nor `QUELLBOT_HOST` | Stops before signing in to anything, and tells you to copy the command from your console under Connections |
+| An `https://` address | Uses it |
+| An `http://` address on this machine (`localhost`, `127.0.0.1`, `::1`) | Uses it, for development, for example `--host http://localhost:8788` |
+| Any other `http://` address | Refuses it: a credential never travels unencrypted |
+
+The CLI prints the host on its second line, and again just before it sends the credential, so you can check it:
 
 ```text
 ┌  quellbot connect claude
 │
-◇  connecting Claude (Anthropic) to quellbot.example.com
+◇  connecting Claude (Anthropic) to https://quellbot.example.com
+│
+◇  using the token from $CLAUDE_CODE_OAUTH_TOKEN
+│
+◇  sending the credential to https://quellbot.example.com
 ```
 
 ## Get a code
 
 1. Open the console and go to **Connections**.
 2. Press **Connect Claude**, **Connect Codex** or **Connect Fly.io** (the buttons read **Reconnect** when something is already connected). On the **Get started** page the button is **Get the connect command**.
-3. The page shows the command with a code such as `ABCD-2345`.
+3. The page shows the whole command, with a code such as `ABCD-2345` and `--host` set to your server.
 
 | Rule | Detail |
 | --- | --- |
@@ -145,7 +154,7 @@ The server creates the sandbox app on your first run, named `<account>-quellbot-
 
 | Flag | Meaning |
 | --- | --- |
-| `--host <url>` | Your quellbot server. Overrides `QUELLBOT_HOST` |
+| `--host <url>` | Your quellbot server. Required, unless `QUELLBOT_HOST` is set, which it overrides. Must be `https://`, or `http://` on this machine |
 | `--code <CODE>` | The connect code, if not given as the second argument |
 | `-h`, `--help` | Print usage and exit |
 
@@ -153,7 +162,7 @@ The server creates the sandbox app on your first run, named `<account>-quellbot-
 
 | Variable | Used by | Effect |
 | --- | --- | --- |
-| `QUELLBOT_HOST` | all | Your server, when `--host` is not given |
+| `QUELLBOT_HOST` | all | Your server, when `--host` is not given. One of the two is required |
 | `QUELLBOT_CODE` | all | The connect code, when not given on the command line |
 | `CLAUDE_CODE_OAUTH_TOKEN` | `claude` | Send this subscription token instead of running `claude setup-token` |
 | `ANTHROPIC_API_KEY` | `claude` | Send this API key (only when `CLAUDE_CODE_OAUTH_TOKEN` is not set) |
@@ -165,7 +174,7 @@ The server creates the sandbox app on your first run, named `<account>-quellbot-
 | Code | Meaning |
 | --- | --- |
 | `0` | Connected, or help was printed |
-| `1` | Nothing was connected: a missing code, a failed sign-in, a rejected credential or an unreachable server |
+| `1` | Nothing was connected: a missing or refused host, a missing code, a failed sign-in, a rejected credential or an unreachable server |
 | `130` | Cancelled with Ctrl+C. The provider's sign-in is stopped too |
 
 ## What it sends
@@ -194,17 +203,22 @@ Content-Type: application/json
 
 - Install anything, or write anything outside a temporary folder that it deletes.
 - Read or change your existing Claude, Codex or Fly logins. The Claude and Fly paths mint new tokens; the Codex path signs in separately.
-- Send the credential anywhere except the host you gave it.
+- Send the credential anywhere except the host you gave it, or guess a host when you gave none.
+- Send a credential over plain `http://` to another machine.
 - Store the credential on your machine.
 
 ::: check
 1. The last lines read `saved <kind> credential to account @<account>` and `done.`
-2. The host on the second line is your server.
+2. The host on the second line, and on the `sending the credential to` line, is your server.
 3. **Connections** in the console shows the credential as **Connected**, with the same last four characters.
 :::
 
 ::: trouble
-**The second line names a host that is not your server, or "could not reach" one you do not recognise.** The CLI used its built-in default host. Add `--host https://<your-server>` or set `QUELLBOT_HOST`.
+**"no quellbot host given".** Neither `--host` nor `QUELLBOT_HOST` was set. Copy the whole command from your console under **Connections**; it ends in `--host` with your server's address.
+
+**"refusing to send a credential to http://...: it is not https".** Use your server's `https://` address. Plain `http://` is only accepted for `localhost`.
+
+**The host the CLI prints is not your server.** `QUELLBOT_HOST` in your shell points somewhere else, or the server's `PUBLIC_URL` is wrong, so the console printed the wrong address. Press Ctrl+C before it sends, then fix `QUELLBOT_HOST` or `PUBLIC_URL`.
 
 **"could not reach https://your-server: fetch failed".** The address is wrong, the server is down, or its certificate is not trusted by your machine. Open `https://<your-server>/healthz` in a browser to check.
 

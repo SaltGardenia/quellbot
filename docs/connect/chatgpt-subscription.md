@@ -40,7 +40,7 @@ sequenceDiagram
 
   You->>CP: Connections, Connect Codex
   CP-->>You: command with a code (10 min)
-  You->>CLI: run it with --host
+  You->>CLI: run it
   CLI->>CLI: throwaway CODEX_HOME
   CLI->>CX: start
   CX->>O: ask for a device code
@@ -60,14 +60,10 @@ sequenceDiagram
 1. **Get a connect code.** Open the console, go to **Connections**, select the **Codex** tab and press **Connect Codex**. The page shows a command like this, valid for 10 minutes:
 
    ```sh
-   npx quellbot-connect codex ABCD-2345
-   ```
-
-2. **Run it with your server's address.** The command the console shows does not include your server's address, and without one the CLI posts to an old hosted address that does not apply to a self-hosted install. Always add `--host`, or set `QUELLBOT_HOST`:
-
-   ```sh
    npx quellbot-connect codex ABCD-2345 --host https://quellbot.example.com
    ```
+
+2. **Run it.** `--host` is your server's address, filled in by the console, and the only place the credential is sent. The CLI refuses to run without it. See [The connect CLI](/connect/cli#point-it-at-your-server).
 
 3. **Approve in the browser.** The CLI runs `codex login --device-auth` in a temporary folder and opens the page Codex prints. Enter the one-time code shown in your terminal, sign in with the ChatGPT account whose subscription quellbot should use, and approve.
 
@@ -177,13 +173,7 @@ A successful refresh, a writeback, or OpenAI being briefly unreachable all leave
 
 I couldn't review: This ChatGPT connection was rejected by OpenAI and needs reconnecting.
 
-ChatGPT sessions rotate and expire, so this needs reconnecting rather than a key rotation:
-
-```bash
-npx quellbot-connect codex
-```
-
-Or reconnect under **Connections → Codex** in the console.
+ChatGPT sessions rotate and expire, so this needs reconnecting rather than a key rotation: get the connect command under **Connections → Codex** in the console (https://quellbot.example.com/app/connections) and run it. It names this instance with `--host`, so the new credential comes straight back here.
 
 <sub>quellbot · advisory.</sub>
 
@@ -193,7 +183,7 @@ Or reconnect under **Connections → Codex** in the console.
 - A **plan or build** posts a comment on the issue asking you to reconnect under **Connections, Codex**, then re-trigger.
 - **CI triage** and **replies** are skipped, and the server log says why.
 
-The latch clears the moment you connect a new chain. The command in the comment has no code: get a fresh one from **Connections, Codex** and add `--host`.
+The latch clears the moment you connect a new chain. Get a fresh command from **Connections, Codex** and run it.
 
 ### What it never does
 
@@ -205,7 +195,7 @@ The latch clears the moment you connect a new chain. The command in the comment 
 
 ## Rotate and revoke
 
-**Rotate or reconnect**: press **Reconnect Codex** on **Connections, Codex** and run the new command with `--host`. The new chain replaces the old one and clears any rejection. There is nothing to rotate by hand while it works: quellbot refreshes it by itself.
+**Rotate or reconnect**: press **Reconnect Codex** on **Connections, Codex** and run the new command. The new chain replaces the old one and clears any rejection. There is nothing to rotate by hand while it works: quellbot refreshes it by itself.
 
 **Disconnect**: on the Codex tab, open **Use an OpenAI API key instead** and press **Disconnect**. Runs on the Codex lane stop until a credential is connected again.
 
@@ -237,5 +227,5 @@ The latch clears the moment you connect a new chain. The command in the comment 
 
 **"That code is expired or wrong."** Codes last 10 minutes, and pressing **Connect Codex** again replaces the previous one. Get a fresh command.
 
-**The CLI connects to the wrong server.** Add `--host https://<your-server>` or set `QUELLBOT_HOST`. See [The connect CLI](/connect/cli#point-it-at-your-server).
+**The CLI stops with "no quellbot host given", or prints a server that is not yours.** Paste the whole command from the console, which ends in `--host` with your server's address, and check `QUELLBOT_HOST` in your shell. See [The connect CLI](/connect/cli#point-it-at-your-server).
 :::
