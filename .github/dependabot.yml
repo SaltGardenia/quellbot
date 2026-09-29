@@ -32,7 +32,10 @@ updates:
 
   # The control-plane image (Dockerfile) and the runner image (sandbox/Dockerfile).
   # The Node major version is a deliberate LTS choice, so only minor and patch
-  # updates of the base image are proposed.
+  # updates of the base image are proposed. The sandbox base is pinned by digest,
+  # and Dependabot also bumps that digest when node:22-slim is rebuilt. The agent
+  # CLI versions are build args in sandbox/Dockerfile, which Dependabot cannot
+  # see; that file says how to bump them.
   - package-ecosystem: docker
     directories: [/, /sandbox]
     schedule:

@@ -9,6 +9,7 @@
  * but treat as connected.
  */
 import { normalizeCodexAuthJson } from './codex-cli.ts';
+import { CLAUDE_PING_MODEL } from './model-catalog.ts';
 
 const ANTHROPIC = 'https://api.anthropic.com';
 const OPENAI = 'https://api.openai.com';
@@ -20,9 +21,6 @@ export interface VerifyResult {
   detail: string;
   meta?: Record<string, unknown>;
 }
-
-/** A cheap, currently-valid model for a 1-token liveness ping. */
-const PING_MODEL = 'claude-haiku-4-5-20251001';
 
 /**
  * Verify a Claude credential is live.
@@ -54,7 +52,7 @@ export async function verifyClaudeCredential(
         'content-type': 'application/json',
       },
       body: JSON.stringify({
-        model: PING_MODEL,
+        model: CLAUDE_PING_MODEL,
         max_tokens: 1,
         system: "You are Claude Code, Anthropic's official CLI for Claude.",
         messages: [{ role: 'user', content: 'ping' }],

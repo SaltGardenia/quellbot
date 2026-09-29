@@ -1,25 +1,20 @@
 /**
- * Live Claude model catalog. Fetched from Anthropic's /v1/models with the
+ * Live Claude model list. Fetched from Anthropic's /v1/models with the
  * deployment credential and cached in-memory (TTL), so new models appear
- * automatically without a code change. Falls back to a small built-in list
+ * automatically without a code change. Falls back to the model catalog's list
  * only when the API can't be reached (e.g. no credential yet).
  */
+import { knownModels, type CatalogModel } from './model-catalog.ts';
+
 const ANTHROPIC = 'https://api.anthropic.com';
 const OPENAI = 'https://api.openai.com';
 const TTL_MS = 6 * 60 * 60 * 1000;
 
-export interface ModelInfo {
-  id: string;
-  name: string;
-}
+export type ModelInfo = CatalogModel;
 
-// Last-resort list if the API is unreachable. Kept minimal and current; the
-// live fetch supersedes it whenever a credential is available.
-const FALLBACK: ModelInfo[] = [
-  { id: 'claude-opus-5', name: 'Claude Opus 5' },
-  { id: 'claude-sonnet-5', name: 'Claude Sonnet 5' },
-  { id: 'claude-haiku-4-5-20251001', name: 'Claude Haiku 4.5' },
-];
+// Last-resort list if the API is unreachable; the live fetch supersedes it
+// whenever a credential is available.
+const FALLBACK: ModelInfo[] = knownModels('claude');
 
 let cache: { at: number; models: ModelInfo[] } | null = null;
 

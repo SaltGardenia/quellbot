@@ -2,7 +2,26 @@
 # this image, clones the target repo, runs the Claude agent inside, and pushes
 # the fix to a quarantine branch. The image carries the toolchain; all
 # per-run inputs (task, tokens) arrive as environment variables at create time.
-FROM node:22-slim
+#
+# The base image and both agent CLIs are pinned, so two builds of the same
+# commit run the same Node and the same agent versions. Neither CLI has npm
+# dependencies of its own (only exact-pinned platform binaries), so no lockfile
+# is needed. The few apt tools below (git, curl, jq, ripgrep) are deliberately
+# left to the base image's Debian release, so a rebuild picks up its security
+# fixes.
+#
+#   Base image     pinned by digest below. Dependabot (.github/dependabot.yml)
+#                  opens a pull request when node:22-slim gets a new digest.
+#   Agent CLIs     the build args below. To bump one, look up the current
+#                  version and change the default here:
+#                    npm view @anthropic-ai/claude-code version
+#                    npm view @openai/codex version
+#                  A one-off build can also override them:
+#                    docker build --build-arg CLAUDE_CODE_VERSION=x.y.z sandbox
+FROM node:22-slim@sha256:43ac6c60b8f89723f746e8a92ce91abd5017e627ce1ddfe4238355d3a30b772c
+
+ARG CLAUDE_CODE_VERSION=2.1.284
+ARG CODEX_VERSION=0.149.0
 
 RUN apt-get update \
   && apt-get install -y --no-install-recommends git ca-certificates ripgrep curl jq \
@@ -10,7 +29,8 @@ RUN apt-get update \
 
 # Both model lanes ship in the image: the real Claude Code CLI and the OpenAI
 # Codex CLI. The entrypoint picks one via the LANE env var (default claude).
-RUN npm install -g @anthropic-ai/claude-code@latest @openai/codex@0.149.0
+RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@openai/codex@${CODEX_VERSION}" \
+  && npm cache clean --force
 
 # nftables-based egress lockdown would be added here for the hosted,
 # multi-tenant posture (deny-by-default, allow gateway + registries). For a
@@ -20,18 +40,11 @@ RUN useradd -m runner
 COPY entrypoint.sh /usr/local/bin/quellbot-entrypoint
 RUN chmod +x /usr/local/bin/quellbot-entrypoint
 
-# quellbot's house methodology: a fix-discipline skill, a verifier subagent,
-# and the official Claude Code plugins (code-review + language servers) enabled
-# via settings. First-party + offline-friendly (see design/DESIGN + methodology).
+# quellbot's house methodology, vendored in the repo: a fix-discipline skill
+# and a verifier subagent. Nothing is fetched from a plugin marketplace, at
+# build time or at run time.
 COPY --chown=runner:runner claude-home/ /home/runner/.claude/
 
 USER runner
-# Best-effort pre-fetch of the official plugins so runs don't pay for it. If the
-# builder can't reach the marketplace, enabledPlugins fetches them at run time.
-RUN claude plugin marketplace add anthropics/claude-plugins-official 2>/dev/null || true; \
-    claude plugin install code-review@claude-plugins-official -y --scope user 2>/dev/null || true; \
-    claude plugin install typescript-lsp@claude-plugins-official -y --scope user 2>/dev/null || true; \
-    claude plugin install pyright-lsp@claude-plugins-official -y --scope user 2>/dev/null || true
-
 WORKDIR /work
 ENTRYPOINT ["/usr/local/bin/quellbot-entrypoint"]

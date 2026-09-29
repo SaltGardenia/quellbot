@@ -5,6 +5,7 @@
  * controls have a common unit (D6/D8).
  */
 import type { TokenUsage } from '../domain/types.ts';
+import { TIER_MODELS } from './model-catalog.ts';
 
 /** Price per million tokens, in whole US cents. Update deliberately. */
 export interface ModelPrice {
@@ -22,13 +23,13 @@ export const PRICE_TABLE_VERSION = '2026-08-01';
  * resolved by {@link resolveModel} so config can stay tier-based.
  */
 const PRICES: Record<string, ModelPrice> = {
-  'claude-sonnet-5': {
+  [TIER_MODELS.sonnet]: {
     inputPerMTokCents: 300,
     outputPerMTokCents: 1500,
     cacheReadPerMTokCents: 30,
     cacheWritePerMTokCents: 375,
   },
-  'claude-opus-5': {
+  [TIER_MODELS.opus]: {
     inputPerMTokCents: 1500,
     outputPerMTokCents: 7500,
     cacheReadPerMTokCents: 150,
@@ -36,10 +37,7 @@ const PRICES: Record<string, ModelPrice> = {
   },
 };
 
-const TIER_ALIASES: Record<string, string> = {
-  sonnet: 'claude-sonnet-5',
-  opus: 'claude-opus-5',
-};
+const TIER_ALIASES: Readonly<Record<string, string>> = TIER_MODELS;
 
 /** Resolve a tier alias or a concrete model id to a concrete model id. */
 export function resolveModel(tierOrId: string): string {

@@ -27,7 +27,8 @@ import { executeRun } from '../orchestrator/run.ts';
 import { isActive } from '../domain/types.ts';
 import type { PrState } from '../domain/types.ts';
 import { deploymentDefaults } from '../config/resolve.ts';
-import { DEFAULT_CONFIG, modelForTier, validateConfig } from '../config/schema.ts';
+import { DEFAULT_CONFIG, validateConfig } from '../config/schema.ts';
+import { defaultModel } from '../shared/model-catalog.ts';
 import { canTrigger } from '../domain/types.ts';
 import { matchAny } from '../domain/glob.ts';
 import { listModels, listCodexModels } from '../shared/models.ts';
@@ -286,7 +287,7 @@ const FLY_RATE = ((): number | undefined => {
 
 /** The deployment's Claude model default (explicit id, else the configured tier). */
 function claudePlatformDefault(): string {
-  return process.env['DEFAULT_MODEL'] || modelForTier(process.env['DEFAULT_MODEL_TIER'] === 'opus' ? 'opus' : 'sonnet');
+  return defaultModel('claude');
 }
 
 /**

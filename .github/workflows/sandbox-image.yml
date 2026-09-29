@@ -2,9 +2,13 @@ name: Sandbox image
 
 # Builds the quellbot sandbox image and publishes it to GHCR so any user's
 # Fly account can pull it (public), so connecting Fly needs only a token.
+# Pull requests that touch the image build it without publishing, so a broken
+# pin or build step shows up before merge.
 on:
   push:
     branches: [main]
+    paths: ['sandbox/**', '.github/workflows/sandbox-image.yml']
+  pull_request:
     paths: ['sandbox/**', '.github/workflows/sandbox-image.yml']
   workflow_dispatch:
 
@@ -19,6 +23,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        if: github.event_name != 'pull_request'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -27,7 +32,7 @@ jobs:
         with:
           context: ./sandbox
           file: ./sandbox/Dockerfile
-          push: true
+          push: ${{ github.event_name != 'pull_request' }}
           tags: |
             ghcr.io/${{ github.repository_owner }}/quellbot-sandbox:latest
             ghcr.io/${{ github.repository_owner }}/quellbot-sandbox:${{ github.sha }}

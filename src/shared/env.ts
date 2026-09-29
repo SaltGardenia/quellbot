@@ -4,6 +4,7 @@
  * deep in a request (Constitution VIII: a fresh deployer gets clear feedback).
  */
 import type { CredentialKind } from '../domain/types.ts';
+import { defaultTier } from './model-catalog.ts';
 
 export interface Env {
   port: number;
@@ -51,7 +52,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env, requireSecrets 
     modelCredential: source['MODEL_CREDENTIAL'] ?? null,
     modelCredentialKind: credentialKind(source['MODEL_CREDENTIAL_KIND']),
     runnerBackend: source['RUNNER_BACKEND'] ?? 'local-docker',
-    defaultModelTier: source['DEFAULT_MODEL_TIER'] === 'opus' ? 'opus' : 'sonnet',
+    defaultModelTier: defaultTier(source),
     logLevel: source['LOG_LEVEL'] ?? 'info',
   };
 }

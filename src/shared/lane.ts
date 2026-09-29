@@ -5,7 +5,8 @@
  * sandbox fix) runs on whichever lane the account or repo selects.
  */
 import { runClaude } from './claude-cli.ts';
-import { runCodex, CODEX_EFFORTS } from './codex-cli.ts';
+import { runCodex } from './codex-cli.ts';
+import { defaultEffort, effortLevels, knownModels } from './model-catalog.ts';
 import type { EngineRun } from './engine-types.ts';
 
 export type LaneId = 'claude' | 'codex';
@@ -58,42 +59,21 @@ export function credKindForLane(lane: LaneId, kind: string): boolean {
   return laneCredentialKinds(lane).some((k) => k.value === kind);
 }
 
-/**
- * Reasoning-effort options for a lane. Claude has none, so an empty list hides
- * the control. The codex list is canonical in codex-cli.ts (CODEX_EFFORTS).
- */
+/** Reasoning-effort options for a lane. Claude has none, so an empty list hides the control. */
 export function laneEfforts(lane: LaneId): string[] {
-  return lane === 'codex' ? [...CODEX_EFFORTS] : [];
+  return effortLevels(lane);
 }
 
-export const DEFAULT_CODEX_EFFORT = 'medium';
+/** The deployment's default Codex effort (medium unless DEFAULT_EFFORT_CODEX says otherwise). */
+export const DEFAULT_CODEX_EFFORT = defaultEffort();
 
 /**
- * Model options a lane offers before any live catalog is merged in.
- *
- * Claude returns [] because its full catalog is fetched live from Anthropic.
- * Codex returns a CURATED list, because a ChatGPT-subscription token cannot list
- * the platform catalog (only an API key can), so a subscription account would
- * otherwise see nothing but "auto". The dashboard appends the live OpenAI
- * catalog on top of this for API-key accounts.
- *
- * CURATION RULE: only currently-supported Codex models, newest first, with
- * retiring/deprecated ids removed. Reviewed 2026-08-23 against the Codex models
- * doc + `codex` v0.149.0 (whose own default reports as gpt-5.6-sol):
- *   - gpt-5.6-sol/terra/luna: current GPT-5.6 family (flagship / balanced / fast)
- *   - gpt-5.5: previous-generation frontier, still supported
- *   - EXCLUDED: gpt-5.4 + gpt-5.4-mini (retire from Codex 2026-08-31),
- *     gpt-5.2 and gpt-5.3-codex (already deprecated on ChatGPT sign-in)
- * An empty id means "let codex pick", which always tracks the CLI's own default.
+ * Model options a lane offers before any live list is merged in, from the
+ * model catalog. Claude returns [] because its full list is fetched live from
+ * Anthropic. Codex returns the catalog's curated list, because a ChatGPT
+ * subscription cannot list OpenAI's models (only an API key can); the console
+ * appends the live OpenAI list on top for API-key accounts.
  */
 export function laneStaticModels(lane: LaneId): Array<{ id: string; name: string }> {
-  return lane === 'codex'
-    ? [
-        { id: '', name: 'Codex default (auto)' },
-        { id: 'gpt-5.6-sol', name: 'gpt-5.6-sol · flagship' },
-        { id: 'gpt-5.6-terra', name: 'gpt-5.6-terra · balanced' },
-        { id: 'gpt-5.6-luna', name: 'gpt-5.6-luna · fast, low cost' },
-        { id: 'gpt-5.5', name: 'gpt-5.5 · previous generation' },
-      ]
-    : [];
+  return lane === 'codex' ? knownModels('codex') : [];
 }

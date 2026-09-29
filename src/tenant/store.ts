@@ -7,6 +7,7 @@
  */
 import type postgres from 'postgres';
 import { encryptSecret, decryptSecret } from '../shared/crypto.ts';
+import { defaultEffort, defaultModel } from '../shared/model-catalog.ts';
 import type { CredentialKind } from '../domain/types.ts';
 
 type Sql = ReturnType<typeof postgres>;
@@ -392,8 +393,8 @@ export class TenantStore {
     this.p((sql) => sql`update accounts set codex_model = ${model || null}, codex_effort = ${effort || null} where login = ${key}`);
   }
   /**
-   * Model id for a lane: repo override -> account per-lane default -> platform
-   * default ('' = let codex pick).
+   * Model id for a lane: repo override -> account per-lane default -> the
+   * deployment default from the model catalog ('' on codex = let codex pick).
    *
    * The per-repo `model` override is a single field whose options are the live
    * Claude catalog, so it is a CLAUDE-lane override only. Applying it to codex
@@ -401,20 +402,20 @@ export class TenantStore {
    * ("model unreachable"). Codex therefore resolves from the account's codex
    * default; a per-repo codex model is a separate field (follow-up).
    */
-  resolveLaneModel(login: string | undefined, repoFullName: string, lane: 'claude' | 'codex', platformDefault = ''): string {
+  resolveLaneModel(login: string | undefined, repoFullName: string, lane: 'claude' | 'codex', platformDefault = defaultModel('claude')): string {
     const a = login ? this.accounts.get(login.toLowerCase()) : undefined;
     const repo = this.repoSettings.get(repoFullName.toLowerCase());
     // Each lane reads only ITS OWN saved model, at both levels. A model chosen
     // for one lane is never offered to the other, so switching lanes can never
     // hand a Claude id to codex (or the reverse).
     return lane === 'codex'
-      ? (repo?.codexModel ?? a?.codexModel ?? '')
+      ? (repo?.codexModel ?? a?.codexModel ?? defaultModel('codex'))
       : (repo?.model ?? a?.defaultModel ?? platformDefault);
   }
-  /** Codex reasoning effort: repo override -> account default -> medium. */
+  /** Codex reasoning effort: repo override -> account default -> deployment default. */
   resolveCodexEffort(login: string | undefined, repoFullName: string): string {
     const repo = this.repoSettings.get(repoFullName.toLowerCase())?.effort;
-    return repo ?? (login ? this.accounts.get(login.toLowerCase())?.codexEffort : undefined) ?? 'medium';
+    return repo ?? (login ? this.accounts.get(login.toLowerCase())?.codexEffort : undefined) ?? defaultEffort();
   }
 
   // --- account Fly.io connection ---

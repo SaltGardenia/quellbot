@@ -305,9 +305,7 @@ export function validateConfig(input: unknown): ValidationResult {
   return { ok: true, config: cfg, warnings };
 }
 
-/** Map the config tier to the credential-independent model tier string. */
-export function modelForTier(tier: 'sonnet' | 'opus'): string {
-  return tier === 'opus' ? 'claude-opus-5' : 'claude-sonnet-5';
-}
+/** Map the config tier to its Claude model id (the ids live in the model catalog). */
+export { modelForTier } from '../shared/model-catalog.ts';
 
 export type { CredentialKind };

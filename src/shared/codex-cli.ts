@@ -17,19 +17,11 @@ import { join } from 'node:path';
 import { acquireSlot, releaseSlot } from './cli-limit.ts';
 import { pickSafeEnv } from './cli-env.ts';
 import { redactString as redactSecrets } from './redact.ts';
+import { defaultEffort, isCodexEffort } from './model-catalog.ts';
 import type { EngineCred, EngineResult as CliResult } from './engine-types.ts';
 
 export type CodexCred = EngineCred;
 
-/**
- * Reasoning efforts codex accepts, newest tiers last. Verified against the Codex
- * models doc + CLI v0.149.0 (Aug 2026); 'extra_high'/'extra-high' are aliases of
- * xhigh. The top tiers are model-dependent (the GPT-5.6 family advertises all of
- * them) and an unsupported level is coerced to the nearest supported one.
- *
- * Single source of truth: lane.ts re-exposes this for the UI, so a new tier is
- * added in one place and never silently downgraded to medium below.
- */
 /**
  * Codex features that must be OFF for a headless, prompt-only run.
  *
@@ -72,8 +64,6 @@ export function codexDisableFlags(): string[] {
   return CODEX_DISABLED_FEATURES.flatMap((f) => ['--disable', f]);
 }
 
-export const CODEX_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const;
-
 /**
  * Time budget per effort tier. A single cap is wrong for codex: the effort knob
  * exists precisely to let a run think longer, so a fixed limit would kill the
@@ -97,7 +87,6 @@ export const CODEX_MAX_TIMEOUT_MS = 60 * 60_000;
 
 /** The default budget when no effort is known (medium's). */
 export const CODEX_TIMEOUT_MS = 600_000;
-const EFFORTS: readonly string[] = CODEX_EFFORTS;
 
 /**
  * Per-call environment: a strict allowlist of safe system vars (never the
@@ -229,7 +218,8 @@ export async function runCodex(
       return null;
     }
     const out = join(dir, 'last.txt');
-    const effort = opts?.effort && (EFFORTS as readonly string[]).includes(opts.effort) ? opts.effort : 'medium';
+    const asked = opts?.effort;
+    const effort = isCodexEffort(asked) ? asked : defaultEffort();
     // Run in an EMPTY directory. `codex exec` is an agent loop, not a single
     // completion, and read-only still lets it read: inheriting the control
     // plane's cwd pointed it at /app, so a one-line diff turned into the model
@@ -285,7 +275,7 @@ export async function runCodex(
       child.stdin.end();
     });
 
-    if (!text && timedOut) console.error('[codex-cli] tip: pin a faster codex model (gpt-5.6-luna) or lower the reasoning effort');
+    if (!text && timedOut) console.error('[codex-cli] tip: pin a faster codex model or lower the reasoning effort');
     return text ? { text: stripEmDash(text) } : null;
   } catch (e) {
     console.error('[codex-cli] failed:', (e as Error).message);
