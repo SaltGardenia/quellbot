@@ -6,7 +6,7 @@
  * pages it refers to and cannot be changed from outside the trust boundary.
  *
  * Bumping it re-prompts everyone exactly once. Keep bumps rare and tied to a
- * real change in web/terms.html or web/privacy.html.
+ * real change in the terms or privacy page of the site (the quellbot-web repo).
  */
 export const CURRENT_TERMS_VERSION = '2026-08-23';
 

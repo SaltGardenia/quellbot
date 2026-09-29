@@ -12,11 +12,11 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { readFileSync } from 'node:fs';
 
 /**
- * The design tokens, shared with the marketing site. One file is the source of
- * truth for both surfaces (web/assets/tokens.css; the Docker image copies it),
- * so the accent is changed in exactly one place.
+ * The design tokens (colours, type, radii), inlined into every console page at
+ * boot. The marketing site keeps its own copy in the quellbot-web repo, so a
+ * brand change is made in both.
  */
-const TOKENS_CSS = readFileSync(new URL('../../web/assets/tokens.css', import.meta.url), 'utf8');
+const TOKENS_CSS = readFileSync(new URL('./assets/tokens.css', import.meta.url), 'utf8');
 import { signCookie, verifyCookie, generateToken, timingSafeEqualStr } from '../shared/crypto.ts';
 import { verifyClaudeCredential, verifyCodexCredential, verifyFly } from '../shared/verify.ts';
 import { connectCredential, type ConnectKind } from '../tenant/connect-credential.ts';

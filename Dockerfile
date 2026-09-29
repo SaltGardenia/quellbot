@@ -28,8 +28,6 @@ RUN pnpm install --prod
 
 # App source (no .env / no .pem — see .dockerignore).
 COPY src ./src
-# The design tokens are shared with the marketing site; the console inlines them at boot.
-COPY web/assets/tokens.css ./web/assets/tokens.css
 COPY scripts ./scripts
 
 # Codex refuses to install helper binaries under a temp dir and then runs

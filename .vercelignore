@@ -1,8 +1,0 @@
-node_modules
-.git
-docs/.vitepress/dist
-docs/.vitepress/cache
-.env
-.env.*
-*.pem
-repos
