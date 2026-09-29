@@ -134,6 +134,17 @@ test('the shipped migrations remove soft-deleted accounts before dropping the ho
   }
 });
 
+test('the shipped migrations drop the lifecycle email stamps and nothing else', () => {
+  // Executed against a real database in pg.integration.test.ts.
+  const drop = loadMigrations().find((m) => m.name === '0003_drop_lifecycle_email_columns');
+  assert.ok(drop, '0003_drop_lifecycle_email_columns ships');
+  const statements = drop.sql.split('\n').filter((l) => l.trim() && !l.trim().startsWith('--'));
+  assert.deepEqual(statements, [
+    'alter table accounts drop column if exists welcome_email_at;',
+    'alter table accounts drop column if exists first_result_email_at;',
+  ]);
+});
+
 test('runMigrations: a legacy database runs the baseline, 0001 and the shipped follow-ups in that order', async () => {
   const db = new FakeDb();
   db.legacyTables = true;

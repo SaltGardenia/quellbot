@@ -1,48 +1,19 @@
 /**
- * Transactional email.
+ * Alert email: the templates and choosing how mail goes out.
  *
- * The failure modes that matter are not "does it render": they are sending the
- * same lifecycle mail twice, sending to an address nobody verified, and letting
- * untrusted text into the HTML.
+ * The failure modes that matter are not "does it render": they are letting
+ * untrusted text into the HTML, and mail silently doing nothing (or something
+ * surprising) because of how the environment was set.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { welcomeEmail, firstResultEmail, alertEmail, proReceiptEmail, subscriptionCancelledEmail, toText, shell, p as para } from '../src/shared/email-render.ts';
-import { TenantStore } from '../src/tenant/store.ts';
+import { alertEmail, toText, shell, p as para } from '../src/shared/email-render.ts';
+import { createMailer, mailerOptionsFromEnv } from '../src/shared/email.ts';
+import type { SmtpConfig, SmtpMessage } from '../src/shared/smtp.ts';
 
-test('lifecycle email is claimed exactly once, even under concurrent triggers', () => {
-  const tenant = new TenantStore('k');
-  tenant.ensureAccount('alice', { email: 'alice@example.com' });
-
-  assert.equal(tenant.claimLifecycleEmail('alice', 'welcome'), true, 'first caller wins');
-  assert.equal(tenant.claimLifecycleEmail('alice', 'welcome'), false, 'second caller must not also send');
-  assert.equal(tenant.claimLifecycleEmail('alice', 'welcome'), false);
-
-  // The two kinds are independent.
-  assert.equal(tenant.claimLifecycleEmail('alice', 'firstResult'), true);
-  assert.equal(tenant.claimLifecycleEmail('alice', 'firstResult'), false);
-
-  // And they are per account.
-  assert.equal(tenant.claimLifecycleEmail('bob', 'welcome'), true);
-});
-
-test('lifecycle claim records WHEN it was sent, not just that it was', () => {
-  const tenant = new TenantStore('k');
-  const at = new Date('2026-08-23T12:00:00Z');
-  tenant.claimLifecycleEmail('alice', 'welcome', at);
-  assert.equal(tenant.getAccount('alice')?.welcomeEmailAt?.toISOString(), at.toISOString());
-});
-
-test('every template carries a subject, a preheader, and a plain-text alternative', () => {
-  const templates = [
-    welcomeEmail({ login: 'alice', consoleUrl: 'https://c.example/app', docsUrl: 'https://d.example' }),
-    firstResultEmail({ login: 'alice', what: 'Reviewed pull request #4', repo: 'acme/api', url: 'https://github.com/acme/api/pull/4', consoleUrl: 'https://c.example/app' }),
-    alertEmail({ kind: 'credential_invalid', message: 'Your token expired.', consoleUrl: 'https://c.example/app' }),
-    proReceiptEmail({ login: 'alice', plan: 'monthly', priceLabel: '$29/mo', renewsAt: '2026-09-27', consoleUrl: 'https://c.example/app', refundUrl: 'https://q.example/refunds' }),
-    subscriptionCancelledEmail({ login: 'alice', accessEndsOn: '2026-09-27', consoleUrl: 'https://c.example/app/billing', refundUrl: 'https://q.example/refunds' }),
-    subscriptionCancelledEmail({ login: 'alice', consoleUrl: 'https://c.example/app/billing', refundUrl: 'https://q.example/refunds' }),
-  ];
-  for (const t of templates) {
+test('every alert carries a subject, a preheader, and a plain-text alternative', () => {
+  for (const kind of ['credential_invalid', 'budget_cap_reached'] as const) {
+    const t = alertEmail({ kind, message: 'Something happened.', consoleUrl: 'https://c.example/app' });
     assert.ok(t.subject.length > 0 && t.subject.length < 90, `subject sane: ${t.subject}`);
     // The hidden preheader is what an inbox shows next to the subject. Without
     // it clients scrape the first body text, which is the word "quellbot".
@@ -50,18 +21,18 @@ test('every template carries a subject, a preheader, and a plain-text alternativ
     const text = toText(t.html);
     assert.ok(text.length > 40, `${t.subject} produces a usable text part`);
     assert.ok(!text.includes('<'), 'text part carries no markup');
+    assert.match(text, /c\.example\/app/, 'the action link survives into the text part');
   }
 });
 
-test('templates escape untrusted values instead of interpolating them raw', () => {
-  // repo names and alert messages all originate outside.
+test('alert messages are escaped instead of interpolated raw', () => {
+  // Alert messages carry repository names, which originate outside.
   const evil = '<script>alert(1)</script>';
-  const r = firstResultEmail({ login: evil, what: evil, repo: evil, url: 'https://x.example', consoleUrl: 'https://c.example' });
-  assert.ok(!r.html.includes('<script>'), 'no raw script tag survives into the body');
-  assert.ok(r.html.includes('&lt;script&gt;'), 'it is escaped, not stripped');
-
-  const a = alertEmail({ kind: 'budget_cap_reached', message: evil, consoleUrl: 'https://c.example' });
-  assert.ok(!a.html.includes('<script>'));
+  for (const kind of ['credential_invalid', 'budget_cap_reached'] as const) {
+    const a = alertEmail({ kind, message: evil, consoleUrl: 'https://c.example' });
+    assert.ok(!a.html.includes('<script>'), 'no raw script tag survives into the body');
+    assert.ok(a.html.includes('&lt;script&gt;'), 'it is escaped, not stripped');
+  }
 });
 
 test('a url with a quote cannot break out of the href attribute', () => {
@@ -74,7 +45,7 @@ test('a url with a quote cannot break out of the href attribute', () => {
   assert.ok(out.includes('&quot;'), 'the quote is escaped rather than closing the attribute');
 });
 
-test('the alert template says what to DO, keyed on which credential failed', () => {
+test('the alert template says what to DO, keyed on what went wrong', () => {
   const dead = alertEmail({ kind: 'credential_invalid', message: 'm', consoleUrl: 'https://c.example' });
   assert.match(dead.subject, /reconnect/i);
   assert.match(toText(dead.html), /paused/i);
@@ -85,32 +56,101 @@ test('the alert template says what to DO, keyed on which credential failed', () 
   assert.match(toText(cap.html), /soft/i);
 });
 
-test('the cancellation notice leads with the date access actually ends', () => {
-  const m = subscriptionCancelledEmail({ login: 'alice', accessEndsOn: '2026-09-27', consoleUrl: 'https://c.example/app/billing', refundUrl: 'https://q.example/refunds' });
-  const text = toText(m.html);
-  assert.match(m.subject, /cancelled/i);
-  assert.match(text, /2026-09-27/);
-  // Cancelled is not switched off: the whole point is that nothing changes yet.
-  assert.match(text, /private repositories/i);
-  assert.match(text, /free/i);
-  // No refund promise beyond the policy that already exists.
-  assert.ok(!/refund(ed)? (you|your|in full|within)/i.test(text), 'it points at the policy instead of promising a refund');
-  assert.match(text, /q\.example\/refunds/);
-
-  // With no date from the provider it still reads correctly rather than
-  // rendering an empty or undefined day.
-  const undated = toText(subscriptionCancelledEmail({ login: 'alice', consoleUrl: 'https://c.example/app/billing', refundUrl: 'https://q.example/refunds' }).html);
-  assert.ok(!undated.includes('undefined'));
-  assert.match(undated, /period you (have )?already paid for/i);
+test('mail settings: nothing set means mail is off, and a send says so', async () => {
+  const opts = mailerOptionsFromEnv({});
+  const m = createMailer(opts);
+  assert.equal(m.configured, false);
+  assert.match(m.summary, /off/);
+  assert.deepEqual(await m.sendAlertEmail('a@example.com', 'budget_cap_reached', 'm', 'https://c.example'), { ok: false, error: 'email_not_configured' });
 });
 
-test('the new notices escape a login instead of interpolating it raw', () => {
-  const evil = '<script>alert(1)</script>';
-  for (const m of [
-    subscriptionCancelledEmail({ login: evil, accessEndsOn: evil, consoleUrl: 'https://c.example', refundUrl: 'https://q.example' }),
-  ]) {
-    assert.ok(!m.html.includes('<script>'), 'no raw script tag survives');
-    assert.ok(m.html.includes('&lt;script&gt;'), 'it is escaped, not stripped');
+test('mail settings: SMTP_HOST picks SMTP, defaults to port 587, and wins over a Resend key', () => {
+  const o = mailerOptionsFromEnv({ SMTP_HOST: ' smtp.example.com ', SMTP_USER: 'bot@example.com', SMTP_PASSWORD: 'pw', RESEND_API_KEY: 're_1', MAIL_FROM: 'quellbot <bot@example.com>' });
+  assert.deepEqual(o.smtp, { host: 'smtp.example.com', port: 587, user: 'bot@example.com', password: 'pw' });
+  assert.equal(o.resendApiKey, undefined, 'only one transport is ever chosen');
+  assert.equal(o.from, 'quellbot <bot@example.com>');
+
+  assert.equal(mailerOptionsFromEnv({ SMTP_HOST: 'h', SMTP_PORT: '465' }).smtp?.port, 465);
+  assert.equal(mailerOptionsFromEnv({ SMTP_HOST: 'h', SMTP_SECURE: 'true' }).smtp?.secure, true);
+  assert.equal(mailerOptionsFromEnv({ SMTP_HOST: 'h', SMTP_SECURE: 'false' }).smtp?.secure, false);
+  assert.equal(mailerOptionsFromEnv({ SMTP_HOST: 'h', SMTP_SECURE: '1' }).smtp?.secure, true);
+  assert.equal(mailerOptionsFromEnv({ SMTP_HOST: 'h', SMTP_SECURE: '0' }).smtp?.secure, false);
+});
+
+test('mail settings: a malformed SMTP_PORT or SMTP_SECURE stops boot instead of failing every send later', () => {
+  for (const port of ['abc', '0', '70000', '25.5']) {
+    assert.throws(() => mailerOptionsFromEnv({ SMTP_HOST: 'h', SMTP_PORT: port }), /SMTP_PORT/);
+  }
+  for (const secure of ['treu', 'yes', 'tls']) {
+    assert.throws(() => mailerOptionsFromEnv({ SMTP_HOST: 'h', SMTP_SECURE: secure }), /SMTP_SECURE/);
   }
 });
 
+test('mail settings: RESEND_API_KEY alone picks Resend', () => {
+  const o = mailerOptionsFromEnv({ RESEND_API_KEY: ' re_1 ' });
+  assert.equal(o.resendApiKey, 're_1');
+  assert.equal(o.smtp, undefined);
+});
+
+function recordingSmtp() {
+  const sent: Array<{ cfg: SmtpConfig; msg: SmtpMessage }> = [];
+  return {
+    sent,
+    sendSmtp: async (cfg: SmtpConfig, msg: SmtpMessage) => { sent.push({ cfg, msg }); },
+  };
+}
+
+test('SMTP mailer: sends the alert with a text part, from MAIL_FROM', async () => {
+  const rec = recordingSmtp();
+  const m = createMailer({ ...mailerOptionsFromEnv({ SMTP_HOST: 'smtp.example.com', MAIL_FROM: 'quellbot <bot@example.com>', MAIL_REPLY_TO: 'ops@example.com' }), sendSmtp: rec.sendSmtp });
+  assert.equal(m.configured, true);
+  assert.match(m.summary, /SMTP via smtp\.example\.com:587/);
+  assert.deepEqual(await m.sendAlertEmail('alice@example.com', 'credential_invalid', 'Token expired.', 'https://c.example/app'), { ok: true });
+  assert.equal(rec.sent.length, 1);
+  const { msg } = rec.sent[0]!;
+  assert.equal(msg.from, 'quellbot <bot@example.com>');
+  assert.equal(msg.to, 'alice@example.com');
+  assert.equal(msg.replyTo, 'ops@example.com');
+  assert.match(msg.subject, /reconnect/i);
+  assert.match(msg.text, /Token expired\./);
+  assert.ok(!msg.text.includes('<'));
+});
+
+test('SMTP mailer: the login address is the sender when MAIL_FROM is unset, and no address means off', async () => {
+  const rec = recordingSmtp();
+  const withLogin = createMailer({ ...mailerOptionsFromEnv({ SMTP_HOST: 'h', SMTP_USER: 'bot@example.com', SMTP_PASSWORD: 'pw' }), sendSmtp: rec.sendSmtp });
+  assert.equal(withLogin.configured, true);
+  await withLogin.sendAlertEmail('a@example.com', 'budget_cap_reached', 'm', 'https://c.example');
+  assert.equal(rec.sent[0]?.msg.from, 'bot@example.com');
+
+  // A login that is not an address (an API-key style username) cannot be a sender.
+  const noSender = createMailer({ ...mailerOptionsFromEnv({ SMTP_HOST: 'h', SMTP_USER: 'apikey', SMTP_PASSWORD: 'pw' }), sendSmtp: rec.sendSmtp });
+  assert.equal(noSender.configured, false);
+  assert.match(noSender.summary, /MAIL_FROM/);
+});
+
+test('SMTP mailer: a delivery failure comes back as an error, never a throw', async () => {
+  const m = createMailer({ smtp: { host: 'h', port: 587 }, from: 'bot@example.com', sendSmtp: async () => { throw new Error('SMTP RCPT TO failed: 550 no such user'); } });
+  assert.deepEqual(await m.sendAlertEmail('a@example.com', 'budget_cap_reached', 'm', 'https://c.example'), { ok: false, error: 'SMTP RCPT TO failed: 550 no such user' });
+});
+
+test('Resend mailer: posts the message with its text part and reports the API error', async () => {
+  const calls: Array<{ url: string; init: RequestInit }> = [];
+  let status = 200;
+  const fakeFetch = (async (url: string, init: RequestInit) => {
+    calls.push({ url, init });
+    return new Response(JSON.stringify(status === 200 ? { id: 'e_1' } : { message: 'domain not verified' }), { status });
+  }) as unknown as typeof fetch;
+  const m = createMailer({ ...mailerOptionsFromEnv({ RESEND_API_KEY: 're_1' }), fetch: fakeFetch });
+  assert.match(m.summary, /Resend, from quellbot <onboarding@resend\.dev>/);
+
+  assert.deepEqual(await m.sendAlertEmail('a@example.com', 'budget_cap_reached', 'Cap hit.', 'https://c.example'), { ok: true });
+  assert.equal(calls[0]?.url, 'https://api.resend.com/emails');
+  assert.equal((calls[0]?.init.headers as Record<string, string>)['Authorization'], 'Bearer re_1');
+  const body = JSON.parse(String(calls[0]?.init.body)) as Record<string, string>;
+  assert.equal(body['to'], 'a@example.com');
+  assert.match(body['text'] ?? '', /Cap hit\./);
+
+  status = 403;
+  assert.deepEqual(await m.sendAlertEmail('a@example.com', 'budget_cap_reached', 'm', 'https://c.example'), { ok: false, error: 'domain not verified' });
+});

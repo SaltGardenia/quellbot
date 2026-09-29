@@ -18,7 +18,7 @@ import { SshRunner } from '../adapters/runner/ssh.ts';
 import { RunnerTaskRegistry, flyPromptEngineRun } from '../adapters/runner/prompt-runner.ts';
 import type { RunnerBackend } from '../ports/index.ts';
 import { mintAppJwt, loadPrivateKey, createInstallationToken, listInstallations, listInstallationRepos } from '../adapters/github/app-auth.ts';
-import { createMailer } from '../shared/email.ts';
+import { createMailer, mailerOptionsFromEnv } from '../shared/email.ts';
 import { repoUrlFrom } from '../shared/project.ts';
 import type { InstallStatus } from './dashboard.ts';
 import { createDashboardData } from './console-data.ts';
@@ -172,11 +172,7 @@ for (const [id, name] of Object.entries(await store.repoNameMap())) repoNames.se
 // progress comment honestly.
 await reconcileInterruptedRuns();
 
-const mailer = createMailer({
-  apiKey: process.env['RESEND_API_KEY'],
-  from: process.env['MAIL_FROM'],
-  replyTo: process.env['MAIL_REPLY_TO'],
-});
+const mailer = createMailer(mailerOptionsFromEnv(process.env));
 const APP_SLUG = process.env['GITHUB_APP_SLUG'] ?? 'quellbot';
 const BOT_HANDLE = (process.env['BOT_HANDLE'] ?? APP_SLUG).toLowerCase();
 function mentionsBot(text: string | undefined): boolean {
@@ -385,7 +381,6 @@ const dashboardDeps = {
   },
   deploymentRunner: Boolean(process.env['FLY_API_TOKEN'] && process.env['FLY_SANDBOX_APP'] && process.env['SANDBOX_IMAGE_DIGEST']),
   repoUrl: repoUrlFrom(process.env),
-  onAccountCreated: (login: string) => sendWelcomeEmail(login),
   listModels: () => {
     const s = credential.isConfigured() ? credential.secret() : null;
     return listModels(s ? { kind: credential.kind(), secret: s } : undefined);
@@ -403,7 +398,7 @@ const dashboardDeps = {
   },
   log: (m: string) => console.log(m),
 };
-console.log(`  email: ${mailer.configured ? `on (${mailer.from})` : 'off (set RESEND_API_KEY)'}`);
+console.log(`  alert email: ${mailer.summary}`);
 console.log(`  model credential: ${credential.isConfigured() ? credential.kind() : 'UNSET (runs will be refused)'}`);
 
 function json(res: ServerResponse, status: number, body: unknown): void {
@@ -466,43 +461,6 @@ interface IssuesPayload {
 const money = (cents: number): string => `$${(cents / 100).toFixed(2)}`;
 
 /** Raise a per-tenant alert and, for actionable types, send one throttled email. Best-effort, never throws. */
-const DOCS_URL = 'https://quellbot.dev';
-
-/**
- * Welcome mail, once per account.
- *
- * Fire-and-forget on purpose: this runs inside the OAuth callback, and a slow
- * or failing mail provider must never delay or break someone signing in.
- */
-function sendWelcomeEmail(login: string): void {
-  if (!mailer.configured) return;
-  const email = tenant.getAccount(login)?.email;
-  if (!email) return;
-  if (!tenant.claimLifecycleEmail(login, 'welcome')) return;
-  void mailer
-    .sendWelcome(email, login, `${PUBLIC_URL}/app/setup`, DOCS_URL)
-    .then((r) => console.log(`[email] welcome -> @${login}: ${r.ok ? 'sent' : r.error}`))
-    .catch((e) => console.error('[email] welcome failed:', (e as Error).message));
-}
-
-/**
- * The first time quellbot does real work for an account, tell them.
- *
- * Called from every path that produces something a human will look at, and
- * de-duplicated by the store, so whichever one happens first wins and the rest
- * are no-ops.
- */
-function sendFirstResultEmail(account: string, what: string, repo: string, url: string): void {
-  if (!mailer.configured) return;
-  const email = tenant.getAccount(account)?.email;
-  if (!email) return;
-  if (!tenant.claimLifecycleEmail(account, 'firstResult')) return;
-  void mailer
-    .sendFirstResult(email, { login: account, what, repo, url, consoleUrl: `${PUBLIC_URL}/app` })
-    .then((r) => console.log(`[email] first-result -> @${account}: ${r.ok ? 'sent' : r.error}`))
-    .catch((e) => console.error('[email] first-result failed:', (e as Error).message));
-}
-
 async function notify(account: string, type: AlertType, message: string, extra?: { repo?: string; runId?: string }): Promise<void> {
   try {
     const alert = await alerts.raise({
@@ -520,6 +478,7 @@ async function notify(account: string, type: AlertType, message: string, extra?:
     if (last && clock.now().getTime() - last.getTime() < 24 * 3600 * 1000) return; // throttle: one per 24h
     const r = await mailer.sendAlertEmail(email, type, message, `${PUBLIC_URL}/app`);
     if (r.ok) await alerts.markEmailed(alert.id);
+    else console.error(`[notify] ${type} email to @${account} failed: ${r.error}`);
   } catch (err) {
     console.error('[notify] failed:', (err as Error).message);
   }
@@ -954,9 +913,6 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
       { store, github, runner: runnerForRun, gatewayTokens, credential: runCredential, clock },
     );
     console.log(`[process] terminal: ${terminal.status}${terminal.prNumber ? ` (PR #${terminal.prNumber})` : ''}`);
-    if (terminal.prNumber) {
-      sendFirstResultEmail(accountLogin, `Opened pull request #${terminal.prNumber} for issue #${issueNumber}`, repoFullName, `https://github.com/${repoFullName}/pull/${terminal.prNumber}`);
-    }
     const abort = terminal.abortReason;
     const runId = decision.accepted.runId;
     if (abort === 'credential_invalid') await notify(accountLogin, 'credential_invalid', `A run on ${repoFullName}#${issueNumber} was stopped: the connected Claude token is no longer valid. Reconnect it in Connections.`, { repo: repoFullName, runId });
@@ -1355,7 +1311,6 @@ async function processPrReview(payload: IssuesPayload, reReview = false): Promis
     }
     await editOrComment(github, prNumber, progressId, renderSummaryComment(result, ctx.model, unplaced, { reReview, placedCount: placed.length, ...(large ? { largeAdds: adds, largeThreshold: cfg.maxAdds } : {}) }));
     console.log(`[review] ${repoFullName}#${prNumber} ${event} posted (${placed.length} inline, ${unplaced.length} summary${reReview ? `, ${fixed.length} fixed, ${remaining.length} still open` : ''})`);
-    sendFirstResultEmail(accountLogin, `Reviewed pull request #${prNumber}, ${placed.length + unplaced.length} comment${placed.length + unplaced.length === 1 ? '' : 's'}`, repoFullName, `https://github.com/${repoFullName}/pull/${prNumber}`);
 
     // On a re-review, post a fresh delta comment (so the author gets a
     // notification) listing what was fixed, what remains, and what these commits
@@ -1410,7 +1365,6 @@ async function processPrCommentReply(payload: IssuesPayload, questionOverride?: 
     if (!answer) return;
     await github.postIssueComment(prNumber, `${answer.text}\n\n<sub>quellbot · advisory · model \`${ctx.model}\`.</sub>`);
     console.log(`[review] replied to @mention on ${repoFullName}#${prNumber}`);
-    sendFirstResultEmail(accountLogin, `Answered a question on pull request #${prNumber}`, repoFullName, `https://github.com/${repoFullName}/pull/${prNumber}`);
     await recordActivity(accountLogin, repoFullName, 'reply', String(prNumber), { prNumber, ...(answer.usage ? { usage: answer.usage } : {}), ...(typeof answer.costUsd === "number" ? { costUsd: answer.costUsd } : {}), model: ctx.model, note: `Replied on PR #${prNumber}`, url: `https://github.com/${repoFullName}/pull/${prNumber}` });
   } catch (err) {
     console.error('[review] comment reply error:', (err as Error).message);
@@ -1586,7 +1540,6 @@ async function processCiFailure(payload: IssuesPayload): Promise<void> {
     if (prNum) await github.createIssueComment(prNum, body);
     else if (run.head_sha) await github.createCommitComment(run.head_sha, body);
     console.log(`[ci] ${repoFullName} run ${run.id} triaged (${kind}) -> ${prNum ? `PR #${prNum}` : `commit ${(run.head_sha ?? '').slice(0, 7)}`}`);
-    sendFirstResultEmail(accountLogin, `Triaged a failed ${kind === 'ci' ? 'CI run' : 'deploy'}`, repoFullName, prNum ? `https://github.com/${repoFullName}/pull/${prNum}` : `https://github.com/${repoFullName}/commit/${run.head_sha ?? ''}`);
     await recordActivity(accountLogin, repoFullName, 'ci_triage', prNum ? String(prNum) : (run.head_sha ?? '').slice(0, 7), { ...(prNum ? { prNumber: prNum } : {}), ...(analysis.usage ? { usage: analysis.usage } : {}), ...(typeof analysis.costUsd === "number" ? { costUsd: analysis.costUsd } : {}), model: ctx.model, note: `Triaged failed ${run.name ?? 'CI'}`, ...(run.html_url ? { url: run.html_url } : {}) });
   } catch (err) {
     console.error('[ci] error:', (err as Error).message);

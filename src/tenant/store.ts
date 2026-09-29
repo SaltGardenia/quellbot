@@ -124,9 +124,6 @@ export interface Account {
   /** Account monthly cap; null/undefined means use the deployment env default. */
   monthlyCapCents?: number;
   maxModelCallsPerRun?: number;
-  /** Lifecycle mail already sent. Undefined = never. */
-  welcomeEmailAt?: Date;
-  firstResultEmailAt?: Date;
 }
 
 export class TenantStore {
@@ -165,7 +162,7 @@ export class TenantStore {
   async load(): Promise<void> {
     if (!this.sql) return;
     const sql = this.sql;
-    for (const r of await sql`select login, created_at, email, default_model, default_lane, codex_model, codex_effort, pr_review_on, pr_review_max_adds, ci_triage_on, monthly_cap_cents, max_model_calls_per_run, welcome_email_at, first_result_email_at from accounts`)
+    for (const r of await sql`select login, created_at, email, default_model, default_lane, codex_model, codex_effort, pr_review_on, pr_review_max_adds, ci_triage_on, monthly_cap_cents, max_model_calls_per_run from accounts`)
       this.accounts.set(String(r['login']).toLowerCase(), {
         login: r['login'] as string,
         createdAt: new Date(r['created_at'] as string),
@@ -179,8 +176,6 @@ export class TenantStore {
         ...(r['ci_triage_on'] != null ? { ciTriageOn: r['ci_triage_on'] as boolean } : {}),
         ...(r['monthly_cap_cents'] != null ? { monthlyCapCents: r['monthly_cap_cents'] as number } : {}),
         ...(r['max_model_calls_per_run'] != null ? { maxModelCallsPerRun: r['max_model_calls_per_run'] as number } : {}),
-        ...(r['welcome_email_at'] ? { welcomeEmailAt: new Date(r['welcome_email_at'] as string) } : {}),
-        ...(r['first_result_email_at'] ? { firstResultEmailAt: new Date(r['first_result_email_at'] as string) } : {}),
       });
     for (const r of await sql`select installation_id, account_login from installations_map`)
       this.installations.set(Number(r['installation_id']), String(r['account_login']).toLowerCase());
@@ -246,25 +241,6 @@ export class TenantStore {
   }
   getAccount(login: string): Account | undefined {
     return this.accounts.get(login.toLowerCase());
-  }
-
-  /**
-   * Claim a one-time lifecycle email, atomically in memory.
-   *
-   * Returns true only for the caller that actually won the claim, and marks it
-   * spent immediately rather than after the send. Two concurrent triggers on a
-   * fresh account would otherwise both see "not sent yet" and mail the user
-   * twice; a send that then fails costs one missed email, which is much better
-   * than a duplicate.
-   */
-  claimLifecycleEmail(login: string, which: 'welcome' | 'firstResult', at = new Date()): boolean {
-    const acct = this.ensureAccount(login);
-    const field = which === 'welcome' ? 'welcomeEmailAt' : 'firstResultEmailAt';
-    if (acct[field]) return false;
-    acct[field] = at;
-    const col = which === 'welcome' ? 'welcome_email_at' : 'first_result_email_at';
-    this.p((sql) => sql`update accounts set ${sql(col)} = ${at.toISOString()} where login = ${login.toLowerCase()}`);
-    return true;
   }
 
   // --- installation ownership ---

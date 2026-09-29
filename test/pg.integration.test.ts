@@ -393,8 +393,8 @@ test('postgres migrations: a fresh database gets the whole schema in one boot', 
   const { migrate } = await import('../src/db/migrate.ts');
   const { TenantStore } = await import('../src/tenant/store.ts');
   await inScratchSchema('fresh', async (sql, schema) => {
-    assert.deepEqual(await migrate(sql), { applied: ['0001_initial', '0002_drop_hosted_account_state'], fromLegacy: false });
-    assert.deepEqual(await recorded(sql), [1, 2]);
+    assert.deepEqual(await migrate(sql), { applied: ['0001_initial', '0002_drop_hosted_account_state', '0003_drop_lifecycle_email_columns'], fromLegacy: false });
+    assert.deepEqual(await recorded(sql), [1, 2, 3]);
 
     const s = await shape(sql, schema);
     // The first-boot bug: repo_settings.lane/effort were altered in before the
@@ -405,6 +405,9 @@ test('postgres migrations: a fresh database gets the whole schema in one boot', 
     assert.ok(!s.some((l) => /^col (invites|email_invites)\./.test(l)));
     assert.ok(!s.some((l) => l.startsWith('col repo_settings.budget_cents ')));
     assert.ok(!s.some((l) => /^col accounts\.(role|invited_by|plan_id|dodo_customer_id|deleted_at|terms_version|terms_accepted_at) /.test(l)));
+    assert.ok(!s.some((l) => /^col accounts\.(welcome_email_at|first_result_email_at) /.test(l)), 'the lifecycle email stamps are dropped');
+    assert.ok(s.some((l) => l.startsWith('col accounts.email ')), 'the alert address stays');
+    assert.ok(s.some((l) => l.startsWith('col alerts.email_sent_at ')), 'and so does the alert mail throttle');
 
     // The app's stores work against it straight away.
     const t = new TenantStore('enc-key', sql);
@@ -423,8 +426,33 @@ test('postgres migrations: two instances booting at once apply each migration ex
   const { migrate } = await import('../src/db/migrate.ts');
   await inScratchSchema('race', async (sql) => {
     const [a, b] = await Promise.all([migrate(sql), migrate(sql)]);
-    assert.deepEqual([...a.applied, ...b.applied].sort(), ['0001_initial', '0002_drop_hosted_account_state']);
-    assert.deepEqual(await recorded(sql), [1, 2]);
+    assert.deepEqual([...a.applied, ...b.applied].sort(), ['0001_initial', '0002_drop_hosted_account_state', '0003_drop_lifecycle_email_columns']);
+    assert.deepEqual(await recorded(sql), [1, 2, 3]);
+  });
+});
+
+test('postgres migrations: an instance already at 0002 drops the lifecycle email stamps and keeps its alert address', opts, async () => {
+  const { migrate, runMigrations, loadMigrations, loadLegacyBaseline, pgMigrationClient } = await import('../src/db/migrate.ts');
+  const { TenantStore } = await import('../src/tenant/store.ts');
+  await inScratchSchema('at0002', async (sql, schema) => {
+    // The release before this one: 0001 and 0002 applied, with the stamps set.
+    const upTo2 = loadMigrations().filter((m) => m.version <= 2);
+    await runMigrations(pgMigrationClient(sql), upTo2, loadLegacyBaseline());
+    await sql`insert into accounts (login, email, monthly_cap_cents, welcome_email_at, first_result_email_at) values ('alice', 'a@example.com', 4000, now(), now())`;
+    await sql`insert into alerts (account, type, message, email_sent_at) values ('alice', 'budget_cap_reached', 'm', now())`;
+
+    assert.deepEqual(await migrate(sql), { applied: ['0003_drop_lifecycle_email_columns'], fromLegacy: false });
+    const s = await shape(sql, schema);
+    assert.ok(!s.some((l) => /^col accounts\.(welcome_email_at|first_result_email_at) /.test(l)));
+
+    const [alice] = await sql`select * from accounts where login = 'alice'`;
+    assert.equal(alice!['email'], 'a@example.com', 'the alert address is kept');
+    assert.equal(alice!['monthly_cap_cents'], 4000);
+    assert.equal((await sql`select count(*)::int as n from alerts where account = 'alice' and email_sent_at is not null`)[0]!['n'], 1, 'the alert mail throttle keeps its history');
+
+    const t = new TenantStore('enc-key', sql);
+    await t.load();
+    assert.equal(t.getAccount('alice')?.email, 'a@example.com', 'the store loads against the new shape');
   });
 });
 
@@ -442,8 +470,8 @@ test('postgres migrations: a database from the old schema.sql converges to the f
       // One boot of the old runner leaves repo_settings without lane/effort
       // (the first-boot bug); two boots is what a long-lived instance has.
       for (let i = 0; i < boots; i++) await oldBoot(sql);
-      await sql`insert into accounts (login, invited_by, role, email, default_model, monthly_cap_cents, terms_version, terms_accepted_at, dodo_customer_id, plan_id, per_run_cap_cents)
-                values ('alice', 'admin-seed', 'admin', 'a@example.com', 'claude-opus-5', 5000, 'v1', now(), 'cus_1', 'pro', 300)`;
+      await sql`insert into accounts (login, invited_by, role, email, default_model, monthly_cap_cents, terms_version, terms_accepted_at, dodo_customer_id, plan_id, per_run_cap_cents, welcome_email_at, first_result_email_at)
+                values ('alice', 'admin-seed', 'admin', 'a@example.com', 'claude-opus-5', 5000, 'v1', now(), 'cus_1', 'pro', 300, now(), now())`;
       await sql`insert into account_triggers (account_login, slug) values ('alice', 'quell:')`;
       await sql`insert into account_triggers (account_login, slug, slugs) values ('bob', 'fix:', '["build:"]')`;
       await sql`insert into repo_settings (repo_full_name, budget_cents, trigger_slug, trigger_label, account_login, model)
@@ -471,8 +499,8 @@ test('postgres migrations: a database from the old schema.sql converges to the f
       await sql`insert into run_events (run_id, kind) values (${doraRun!['id']}, 'state_change')`;
       await sql`insert into gateway_tokens (token_hash, run_id, budget_cents, expires_at) values ('\\x01', ${doraRun!['id']}, 10, now())`;
 
-      assert.deepEqual(await migrate(sql), { applied: ['legacy-baseline', '0001_initial', '0002_drop_hosted_account_state'], fromLegacy: true });
-      assert.deepEqual(await recorded(sql), [0, 1, 2]);
+      assert.deepEqual(await migrate(sql), { applied: ['legacy-baseline', '0001_initial', '0002_drop_hosted_account_state', '0003_drop_lifecycle_email_columns'], fromLegacy: true });
+      assert.deepEqual(await recorded(sql), [0, 1, 2, 3]);
       assert.deepEqual(await shape(sql, schema), fresh);
 
       // Kept columns keep their data.
@@ -481,6 +509,7 @@ test('postgres migrations: a database from the old schema.sql converges to the f
       assert.equal(alice!['email'], 'a@example.com');
       assert.equal(alice!['monthly_cap_cents'], 5000);
       assert.ok(!('terms_version' in alice!) && !('terms_accepted_at' in alice!) && !('deleted_at' in alice!), 'the consent and deletion columns are dropped');
+      assert.ok(!('welcome_email_at' in alice!) && !('first_result_email_at' in alice!), 'the lifecycle email stamps are dropped');
       assert.equal((await sql`select count(*)::int as n from account_credentials where account_login = 'alice'`)[0]!['n'], 1);
       assert.equal((await sql`select count(*)::int as n from installations_map where account_login = 'alice'`)[0]!['n'], 1);
       assert.equal((await sql`select count(*)::int as n from alerts where account = 'alice'`)[0]!['n'], 1);

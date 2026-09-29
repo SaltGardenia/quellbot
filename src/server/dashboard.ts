@@ -164,8 +164,6 @@ export interface DashboardDeps {
    * on the instance uses when it has not connected one of its own.
    */
   deploymentRunner?: boolean;
-  /** Called once when sign-in creates a brand-new account (welcome mail). */
-  onAccountCreated?: (login: string) => void;
   log?: (m: string) => void;
 }
 
@@ -210,7 +208,7 @@ function cookies(req: IncomingMessage): Record<string, string> {
 }
 
 /**
- * The address to send transactional mail to.
+ * The address to send alert mail to.
  *
  * Prefers the primary VERIFIED address from /user/emails. Unverified addresses
  * are skipped deliberately: sending to one means mailing an address the owner
@@ -406,9 +404,9 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     authorize.searchParams.set('redirect_uri', `${deps.publicUrl}/auth/github/callback`);
     authorize.searchParams.set('state', state);
     // Without this the token cannot read /user/emails, and GitHub only returns
-    // an address on /user if the user made it public, which most have not. No
-    // address means no welcome mail and no health alerts, so the feature would
-    // silently do nothing for nearly everyone.
+    // an address on /user if the user made it public, which most have not. The
+    // address is where the optional alert mail goes; without the scope that
+    // feature would silently do nothing for nearly everyone.
     authorize.searchParams.set('scope', 'user:email');
     redirect(res, authorize.toString(), setCookies);
     return true;
@@ -441,18 +439,6 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
 
       const isNewAccount = !deps.tenant.getAccount(login);
       deps.tenant.ensureAccount(login, email ? { email } : {});
-      // Isolated: this is optional mail running INSIDE the OAuth callback. A
-      // synchronous throw would fail sign-in after the account already exists,
-      // and the retry would see an existing account and skip the welcome
-      // forever, losing both the session and the email.
-      if (isNewAccount) {
-        try {
-          void Promise.resolve(deps.onAccountCreated?.(login)).catch((e: unknown) =>
-            deps.log?.(`[welcome] ${(e as Error).message}`));
-        } catch (e) {
-          deps.log?.(`[welcome] ${(e as Error).message}`);
-        }
-      }
       // A destination captured at /auth/github (a deep link into the console)
       // wins. Otherwise a brand-new account starts on the guided setup, and
       // anyone returning goes back to the overview.

@@ -1,5 +1,5 @@
 /**
- * Email layout and templates: the Quellbot Emails design.
+ * Alert email layout and templates.
  *
  * One layout, every message: logo row, a mono kicker naming the event, one
  * sentence that carries the whole point, a mono data block, one action. 600px
@@ -107,31 +107,9 @@ export function p(html: string): string {
   return `<p style="font-size:13.5px;line-height:1.65;color:${DIM};margin:0 0 20px;">${html}</p>`;
 }
 
-/** A short labelled list, for "what happens next" style content. */
-export function steps(items: string[]): string {
-  return `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 16px;">${items
-    .map(
-      (it, i) => `<tr>
-      <td valign="top" style="padding:0 10px 10px 0;width:22px;">
-        <div style="width:22px;height:22px;border-radius:6px;background:${PANEL2};color:${DIM};font-family:${MONO};font-size:11px;font-weight:600;text-align:center;line-height:22px;">${i + 1}</div>
-      </td>
-      <td valign="top" style="padding:0 0 10px;font-size:13.5px;line-height:1.6;color:${DIM};">${it}</td>
-    </tr>`,
-    )
-    .join('')}</table>`;
-}
-
-export function strong(text: string): string {
-  return `<strong style="color:${INK};font-weight:600;">${escapeHtml(text)}</strong>`;
-}
-
 /** A machine-produced value, set in mono. */
 export function mono(text: string): string {
   return `<span style="font-family:${MONO};color:${INK};">${escapeHtml(text)}</span>`;
-}
-
-export function link(url: string, label: string): string {
-  return `<a href="${escapeAttr(url)}" style="color:${ACCENT};text-decoration:underline;">${escapeHtml(label)}</a>`;
 }
 
 export function escapeHtml(s: string): string {
@@ -168,59 +146,7 @@ export function toText(html: string): string {
     .trim();
 }
 
-const FOOT_ACCOUNT = 'You are receiving this because you have a quellbot account.';
-
-/** Sent once, when an account is created. */
-export function welcomeEmail(opts: { login: string; consoleUrl: string; docsUrl: string }): { subject: string; html: string } {
-  return {
-    subject: 'Welcome to quellbot',
-    html: shell({
-      kicker: 'Welcome',
-      heading: 'Your account is ready.',
-      preheader: 'Three connections, then quellbot works on its own.',
-      body: p(`quellbot reviews every pull request, explains red CI, and turns the issues you assign it into pull requests, inside an ephemeral machine in your own cloud. It never merges. Three things to connect, then it works on its own.`),
-      data: [
-        ['Signed in as', mono('@' + opts.login)],
-        ['01', mono('Install the GitHub App')],
-        ['02', mono('Connect a model: Claude or Codex')],
-        ['03', mono('Connect your Fly.io account')],
-      ],
-      cta: { label: 'Finish setup', url: opts.consoleUrl },
-      footnote: `${FOOT_ACCOUNT} The how-to guide is at ${link(opts.docsUrl, opts.docsUrl.replace(/^https?:\/\//, ''))}.`,
-    }),
-  };
-}
-
-/**
- * Sent once, the first time quellbot actually does something on a repo.
- *
- * This is the moment the product either lands or does not, so it says what was
- * done and links straight to it rather than congratulating anyone.
- */
-export function firstResultEmail(opts: {
-  login: string;
-  what: string;
-  repo: string;
-  url: string;
-  consoleUrl: string;
-}): { subject: string; html: string } {
-  return {
-    subject: `quellbot: first result on ${opts.repo}`,
-    html: shell({
-      kicker: 'Run complete',
-      heading: 'Your first result is in.',
-      preheader: `${opts.what} on ${opts.repo}.`,
-      body: p(`quellbot just did its first piece of work on ${strong(opts.repo)}. Everything it produces is advisory: it opens pull requests and leaves comments, and never merges, never pushes to your default branch, never edits your CI.`),
-      data: [
-        ['Repository', mono(opts.repo)],
-        ['Result', mono(opts.what)],
-        ['Where', link(opts.url, opts.url.replace(/^https?:\/\//, ''))],
-      ],
-      cta: { label: 'See it on GitHub', url: opts.url },
-      footnote: `${FOOT_ACCOUNT} This one is sent once, the first time quellbot does something. Follow every run in the ${link(opts.consoleUrl, 'console')}.`,
-    }),
-  };
-}
+const FOOT_ACCOUNT = 'You are receiving this because your GitHub account signs in to this quellbot instance.';
 
 /** Health alerts. One template, keyed on what the user has to DO about it. */
 export function alertEmail(opts: {
@@ -259,74 +185,6 @@ export function alertEmail(opts: {
       progress: { pct: 100, tone: 'warn' },
       cta: { label: 'Review caps', url: opts.consoleUrl },
       footnote: `The monthly cap is a soft stop. For a guaranteed dollar ceiling, set a spend limit with your model provider as well. ${FOOT_ACCOUNT}`,
-    }),
-  };
-}
-
-/** Sent once, when a subscription first becomes active. */
-export function proReceiptEmail(opts: {
-  login: string;
-  plan: 'monthly' | 'yearly';
-  priceLabel: string;
-  renewsAt?: string | undefined;
-  consoleUrl: string;
-  refundUrl: string;
-}): { subject: string; html: string } {
-  return {
-    subject: "quellbot: you're Pro",
-    html: shell({
-      kicker: 'Plan · receipt',
-      heading: "You're Pro. Private repositories are unlocked.",
-      preheader: 'One flat plan covers your whole account and organization.',
-      body: p(`One flat plan covers your whole account and organization: no seats, no metering. Model and infra spend stays with your own providers, at their prices.`),
-      data: [
-        ['Account', mono('@' + opts.login)],
-        ['Plan', mono(`Pro ${opts.plan} · ${opts.priceLabel}`)],
-        ...(opts.renewsAt ? [['Renews', mono(opts.renewsAt)] as [string, string]] : []),
-        ['Merchant', mono('Dodo Payments')],
-      ],
-      cta: { label: 'Open the console', url: opts.consoleUrl },
-      footnote: `Cancel any time from Manage subscription; full refund within 14 days of your first payment. ${link(opts.refundUrl, 'Refund policy')}. Your receipt and invoice come separately from Dodo Payments, the merchant of record.`,
-    }),
-  };
-}
-
-/**
- * Sent when a subscription moves to cancelled, whichever side started it: the
- * customer portal, or quellbot cancelling on their behalf during a deletion.
- *
- * Cancelled is not the same as gone. quellbot keeps serving Pro until Dodo
- * moves the subscription to expired at the end of the paid period, so the date
- * is the whole content of this email.
- */
-export function subscriptionCancelledEmail(opts: {
-  login: string;
-  /** The day Pro access ends, when the provider told us one. */
-  accessEndsOn?: string | undefined;
-  consoleUrl: string;
-  refundUrl: string;
-}): { subject: string; html: string } {
-  return {
-    subject: 'quellbot: your Pro subscription is cancelled',
-    html: shell({
-      kicker: 'Plan · cancelled',
-      tone: 'warn',
-      heading: 'Pro will not renew.',
-      preheader: opts.accessEndsOn
-        ? `Private repositories keep working until ${opts.accessEndsOn}.`
-        : 'Private repositories keep working to the end of the period you paid for.',
-      body:
-        p(`Nothing is switched off today and nothing is deleted. You keep everything Pro does, private repositories included, ${opts.accessEndsOn ? `until ${strong(opts.accessEndsOn)}` : 'to the end of the period you have already paid for'}. After that the account drops to Free.`) +
-        p(`Free is not a trial. quellbot keeps working on your ${strong('public')} repositories, unlimited, with no end date. Only private repositories need Pro.`) +
-        p(`Resubscribing is one click in the console, and it picks up where you left off.`),
-      data: [
-        ['Account', mono('@' + opts.login)],
-        ['Plan', mono('Pro · cancelled')],
-        ...(opts.accessEndsOn ? [['Private repos until', mono(opts.accessEndsOn)] as [string, string]] : []),
-        ['Then', mono('Free · public repositories')],
-      ],
-      cta: { label: 'Open the console', url: opts.consoleUrl },
-      footnote: `${FOOT_ACCOUNT} Invoices and any refund come from Dodo Payments, the merchant of record. ${link(opts.refundUrl, 'Refund policy')}.`,
     }),
   };
 }
