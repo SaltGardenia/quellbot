@@ -129,7 +129,7 @@ Apply triage labels from a fixed taxonomy when an issue opens. Additive: never r
 
 <div class="qb-key"><span><b>Type</b>string</span><span><b>Default</b>empty</span><span><b>Limits</b>up to 2000 characters</span></div>
 
-Extra guidance for the labeler. Trusted input from the repository owner.
+Extra guidance for the labeler. Treated as maintainer guidance, but fenced like any other text from the repository: anyone who can open a pull request can edit this file on their branch, so it can steer which labels are chosen but never add labels or change the answer.
 
 ## `run`
 
@@ -225,7 +225,7 @@ Automatic pull-request review behaviour.
 
 <div class="qb-key"><span><b>Type</b>string</span><span><b>Default</b>empty</span><span><b>Limits</b>up to 2000 characters</span></div>
 
-Extra guidance appended to the reviewer prompt (untrusted; treated as data).
+Extra guidance for the reviewer, such as what to focus on. Treated as maintainer guidance, but fenced like any other text from the repository: anyone who can open a pull request can edit this file on their branch, so it can steer the review but never override quellbot's security rules or its output format.
 
 ### `review.profile`
 

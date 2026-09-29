@@ -385,7 +385,10 @@ export interface RunTask {
   baseBranch: string;
   baseSha: string;
   issue: { number: number; title: string; body: string | null };
+  /** What a maintainer with write access typed after `/build`: an instruction. */
   guidance: string | null;
+  /** The plan to follow, written by an earlier model step: data, never an instruction. */
+  plan?: string | null;
   config: RepoConfig;
   model: string;
 }

@@ -40,6 +40,8 @@ export interface ExecuteInput {
   repoFullName: string;
   config: RepoConfig;
   guidance: string | null;
+  /** The plan the build follows: an earlier model step's output, fenced as data. */
+  plan?: string | null;
 }
 
 interface Failure {
@@ -135,6 +137,7 @@ export async function executeRun(input: ExecuteInput, deps: RunDeps): Promise<Ru
       baseSha,
       issue: { number: issue.number, title: issue.title, body: issue.body },
       guidance: input.guidance,
+      plan: input.plan ?? null,
       config: input.config,
       model: run.model,
     };

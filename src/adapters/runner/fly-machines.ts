@@ -103,6 +103,7 @@ export class FlyMachinesRunner implements RunnerBackend {
       ISSUE_TITLE: task.issue.title,
       ISSUE_BODY: task.issue.body ?? '',
       GUIDANCE: task.guidance ?? '',
+      PLAN: task.plan ?? '',
       MODEL: task.model,
       CLONE_TOKEN: this.cfg.cloneToken,
       ...modelEnv,

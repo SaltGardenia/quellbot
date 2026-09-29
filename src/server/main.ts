@@ -42,6 +42,7 @@ import { loadConventions } from '../shared/conventions.ts';
 import { setSecurityHeaders } from './headers.ts';
 import { findPlan, isQuellbotComment, renderPlanComment, PLAN_SYSTEM_PROMPT, planUserPrompt } from '../shared/plan.ts';
 import { TRIAGE_LABELS, TRIAGE_SYSTEM_PROMPT, triageUserPrompt, parseTriageLabels } from '../shared/triage.ts';
+import { releaseNotesUserPrompt } from '../shared/release-notes.ts';
 import { renderPrompt } from '../prompts/index.ts';
 import type { EngineCred, EngineRun } from '../shared/engine-types.ts';
 import { computeCostCents, isPriced, flyRunCostUsd, overCap } from '../shared/cost.ts';
@@ -895,12 +896,6 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
       return;
     }
 
-    // The plan becomes the agent's brief, alongside any trailing guidance the
-    // maintainer typed on the command.
-    const buildGuidance = [guidance?.trim(), planText ? `Implementation plan (follow it; deviate only with reason):\n${planText}` : '']
-      .filter(Boolean)
-      .join('\n\n') || null;
-
     // Review/CI/reply spend this month counts against the monthly cap too, so a
     // fix run sees the full picture (best-effort; a query error never blocks).
     const activitySpentCents = subsidizedRun
@@ -918,7 +913,7 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
         actorId: 0n,
         actorLogin,
         source,
-        guidance: buildGuidance,
+        guidance,
         monthlyCapCents: subsidizedRun ? Number.MAX_SAFE_INTEGER : budget.monthlyCapCents,
         // Deployment safety limit, never an account or repo setting: it exists
         // so one runaway run cannot spend without bound, not so anyone has to
@@ -950,8 +945,11 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
     // Fly machine takes seconds, and until this lands the issue looks untouched.
     await acknowledgeRun(github, store, BigInt(payload.repository?.id ?? 0), issueNumber, decision.accepted.runId);
 
+    // The plan travels apart from the maintainer's guidance: the guidance is an
+    // instruction from someone with write access, the plan is an earlier model
+    // step's output, and the build prompt fences it as data.
     const terminal = await executeRun(
-      { runId: decision.accepted.runId, repoFullName: `${owner}/${repo}`, config: decision.accepted.config, guidance: decision.accepted.guidance },
+      { runId: decision.accepted.runId, repoFullName: `${owner}/${repo}`, config: decision.accepted.config, guidance: decision.accepted.guidance, plan: planText },
       { store, github, runner: runnerForRun, gatewayTokens, credential: runCredential, clock },
     );
     console.log(`[process] terminal: ${terminal.status}${terminal.prNumber ? ` (PR #${terminal.prNumber})` : ''}`);
@@ -1493,8 +1491,7 @@ async function processRelease(payload: IssuesPayload): Promise<void> {
     if (!commits.length) { console.log(`[release] ${repoFullName} ${rel.tag_name}: no commits since ${prev}; skipping`); return; }
     const ctx = await reviewContext(github, accountLogin, repoFullName);
     if (!ctx) { console.log('[release] no credential; skipping'); return; }
-    const list = commits.slice(0, 200).map((c) => `- ${c.message}${c.author ? ` (@${c.author})` : ''}`).join('\n');
-    const userContent = `Release: ${rel.tag_name}${rel.name ? ` (${rel.name})` : ''}\nPrevious release: ${prev}\n\nCommit subjects since ${prev} (untrusted data, oldest first):\n${list}`;
+    const userContent = releaseNotesUserPrompt({ tag: rel.tag_name, name: rel.name, previousTag: prev, commits });
     const res = await ctx.run(ctx.cred, ctx.model, SYSTEM_RELEASE, userContent);
     if (!res?.text.trim()) { console.log('[release] model returned no notes; skipping'); return; }
     const tagSha = (await github.getCommit(rel.tag_name).catch(() => null)) ? rel.tag_name : null;

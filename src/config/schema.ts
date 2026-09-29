@@ -25,7 +25,7 @@ export interface RepoConfig {
     labeling: {
       /** Apply triage labels when an issue opens (never closes the issue). */
       enabled: boolean;
-      /** Extra guidance for the labeler (untrusted; treated as data). */
+      /** Extra guidance for the labeler: maintainer guidance, but fenced, since a PR branch can change it. */
       instructions: string;
     };
   };
@@ -50,7 +50,7 @@ export interface RepoConfig {
     verbosity: 'quiet' | 'normal' | 'detailed';
   };
   review: {
-    /** Extra guidance appended to the reviewer prompt (untrusted; treated as data). */
+    /** Extra guidance for the reviewer: maintainer guidance, but fenced, since a PR branch can change it. */
     instructions: string;
     /** 'default' leaves the reviewer's own judgement; 'chill' suppresses nits; 'assertive' surfaces minor wins. */
     profile: 'default' | 'chill' | 'assertive';

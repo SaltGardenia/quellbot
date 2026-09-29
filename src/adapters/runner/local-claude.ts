@@ -16,6 +16,8 @@ import { mkdtempSync, statSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RunnerBackend, RunResult, RunTask, FileChange } from '../../ports/index.ts';
+import { fence, maintainerInstruction, PRIOR_PLAN_LABEL } from '../../prompts/fence.ts';
+import { renderPrompt } from '../../prompts/index.ts';
 
 const pexec = promisify(execFile);
 
@@ -50,23 +52,18 @@ function run(cmd: string, args: string[], opts: { cwd?: string; timeout?: number
   });
 }
 
-function buildPrompt(task: RunTask): string {
-  return [
-    'You are an autonomous engineer fixing a bug to resolve a GitHub issue in THIS repository.',
-    '',
-    `Issue #${task.issue.number}: ${task.issue.title}`,
-    task.issue.body ? `\n${task.issue.body}` : '',
-    task.guidance ? `\nMaintainer guidance (trusted): ${task.guidance}` : '',
-    '',
-    'Rules:',
-    '- Make the smallest change that fixes the issue.',
-    '- NEVER modify anything under .github/ (CI and workflow files are off limits).',
-    '- If the project has a test suite, run it and make sure it passes.',
-    '- Do not refactor unrelated code or reformat files you did not need to touch.',
-    'When finished, write two or three sentences describing the root cause and your fix.',
-  ]
-    .filter(Boolean)
-    .join('\n');
+/**
+ * The local agent gets the same prompt as the sandbox: `prompts/build.md`,
+ * security clause included, with the same fenced inputs. Exported for tests.
+ */
+export function buildPrompt(task: RunTask): string {
+  return renderPrompt('build', {
+    issueNumber: task.issue.number,
+    issueText: `${fence('issue_title', task.issue.title)}\n${fence('issue_body', task.issue.body ?? '')}`,
+    planBlock: task.plan ? `${PRIOR_PLAN_LABEL}\n${fence('plan', task.plan)}` : '',
+    guidanceBlock: task.guidance ? maintainerInstruction(task.guidance) : '',
+    verifyLine: 'review your full git diff adversarially and address anything questionable.',
+  });
 }
 
 function fileChangesSince(dir: string, baseRef: string): FileChange[] {

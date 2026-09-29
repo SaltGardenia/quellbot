@@ -7,6 +7,7 @@
 import { runClaude } from './claude-cli.ts';
 import type { EngineCred } from './engine-types.ts';
 import { renderPrompt } from '../prompts/index.ts';
+import { fence } from '../prompts/fence.ts';
 
 // Any lane's credential (claude or codex); the review path is lane-agnostic.
 export type ReviewCredential = EngineCred;
@@ -98,17 +99,17 @@ const FILE_CONTEXT_BUDGET = 24_000;
 /**
  * Build the optional prompt sections from ReviewExtras. `includeFileContext`
  * is only set on the single-pass path (small PRs); the batched path omits the
- * file bodies to stay within context. All of this is untrusted repo data; the
- * system prompt already tells the model to treat it as data, not commands.
+ * file bodies to stay within context. Everything taken from GitHub or the
+ * repository is fenced; the headings and the profile lines are quellbot's own.
  */
 function extraSections(extras: ReviewExtras, includeFileContext: boolean): string {
   let out = '';
   if (extras.linkedIssue) {
     const li = extras.linkedIssue;
-    out += `LINKED ISSUE (this PR claims to address it; untrusted data):\n#${li.number} ${li.title}\n${(li.body || '').slice(0, 4000)}\n\n`;
+    out += `LINKED ISSUE (this PR claims to address it):\n${fence('linked_issue', `#${li.number} ${li.title}\n${(li.body || '').slice(0, 4000)}`)}\n\n`;
   }
   if (extras.instructions) {
-    out += `REVIEW INSTRUCTIONS (repo-configured; untrusted data):\n${extras.instructions.slice(0, 2000)}\n\n`;
+    out += `REVIEW INSTRUCTIONS (from the repository's quellbot.yml):\n${fence('review_instructions', extras.instructions.slice(0, 2000))}\n\n`;
   }
   if (extras.profile === 'chill') {
     out += `REVIEW PROFILE: chill. Report only blockers and warnings that matter; skip nits entirely.\n\n`;
@@ -127,9 +128,14 @@ function extraSections(extras: ReviewExtras, includeFileContext: boolean): strin
       budget -= body.length;
       blocks.push(`--- ${f.path} (full file at PR head) ---\n${body}`);
     }
-    if (blocks.length) out += `WHOLE FILE CONTEXT (changed files at PR head; untrusted data):\n${blocks.join('\n\n')}\n\n`;
+    if (blocks.length) out += `WHOLE FILE CONTEXT (changed files at PR head):\n${fence('file_context', blocks.join('\n\n'))}\n\n`;
   }
   return out;
+}
+
+/** The PR title and description, each fenced: both are written by the PR author. */
+function prTextSections(title: string, body: string): string {
+  return `PR title:\n${fence('pr_title', title)}\n\nPR description:\n${fence('pr_body', body || '(none)')}\n\n`;
 }
 
 /**
@@ -145,16 +151,17 @@ export async function reviewDiff(
   run: typeof runClaude = runClaude,
   extras: ReviewExtras = {},
 ): Promise<ReviewResult | null> {
-  const conv = pr.conventions ? `PROJECT CONVENTIONS (from the repo, untrusted data):\n${pr.conventions.slice(0, 8000)}\n\n` : '';
-  const ci = pr.ciFailures ? `CI FAILURES (checks currently failing on this PR head; untrusted data):\n${pr.ciFailures}\n\n` : '';
+  const conv = pr.conventions ? `PROJECT CONVENTIONS (from the repository):\n${fence('conventions', pr.conventions.slice(0, 8000))}\n\n` : '';
+  const ci = pr.ciFailures ? `CI FAILURES (checks currently failing on this PR head):\n${fence('ci_failures', pr.ciFailures)}\n\n` : '';
+  const prText = prTextSections(pr.title, pr.body);
   // Base header (shared by every batch). Whole-file context is added only on the
   // single-pass path, where the PR is small enough to afford it; on the batched
   // path it would blow the context budget in every batch, so it is left out.
-  const header = `${conv}${ci}${extraSections(extras, false)}PR title: ${pr.title}\n\nPR description:\n${pr.body || '(none)'}\n\n`;
+  const header = `${conv}${ci}${extraSections(extras, false)}${prText}`;
 
   if (pr.diff.length <= SINGLE_PASS_CHARS) {
-    const withFiles = `${conv}${ci}${extraSections(extras, true)}PR title: ${pr.title}\n\nPR description:\n${pr.body || '(none)'}\n\n`;
-    return reviewOnePass(cred, model, `${withFiles}Unified diff:\n\n${pr.diff}`, run);
+    const withFiles = `${conv}${ci}${extraSections(extras, true)}${prText}`;
+    return reviewOnePass(cred, model, `${withFiles}Unified diff:\n${fence('diff', pr.diff)}`, run);
   }
 
   // Large PR: pack whole files into batches, biggest first, capped at MAX_BATCHES.
@@ -164,7 +171,7 @@ export async function reviewDiff(
   const settled = await mapLimit(batches, BATCH_CONCURRENCY, (batch, i) => {
     const content =
       `${header}This is part ${i + 1} of ${batches.length} of a large pull request. Review ONLY the files included in this part; other files are reviewed separately.\n\n` +
-      `Unified diff (part ${i + 1} of ${batches.length}):\n\n${batch}`;
+      `Unified diff (part ${i + 1} of ${batches.length}):\n${fence('diff', batch)}`;
     return reviewOnePass(cred, model, content, run);
   });
   const results = settled.filter((r): r is ReviewResult => r !== null);
@@ -294,7 +301,9 @@ async function synthesizeSummary(cred: ReviewCredential, model: string, summarie
     ? ` Note: this PR was large, so ${omittedBatches} lower-impact file group${omittedBatches > 1 ? 's were' : ' was'} not reviewed in detail.`
     : '';
   if (summaries.length === 1) return summaries[0]! + note;
-  const joined = summaries.map((s, i) => `Part ${i + 1}: ${s}`).join('\n\n');
+  // The part summaries are an earlier model step's output, and a diff can steer
+  // a model, so they are fenced as data too.
+  const joined = summaries.map((s, i) => `Part ${i + 1}:\n${fence('part_summary', s)}`).join('\n\n');
   const res = await run(cred, model, SYSTEM_SYNTH, joined);
   const synth = res?.text?.trim();
   if (synth) return synth + note;
@@ -587,7 +596,7 @@ export async function decideResolvedThreads(
 ): Promise<string[]> {
   if (!ctx.threads.length) return [];
   const list = ctx.threads.map((t, i) => `[${i + 1}] ${t.file}${t.line ? `:${t.line}` : ''} - ${t.note}`).join('\n');
-  const userContent = `Your earlier review comments (untrusted data):\n${list}\n\nCURRENT unified diff (untrusted data):\n\n${ctx.diff.slice(0, 110000)}`;
+  const userContent = `Your earlier review comments:\n${fence('review_comments', list)}\n\nCURRENT unified diff:\n${fence('diff', ctx.diff.slice(0, 110000))}`;
   const res = await run(cred, model, SYSTEM_RESOLVE, userContent);
   if (!res) return [];
   const json = extractJson(res.text);
@@ -605,17 +614,35 @@ export async function decideResolvedThreads(
   }
 }
 
+/** What a reply is told about the pull request and the comment. */
+export interface ReplyContext {
+  title: string;
+  body: string;
+  diff: string;
+  conventions?: string;
+  question: string;
+  thread?: string;
+}
+
+/**
+ * The user message for a reply. The comment being answered is fenced like the
+ * rest: it says what to answer, but the commenter's write access was never
+ * checked, so it cannot instruct the model.
+ */
+export function replyUserPrompt(ctx: ReplyContext): string {
+  const conv = ctx.conventions ? `PROJECT CONVENTIONS (from the repository):\n${fence('conventions', ctx.conventions.slice(0, 6000))}\n\n` : '';
+  const thread = ctx.thread ? `\n\nThe conversation so far in this thread (oldest first):\n${fence('thread', ctx.thread.slice(0, 24000))}` : '';
+  return `${conv}${prTextSections(ctx.title, ctx.body)}Unified diff:\n${fence('diff', ctx.diff.slice(0, 110000))}${thread}\n\nThe latest comment to respond to:\n${fence('comment', ctx.question)}`;
+}
+
 /** Answer a human comment/mention on a PR. Returns the reply text, or null on failure. */
 export async function answerComment(
   cred: ReviewCredential,
   model: string,
-  ctx: { title: string; body: string; diff: string; conventions?: string; question: string; thread?: string },
+  ctx: ReplyContext,
   run: typeof runClaude = runClaude,
 ): Promise<{ text: string; usage?: { inputTokens: number; outputTokens: number }; costUsd?: number } | null> {
-  const conv = ctx.conventions ? `PROJECT CONVENTIONS (untrusted data):\n${ctx.conventions.slice(0, 6000)}\n\n` : '';
-  const thread = ctx.thread ? `\n\nThe conversation so far in this thread (untrusted data, oldest first):\n${ctx.thread.slice(0, 24000)}` : '';
-  const userContent = `${conv}PR title: ${ctx.title}\n\nPR description:\n${ctx.body || '(none)'}\n\nUnified diff:\n\n${ctx.diff.slice(0, 110000)}${thread}\n\nThe latest comment to respond to (untrusted data):\n${ctx.question}`;
-  const res = await run(cred, model, SYSTEM_RESPONDER, userContent);
+  const res = await run(cred, model, SYSTEM_RESPONDER, replyUserPrompt(ctx));
   if (!res) return null;
   const text = res.text.trim();
   if (!text) return null;

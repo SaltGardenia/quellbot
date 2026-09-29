@@ -92,7 +92,7 @@
               "type": "string",
               "maxLength": 2000,
               "default": "",
-              "description": "Extra guidance for the labeler. Trusted input from the repository owner."
+              "description": "Extra guidance for the labeler. Treated as maintainer guidance, but fenced like any other text from the repository: anyone who can open a pull request can edit this file on their branch, so it can steer which labels are chosen but never add labels or change the answer."
             }
           }
         }
@@ -224,7 +224,7 @@
         "instructions": {
           "type": "string",
           "maxLength": 2000,
-          "description": "Extra guidance appended to the reviewer prompt (untrusted; treated as data)."
+          "description": "Extra guidance for the reviewer, such as what to focus on. Treated as maintainer guidance, but fenced like any other text from the repository: anyone who can open a pull request can edit this file on their branch, so it can steer the review but never override quellbot's security rules or its output format."
         },
         "profile": {
           "enum": [

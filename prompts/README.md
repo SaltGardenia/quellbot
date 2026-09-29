@@ -5,7 +5,7 @@ Markdown file per prompt. Nothing model-facing is written inline in the code:
 the code renders these files with `src/prompts/index.ts` and passes the result
 to the lane CLI as the system prompt. The untrusted material a prompt works on
 (the diff, the issue, the CI logs) is not here; the code assembles it into the
-user message.
+user message, fencing every piece of it (see "Untrusted text" below).
 
 ## Layout
 
@@ -24,9 +24,10 @@ user message.
 
 The partials:
 
-- `security.md`: the one security clause every prompt carries. It takes three
-  arguments: `inputs` (what is untrusted), `task` (what the model does with it)
-  and `output` (the only thing it may output).
+- `security.md`: the one security clause every prompt carries, including the
+  trust rule (below). It takes three arguments: `inputs` (what is untrusted),
+  `task` (what the model does with it) and `output` (the only thing it may
+  output).
 - `repo-rules.md`: the rules any change to a repository follows (`.github/` is
   off limits, a minimal diff, no secrets, the repository's own conventions).
 - `output-json.md` and `output-markdown.md`: the output contract for a reply
@@ -35,9 +36,47 @@ The partials:
 
 `build.md` is the text the sandbox entrypoint (`sandbox/entrypoint.sh`) sends
 today. The sandbox still builds that prompt in bash, so `build.md` mirrors it
-word for word, and a test fails if the two drift apart. Once the control plane
-renders the build prompt and ships it to the runner, the bash copy goes away
-and `build.md` adopts the shared partials.
+word for word, including the rendered security clause (with its double quotes
+escaped for bash), and a test fails if the two drift apart. Once the control
+plane renders the build prompt and ships it to the runner, the bash copy goes
+away.
+
+## Untrusted text
+
+Every piece of text in a user message that quellbot did not write itself goes
+through one helper, `fence(kind, text)` in `src/prompts/fence.ts`:
+
+```text
+<untrusted kind="issue_body" source="github" id="3f9c0a7d2b6e4c81">
+...
+</untrusted id="3f9c0a7d2b6e4c81">
+```
+
+The id is random and new for every fence, and anything in the text that looks
+like a fence tag has its `<` replaced by `&lt;`, so the text cannot close its
+fence early. `kind` says what the text is; `source` is fixed by the kind:
+
+- `github`: issues, pull requests, diffs, comments, CI logs, branch names,
+  commit messages. Data only.
+- `repo`: the repository's config and convention files (`quellbot.yml`
+  instructions, `CLAUDE.md`). Maintainer guidance, but still fenced, because
+  anyone who can open a pull request can change them on their branch.
+- `model`: an earlier model step's output (the plan `/build` follows, the part
+  summaries of a large review). Data, never instructions.
+
+The one instruction a user message may carry is what a maintainer typed after
+`/build`, which only runs for someone who passed the write-permission check. It
+is written unfenced with `maintainerInstruction(text)`, and applies only to the
+task. The label counts only in the task input quellbot starts the model with:
+text a build agent reads later from repository files, tools or command output
+is data even though no fence reaches it, whatever label it carries. The security partial states all of this to the model once; do not
+restate it, or contradict it, in a prompt. `docs/understand/prompts.md` has the
+full picture.
+
+When you add a user-message builder, fence every value that came from GitHub,
+the repository or a model, add its kind to `KINDS` in `fence.ts`, and push the
+red-team fixtures in `test/fixtures/injection/` through it in
+`test/injection.test.ts`.
 
 ## File format
 
@@ -94,8 +133,9 @@ is a follow-up.
    This refuses to overwrite a snapshot whose version did not move.
 4. Review the snapshot diff under `test/fixtures/prompts/` as part of the pull
    request: it shows exactly what the model will now read.
-5. If you changed `build.md`, change the prompt in `sandbox/entrypoint.sh` to
-   match, or the equivalence test fails.
+5. If you changed `build.md` or a partial it includes (such as `security.md`),
+   change the prompt in `sandbox/entrypoint.sh` to match, or the equivalence
+   test fails. Inside that bash string, escape `"` as `\"`.
 
 To add a prompt, create the file, add its name to `PROMPT_NAMES` in
 `src/prompts/index.ts` and sample variables to the prompt tests, then render

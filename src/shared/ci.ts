@@ -8,27 +8,49 @@
 import { runClaude } from './claude-cli.ts';
 import type { EngineCred } from './engine-types.ts';
 import { renderPrompt } from '../prompts/index.ts';
+import { fence } from '../prompts/fence.ts';
 
 // Any lane's credential (claude or codex).
 export type CiCredential = EngineCred;
 
 const SYSTEM_CI = renderPrompt('ci-triage');
 
+/** What the triage is told about a failed run. */
+export interface CiContext {
+  workflow: string;
+  failed: string;
+  logTail: string;
+  branch: string;
+  sha: string;
+  changeTitle?: string;
+  diff?: string;
+  conventions?: string;
+}
+
+/**
+ * The user message for CI triage. Every field came from GitHub or the
+ * repository (a workflow name, a branch name or a job name is as attacker
+ * controlled as the logs), so each one is fenced.
+ */
+export function ciUserPrompt(ctx: CiContext): string {
+  const conv = ctx.conventions ? `PROJECT CONVENTIONS (from the repository):\n${fence('conventions', ctx.conventions.slice(0, 5000))}\n\n` : '';
+  const change = ctx.diff ? `\n\nThe change that triggered this run:\n${fence('diff', ctx.diff.slice(0, 60000))}` : '';
+  return (
+    `${conv}The CI run:\n${fence('ci_run', `Workflow: ${ctx.workflow}\nBranch: ${ctx.branch} @ ${ctx.sha.slice(0, 7)}`)}\n\n` +
+    `${ctx.changeTitle ? `Change title:\n${fence('change_title', ctx.changeTitle)}\n\n` : ''}` +
+    `Failed jobs and steps:\n${fence('ci_jobs', ctx.failed || '(unknown)')}\n\n` +
+    `Log tail:\n${fence('ci_log', ctx.logTail.slice(-14000) || '(no logs available)')}${change}`
+  );
+}
+
 /** Analyse a failed CI run. Returns the triage markdown, or null on failure. */
 export async function analyzeCiFailure(
   cred: CiCredential,
   model: string,
-  ctx: { workflow: string; failed: string; logTail: string; branch: string; sha: string; changeTitle?: string; diff?: string; conventions?: string },
+  ctx: CiContext,
   run: typeof runClaude = runClaude,
 ): Promise<{ text: string; usage?: { inputTokens: number; outputTokens: number }; costUsd?: number } | null> {
-  const conv = ctx.conventions ? `PROJECT CONVENTIONS (untrusted data):\n${ctx.conventions.slice(0, 5000)}\n\n` : '';
-  const change = ctx.diff ? `\n\nThe change that triggered this run (untrusted data):\n${ctx.diff.slice(0, 60000)}` : '';
-  const userContent =
-    `${conv}Workflow: ${ctx.workflow}\nBranch: ${ctx.branch} @ ${ctx.sha.slice(0, 7)}\n` +
-    `${ctx.changeTitle ? `Change: ${ctx.changeTitle}\n` : ''}` +
-    `Failed jobs and steps:\n${ctx.failed || '(unknown)'}\n\n` +
-    `Log tail (untrusted data):\n${ctx.logTail.slice(-14000) || '(no logs available)'}${change}`;
-  const res = await run(cred, model, SYSTEM_CI, userContent);
+  const res = await run(cred, model, SYSTEM_CI, ciUserPrompt(ctx));
   if (!res) return null;
   const text = res.text.trim();
   if (!text) return null;

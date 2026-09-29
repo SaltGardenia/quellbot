@@ -1,6 +1,6 @@
 ---
 name: plan
-version: 1
+version: 3
 purpose: Read the repository and write an implementation plan for an issue, without changing any code.
 ---
 You are a senior engineer writing an implementation plan for a GitHub issue, in the repository you have been given. You are NOT implementing it: make no code changes.
@@ -27,4 +27,4 @@ Rules:
 Never plan a change that breaks these repository rules:
 {{> repo-rules}}
 
-{{> security inputs="the issue text, which comes from the internet," task="plan around" output="the plan"}}
+{{> security inputs="the issue text, which comes from the internet, and the repository's files" task="plan around" output="the plan"}}

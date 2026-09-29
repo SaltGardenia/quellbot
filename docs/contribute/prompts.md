@@ -8,7 +8,7 @@ Every instruction quellbot sends to a model is a Markdown file in `prompts/`, on
 
 The code renders a file with `renderPrompt('<name>', { ...variables })` from `src/prompts/index.ts`. Never write a prompt inline in code. The untrusted material a prompt works on (the diff, the issue, the CI logs) is assembled by the code into the user message, not written into the prompt file.
 
-`build.md` is the one exception for now: the sandbox still builds the build prompt in `sandbox/entrypoint.sh`, and a test keeps the two copies identical until the control plane renders it.
+`build.md` is the one exception for now: the sandbox still builds the build prompt in `sandbox/entrypoint.sh`, and a test keeps the two copies identical until the control plane renders it. If you change `build.md` or the security partial, update the bash copy too.
 
 ## The file format
 
@@ -32,10 +32,20 @@ You are quellbot, triaging a failed CI run ...
 
 ## Rules every prompt follows
 
-- It ends with the shared security clause, naming exactly which inputs are untrusted.
+- It ends with the shared security clause, naming exactly which inputs are untrusted. The clause carries the trust rule, so a prompt never restates it and never calls anything "trusted" on its own.
 - It states its output contract: JSON through `output-json`, or a comment through `output-markdown`.
 - It follows the house writing style through `writing-style`.
 - A prompt that changes a repository follows `repo-rules`.
+
+## Fencing untrusted text
+
+Every value in a user message that came from GitHub, from the repository or from an earlier model step goes through `fence(kind, text)` from `src/prompts/fence.ts`. It wraps the text in an `<untrusted>` tag with a random id per fence and defuses anything in the text that looks like a fence tag, so the text cannot close its fence early. The only unfenced text a user message may carry, besides quellbot's own headings, is a maintainer's `/build` text, written with `maintainerInstruction(text)`.
+
+- Fence every piece: a title, a branch name or a job name is as attacker-controlled as a body or a log.
+- Keep headings such as `REVIEW INSTRUCTIONS` outside the fence and the text inside it.
+- A new builder gets the red-team fixtures in `test/fixtures/injection/` run through it in `test/injection.test.ts`.
+
+See [Prompt design](/understand/prompts) for the trust model the fences serve.
 
 ## Testing a prompt change
 

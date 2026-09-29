@@ -87,6 +87,7 @@ export class SshRunner implements RunnerBackend {
       `TITLE_B64=${sq(b64(task.issue.title))}`,
       `BODY_B64=${sq(b64(task.issue.body ?? ''))}`,
       `GUIDANCE_B64=${sq(b64(task.guidance ?? ''))}`,
+      `PLAN_B64=${sq(b64(task.plan ?? ''))}`,
       ...modelAssigns,
     ].join(' ');
 

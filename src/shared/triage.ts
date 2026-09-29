@@ -11,6 +11,7 @@
  * never closes an issue. Triage is a suggestion, not a verdict.
  */
 import { renderPrompt } from '../prompts/index.ts';
+import { fence } from '../prompts/fence.ts';
 
 export interface TriageLabel {
   name: string;
@@ -62,11 +63,16 @@ export function triageUserPrompt(opts: {
   body: string | null | undefined;
   instructions?: string | undefined;
 }): string {
+  // The instructions come from the repository's quellbot.yml: maintainer
+  // guidance, but anyone who can open a pull request can edit it, so it is
+  // fenced like the issue itself.
   return [
-    opts.instructions?.trim() ? `Maintainer guidance (trusted): ${opts.instructions.trim()}\n` : '',
-    `Title: ${opts.title}`,
+    opts.instructions?.trim() ? `Labelling guidance from the repository config:\n${fence('triage_instructions', opts.instructions.trim())}\n` : '',
+    'Issue title:',
+    fence('issue_title', opts.title),
     '',
-    (opts.body ?? '').slice(0, 8000) || '(no description)',
+    'Issue body:',
+    fence('issue_body', (opts.body ?? '').slice(0, 8000) || '(no description)'),
     '',
     'Labels:',
   ].join('\n');
