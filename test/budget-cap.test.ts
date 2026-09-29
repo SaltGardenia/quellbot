@@ -13,7 +13,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { handleDashboard, type DashboardDeps, type RunDetail, type RunRow } from '../src/server/dashboard.ts';
 import { TenantStore } from '../src/tenant/store.ts';
-import { CURRENT_TERMS_VERSION } from '../src/shared/terms.ts';
 import { fakeReq, fakeRes, fakeData, makeDeps } from './dashboard-harness.ts';
 
 const LOGIN = 'octocat';
@@ -21,7 +20,6 @@ const DEFAULTS = { monthlyCapCents: 2000, maxModelCallsPerRun: 40 };
 
 function account(): { tenant: TenantStore; deps: DashboardDeps } {
   const tenant = new TenantStore('test-session-secret');
-  tenant.recordTermsAcceptance(LOGIN, CURRENT_TERMS_VERSION);
   tenant.ensureAccount(LOGIN);
   const deps = makeDeps(tenant, { install: { installed: true, repos: ['octocat/api'], detail: '' } });
   return { tenant, deps };

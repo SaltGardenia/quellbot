@@ -11,7 +11,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { handleDashboard, type DashboardDeps } from '../src/server/dashboard.ts';
 import { TenantStore } from '../src/tenant/store.ts';
-import { CURRENT_TERMS_VERSION } from '../src/shared/terms.ts';
 import type { RepoSettings } from '../src/tenant/store.ts';
 import { fakeReq, fakeRes, makeDeps } from './dashboard-harness.ts';
 
@@ -20,7 +19,6 @@ interface Row { subtitle: string; pill: string }
 /** Render Repositories for an account whose one repo carries `settings`. */
 async function row(settings: Partial<RepoSettings>, lane: 'claude' | 'codex' = 'claude'): Promise<Row> {
   const tenant = new TenantStore('test-session-secret');
-  tenant.recordTermsAcceptance('alice', CURRENT_TERMS_VERSION);
   tenant.ensureAccount('alice');
   tenant.setDefaultLane('alice', lane);
   tenant.setRepoSettings('alice/api', { accountLogin: 'alice', ...settings });

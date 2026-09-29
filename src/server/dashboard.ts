@@ -21,19 +21,8 @@ import { signCookie, verifyCookie, generateToken, timingSafeEqualStr } from '../
 import { verifyClaudeCredential, verifyCodexCredential, verifyFly } from '../shared/verify.ts';
 import { connectCredential, type ConnectKind } from '../tenant/connect-credential.ts';
 import { laneStaticModels, laneEfforts, DEFAULT_CODEX_EFFORT } from '../shared/lane.ts';
-import { CURRENT_TERMS_VERSION, TERMS_URL, PRIVACY_URL, SUPPORT_EMAIL, needsConsent } from '../shared/terms.ts';
-import { readCappedBody, multipartBoundary, parseMultipart } from './body.ts';
-import {
-  FEEDBACK_CATEGORIES,
-  MAX_FEEDBACK_BODY_BYTES,
-  MAX_FEEDBACK_IMAGES,
-  MAX_FEEDBACK_IMAGE_BYTES,
-  MAX_FEEDBACK_IMAGE_MB,
-  MAX_FEEDBACK_MESSAGE_CHARS,
-  feedbackPromise,
-  validateFeedback,
-  type FeedbackReport,
-} from '../shared/feedback.ts';
+import { DEFAULT_REPO_URL, issuesUrl } from '../shared/project.ts';
+import { readCappedBody } from './body.ts';
 import type { TenantStore, RepoSettings } from '../tenant/store.ts';
 import { DEFAULT_ACCOUNT_TRIGGERS } from '../tenant/store.ts';
 import type { Alert, AlertStore } from '../ports/index.ts';
@@ -166,13 +155,10 @@ export interface DashboardDeps {
   listCodexModels: (login: string) => Promise<ModelInfo[]>;
   flyDefaults: { app: string; image: string };
   /**
-   * Deliver a feedback report to the support inbox. Omitted when the
-   * deployment has no mailer, and the widget then says so and gives the
-   * address rather than pretending a report was sent.
+   * The quellbot repository, for the console's "Report an issue" link. Unset
+   * means the upstream project.
    */
-  sendFeedback?: (report: FeedbackReport) => Promise<{ ok: boolean; error?: string }>;
-  /** APP_VERSION, attached to a feedback report so it names what was deployed. */
-  appVersion?: string;
+  repoUrl?: string;
   /**
    * Whether the deployment configures its own Fly runner, which every account
    * on the instance uses when it has not connected one of its own.
@@ -180,12 +166,6 @@ export interface DashboardDeps {
   deploymentRunner?: boolean;
   /** Called once when sign-in creates a brand-new account (welcome mail). */
   onAccountCreated?: (login: string) => void;
-  /**
-   * Called once when a deletion is accepted, with the address captured BEFORE
-   * the soft delete cleared it. Best effort, like the welcome mail: the account
-   * is already gone by the time this runs and a failed send must not undo that.
-   */
-  onAccountDeleted?: (login: string, o: { email?: string }) => void;
   log?: (m: string) => void;
 }
 
@@ -296,68 +276,9 @@ async function readBody(req: IncomingMessage): Promise<Record<string, string> | 
   }
 }
 
-export const FEEDBACK_PATH = '/app/api/feedback';
-
-/**
- * Take one report from the feedback widget and mail it to support.
- *
- * Everything the endpoint needs to be safe is already in place by the time
- * this runs: the caller is signed in, past the consent gate, past the CSRF
- * origin check, and inside the tight `feedback` rate-limit bucket. What is left
- * is this handler's own job: read a BOUNDED body (the widget's multipart form
- * is the one body the generic reader skips), trust nothing in it, and answer
- * with a sentence the panel can show the user as-is.
- */
-async function handleFeedback(
-  req: IncomingMessage,
-  deps: DashboardDeps,
-  login: string,
-): Promise<{ status: number; body: Record<string, unknown> }> {
-  if (!deps.sendFeedback) {
-    return { status: 503, body: { ok: false, detail: 'Sending feedback is not set up on this deployment.' } };
-  }
-  const boundary = multipartBoundary(req.headers['content-type']);
-  if (!boundary) {
-    return { status: 400, body: { ok: false, detail: 'That form could not be read. Reload the page and try again.' } };
-  }
-  let raw: Buffer;
-  try {
-    raw = await readCappedBody(req, MAX_FEEDBACK_BODY_BYTES);
-  } catch {
-    return { status: 413, body: { ok: false, detail: `That is more than ${MAX_FEEDBACK_IMAGE_MB} MB of images. Send fewer, or smaller ones.` } };
-  }
-  // One part per field plus the images, and a couple spare: a body made of
-  // nothing but empty parts stops being scanned rather than being counted.
-  const parts = parseMultipart(raw, boundary, MAX_FEEDBACK_IMAGES + 6);
-  const field = (name: string): string =>
-    parts.find((pt) => pt.name === name && pt.filename === undefined)?.data.toString('utf8').trim() ?? '';
-
-  const valid = validateFeedback({
-    category: field('category'),
-    message: field('message'),
-    uploads: parts.filter((pt) => pt.name === 'image' && pt.filename !== undefined).map((pt) => ({ filename: pt.filename ?? '', data: pt.data })),
-  });
-  if (!valid.ok) return { status: 400, body: { ok: false, detail: valid.detail } };
-
-  const account = deps.tenant.getAccount(login);
-  const sent = await deps.sendFeedback({
-    category: valid.category,
-    message: valid.message,
-    images: valid.images,
-    login,
-    ...(account?.email ? { email: account.email } : {}),
-    // Only ever a console path of our own: the widget reports where the user
-    // was, and an arbitrary string from the request has no business landing in
-    // a mail we send ourselves.
-    page: safeAppPath(field('page')) ?? '/app',
-    version: deps.appVersion ?? 'dev',
-  });
-  if (!sent.ok) {
-    deps.log?.(`[feedback] @${login} report could not be sent: ${sent.error ?? 'unknown'}`);
-    return { status: 502, body: { ok: false, detail: 'We could not send that just now.' } };
-  }
-  deps.log?.(`[feedback] @${login} sent a ${valid.category} report with ${valid.images.length} image(s)`);
-  return { status: 200, body: { ok: true, promise: feedbackPromise() } };
+/** Where the console sends someone with a problem: the project's GitHub Issues. */
+function reportIssueUrl(deps: DashboardDeps): string {
+  return issuesUrl(deps.repoUrl ?? DEFAULT_REPO_URL);
 }
 
 /** A client fetch sends this header so the endpoint answers 204 instead of a redirect (no page reload). */
@@ -469,7 +390,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
 
   if (path === '/auth/github') {
     if (!deps.clientId || !deps.clientSecret) {
-      html(res, 500, minimalPage('Sign-in is unavailable', 'Sign-in is not set up on this deployment yet. This is on our side, not yours; write to support and we will sort it out.', themeCookie(req)));
+      html(res, 500, minimalPage('Sign-in is unavailable', 'Sign-in is not set up on this deployment yet. This is on our side, not yours; ask whoever runs this quellbot to set up the GitHub OAuth app.', themeCookie(req)));
       return true;
     }
     const state = generateToken().slice(0, 24);
@@ -519,9 +440,6 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       const email = await primaryVerifiedEmail(tok.access_token, user.email ?? null);
 
       const isNewAccount = !deps.tenant.getAccount(login);
-      // A soft-deleted account that signs in before the purge is reactivated;
-      // its secrets are gone, so setup starts over.
-      const reactivated = deps.tenant.reactivateAccount(login);
       deps.tenant.ensureAccount(login, email ? { email } : {});
       // Isolated: this is optional mail running INSIDE the OAuth callback. A
       // synchronous throw would fail sign-in after the account already exists,
@@ -535,21 +453,18 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
           deps.log?.(`[welcome] ${(e as Error).message}`);
         }
       }
-      // The /app guard would redirect here anyway; going straight there saves a
-      // hop and makes the consent step the first thing a new account sees. A
-      // destination captured at /auth/github (a deep link into the console)
-      // beats the overview; consent still interposes first and then forwards
-      // to the same place, so NEXT is only cleared when consent won't need it.
-      const needConsent = needsConsent(deps.tenant.acceptedTermsVersion(login));
+      // A destination captured at /auth/github (a deep link into the console)
+      // wins. Otherwise a brand-new account starts on the guided setup, and
+      // anyone returning goes back to the overview.
       const next = safeAppPath(jar[NEXT]);
-      redirect(res, needConsent ? '/app/consent' : next ?? '/app', [
+      redirect(res, next ?? (isNewAccount ? '/app/setup' : '/app'), [
         cookie(COOKIE, sessionCookieValue(login, deps.sessionSecret), 604800),
         `${STATE}=; Path=/; Max-Age=0`,
-        ...(needConsent && next ? [] : [`${NEXT}=; Path=/; Max-Age=0`]),
+        `${NEXT}=; Path=/; Max-Age=0`,
       ]);
     } catch (err) {
       deps.log?.(`[oauth] ${(err as Error).message}`);
-      html(res, 502, minimalPage('Sign-in failed', 'GitHub did not complete the sign-in. Try again; if it keeps happening, write to support.', themeCookie(req)));
+      html(res, 502, minimalPage('Sign-in failed', 'GitHub did not complete the sign-in. Try again; if it keeps happening, ask whoever runs this quellbot to check the server log.', themeCookie(req)));
     }
     return true;
   }
@@ -557,8 +472,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
   if (path === '/auth/logout') {
     // Attributes must match the cookie that was set, Secure included, or the
     // browser treats this as a different cookie and the session survives logout.
-    const deleted = url.searchParams.get('deleted') === '1';
-    redirect(res, deleted ? '/app?deleted=1' : '/app', `${COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${secureCookies ? '; Secure' : ''}`);
+    redirect(res, '/app', `${COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${secureCookies ? '; Secure' : ''}`);
     return true;
   }
 
@@ -575,14 +489,8 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     }
     // Read the form ONCE here and refuse an oversized one before any handler
     // runs, so no handler can observe the "every checkbox unticked" illusion.
-    //
-    // The feedback endpoint is the single exception, and it is named rather
-    // than sniffed from the content type: skipping the read for ANY multipart
-    // request would let a caller post multipart to /app/api/triggers and have
-    // every checkbox read as unticked, which is exactly the illusion this
-    // guards against. It reads its own body, under its own cap, below.
     let postBody: Record<string, string> = {};
-    if (req.method === 'POST' && path !== FEEDBACK_PATH) {
+    if (req.method === 'POST') {
       const parsed = await readBody(req);
       if (parsed === null) {
         if (isXhr(req)) return json(res, 413, { ok: false, detail: 'That form was too large.' }), true;
@@ -598,67 +506,24 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       redirect(res, to.startsWith('/app') ? to : '/app', `${THEME}=${next}; SameSite=Lax; Path=/; Max-Age=31536000`);
       return true;
     }
-    // A soft-deleted account is signed out everywhere at once: any session it
-    // still holds on another browser stops here, not only the one that deleted.
-    //
-    // The account must also still EXIST. A session cookie is self-contained, so
-    // it stays valid for its whole TTL after the rows behind it are gone: asking
-    // isDeleted() about a purged login reads a deleted_at off a row that is not
-    // there and answers false, and the session walks straight back in. The
-    // consent gate below would then recreate the account through ensureAccount,
-    // undoing the purge with no OAuth round trip and a brand new created_at.
+    // The account must still EXIST. A session cookie is self-contained, so it
+    // stays valid for its whole TTL after the rows behind it are gone (an
+    // operator removed the account from the database), and a handler that
+    // writes through ensureAccount would recreate it with no OAuth round trip.
     // Requiring the account is safe because the callback creates it before it
     // ever issues a cookie.
     const sessionUser = sessionLogin(req, deps.sessionSecret);
     const account = sessionUser ? deps.tenant.getAccount(sessionUser) : undefined;
-    const login = sessionUser && account && !account.deletedAt ? sessionUser : null;
+    const login = sessionUser && account ? sessionUser : null;
     if (!login) {
       // A fetch caller cannot do anything with a page of sign-in HTML, and a
-      // 200 carrying it reads as success: the feedback panel would say "sent"
-      // for a report nobody received.
+      // 200 carrying it reads as success.
       if (isXhr(req)) return json(res, 401, { ok: false, detail: 'Your session has ended. Reload the page and sign in again.' }), true;
       // Remember where the visitor was headed (a deep link into the console)
       // so the GitHub button resumes there instead of dumping them on the
       // overview to hunt for the page again.
       const wanted = req.method === 'GET' ? safeAppPath(url.pathname + url.search) : null;
       html(res, 200, signinPage(deps, theme, wanted));
-      return true;
-    }
-
-    // Feature 007: the consent gate. Guards app ENTRY, not just the OAuth
-    // callback, so a deep link or a still-valid session from before the version
-    // bump cannot walk past it. /app/consent itself is exempt or it would
-    // redirect to itself forever.
-    const accepted = deps.tenant.acceptedTermsVersion(login);
-    // A destination captured before sign-in (a deep link into the console)
-    // survives the consent step, so a brand-new account agrees once and lands
-    // where it was headed, not back on the overview.
-    const consentNext = safeAppPath(cookies(req)[NEXT]);
-    const clearNext = `${NEXT}=; Path=/; Max-Age=0`;
-    if (path === '/app/consent') {
-      if (req.method === 'POST') {
-        const body = postBody;
-        if (body['agree'] !== 'yes') {
-          html(res, 200, consentPage(theme, login, !!accepted, true));
-          return true;
-        }
-        deps.tenant.recordTermsAcceptance(login, CURRENT_TERMS_VERSION);
-        deps.log?.(`[consent] ${login} accepted terms ${CURRENT_TERMS_VERSION}`);
-        // A brand-new account (nothing connected yet) starts on the guided
-        // setup; anyone re-consenting after a terms bump goes back to work.
-        const fresh = !deps.tenant.accountCredentialInfo(login) && !deps.tenant.accountCodexCredentialInfo(login) && !deps.tenant.accountFlyInfo(login);
-        redirect(res, consentNext ?? (fresh ? '/app/setup' : '/app'), clearNext);
-        return true;
-      }
-      // Already up to date: nothing to consent to, so don't show a dead page.
-      if (!needsConsent(accepted)) { redirect(res, consentNext ?? '/app', consentNext ? clearNext : undefined); return true; }
-      html(res, 200, consentPage(theme, login, !!accepted));
-      return true;
-    }
-    if (needsConsent(accepted)) {
-      // XHR callers get a status they can act on rather than a login page's HTML.
-      if (isXhr(req)) return json(res, 403, { ok: false, detail: 'Accept the updated terms to continue.' }), true;
-      redirect(res, '/app/consent');
       return true;
     }
 
@@ -747,20 +612,6 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       redirect(res, `${back}${back.includes('?') ? '&' : '?'}lane=ok`);
       return true;
     }
-    if (path === '/app/api/account/delete' && req.method === 'POST') {
-      const body = postBody;
-      if ((body['confirm'] ?? '').trim().toLowerCase() !== login.toLowerCase()) {
-        redirect(res, '/app/profile?err=confirm_login');
-        return true;
-      }
-      // Captured before the soft delete, which clears the address.
-      const email = deps.tenant.getAccount(login)?.email;
-      deps.tenant.softDeleteAccount(login);
-      deps.onAccountDeleted?.(login, { ...(email ? { email } : {}) });
-      deps.log?.(`[account] @${login} requested deletion; secrets cleared, purge scheduled`);
-      redirect(res, '/auth/logout?deleted=1', `${COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${secureCookies ? '; Secure' : ''}`);
-      return true;
-    }
     if (req.method === 'POST' && path === '/app/api/fly') {
       const body = postBody;
       // The Get started page pastes tokens too and needs the reply on itself.
@@ -777,7 +628,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
         app: (body['app'] ?? '').trim(), image: (body['image'] ?? '').trim(), defaultImage: deps.flyDefaults.image,
       });
       const detail = v.ok || !v.detail.includes('no sandbox image') ? v.detail
-        : 'This deployment is not finished: no sandbox image is configured. Email support@quellbot.dev.';
+        : 'This deployment is not finished: no sandbox image is configured. Set DEFAULT_SANDBOX_IMAGE on the server.';
       redirect(res, `${back}?fly=${v.ok ? 'ok' : 'bad'}&msg=${encodeURIComponent(detail)}`);
       return true;
     }
@@ -885,11 +736,6 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       const m = toCents(body['monthlyCap']); if (m !== undefined) patch.monthlyCapCents = m;
       deps.tenant.setBudget(login, patch);
       redirect(res, '/app/usage?saved=1');
-      return true;
-    }
-    if (req.method === 'POST' && path === FEEDBACK_PATH) {
-      const r = await handleFeedback(req, deps, login);
-      json(res, r.status, r.body);
       return true;
     }
     if (req.method === 'POST' && path === '/app/api/alerts/dismiss') {
@@ -1026,122 +872,6 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
  * and every existing handler (an inline `onchange` submit, the repo modal
  * reading `[name=lane].value`) keeps working untouched.
  */
-/**
- * The widget's behaviour. One script, shipped once a page beside the markup.
- *
- * Deliberately not progressively enhanced: picking files, pasting a screenshot
- * and showing what was attached have no form-post equivalent worth pretending
- * about, and the address is on the panel and in the footer for anyone who
- * cannot run it. What it does owe is keyboard use, and it pays that in full:
- * Escape closes, Tab cycles inside the panel only, and focus returns to
- * whatever opened it.
- *
- * The limits are interpolated from the server's own constants, so the message
- * the user sees before sending is the same rule the endpoint enforces after.
- */
-const FEEDBACK_SCRIPT = `<script id="qbfb">
-(function(){
-  var pan=document.getElementById('fbpanel');if(!pan)return;
-  var fab=document.getElementById('fbopen'),form=document.getElementById('fbform');
-  var sentEl=document.getElementById('fbsent'),failEl=document.getElementById('fbfailed');
-  var msg=document.getElementById('fbmsg'),cat=document.getElementById('fbcat'),file=document.getElementById('fbfile');
-  var listEl=document.getElementById('fbfiles'),errEl=document.getElementById('fberr'),sendBtn=document.getElementById('fbsend');
-  var MAXN=${MAX_FEEDBACK_IMAGES},MAXB=${MAX_FEEDBACK_IMAGE_BYTES},MAXMB=${MAX_FEEDBACK_IMAGE_MB};
-  var picked=[],opener=null;
-  function say(t){errEl.textContent=t||'';errEl.hidden=!t;}
-  function show(which){form.hidden=which!=='form';sentEl.hidden=which!=='sent';failEl.hidden=which!=='failed';}
-  /* The enhanced dropdown parks the real <select> at tabindex=-1, so asking for
-     it here would trap focus on something nobody can see. */
-  function tabbable(){
-    var all=pan.querySelectorAll('a[href],button:not([disabled]),select:not([tabindex="-1"]),textarea:not([disabled]),input:not([type=hidden]):not([disabled])'),out=[];
-    for(var i=0;i<all.length;i++){if(all[i].offsetParent!==null||all[i].type==='file')out.push(all[i]);}
-    return out;
-  }
-  function open(from){opener=from||fab;pan.hidden=false;if(fab)fab.setAttribute('aria-expanded','true');show('form');say('');if(msg)msg.focus();}
-  function close(){pan.hidden=true;if(fab)fab.setAttribute('aria-expanded','false');if(opener&&opener.focus)opener.focus();}
-  function draw(){
-    listEl.textContent='';
-    picked.forEach(function(f,i){
-      var li=document.createElement('li');
-      var n=document.createElement('span');n.className='fbfname mono';n.textContent=f.name||'screenshot';
-      var z=document.createElement('span');z.className='fbfsize';z.textContent=Math.max(1,Math.round(f.size/1024))+' KB';
-      var x=document.createElement('button');x.type='button';x.className='linkbtn';x.textContent='Remove';
-      x.setAttribute('aria-label','Remove '+(f.name||'image'));
-      x.addEventListener('click',function(){picked.splice(i,1);draw();say('');});
-      li.appendChild(n);li.appendChild(z);li.appendChild(x);listEl.appendChild(li);
-    });
-  }
-  function add(files){
-    var err='';
-    for(var i=0;i<files.length;i++){
-      var f=files[i];
-      if(!f||!/^image\\//.test(f.type||'')){err='That file is not an image. Attach a PNG, JPEG, GIF or WebP screenshot.';continue;}
-      if(picked.length>=MAXN){err='Attach at most '+MAXN+' images.';break;}
-      picked.push(f);
-    }
-    var total=0;picked.forEach(function(f){total+=f.size;});
-    while(picked.length&&total>MAXB){total-=picked.pop().size;err='Those images come to more than '+MAXMB+' MB in total. Send fewer, or smaller ones.';}
-    say(err);draw();
-  }
-  for(var o=document.querySelectorAll('[data-fb-open]'),i=0;i<o.length;i++){
-    (function(el){el.addEventListener('click',function(){open(el);});})(o[i]);
-  }
-  document.getElementById('fbclose').addEventListener('click',close);
-  document.getElementById('fbcancel').addEventListener('click',close);
-  document.getElementById('fbcloseok').addEventListener('click',close);
-  document.getElementById('fbclosebad').addEventListener('click',close);
-  document.getElementById('fbretry').addEventListener('click',function(){show('form');if(msg)msg.focus();});
-  document.getElementById('fbagain').addEventListener('click',function(){picked=[];if(msg)msg.value='';draw();show('form');say('');if(msg)msg.focus();});
-  file.addEventListener('change',function(){add(file.files||[]);file.value='';});
-  /* Screenshot then paste is the whole point: most people never save the file. */
-  document.addEventListener('paste',function(e){
-    if(pan.hidden||!e.clipboardData)return;
-    var items=e.clipboardData.items||[],found=[];
-    for(var i=0;i<items.length;i++){if(items[i].kind==='file'&&/^image\\//.test(items[i].type||'')){var f=items[i].getAsFile();if(f)found.push(f);}}
-    if(found.length){e.preventDefault();add(found);}
-  });
-  document.addEventListener('keydown',function(e){
-    if(pan.hidden)return;
-    if(e.key==='Escape'){e.preventDefault();close();return;}
-    if(e.key!=='Tab')return;
-    var f=tabbable();if(!f.length)return;
-    var first=f[0],last=f[f.length-1];
-    if(!pan.contains(document.activeElement)){e.preventDefault();first.focus();}
-    else if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}
-    else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}
-  });
-  form.addEventListener('submit',function(e){
-    e.preventDefault();say('');
-    if(!(msg.value||'').trim()){say('Tell us what happened, in your own words.');msg.focus();return;}
-    var fd=new FormData();
-    fd.append('category',cat.value);fd.append('message',msg.value);fd.append('page',location.pathname);
-    picked.forEach(function(f){fd.append('image',f,f.name||'screenshot.png');});
-    sendBtn.disabled=true;sendBtn.textContent='Sending\\u2026';
-    function done(){sendBtn.disabled=false;sendBtn.textContent='Send feedback';}
-    /* No Content-Type of our own: the browser owns the multipart boundary. */
-    fetch('/app/api/feedback',{method:'POST',headers:{'X-Requested-With':'fetch'},body:fd})
-      .then(function(r){return r.json().then(function(d){return {s:r.status,d:d||{}};},function(){return {s:r.status,d:{}};});})
-      .then(function(x){
-        done();
-        if(x.s===200&&x.d.ok){
-          if(x.d.promise)document.getElementById('fbsentp').textContent=x.d.promise;
-          picked=[];msg.value='';draw();show('sent');document.getElementById('fbagain').focus();return;
-        }
-        /* A field we can name is fixed in place; anything else is a delivery
-           failure, and that has to say so rather than look like a typo. */
-        if(x.s===400||x.s===413){say(x.d.detail||'That could not be sent. Check the fields and try again.');return;}
-        document.getElementById('fbfailp').textContent=x.d.detail||'Something went wrong on our side.';
-        show('failed');document.getElementById('fbretry').focus();
-      })
-      .catch(function(){
-        done();
-        document.getElementById('fbfailp').textContent='We could not reach quellbot from this page.';
-        show('failed');document.getElementById('fbretry').focus();
-      });
-  });
-})();
-</script>`;
-
 const SELECT_SCRIPT = `<script id="qbsel">
 (function(){
   var CAP=322,seq=0,live=null;
@@ -1326,7 +1056,7 @@ function shell(o: { view: View; title: string; sub: string; ctx: Ctx; activeCoun
         </a>
         <a href="/auth/logout" class="signout">Sign out</a>
       </div>
-      <div class="legalrow"><a href="https://quellbot.dev/privacy" target="_blank" rel="noopener">Privacy</a><span>&middot;</span><a href="https://quellbot.dev/terms" target="_blank" rel="noopener">Terms</a><span>&middot;</span><a href="mailto:support@quellbot.dev">Support</a></div>
+      <div class="helprow"><a href="${escapeAttr(reportIssueUrl(ctx.deps))}" target="_blank" rel="noopener">Report an issue</a></div>
     </div>
   </aside>
   <div class="main">
@@ -1378,81 +1108,8 @@ async function qbTest(kind){
 }
 window.addEventListener('DOMContentLoaded',function(){ if(document.getElementById('github-pill')) qbTest('github'); });
 </script>
-${feedbackWidget(ctx)}
 ${SELECT_SCRIPT}
 </body></html>`;
-}
-
-/**
- * The feedback widget: one way to tell us something, from every page.
- *
- * A floating button in the corner rather than a page, because the moment
- * someone wants to report something is the moment they are looking at the
- * thing, and navigating away loses it. It opens a panel over the page, keeps
- * focus inside while it is open, closes on Escape, and hides itself entirely
- * while a modal is up so it can never sit on top of one.
- *
- * The context we already know is attached automatically and SAID on the panel:
- * a report that has to be followed by "which page? which version?" costs the person
- * who sent it another round trip, and collecting anything silently is not ours
- * to do.
- *
- * Rendered only when the deployment can actually deliver mail. With no mailer
- * there is nothing honest for the button to promise, so the support address
- * stays the path instead.
- */
-function feedbackWidget(ctx: Ctx): string {
-  const { deps, login } = ctx;
-  // No mailer on this deployment, so there is nothing to submit a form to. The
-  // button stays, as a mailto: every page keeps one way to reach us, and the
-  // alternative is a console with no support route at all.
-  if (!deps.sendFeedback) {
-    return `<a class="fab" href="mailto:${SUPPORT_EMAIL}">${icon('mail', 16)}<span>Email support</span></a>`;
-  }
-  const email = deps.tenant.getAccount(login)?.email ?? '';
-  const promise = feedbackPromise();
-  const page = safeAppPath(ctx.url.pathname) ?? '/app';
-  const version = deps.appVersion ?? 'dev';
-  const attached = [
-    `the page you are on (<span class="mono">${escapeHtml(page)}</span>)`,
-    `your login <span class="mono">@${escapeHtml(login)}</span>`,
-    ...(email ? [`your email <span class="mono">${escapeHtml(email)}</span>`] : []),
-    `the app version <span class="mono">${escapeHtml(version)}</span>`,
-  ];
-  return `
-<button type="button" class="fab" id="fbopen" data-fb-open aria-haspopup="dialog" aria-expanded="false" aria-controls="fbpanel">${icon('message-square', 16)}<span>Feedback</span></button>
-<div class="fbpanel" id="fbpanel" role="dialog" aria-modal="true" aria-labelledby="fbtitle" hidden>
-  <div class="fbhead"><span id="fbtitle">Send feedback</span><button type="button" class="linkbtn" id="fbclose" aria-label="Close feedback">${icon('x', 17)}</button></div>
-  <form id="fbform" class="fbform">
-    <div class="fbbody">
-      <div class="field"><label for="fbcat">What is this about</label><select id="fbcat" name="category">${FEEDBACK_CATEGORIES.map((c) => `<option value="${c.id}">${escapeHtml(c.label)}</option>`).join('')}</select></div>
-      <div class="field"><label for="fbmsg">What happened</label><textarea id="fbmsg" name="message" rows="4" maxlength="${MAX_FEEDBACK_MESSAGE_CHARS}" required placeholder="What you expected, what happened instead, and where you were."></textarea></div>
-      <div class="field">
-        <span class="fieldlabel">Screenshots</span>
-        <div class="fbdrop"><label class="btn btns sm" for="fbfile">${icon('plus', 14)}Add images</label><input type="file" id="fbfile" accept="image/png,image/jpeg,image/gif,image/webp" multiple><span class="fbhint">or paste one here. Up to ${MAX_FEEDBACK_IMAGES}, ${MAX_FEEDBACK_IMAGE_MB} MB in all.</span></div>
-        <ul class="fbfiles" id="fbfiles"></ul>
-      </div>
-      <p class="fbnote">Sent with this: ${attached.slice(0, -1).join(', ')} and ${attached[attached.length - 1]}. Nothing else is read from the page.</p>
-      <p class="fbpromise">${escapeHtml(promise)}</p>
-      <p class="fberr" id="fberr" role="alert" hidden></p>
-    </div>
-    <div class="fbfoot"><button class="btn btnp sm" type="submit" id="fbsend">Send feedback</button><button type="button" class="btn btng sm" id="fbcancel">Cancel</button></div>
-  </form>
-  <div class="fbstate" id="fbsent" role="status" hidden>
-    <span class="fbmark ok">${icon('circle-check', 20)}</span>
-    <p class="fbstate-t">Sent. Thank you.</p>
-    <p class="fbstate-p" id="fbsentp">${escapeHtml(promise)}</p>
-    <div class="fbfoot"><button type="button" class="btn btns sm" id="fbagain">Send another</button><button type="button" class="btn btng sm" id="fbcloseok">Close</button></div>
-  </div>
-  <div class="fbstate" id="fbfailed" role="alert" hidden>
-    <span class="fbmark bad">${icon('circle-alert', 20)}</span>
-    <p class="fbstate-t">That did not send.</p>
-    <p class="fbstate-p" id="fbfailp">Something went wrong on our side.</p>
-    <p class="fbstate-p">Email <a href="mailto:${SUPPORT_EMAIL}">${SUPPORT_EMAIL}</a> and we will pick it up there.</p>
-    <div class="fbfoot"><button type="button" class="btn btns sm" id="fbretry">Try again</button><button type="button" class="btn btng sm" id="fbclosebad">Close</button></div>
-  </div>
-</div>
-${FEEDBACK_SCRIPT}`;
 }
 
 // ------------------------------- views -------------------------------
@@ -2734,86 +2391,6 @@ export function signinPage(deps: DashboardDeps, theme: 'dark' | 'light', next: s
 }
 
 /**
- * Feature 007: the consent page. Shown once per Terms version, between a
- * successful sign-in and the app. `again` distinguishes a first acceptance from
- * a re-prompt after a version bump, so a returning user is told why they are
- * seeing this instead of assuming something broke.
- */
-export function consentPage(theme: 'dark' | 'light', login: string, again: boolean, error = false): string {
-  return `<!doctype html><html lang="en" data-theme="${theme}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Before you start · quellbot</title>${HEAD}
-<style>
-.consent-wrap{min-height:100vh;display:grid;place-items:center;padding:32px 20px;background:
-  radial-gradient(900px 480px at 50% -10%, var(--accent-soft), transparent 60%), var(--bg)}
-.consent{width:100%;max-width:560px}
-.consent-brand{display:flex;align-items:center;gap:9px;justify-content:center;margin-bottom:26px}
-.consent-card{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:34px 36px;box-shadow:0 30px 80px -40px rgba(0,0,0,.5)}
-.consent h1{margin:0 0 8px;font-size:24px;font-weight:750;letter-spacing:-.03em}
-.consent .lead{margin:0 0 22px;color:var(--dim);font-size:14.5px;line-height:1.65}
-.cterm{display:flex;gap:12px;padding:13px 0;border-top:1px solid var(--line)}
-.cterm:last-of-type{border-bottom:1px solid var(--line)}
-.cterm .ic{flex:none;width:30px;height:30px;border-radius:9px;display:grid;place-items:center;background:var(--accent-soft);border:1px solid var(--accent-line);color:var(--accent-ink)}
-.cterm .ic svg{width:15px;height:15px}
-.cterm p{margin:0;font-size:13.5px;line-height:1.6;color:var(--dim)}
-.cterm b{color:var(--ink);font-weight:600}
-.agree{display:flex;gap:12px;align-items:flex-start;margin:22px 0 0;padding:15px 16px;border:1px solid var(--line2);border-radius:13px;background:var(--panel2);cursor:pointer;transition:border-color .15s ease, background .15s ease}
-.agree:hover{border-color:var(--accent-line)}
-.agree input[type="checkbox"]{appearance:auto;position:absolute;opacity:0;width:1px;height:1px;border:0}
-.agree .box{flex:none;width:21px;height:21px;margin-top:1px;border-radius:7px;border:1.5px solid var(--line2);background:var(--bg);display:grid;place-items:center;transition:all .15s ease}
-.agree .box svg{width:12px;height:12px;color:var(--on-accent);opacity:0;transform:scale(.4);transition:all .16s cubic-bezier(.2,.8,.2,1)}
-.agree input:checked ~ .box{background:var(--accent);border-color:var(--accent)}
-.agree input:checked ~ .box svg{opacity:1;transform:scale(1)}
-.agree input:focus-visible ~ .box{outline:2px solid var(--accent-line);outline-offset:2px}
-.agree .txt{font-size:13.5px;line-height:1.6;color:var(--dim)}
-.agree .txt a{color:var(--accent-ink);text-decoration:none;border-bottom:1px solid var(--accent-line)}
-.consent .actions{display:flex;align-items:center;gap:16px;margin-top:22px}
-.consent .go{flex:1;text-align:center;padding:13px 20px;border:0;border-radius:12px;background:var(--accent);color:var(--on-accent);font:700 15px/1 var(--sans);cursor:pointer;transition:filter .15s ease}
-.consent .go:hover{filter:brightness(1.08)}
-.consent .bail{color:var(--faint);font-size:13px;text-decoration:none}
-.consent .bail:hover{color:var(--dim)}
-.consent .vers{margin-top:18px;text-align:center;font:500 11px/1 var(--mono);color:var(--faint);letter-spacing:.04em}
-</style></head><body>
-<div class="consent-wrap">
-  <div class="consent">
-    <div class="consent-brand">${LOGO(26)}<span style="font-size:18px;letter-spacing:-.03em"><b style="font-weight:800">quell</b><span style="color:var(--accent)">bot</span></span></div>
-    <div class="consent-card">
-      <h1>${again ? 'Our terms have changed' : 'One thing before you start'}</h1>
-      <p class="lead">${again
-        ? `We updated the Terms and Privacy Policy since you last agreed. Review and accept to keep using quellbot as <b style="color:var(--ink)">@${escapeHtml(login)}</b>.`
-        : `Signed in as <b style="color:var(--ink)">@${escapeHtml(login)}</b>. The short version of what you are agreeing to:`}</p>
-
-      <div class="cterm">
-        <span class="ic"><svg viewBox="0 0 24 24" fill="none"><path d="M12 3l7 3v5c0 4.4-3 8.4-7 10-4-1.6-7-5.6-7-10V6l7-3z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg></span>
-        <p><b>Your keys, your cloud.</b> You connect your own model credential and your own Fly.io account. We store them encrypted and hand them only to machines in your cloud, for the length of a run.</p>
-      </div>
-      <div class="cterm">
-        <span class="ic"><svg viewBox="0 0 24 24" fill="none"><path d="M12 6v6l4 2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/></svg></span>
-        <p><b>Their bill is yours.</b> Model usage is billed by Anthropic or OpenAI directly to you. quellbot&rsquo;s budget cap is a soft stop, so set a hard limit with your provider too.</p>
-      </div>
-      <div class="cterm">
-        <span class="ic"><svg viewBox="0 0 24 24" fill="none"><path d="M5 13l4 4L19 7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-        <p><b>You approve everything.</b> quellbot opens pull requests and comments. It never merges and never touches your default branch.</p>
-      </div>
-
-      ${error ? `<div class="banner bad" style="margin-top:18px"><div class="msg">Tick the box to confirm you accept the Terms and Privacy Policy.</div></div>` : ''}
-
-      <form method="POST" action="/app/consent">
-        <label class="agree">
-          <input type="checkbox" name="agree" value="yes" required>
-          <span class="box"><svg viewBox="0 0 14 14" fill="none"><path d="M2.5 7.5l3 3 6-7" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-          <span class="txt">I have read and accept the <a href="${TERMS_URL}" target="_blank" rel="noopener noreferrer">Terms of Service</a> and the <a href="${PRIVACY_URL}" target="_blank" rel="noopener noreferrer">Privacy Policy</a>.</span>
-        </label>
-        <div class="actions">
-          <button class="go" type="submit">Agree and continue</button>
-          <a class="bail" href="/auth/logout">Cancel &amp; sign out</a>
-        </div>
-      </form>
-      <div class="vers">TERMS ${escapeHtml(CURRENT_TERMS_VERSION)}</div>
-    </div>
-  </div>
-</div></body></html>`;
-}
-
-/**
  * Get started: one guided path from a fresh account to a first run. Every
  * step is computed from live state rather than stored progress, so the page is always honest: connect Fly from your terminal and
  * the step reads done on the next load, no matter where you did it.
@@ -2923,7 +2500,9 @@ function viewSetup(deps: DashboardDeps, login: string, snap: Snapshot, inst: Ins
 }
 
 /**
- * Profile: who is signed in, and the way out.
+ * Profile: who is signed in, where to report a problem, and the way out. The
+ * rail's "Report an issue" link is hidden on phones, so the profile page
+ * carries it too.
  */
 function viewProfile(deps: DashboardDeps, login: string, url: URL): string {
   const acct = deps.tenant.getAccount(login);
@@ -2948,31 +2527,22 @@ function viewProfile(deps: DashboardDeps, login: string, url: URL): string {
     </div>
     <div class="cardfoot">
       <a class="btn btns sm" href="https://github.com/settings/profile" target="_blank" rel="noopener">Manage on GitHub${icon('external-link', 14)}</a>
+      <a class="btn btng sm" href="${escapeAttr(reportIssueUrl(deps))}" target="_blank" rel="noopener">Report an issue${icon('external-link', 14)}</a>
       <span class="grow"></span>
       <a class="btn btng sm" href="/auth/logout">Sign out</a>
     </div>
-  </div>`;
-
-  const deleteCard = `<div class="card" id="delete-account">
-    <div class="cardhead"><span class="cardtitle">Delete account</span></div>
-    <p class="dim sm mw62" style="margin:0 0 12px">Disconnects every credential and runner immediately and schedules the account, its run history, and activity for removal. Uninstall the GitHub App separately to revoke repository access. Signing in again before the purge cancels it.</p>
-    <form class="mw62" method="POST" action="/app/api/account/delete" onsubmit="return confirm(&quot;Delete this account? Credentials are removed now and the account is purged later.&quot;)">
-      <div class="field"><label for="del-confirm">Type <span class="mono">${escapeHtml(login)}</span> to confirm</label><input id="del-confirm" name="confirm" autocomplete="off" class="mono" required></div>
-      <div class="formactions mt12"><button class="btn btnd sm" type="submit">Delete my account</button></div>
-    </form>
   </div>`;
 
   return `
   ${flash(url)}
   <div class="col">
     ${accountCard}
-    ${deleteCard}
   </div>`;
 }
 
 function minimalPage(title: string, body: string, theme: 'dark' | 'light'): string {
   return `<!doctype html><html lang="en" data-theme="${theme}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)} · quellbot</title>${HEAD}</head><body>
-<div class="signin"><div class="signin-left"><div class="signin-brand">${LOGO_LOCKUP(23, true)}</div><div class="signin-card"><h1>${escapeHtml(title)}</h1><p class="lead">${body}</p><p class="dim sm mt14"><a href="/app">Back to the console</a> &middot; <a href="mailto:support@quellbot.dev">support@quellbot.dev</a></p></div></div><div class="signin-right"><div class="glow"></div></div></div></body></html>`;
+<div class="signin"><div class="signin-left"><div class="signin-brand">${LOGO_LOCKUP(23, true)}</div><div class="signin-card"><h1>${escapeHtml(title)}</h1><p class="lead">${body}</p><p class="dim sm mt14"><a href="/app">Back to the console</a></p></div></div><div class="signin-right"><div class="glow"></div></div></div></body></html>`;
 }
 
 // ------------------------------- shared bits -------------------------------
@@ -3038,7 +2608,6 @@ function flash(url: URL): string {
   if (q.get('lane') === 'ok') return banner('ok', 'Model defaults saved.');
   if (q.get('repo') === 'ok') return banner('ok', 'Repository settings saved.');
   if (q.get('repo') === 'bad') return banner('bad', m);
-  if (q.get('err') === 'confirm_login') return banner('bad', 'Type your GitHub login exactly to confirm account deletion.');
   return '';
 }
 function banner(tone: string, msg: string): string {
@@ -3197,8 +2766,8 @@ svg[data-icon][data-fill]{fill:currentColor;stroke:none;stroke-width:0}
 .acct-login{font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .signout{flex:none;font-size:12.5px;color:var(--faint);cursor:pointer}
 .signout:hover{color:var(--ink)}
-.legalrow{display:flex;gap:8px;align-items:center;font-size:11.5px;color:var(--faint);padding-left:2px}
-.legalrow a{color:var(--faint)}.legalrow a:hover{color:var(--dim)}
+.helprow{display:flex;gap:8px;align-items:center;font-size:11.5px;color:var(--faint);padding-left:2px}
+.helprow a{color:var(--faint)}.helprow a:hover{color:var(--dim)}
 
 .main{flex:1;min-width:0;display:flex;flex-direction:column;position:relative}
 main{padding:34px 40px 96px;width:100%;max-width:calc(var(--content-max) + 80px)}
@@ -3212,9 +2781,9 @@ main{padding:34px 40px 96px;width:100%;max-width:calc(var(--content-max) + 80px)
 /* Every checkbox in the console, drawn in our own tokens.
    appearance:none first, because the native control is painted by the OS and
    ignores the palette entirely: a stark white system square sat in every dark
-   repository row. The two controls that already draw their own box, the switch
-   toggle and the consent tick, opt out by naming the type in their own
-   selector, which outranks this whatever the source order. */
+   repository row. The switch toggle already draws its own box, so it opts out
+   by naming the type in its own selector, which outranks this whatever the
+   source order. */
 input[type="checkbox"]{
   appearance:none;-webkit-appearance:none;position:relative;flex:none;margin:0;padding:0;
   width:17px;height:17px;border-radius:var(--r-sm);border:1px solid var(--line2);
@@ -3796,7 +3365,7 @@ details>summary::-webkit-details-marker{display:none}
 @media(max-width:860px){
   .app{flex-direction:column}
   .side{position:static;height:auto;width:auto;flex-direction:row;align-items:center;gap:8px;overflow-x:auto;border-right:none;border-bottom:1px solid var(--line);padding:12px 14px}
-  .side-logo{padding:0 6px 0 2px}.spendcard,.legalrow,.acct-id{display:none}.side-foot{margin-left:auto;flex:none}.acct{border-top:none;padding-top:0;gap:10px}
+  .side-logo{padding:0 6px 0 2px}.spendcard,.helprow,.acct-id{display:none}.side-foot{margin-left:auto;flex:none}.acct{border-top:none;padding-top:0;gap:10px}
   .nav{flex-direction:row;gap:4px}.navlink span:not(.navbadge),.navsect{display:none}.navlink{padding:9px}
   .navbadge{margin-left:6px;padding:2px 5px}
   main{padding:22px 18px 70px}.topbar{padding:14px 18px;flex-wrap:wrap;row-gap:10px}.topbar .searchbox{display:none}.popover{right:18px;left:18px;width:auto}
@@ -3817,49 +3386,7 @@ details>summary::-webkit-details-marker{display:none}
    since they are icons drawn with a character rather than text to read. */
 @media(max-width:560px){
   .kick,.sectlabel,.hr-label .mono,.obprogn,.spendlist .ft .k,.lanerow .badge,.refchip .k,.dayk,.navbadge,.kbd,.avatar,.cardnote,.conntile a{font-size:12px}
-  .pill,.legalrow,.xs,.waitrow .m,.waitrow .age,.waitrow .go,.actrow .m,.actrow .when,.lanerow .val,.lanerow .st,.lanerow .share,.spendlist .nm,.spendlist .amt,.stg,.rltags,.repopager .pgrange{font-size:12px}
-}
-/* feedback widget. The button floats over the page rather than living in the
-   nav, because the moment someone wants to report something is the moment they
-   are looking at it. Both it and the panel stand down entirely while a modal is
-   open: nothing of ours belongs on top of a dialog. */
-.fab{position:fixed;right:20px;bottom:20px;z-index:55;display:inline-flex;align-items:center;gap:8px;padding:11px 16px;border-radius:var(--r-full);border:1px solid var(--line2);background:var(--panel);color:var(--ink);font:var(--type-button);letter-spacing:var(--ls-body);cursor:pointer;box-shadow:var(--shadow-pop);transition:var(--t-lift)}
-.fab:hover{transform:var(--lift-btn);border-color:var(--accent-line);color:var(--accent-ink)}
-.fab[hidden]{display:none}
-.fbpanel{position:fixed;right:20px;bottom:20px;z-index:56;width:min(380px,calc(100vw - 32px));max-height:min(660px,calc(100vh - 40px));display:flex;flex-direction:column;overflow:hidden;background:var(--panel);border:1px solid var(--line2);border-radius:var(--r-4xl);box-shadow:var(--shadow-pop);animation:qbrise var(--dur-5) var(--ease-out) both}
-.fbpanel[hidden]{display:none}
-body:has(#fbpanel:not([hidden])) .fab{display:none}
-body:has(.modal-backdrop:not([hidden])) .fab,body:has(.modal-backdrop:not([hidden])) .fbpanel{display:none}
-.fbhead{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px;border-bottom:1px solid var(--line);font-size:14px;font-weight:700;letter-spacing:var(--ls-subhead);flex:none}
-.fbform{display:flex;flex-direction:column;min-height:0}
-.fbform[hidden],.fbstate[hidden]{display:none}
-.fbbody{padding:16px;overflow-y:auto;display:flex;flex-direction:column;gap:14px;min-height:0}
-.fbdrop{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-/* Clipped, not display:none: the input stays in the tab order so the label
-   beside it is reachable by keyboard, and the ring moves onto that label. */
-.fbdrop input[type=file]{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);border:0}
-.fbdrop:focus-within label[for=fbfile]{box-shadow:var(--ring-focus)}
-.fbhint{font-size:12.5px;color:var(--faint);flex:1;min-width:130px}
-.fbfiles{list-style:none;margin:9px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}
-.fbfiles li{display:flex;align-items:center;gap:10px;padding:7px 10px;border:1px solid var(--line);border-radius:var(--r-lg);background:var(--panel2)}
-.fbfname{flex:1;min-width:0;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.fbfsize{font-size:12px;color:var(--faint);white-space:nowrap}
-.fbnote,.fbpromise{margin:0;font-size:12.5px;line-height:1.6;color:var(--faint)}
-.fbpromise{color:var(--dim);border-left:2px solid var(--accent-line);padding-left:10px}
-.fberr{margin:0;font-size:12.5px;line-height:1.55;color:var(--bad)}
-.fberr[hidden]{display:none}
-.fbfoot{display:flex;gap:8px;padding:13px 16px;border-top:1px solid var(--line);background:var(--bg2);flex:none}
-.fbstate{padding:24px 18px 0;text-align:center;display:flex;flex-direction:column;gap:8px}
-.fbstate .fbfoot{margin:16px -18px 0;justify-content:center}
-.fbmark{display:inline-flex;align-items:center;justify-content:center;width:38px;height:38px;border-radius:var(--r-full);margin:0 auto 2px}
-.fbmark.ok{background:var(--ok-soft);color:var(--ok)}
-.fbmark.bad{background:var(--bad-soft);color:var(--bad)}
-.fbstate-t{margin:0;font-size:15px;font-weight:700;letter-spacing:var(--ls-subhead)}
-.fbstate-p{margin:0;font-size:12.5px;line-height:1.6;color:var(--dim)}
-.fbstate-p a,.fbnote a{color:var(--accent-ink);text-decoration:underline;text-underline-offset:2px}
-@media(max-width:560px){
-  .fab{right:14px;bottom:14px;padding:11px 14px}
-  .fbpanel{right:12px;left:12px;bottom:12px;width:auto;max-height:calc(100vh - 24px);border-radius:var(--r-3xl)}
+  .pill,.helprow,.xs,.waitrow .m,.waitrow .age,.waitrow .go,.actrow .m,.actrow .when,.lanerow .val,.lanerow .st,.lanerow .share,.spendlist .nm,.spendlist .amt,.stg,.rltags,.repopager .pgrange{font-size:12px}
 }
 `;
 }

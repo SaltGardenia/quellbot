@@ -14,14 +14,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { handleDashboard, type DashboardDeps } from '../src/server/dashboard.ts';
 import { TenantStore } from '../src/tenant/store.ts';
-import { CURRENT_TERMS_VERSION } from '../src/shared/terms.ts';
 import { fakeReq, fakeRes, makeDeps } from './dashboard-harness.ts';
 
 const CLAUDE = [{ id: 'claude-opus-5', name: 'opus-5' }, { id: 'claude-sonnet-5', name: 'sonnet-5' }];
 
 function account(o: { lane?: 'claude' | 'codex'; lanes?: { claude: boolean; codex: boolean } } = {}): { tenant: TenantStore; deps: DashboardDeps } {
   const tenant = new TenantStore('test-session-secret');
-  tenant.recordTermsAcceptance('alice', CURRENT_TERMS_VERSION);
   tenant.ensureAccount('alice');
   if (o.lane) tenant.setDefaultLane('alice', o.lane);
   const deps = makeDeps(tenant, { install: { installed: true, repos: ['alice/api'], detail: '' } });

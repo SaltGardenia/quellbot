@@ -145,11 +145,6 @@ export const LIMITS = {
   connect: { capacity: 10, refillPerSec: 10 / 60 },
   /** Signed-in credential tests; each is an outbound call to Anthropic/OpenAI/Fly. */
   verify: { capacity: 20, refillPerSec: 20 / 60 },
-  /** The feedback widget. Signed in, but it sends mail with attachments on
-   *  every hit, so one session can spend our mail quota and fill the support
-   *  inbox. Held far tighter than ordinary app traffic: a burst of three, then
-   *  one every two minutes, which is more than anyone reporting a bug needs. */
-  feedback: { capacity: 3, refillPerSec: 1 / 120 },
   /** Ordinary signed-in dashboard traffic: SSR pages and DB reads. */
   app: { capacity: 120, refillPerSec: 2 },
   /** Webhooks: GitHub can legitimately burst, and the signature check rejects

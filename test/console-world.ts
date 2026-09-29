@@ -12,7 +12,6 @@ import { MemoryRunStore, MemoryActivityStore } from '../src/adapters/memory/stor
 import { createDashboardData, type ConsoleDataDeps } from '../src/server/console-data.ts';
 import { handleDashboard, type DashboardData, type RunsQuery } from '../src/server/dashboard.ts';
 import { TenantStore } from '../src/tenant/store.ts';
-import { CURRENT_TERMS_VERSION } from '../src/shared/terms.ts';
 import type { ActivityKind, RunStatus } from '../src/domain/types.ts';
 import { FixedClock, StaticCredential } from './helpers.ts';
 import { fakeReq, fakeRes, makeDeps, SECRET } from './dashboard-harness.ts';
@@ -55,7 +54,7 @@ export function world(o: WorldOptions = {}): World {
 
 /** Give `login` an installation, and teach the console the repo's name. */
 export async function install(w: World, login: string, installationId: number, repos: Record<number, string>): Promise<void> {
-  w.tenant.recordTermsAcceptance(login, CURRENT_TERMS_VERSION);
+  w.tenant.ensureAccount(login);
   w.tenant.linkInstallation(installationId, login);
   for (const [id, name] of Object.entries(repos)) {
     w.repoNames.set(id, name);

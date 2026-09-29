@@ -6,8 +6,7 @@
  * When RESEND_API_KEY is unset the mailer is a no-op that reports
  * `configured: false`, so callers can skip the send instead of failing.
  */
-import { welcomeEmail, firstResultEmail, alertEmail, proReceiptEmail, accountDeletedEmail, subscriptionCancelledEmail, feedbackEmail, toText } from './email-render.ts';
-import { feedbackCategoryLabel, feedbackPromise, type FeedbackReport } from './feedback.ts';
+import { welcomeEmail, firstResultEmail, alertEmail, proReceiptEmail, subscriptionCancelledEmail, toText } from './email-render.ts';
 
 const RESEND_API = 'https://api.resend.com';
 
@@ -17,12 +16,6 @@ export interface SendArgs {
   html: string;
   text?: string;
   replyTo?: string;
-  /**
-   * Files to attach, carried inline as base64 in the JSON body, which is the
-   * only shape Resend's API takes. That makes the request as large as the
-   * files, so callers must cap what they pass; nothing here is streamed.
-   */
-  attachments?: Array<{ filename: string; content: string }>;
 }
 
 export interface Mailer {
@@ -36,12 +29,8 @@ export interface Mailer {
   sendFirstResult(to: string, a: { login: string; what: string; repo: string; url: string; consoleUrl: string }): Promise<{ ok: boolean; error?: string }>;
   /** Sent once, when a subscription first becomes active. */
   sendProReceipt(to: string, a: Parameters<typeof proReceiptEmail>[0]): Promise<{ ok: boolean; error?: string }>;
-  /** Sent when a deletion is accepted, to the address the account held. */
-  sendAccountDeleted(to: string, a: Parameters<typeof accountDeletedEmail>[0]): Promise<{ ok: boolean; error?: string }>;
   /** Sent when a subscription moves to cancelled, whoever started it. */
   sendSubscriptionCancelled(to: string, a: Parameters<typeof subscriptionCancelledEmail>[0]): Promise<{ ok: boolean; error?: string }>;
-  /** A report from the console's feedback widget, to the support inbox. */
-  sendFeedback(to: string, report: FeedbackReport, consoleUrl: string): Promise<{ ok: boolean; error?: string }>;
 }
 
 export interface MailerOptions {
@@ -70,7 +59,6 @@ export function createMailer(opts: MailerOptions): Mailer {
           html: a.html,
           ...(a.text ? { text: a.text } : {}),
           ...(a.replyTo || replyTo ? { reply_to: a.replyTo ?? replyTo } : {}),
-          ...(a.attachments?.length ? { attachments: a.attachments } : {}),
         }),
       });
       const body = (await res.json().catch(() => ({}))) as { id?: string; message?: string; name?: string };
@@ -82,8 +70,8 @@ export function createMailer(opts: MailerOptions): Mailer {
   }
 
   /** Send a rendered template, always with a text alternative. */
-  async function sendTemplate(to: string, tpl: { subject: string; html: string }, extra: Partial<SendArgs> = {}): Promise<{ ok: boolean; error?: string }> {
-    const r = await send({ to, subject: tpl.subject, html: tpl.html, text: toText(tpl.html), ...extra });
+  async function sendTemplate(to: string, tpl: { subject: string; html: string }): Promise<{ ok: boolean; error?: string }> {
+    const r = await send({ to, subject: tpl.subject, html: tpl.html, text: toText(tpl.html) });
     return { ok: r.ok, ...(r.error ? { error: r.error } : {}) };
   }
 
@@ -103,41 +91,9 @@ export function createMailer(opts: MailerOptions): Mailer {
     return sendTemplate(to, proReceiptEmail(a));
   }
 
-  async function sendAccountDeleted(to: string, a: Parameters<typeof accountDeletedEmail>[0]) {
-    return sendTemplate(to, accountDeletedEmail(a));
-  }
-
   async function sendSubscriptionCancelled(to: string, a: Parameters<typeof subscriptionCancelledEmail>[0]) {
     return sendTemplate(to, subscriptionCancelledEmail(a));
   }
 
-  /**
-   * Support's copy of a feedback report.
-   *
-   * Reply-to is the reporter's own address when the account has one, so
-   * answering the mail answers them rather than starting a second thread. The
-   * screenshots ride as base64 attachments; the caller has already capped and
-   * type-checked them.
-   */
-  async function sendFeedback(to: string, r: FeedbackReport, consoleUrl: string) {
-    const tpl = feedbackEmail({
-      categoryLabel: feedbackCategoryLabel(r.category),
-      message: r.message,
-      login: r.login,
-      email: r.email,
-      page: r.page,
-      version: r.version,
-      imageCount: r.images.length,
-      promise: feedbackPromise(),
-      consoleUrl,
-    });
-    return sendTemplate(to, tpl, {
-      ...(r.email ? { replyTo: r.email } : {}),
-      ...(r.images.length
-        ? { attachments: r.images.map((im) => ({ filename: im.filename, content: im.bytes.toString('base64') })) }
-        : {}),
-    });
-  }
-
-  return { configured, from, send, sendAlertEmail, sendWelcome, sendFirstResult, sendProReceipt, sendAccountDeleted, sendSubscriptionCancelled, sendFeedback };
+  return { configured, from, send, sendAlertEmail, sendWelcome, sendFirstResult, sendProReceipt, sendSubscriptionCancelled };
 }

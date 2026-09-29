@@ -7,8 +7,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { welcomeEmail, firstResultEmail, alertEmail, proReceiptEmail, accountDeletedEmail, subscriptionCancelledEmail, feedbackEmail, toText, shell, p as para } from '../src/shared/email-render.ts';
-import { createMailer } from '../src/shared/email.ts';
+import { welcomeEmail, firstResultEmail, alertEmail, proReceiptEmail, subscriptionCancelledEmail, toText, shell, p as para } from '../src/shared/email-render.ts';
 import { TenantStore } from '../src/tenant/store.ts';
 
 test('lifecycle email is claimed exactly once, even under concurrent triggers', () => {
@@ -40,11 +39,8 @@ test('every template carries a subject, a preheader, and a plain-text alternativ
     firstResultEmail({ login: 'alice', what: 'Reviewed pull request #4', repo: 'acme/api', url: 'https://github.com/acme/api/pull/4', consoleUrl: 'https://c.example/app' }),
     alertEmail({ kind: 'credential_invalid', message: 'Your token expired.', consoleUrl: 'https://c.example/app' }),
     proReceiptEmail({ login: 'alice', plan: 'monthly', priceLabel: '$29/mo', renewsAt: '2026-09-27', consoleUrl: 'https://c.example/app', refundUrl: 'https://q.example/refunds' }),
-    accountDeletedEmail({ login: 'alice', subscriptionCancelled: true, accessEndsOn: '2026-09-27', consoleUrl: 'https://c.example/app', privacyUrl: 'https://q.example/privacy' }),
-    accountDeletedEmail({ login: 'alice', subscriptionCancelled: false, consoleUrl: 'https://c.example/app', privacyUrl: 'https://q.example/privacy' }),
     subscriptionCancelledEmail({ login: 'alice', accessEndsOn: '2026-09-27', consoleUrl: 'https://c.example/app/billing', refundUrl: 'https://q.example/refunds' }),
     subscriptionCancelledEmail({ login: 'alice', consoleUrl: 'https://c.example/app/billing', refundUrl: 'https://q.example/refunds' }),
-    feedbackEmail({ categoryLabel: 'Bug report', message: 'the runs page is blank', login: 'alice', email: 'alice@example.com', page: '/app/runs', version: '1.2.3', imageCount: 2, promise: 'Someone will be in touch.', consoleUrl: 'https://c.example/app' }),
   ];
   for (const t of templates) {
     assert.ok(t.subject.length > 0 && t.subject.length < 90, `subject sane: ${t.subject}`);
@@ -89,27 +85,6 @@ test('the alert template says what to DO, keyed on which credential failed', () 
   assert.match(toText(cap.html), /soft/i);
 });
 
-test('the deletion notice separates what is already gone from what is only scheduled', () => {
-  const m = accountDeletedEmail({
-    login: 'alice', subscriptionCancelled: true, accessEndsOn: '2026-09-27',
-    consoleUrl: 'https://c.example/app', privacyUrl: 'https://q.example/privacy',
-  });
-  const text = toText(m.html);
-  assert.match(m.subject, /scheduled for deletion/i);
-  // Credentials are destroyed on confirm; the rest waits for a purge. Reading
-  // this as "everything is gone" or "nothing is gone yet" would both be wrong.
-  assert.match(text, /credential/i);
-  assert.match(text, /purge|schedule/i);
-  // Undo, and the two things quellbot does NOT do for them.
-  assert.match(text, /sign in again/i);
-  assert.match(text, /GitHub App/);
-  // The subscription line only appears when there was one.
-  assert.match(text, /cancelled/i);
-  assert.match(text, /2026-09-27/);
-  const free = toText(accountDeletedEmail({ login: 'alice', subscriptionCancelled: false, consoleUrl: 'https://c.example/app', privacyUrl: 'https://q.example/privacy' }).html);
-  assert.ok(!/subscription/i.test(free), 'an account that never paid is not told about a subscription');
-});
-
 test('the cancellation notice leads with the date access actually ends', () => {
   const m = subscriptionCancelledEmail({ login: 'alice', accessEndsOn: '2026-09-27', consoleUrl: 'https://c.example/app/billing', refundUrl: 'https://q.example/refunds' });
   const text = toText(m.html);
@@ -132,7 +107,6 @@ test('the cancellation notice leads with the date access actually ends', () => {
 test('the new notices escape a login instead of interpolating it raw', () => {
   const evil = '<script>alert(1)</script>';
   for (const m of [
-    accountDeletedEmail({ login: evil, subscriptionCancelled: true, accessEndsOn: evil, consoleUrl: 'https://c.example', privacyUrl: 'https://q.example' }),
     subscriptionCancelledEmail({ login: evil, accessEndsOn: evil, consoleUrl: 'https://c.example', refundUrl: 'https://q.example' }),
   ]) {
     assert.ok(!m.html.includes('<script>'), 'no raw script tag survives');
@@ -140,62 +114,3 @@ test('the new notices escape a login instead of interpolating it raw', () => {
   }
 });
 
-test('a feedback message is escaped, never interpolated raw', () => {
-  // The one template whose whole body is text a user typed.
-  const t = feedbackEmail({
-    categoryLabel: 'Bug report', message: '<script>alert(1)</script>', login: '<b>alice</b>',
-    page: '/app', version: 'dev', imageCount: 0,
-    promise: 'We will reply.', consoleUrl: 'https://c.example/app',
-  });
-  assert.ok(!t.html.includes('<script>'), 'no raw script tag survives into the body');
-  assert.ok(t.html.includes('&lt;script&gt;'), 'it is escaped, not stripped');
-  assert.ok(!t.html.includes('<b>alice</b>'));
-});
-
-test('a feedback report reaches support with its screenshots attached and the sender as reply-to', async () => {
-  const posted: Array<Record<string, unknown>> = [];
-  const original = globalThis.fetch;
-  globalThis.fetch = (async (_url: unknown, init: { body?: unknown }) => {
-    posted.push(JSON.parse(String(init.body)) as Record<string, unknown>);
-    return new Response(JSON.stringify({ id: 'e_1' }), { status: 200, headers: { 'content-type': 'application/json' } });
-  }) as unknown as typeof fetch;
-  try {
-    const mailer = createMailer({ apiKey: 'k', from: 'quellbot <q@x.example>' });
-    const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
-    const r = await mailer.sendFeedback('support@quellbot.dev', {
-      category: 'bug', message: 'the runs page is blank', login: 'alice',
-      email: 'alice@example.com', page: '/app/runs', version: '1.2.3',
-      images: [{ filename: 'shot.png', contentType: 'image/png', bytes }],
-    }, 'https://c.example/app');
-    assert.equal(r.ok, true);
-    const body = posted[0]!;
-    assert.equal(body['to'], 'support@quellbot.dev');
-    // Answering the mail answers the person who sent it, rather than opening a
-    // second thread they never see.
-    assert.equal(body['reply_to'], 'alice@example.com');
-    assert.ok(String(body['text']).includes('the runs page is blank'), 'the text alternative carries what they wrote');
-    assert.deepEqual(body['attachments'], [{ filename: 'shot.png', content: bytes.toString('base64') }]);
-  } finally {
-    globalThis.fetch = original;
-  }
-});
-
-test('a report with no screenshots sends no attachments field at all', async () => {
-  const posted: Array<Record<string, unknown>> = [];
-  const original = globalThis.fetch;
-  globalThis.fetch = (async (_url: unknown, init: { body?: unknown }) => {
-    posted.push(JSON.parse(String(init.body)) as Record<string, unknown>);
-    return new Response(JSON.stringify({ id: 'e_2' }), { status: 200, headers: { 'content-type': 'application/json' } });
-  }) as unknown as typeof fetch;
-  try {
-    const mailer = createMailer({ apiKey: 'k' });
-    await mailer.sendFeedback('support@quellbot.dev', {
-      category: 'other', message: 'hello', login: 'alice',
-      page: '/app', version: 'dev', images: [],
-    }, 'https://c.example/app');
-    assert.equal('attachments' in posted[0]!, false);
-    assert.equal('reply_to' in posted[0]!, false, 'and no reply-to when the account has no address');
-  } finally {
-    globalThis.fetch = original;
-  }
-});

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { handleDashboard, type RunDetail, type RunRow } from '../src/server/dashboard.ts';
-import { fakeReq, fakeRes, fakeData, makeDeps, consented } from './dashboard-harness.ts';
+import { fakeReq, fakeRes, fakeData, makeDeps, withAccount } from './dashboard-harness.ts';
 
 const LOGIN = 'octocat';
 function baseRun(over: Partial<RunRow> = {}): RunRow {
@@ -9,7 +9,7 @@ function baseRun(over: Partial<RunRow> = {}): RunRow {
     createdAt: new Date().toISOString(), finishedAt: new Date().toISOString(), prNumber: 7, ...over };
 }
 async function render(path: string, runs: RunRow[], run: RunDetail | null): Promise<string> {
-  const deps = makeDeps(consented(LOGIN), { runs });
+  const deps = makeDeps(withAccount(LOGIN), { runs });
   deps.data = { ...fakeData(runs), run: async () => run };
   const res = fakeRes();
   await handleDashboard(fakeReq('GET', path, { login: LOGIN }), res, deps);

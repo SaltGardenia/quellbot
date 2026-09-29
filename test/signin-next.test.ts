@@ -1,10 +1,11 @@
 /**
- * Deep links survive sign-in: signed out -> sign-in -> consent -> the page.
+ * Deep links survive sign-in: signed out -> sign-in -> the page.
  *
  * A visitor who opens a console link while signed out should land on that
  * page, not on the overview. The destination rides a short-lived `qb_next`
- * cookie through the OAuth round trip and the consent step, and only
- * console-local paths are ever honored, or this is an open redirect.
+ * cookie through the OAuth round trip, and only console-local paths are ever
+ * honored, or this is an open redirect. Landing on it after the callback is
+ * covered in session.test.ts.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -37,22 +38,6 @@ test('next: /auth/github keeps a console-local next and drops an off-site one', 
     assert.equal(bad.statusCode, 302);
     assert.ok(!JSON.stringify(bad.headers['set-cookie'] ?? []).includes('qb_next='), `${offsite} is not remembered`);
   }
-});
-
-test('next: accepting the terms forwards to the pending page, not the overview', async () => {
-  const tenant = new TenantStore(SECRET);
-  tenant.ensureAccount('newcomer');
-  const res = fakeRes();
-  const req = fakeReq('POST', '/app/consent', {
-    login: 'newcomer',
-    body: 'agree=yes',
-    extraCookies: `qb_next=${encodeURIComponent(DEEP)}`,
-  });
-  await handleDashboard(req, res, makeDeps(tenant));
-  assert.equal(res.statusCode, 302);
-  assert.equal(res.headers['location'], DEEP);
-  // The destination is honored once: the cookie is cleared with the redirect.
-  assert.ok(JSON.stringify(res.headers['set-cookie']).includes('qb_next=;'));
 });
 
 test('csp: forms may only post back to the console itself', () => {

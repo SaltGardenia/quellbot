@@ -78,19 +78,25 @@ Everything a repository can override lives in
 [`.github/quellbot.yml`](/guide/repo-config), validated on every run; an
 invalid file fails safe with a comment, never a silent ignore.
 
-## Feedback and support
+## Reporting a problem
 
-Every console page carries a **Feedback** button in the bottom-right corner.
-It opens a small panel: pick whether it is a feature request, a bug report, an
-account question, or something else, say what happened, and attach
-screenshots by picking files or pasting straight from the clipboard (up to 4
-images, 4 MB in all).
+The console rail carries a **Report an issue** link on every page. It opens the
+quellbot repository's GitHub Issues, which is where bugs and feature requests
+go. There is no in-console feedback form and no support inbox.
 
-The report is emailed to the team with the page you were on, your login, and
-the app version already attached, so nobody has to ask you for any of it. The
-panel names exactly what it sends before you send it. We read every report and
-reply, with no promise on how soon.
+The link points at the upstream project by default. If your team runs a fork
+and tracks its own issues, set `QUELLBOT_REPO_URL` on the server to that
+repository (for example `https://github.com/acme/quellbot`) and the link
+follows it.
 
-If the send fails the panel says so and gives you
-[support@quellbot.dev](mailto:support@quellbot.dev), which also reaches us
-directly at any time.
+## Your account
+
+Signing in with GitHub creates your console account; there is no separate
+sign-up and nothing to accept first. **Profile** (your avatar in the rail)
+shows who is signed in and has **Sign out**.
+
+There is no in-app account deletion. A team that stops using quellbot
+uninstalls the GitHub App from its GitHub settings. GitHub then revokes the
+App's access and stops sending it events, so quellbot stops acting on those
+repositories. Removing an account's
+rows from the database is an operator task on your own server.

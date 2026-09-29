@@ -118,6 +118,32 @@ test('the shipped migrations start at 0001_initial and leave no gaps', () => {
   assert.match(loadLegacyBaseline(), /drop table if exists invites/);
 });
 
+test('the shipped migrations remove soft-deleted accounts before dropping the hosted-service columns', () => {
+  // Executed against a real database (fresh and legacy) in
+  // pg.integration.test.ts; this pins the order that makes it safe.
+  const drop = loadMigrations().find((m) => m.name === '0002_drop_hosted_account_state');
+  assert.ok(drop, '0002_drop_hosted_account_state ships');
+  const purge = drop.sql.indexOf('where deleted_at is not null');
+  const dropDeletedAt = drop.sql.indexOf('drop column if exists deleted_at');
+  assert.ok(purge >= 0 && dropDeletedAt > purge, 'the soft-deleted accounts are read before the column goes');
+  for (const col of ['deleted_at', 'terms_accepted_at', 'terms_version']) {
+    assert.match(drop.sql, new RegExp(`alter table accounts drop column if exists ${col};`));
+  }
+  for (const table of ['installations_map', 'account_credentials', 'account_codex_credentials', 'account_fly', 'account_triggers', 'repo_settings', 'alerts', 'activity', 'runs', 'gateway_tokens', 'accounts']) {
+    assert.match(drop.sql, new RegExp(`delete from ${table}\\s`), `${table} is purged of the deleted accounts' rows`);
+  }
+});
+
+test('runMigrations: a legacy database runs the baseline, 0001 and the shipped follow-ups in that order', async () => {
+  const db = new FakeDb();
+  db.legacyTables = true;
+  const shipped = loadMigrations();
+  const out = await runMigrations(db.client(), shipped, BASELINE);
+  assert.deepEqual(out.applied, [LEGACY_BASELINE_NAME, ...shipped.map((m) => m.name)]);
+  assert.ok(out.applied.includes('0002_drop_hosted_account_state'));
+  assert.deepEqual(db.ran, [BASELINE, ...shipped.map((m) => m.sql)]);
+});
+
 test('runMigrations: a fresh database gets every migration once, in order, and a rerun is a no-op', async () => {
   const db = new FakeDb();
   const first = await runMigrations(db.client(), THREE, BASELINE);

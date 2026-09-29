@@ -393,8 +393,8 @@ test('postgres migrations: a fresh database gets the whole schema in one boot', 
   const { migrate } = await import('../src/db/migrate.ts');
   const { TenantStore } = await import('../src/tenant/store.ts');
   await inScratchSchema('fresh', async (sql, schema) => {
-    assert.deepEqual(await migrate(sql), { applied: ['0001_initial'], fromLegacy: false });
-    assert.deepEqual(await recorded(sql), [1]);
+    assert.deepEqual(await migrate(sql), { applied: ['0001_initial', '0002_drop_hosted_account_state'], fromLegacy: false });
+    assert.deepEqual(await recorded(sql), [1, 2]);
 
     const s = await shape(sql, schema);
     // The first-boot bug: repo_settings.lane/effort were altered in before the
@@ -404,7 +404,7 @@ test('postgres migrations: a fresh database gets the whole schema in one boot', 
     assert.ok(s.some((l) => l.startsWith('col runs.pr_state ')));
     assert.ok(!s.some((l) => /^col (invites|email_invites)\./.test(l)));
     assert.ok(!s.some((l) => l.startsWith('col repo_settings.budget_cents ')));
-    assert.ok(!s.some((l) => /^col accounts\.(role|invited_by|plan_id|dodo_customer_id) /.test(l)));
+    assert.ok(!s.some((l) => /^col accounts\.(role|invited_by|plan_id|dodo_customer_id|deleted_at|terms_version|terms_accepted_at) /.test(l)));
 
     // The app's stores work against it straight away.
     const t = new TenantStore('enc-key', sql);
@@ -419,12 +419,12 @@ test('postgres migrations: a fresh database gets the whole schema in one boot', 
   });
 });
 
-test('postgres migrations: two instances booting at once apply 0001 exactly once', opts, async () => {
+test('postgres migrations: two instances booting at once apply each migration exactly once', opts, async () => {
   const { migrate } = await import('../src/db/migrate.ts');
   await inScratchSchema('race', async (sql) => {
     const [a, b] = await Promise.all([migrate(sql), migrate(sql)]);
-    assert.deepEqual([...a.applied, ...b.applied], ['0001_initial']);
-    assert.deepEqual(await recorded(sql), [1]);
+    assert.deepEqual([...a.applied, ...b.applied].sort(), ['0001_initial', '0002_drop_hosted_account_state']);
+    assert.deepEqual(await recorded(sql), [1, 2]);
   });
 });
 
@@ -454,8 +454,25 @@ test('postgres migrations: a database from the old schema.sql converges to the f
       await sql`insert into run_events (run_id, kind) values (${run!['id']}, 'state_change')`;
       await sql`insert into invites (login) values ('carol')`;
 
-      assert.deepEqual(await migrate(sql), { applied: ['legacy-baseline', '0001_initial'], fromLegacy: true });
-      assert.deepEqual(await recorded(sql), [0, 1]);
+      // An account that asked to be deleted before this release: a row with
+      // deleted_at set, waiting for a purge that no longer exists. Everything
+      // it owns has to go with it; alice, who shares no rows with it, keeps hers.
+      await sql`insert into installations_map (installation_id, account_login) values (1, 'alice'), (77, 'dora')`;
+      await sql`insert into accounts (login, email, deleted_at, terms_version) values ('dora', null, now(), 'v1')`;
+      await sql`insert into account_credentials (account_login, kind, ciphertext, last_four) values ('alice', 'anthropic_api_key', 'c', '1234'), ('dora', 'anthropic_api_key', 'c', '9999')`;
+      await sql`insert into account_codex_credentials (account_login, kind, ciphertext) values ('dora', 'openai_api_key', 'c')`;
+      await sql`insert into account_fly (account_login, api_token_ciphertext, app, image, last_four) values ('dora', 'c', 'a', 'i', '0000')`;
+      await sql`insert into account_triggers (account_login, slug) values ('dora', 'fix:')`;
+      await sql`insert into repo_settings (repo_full_name, account_login) values ('dora/one', 'dora')`;
+      await sql`insert into alerts (account, type, message) values ('alice', 'credential_invalid', 'm'), ('dora', 'credential_invalid', 'm')`;
+      await sql`insert into activity (account, repo, kind, ref, model, note) values ('alice', 'alice/one', 'review', 'r', 'm', 'n'), ('dora', 'dora/one', 'review', 'r', 'm', 'n')`;
+      const [doraRun] = await sql`insert into runs (installation_id, repo_id, issue_number, base_branch, model, budget_cents, timeout_s, status)
+                values (77, 9, 1, 'main', 'claude-sonnet-5', 100, 600, 'no_fix') returning id`;
+      await sql`insert into run_events (run_id, kind) values (${doraRun!['id']}, 'state_change')`;
+      await sql`insert into gateway_tokens (token_hash, run_id, budget_cents, expires_at) values ('\\x01', ${doraRun!['id']}, 10, now())`;
+
+      assert.deepEqual(await migrate(sql), { applied: ['legacy-baseline', '0001_initial', '0002_drop_hosted_account_state'], fromLegacy: true });
+      assert.deepEqual(await recorded(sql), [0, 1, 2]);
       assert.deepEqual(await shape(sql, schema), fresh);
 
       // Kept columns keep their data.
@@ -463,7 +480,29 @@ test('postgres migrations: a database from the old schema.sql converges to the f
       assert.ok(!('role' in alice!) && !('invited_by' in alice!), 'the admin role and invited_by are dropped');
       assert.equal(alice!['email'], 'a@example.com');
       assert.equal(alice!['monthly_cap_cents'], 5000);
-      assert.equal(alice!['terms_version'], 'v1');
+      assert.ok(!('terms_version' in alice!) && !('terms_accepted_at' in alice!) && !('deleted_at' in alice!), 'the consent and deletion columns are dropped');
+      assert.equal((await sql`select count(*)::int as n from account_credentials where account_login = 'alice'`)[0]!['n'], 1);
+      assert.equal((await sql`select count(*)::int as n from installations_map where account_login = 'alice'`)[0]!['n'], 1);
+      assert.equal((await sql`select count(*)::int as n from alerts where account = 'alice'`)[0]!['n'], 1);
+      assert.equal((await sql`select count(*)::int as n from activity where account = 'alice'`)[0]!['n'], 1);
+
+      // The soft-deleted account is gone, and so is everything it owned.
+      for (const [table, where] of [
+        ['accounts', "login = 'dora'"],
+        ['installations_map', 'installation_id = 77'],
+        ['account_credentials', "account_login = 'dora'"],
+        ['account_codex_credentials', "account_login = 'dora'"],
+        ['account_fly', "account_login = 'dora'"],
+        ['account_triggers', "account_login = 'dora'"],
+        ['repo_settings', "account_login = 'dora'"],
+        ['alerts', "account = 'dora'"],
+        ['activity', "account = 'dora'"],
+        ['runs', 'installation_id = 77'],
+        ['run_events', `run_id = '${doraRun!['id']}'`],
+        ['gateway_tokens', `run_id = '${doraRun!['id']}'`],
+      ] as const) {
+        assert.equal((await sql.unsafe(`select count(*)::int as n from ${table} where ${where}`))[0]!['n'], 0, `${table} holds nothing of dora's`);
+      }
       assert.equal((await sql`select count(*)::int as n from run_events where run_id = ${run!['id']}`)[0]!['n'], 1);
       assert.equal((await sql`select pr_state from runs where id = ${run!['id']}`)[0]!['pr_state'], 'open');
 
@@ -474,6 +513,8 @@ test('postgres migrations: a database from the old schema.sql converges to the f
       assert.deepEqual(t.getAccountTriggers('bob').slugs, ['build:']);
       assert.deepEqual(t.getRepoSettings('alice/one').trigger?.slugs, ['go:']);
       assert.equal(t.getRepoSettings('alice/one').model, 'claude-sonnet-5');
+      assert.equal(t.getAccount('dora'), undefined, 'the deleted account does not load');
+      assert.ok(t.accountCredentialInfo('alice'), 'and the live account keeps its credential');
       assert.deepEqual(t.getRepoSettings('alice/two').trigger?.slugs, ['new:']);
 
       assert.deepEqual((await migrate(sql)).applied, [], 'a second boot is a no-op');

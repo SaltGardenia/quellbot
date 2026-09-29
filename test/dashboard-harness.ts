@@ -8,7 +8,6 @@ import type { DashboardData, DashboardDeps, InstallStatus, RunRow, RunsPage, Sna
 import { ZERO_COUNTS, ZERO_USAGE } from '../src/domain/feed.ts';
 import { TenantStore } from '../src/tenant/store.ts';
 import { sessionCookieValue } from '../src/server/dashboard.ts';
-import { CURRENT_TERMS_VERSION } from '../src/shared/terms.ts';
 
 export const SECRET = 'test-session-secret';
 
@@ -126,9 +125,9 @@ export function makeDeps(tenant: TenantStore, o: DepsOverrides = {}): DashboardD
   };
 }
 
-/** A store whose account has already accepted the current terms. */
-export function consented(login: string): TenantStore {
+/** A store holding `login`'s account, as sign-in leaves it. */
+export function withAccount(login: string): TenantStore {
   const tenant = new TenantStore(SECRET);
-  tenant.recordTermsAcceptance(login, CURRENT_TERMS_VERSION);
+  tenant.ensureAccount(login);
   return tenant;
 }

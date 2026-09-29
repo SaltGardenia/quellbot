@@ -123,11 +123,6 @@ export interface Account {
   /** Account monthly cap; null/undefined means use the deployment env default. */
   monthlyCapCents?: number;
   maxModelCallsPerRun?: number;
-  /** Terms/Privacy version this account accepted; undefined = never accepted. */
-  termsVersion?: string;
-  termsAcceptedAt?: Date;
-  /** Soft delete: the account asked to be removed; a scheduled purge follows. */
-  deletedAt?: Date;
   /** Lifecycle mail already sent. Undefined = never. */
   welcomeEmailAt?: Date;
   firstResultEmailAt?: Date;
@@ -169,7 +164,7 @@ export class TenantStore {
   async load(): Promise<void> {
     if (!this.sql) return;
     const sql = this.sql;
-    for (const r of await sql`select login, created_at, email, default_model, default_lane, codex_model, codex_effort, pr_review_on, pr_review_max_adds, ci_triage_on, monthly_cap_cents, max_model_calls_per_run, terms_accepted_at, terms_version, welcome_email_at, first_result_email_at, deleted_at from accounts`)
+    for (const r of await sql`select login, created_at, email, default_model, default_lane, codex_model, codex_effort, pr_review_on, pr_review_max_adds, ci_triage_on, monthly_cap_cents, max_model_calls_per_run, welcome_email_at, first_result_email_at from accounts`)
       this.accounts.set(String(r['login']).toLowerCase(), {
         login: r['login'] as string,
         createdAt: new Date(r['created_at'] as string),
@@ -183,9 +178,6 @@ export class TenantStore {
         ...(r['ci_triage_on'] != null ? { ciTriageOn: r['ci_triage_on'] as boolean } : {}),
         ...(r['monthly_cap_cents'] != null ? { monthlyCapCents: r['monthly_cap_cents'] as number } : {}),
         ...(r['max_model_calls_per_run'] != null ? { maxModelCallsPerRun: r['max_model_calls_per_run'] as number } : {}),
-        ...(r['terms_version'] ? { termsVersion: r['terms_version'] as string } : {}),
-        ...(r['terms_accepted_at'] ? { termsAcceptedAt: new Date(r['terms_accepted_at'] as string) } : {}),
-        ...(r['deleted_at'] ? { deletedAt: new Date(r['deleted_at'] as string) } : {}),
         ...(r['welcome_email_at'] ? { welcomeEmailAt: new Date(r['welcome_email_at'] as string) } : {}),
         ...(r['first_result_email_at'] ? { firstResultEmailAt: new Date(r['first_result_email_at'] as string) } : {}),
       });
@@ -253,50 +245,6 @@ export class TenantStore {
   }
   getAccount(login: string): Account | undefined {
     return this.accounts.get(login.toLowerCase());
-  }
-  /**
-   * Soft delete: mark the account and drop every secret it holds right away, so
-   * nothing can run on its behalf while the scheduled purge is pending. Signing
-   * in again before the purge reactivates the account.
-   */
-  softDeleteAccount(login: string, at = new Date()): void {
-    const key = login.toLowerCase();
-    const acct = this.accounts.get(key);
-    if (!acct) return;
-    acct.deletedAt = at;
-    delete acct.email;
-    this.clearAccountCredential(key);
-    this.clearCodexCredential(key);
-    this.clearAccountFly(key);
-    // Legacy repo-scoped overrides can hold their own credential, runner, and env.
-    for (const { repo } of this.listRepoSettingsForAccount(key)) {
-      this.setRepoSettings(repo, { credential: undefined, fly: undefined, env: undefined } as unknown as Partial<RepoSettings>);
-    }
-    this.p((sql) => sql`update accounts set deleted_at = ${at.toISOString()}, email = null where login = ${key}`);
-  }
-  reactivateAccount(login: string): boolean {
-    const acct = this.accounts.get(login.toLowerCase());
-    if (!acct?.deletedAt) return false;
-    delete acct.deletedAt;
-    this.p((sql) => sql`update accounts set deleted_at = null where login = ${login.toLowerCase()}`);
-    return true;
-  }
-  isDeleted(login: string): boolean {
-    return Boolean(this.accounts.get(login.toLowerCase())?.deletedAt);
-  }
-  /**
-   * Record that an account accepted a Terms/Privacy version. Idempotent: two
-   * tabs both agreeing to the same version just rewrite the same row.
-   */
-  recordTermsAcceptance(login: string, version: string, at = new Date()): void {
-    const acct = this.ensureAccount(login);
-    acct.termsVersion = version;
-    acct.termsAcceptedAt = at;
-    this.p((sql) => sql`update accounts set terms_version = ${version}, terms_accepted_at = ${at.toISOString()} where login = ${login.toLowerCase()}`);
-  }
-  /** The Terms version this account accepted, or undefined if it never has. */
-  acceptedTermsVersion(login: string): string | undefined {
-    return this.accounts.get(login.toLowerCase())?.termsVersion;
   }
 
   /**

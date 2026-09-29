@@ -12,19 +12,18 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { handleDashboard, type DashboardDeps, type InstallStatus } from '../src/server/dashboard.ts';
 import { TenantStore } from '../src/tenant/store.ts';
 import { sessionCookieValue } from '../src/server/dashboard.ts';
-import { CURRENT_TERMS_VERSION } from '../src/shared/terms.ts';
 import { fakeData } from './dashboard-harness.ts';
 
 const SECRET = 'test-session-secret';
 
 /**
- * A store whose signed-in user has already accepted the terms. Without this the
- * consent gate answers 403 first and the ownership assertions below would pass
- * for the wrong reason.
+ * A store that holds the signed-in user's account. Without it the session is
+ * refused before any handler runs, and the ownership assertions below would
+ * pass for the wrong reason.
  */
-function tenantWithConsent(login: string): TenantStore {
+function tenantWithAccount(login: string): TenantStore {
   const tenant = new TenantStore(SECRET);
-  tenant.recordTermsAcceptance(login, CURRENT_TERMS_VERSION);
+  tenant.ensureAccount(login);
   return tenant;
 }
 
@@ -78,7 +77,7 @@ function makeDeps(tenant: TenantStore, ownedRepos: string[]): DashboardDeps {
 }
 
 test('POST /app/api/repo/enabled: a non-owner is rejected 403 and nothing is stored', async () => {
-  const tenant = tenantWithConsent('alice');
+  const tenant = tenantWithAccount('alice');
   const deps = makeDeps(tenant, ['alice/ownedrepo']); // alice does NOT own someoneelse/repo
   const req = fakeReq('POST', '/app/api/repo/enabled', { login: 'alice', body: 'repo=someoneelse%2Frepo&enabled=false' });
   const res = fakeRes();
@@ -92,7 +91,7 @@ test('POST /app/api/repo/enabled: a non-owner is rejected 403 and nothing is sto
 });
 
 test('POST /app/api/repo/enabled: an owner can toggle their own repo', async () => {
-  const tenant = tenantWithConsent('alice');
+  const tenant = tenantWithAccount('alice');
   const deps = makeDeps(tenant, ['alice/ownedrepo']);
   const req = fakeReq('POST', '/app/api/repo/enabled', { login: 'alice', body: 'repo=alice%2Fownedrepo&enabled=false' });
   const res = fakeRes();
@@ -109,7 +108,7 @@ test('GET /app/repositories: the repo list stays scrollable past the .card.p0 ov
   // (0,1,0) regardless of source order, silently clipping the list to max-height
   // with no way to scroll to the rest. The scroll rule must outrank it (e.g. via
   // the #repolist id) or repos past the fold become unreachable.
-  const tenant = tenantWithConsent('alice');
+  const tenant = tenantWithAccount('alice');
   const deps = makeDeps(tenant, ['alice/ownedrepo']);
   deps.alerts = {
     unreadCount: async () => 0,

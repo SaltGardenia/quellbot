@@ -19,8 +19,7 @@ import { RunnerTaskRegistry, flyPromptEngineRun } from '../adapters/runner/promp
 import type { RunnerBackend } from '../ports/index.ts';
 import { mintAppJwt, loadPrivateKey, createInstallationToken, listInstallations, listInstallationRepos } from '../adapters/github/app-auth.ts';
 import { createMailer } from '../shared/email.ts';
-import { SUPPORT_EMAIL } from '../shared/terms.ts';
-import type { FeedbackReport } from '../shared/feedback.ts';
+import { repoUrlFrom } from '../shared/project.ts';
 import type { InstallStatus } from './dashboard.ts';
 import { createDashboardData } from './console-data.ts';
 import { evaluateTrigger, monthKey } from '../orchestrator/trigger.ts';
@@ -382,16 +381,9 @@ const dashboardDeps = {
     app: process.env['DEFAULT_SANDBOX_APP'] ?? process.env['FLY_SANDBOX_APP'] ?? 'quellbot-sandbox',
     image: process.env['DEFAULT_SANDBOX_IMAGE'] ?? process.env['SANDBOX_IMAGE_DIGEST'] ?? '',
   },
-  appVersion: APP_VERSION,
   deploymentRunner: Boolean(process.env['FLY_API_TOKEN'] && process.env['FLY_SANDBOX_APP'] && process.env['SANDBOX_IMAGE_DIGEST']),
-  // Only when mail can actually leave. With no mailer the console hides the
-  // widget and offers the support address instead, rather than taking a report
-  // it has nowhere to put.
-  ...(mailer.configured
-    ? { sendFeedback: (report: FeedbackReport) => mailer.sendFeedback(SUPPORT_EMAIL, report, `${PUBLIC_URL.replace(/\/+$/, '')}/app`) }
-    : {}),
+  repoUrl: repoUrlFrom(process.env),
   onAccountCreated: (login: string) => sendWelcomeEmail(login),
-  onAccountDeleted: (login: string, o: { email?: string }) => sendAccountDeletedEmail(login, o),
   listModels: () => {
     const s = credential.isConfigured() ? credential.secret() : null;
     return listModels(s ? { kind: credential.kind(), secret: s } : undefined);
@@ -489,27 +481,6 @@ function sendWelcomeEmail(login: string): void {
     .sendWelcome(email, login, `${PUBLIC_URL}/app/setup`, DOCS_URL)
     .then((r) => console.log(`[email] welcome -> @${login}: ${r.ok ? 'sent' : r.error}`))
     .catch((e) => console.error('[email] welcome failed:', (e as Error).message));
-}
-
-/**
- * Confirm a deletion that has already happened.
- *
- * The address is handed in rather than read back, because the soft delete
- * clears it: by the time this runs there is nothing left to look up. Fully
- * best effort, like every other send here. The account is gone whether or not
- * the mail lands, and nothing about it is allowed to undo that.
- */
-function sendAccountDeletedEmail(login: string, o: { email?: string }): void {
-  if (!mailer.configured || !o.email) return;
-  void mailer
-    .sendAccountDeleted(o.email, {
-      login,
-      subscriptionCancelled: false,
-      consoleUrl: `${PUBLIC_URL}/app`,
-      privacyUrl: 'https://quellbot.dev/privacy',
-    })
-    .then((r) => console.log(`[email] account deleted -> @${login}: ${r.ok ? 'sent' : r.error}`))
-    .catch((e) => console.error('[email] account deleted failed:', (e as Error).message));
 }
 
 /**
@@ -1832,7 +1803,6 @@ const server = createServer((req, res) => {
     // GitHub API calls per hit) and the one an abuser reaches first, so it is
     // held far tighter than ordinary dashboard traffic.
     const bucket = path.startsWith('/auth') ? 'auth'
-      : path === '/app/api/feedback' ? 'feedback'
       : path.startsWith('/app/api/test/') ? 'verify' : 'app';
     if (rateLimited(req, res, bucket)) return;
     handleDashboard(req, res, dashboardDeps)

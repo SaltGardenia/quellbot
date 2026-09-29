@@ -121,13 +121,6 @@ export function steps(items: string[]): string {
     .join('')}</table>`;
 }
 
-/** An inset panel, for quoting what quellbot actually did. */
-export function panel(html: string): string {
-  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 16px;background:${PANEL2};border:1px solid ${LINE};border-radius:10px;">
-    <tr><td style="padding:14px 16px;font-size:13.5px;line-height:1.6;color:${DIM};">${html}</td></tr>
-  </table>`;
-}
-
 export function strong(text: string): string {
   return `<strong style="color:${INK};font-weight:600;">${escapeHtml(text)}</strong>`;
 }
@@ -299,52 +292,6 @@ export function proReceiptEmail(opts: {
 }
 
 /**
- * Sent when a deletion is accepted, to the address the account held a moment
- * before it was cleared.
- *
- * This is the one message people read line by line, usually because they are
- * checking that something they did not mean to do can be undone. So it says
- * exactly what is already gone, exactly what is not gone yet, and how to stop
- * the rest. It does not reassure, and it does not promise a purge date the
- * schedule does not guarantee.
- */
-export function accountDeletedEmail(opts: {
-  login: string;
-  /** True when a paid subscription was cancelled as part of the deletion. */
-  subscriptionCancelled: boolean;
-  /** The day the paid period runs to, when there was one. */
-  accessEndsOn?: string | undefined;
-  consoleUrl: string;
-  privacyUrl: string;
-}): { subject: string; html: string } {
-  return {
-    subject: 'quellbot: your account is scheduled for deletion',
-    html: shell({
-      kicker: 'Account · deletion scheduled',
-      tone: 'bad',
-      heading: 'Your account is scheduled for deletion.',
-      preheader: 'Credentials are already disconnected. Signing in again cancels the rest.',
-      body:
-        p(`Your model credential and your Fly.io token were deleted the moment you confirmed, and nothing can run on your behalf from now on. The account itself, your run history, and your activity are queued for removal and are purged on a schedule after that, not instantly.`) +
-        p(`Two things are ${strong('not')} done for you. The quellbot GitHub App is still installed until you uninstall it from your GitHub settings, and anything quellbot already pushed, such as open pull requests and comments, stays in your repositories.`) +
-        (opts.subscriptionCancelled
-          ? p(`Your Pro subscription was cancelled as part of this. It will not be charged again${opts.accessEndsOn ? `, and the period you already paid for runs to ${mono(opts.accessEndsOn)}` : ''}. Dodo Payments, our merchant of record, sends its own confirmation.`)
-          : '') +
-        p(`To stop it, sign in again before the purge runs and the account comes back. You will have to reconnect your credentials, because those are already gone.`),
-      data: [
-        ['Account', mono('@' + opts.login)],
-        ['Deleted now', mono('model credential, Fly token')],
-        ['Queued for removal', mono('account, run history, activity')],
-        ['Still yours to do', mono('uninstall the GitHub App')],
-        ...(opts.subscriptionCancelled ? [['Subscription', mono('cancelled')] as [string, string]] : []),
-      ],
-      cta: { label: 'Sign in to cancel the deletion', url: opts.consoleUrl },
-      footnote: `Sent because a deletion was requested for this account. If that was not you, sign in now to stop it, then check your GitHub security log. What we keep and for how long is in the ${link(opts.privacyUrl, 'privacy policy')}.`,
-    }),
-  };
-}
-
-/**
  * Sent when a subscription moves to cancelled, whichever side started it: the
  * customer portal, or quellbot cancelling on their behalf during a deletion.
  *
@@ -380,47 +327,6 @@ export function subscriptionCancelledEmail(opts: {
       ],
       cta: { label: 'Open the console', url: opts.consoleUrl },
       footnote: `${FOOT_ACCOUNT} Invoices and any refund come from Dodo Payments, the merchant of record. ${link(opts.refundUrl, 'Refund policy')}.`,
-    }),
-  };
-}
-
-/**
- * A report sent from the console's feedback widget, to the support inbox.
- *
- * The only template addressed to us rather than to a user, so it leads with
- * what a human needs to act: the words they wrote, then the context they never
- * had to be asked for. The promise is on the mail too, because whoever picks it
- * up has to know which clock they are on.
- */
-export function feedbackEmail(opts: {
-  categoryLabel: string;
-  message: string;
-  login: string;
-  email?: string | undefined;
-  page: string;
-  version: string;
-  imageCount: number;
-  promise: string;
-  consoleUrl: string;
-}): { subject: string; html: string } {
-  return {
-    subject: `quellbot feedback: ${opts.categoryLabel.toLowerCase()} from @${opts.login}`,
-    html: shell({
-      kicker: `Feedback · ${opts.categoryLabel}`,
-      tone: 'accent',
-      heading: `${opts.categoryLabel} from @${opts.login}`,
-      preheader: opts.message.slice(0, 140),
-      body:
-        panel(escapeHtml(opts.message).split('\n').join('<br>')) +
-        p(escapeHtml(opts.promise)),
-      data: [
-        ['Account', mono('@' + opts.login)],
-        ...(opts.email ? [['Email', mono(opts.email)] as [string, string]] : []),
-        ['Page', mono(opts.page)],
-        ['Console version', mono(opts.version)],
-        ['Screenshots', mono(String(opts.imageCount))],
-      ],
-      footnote: `Sent from the feedback widget in the console at ${link(opts.consoleUrl, opts.consoleUrl.replace(/^https?:\/\//, ''))}.${opts.email ? ' Replying to this message reaches them directly.' : ''}`,
     }),
   };
 }

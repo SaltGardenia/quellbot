@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { renderConsole, consentPage } from '../src/server/dashboard.ts';
+import { renderConsole } from '../src/server/dashboard.ts';
 import { TenantStore } from '../src/tenant/store.ts';
 import { fakeData } from './dashboard-harness.ts';
 
@@ -82,10 +82,9 @@ test('render: the console draws its own checkboxes, and the controls that draw t
   // white system square sat in every dark repository row until this rule.
   assert.match(html, /input\[type="checkbox"\]\{[^}]*appearance:none/);
 
-  // The switch toggle and the consent tick hide the input and draw their own
-  // box. Their reset is `.toggle input` / `.agree input`, which ties (0,1,1)
-  // with `input[type="checkbox"]` and would then be settled by source order:
-  // both name the type, or every switch on Triggers becomes a square.
+  // The switch toggle hides the input and draws its own box. Its reset is
+  // `.toggle input`, which ties (0,1,1) with `input[type="checkbox"]` and would
+  // then be settled by source order: it names the type, or every switch on
+  // Triggers becomes a square.
   assert.match(html, /\.toggle input\[type="checkbox"\]\{/, 'the switch out-ranks the generic rule');
-  assert.match(consentPage('dark', 'acme', false), /\.agree input\[type="checkbox"\]\{/, 'so does the consent tick');
 });
