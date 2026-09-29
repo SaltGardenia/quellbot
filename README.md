@@ -17,20 +17,14 @@ Two model **lanes** are supported as peers: **Claude** (Anthropic) and
 **Codex** (OpenAI). You bring your own model credential and your own runner
 either way, and every model call runs on **your** infrastructure.
 
-quellbot is a **hosted service**: sign in at
-[console.quellbot.dev](https://console.quellbot.dev), install the GitHub App,
-connect a model credential and your Fly.io account, and it works on its own.
-We run the control plane and hold your credential encrypted at rest, so we can
-hand it to a machine in **your own** Fly account for the duration of a run. The
-control plane itself runs no agent compute.
+quellbot is **free, open-source and self-hosted**. Your team runs its own
+instance for its own GitHub organisation: the control plane (a small Node
+server and a Postgres database) plus throwaway sandboxes on **Fly.io**
+(recommended) or **Docker** where the agents actually run. There is no hosted
+service and nothing to pay for; you only pay your own model and cloud bills.
 
-This repository is the service's source code. It is **proprietary** (see
-[LICENSE](LICENSE)) and is not offered for self-hosting; there is no supported
-way to run your own instance.
-
-> Status: **v0.1, public beta.** The full pipeline (fix, review, CI triage,
-> replies, release notes) is implemented, deployed, and running against live
-> GitHub, Postgres, and Fly Machines, behind the swappable ports in `src/ports/`.
+> Status: the project is being prepared for its first open-source release.
+> The deployment guides land in [the docs](docs/) as that work completes.
 
 ## Why it is safe
 
