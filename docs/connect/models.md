@@ -2,6 +2,22 @@
 
 Each credential gives quellbot a choice of models, and Codex models take an effort setting that trades speed and cost for depth. This page covers which models are available for each credential, what quellbot uses for planning, building and reviewing by default, and how to change it for one repository or all of them.
 
+## Choose a credential
+
+Each account connects up to two credentials, one per lane, and each repository runs on one lane. Pick by how you want to pay and how much care you want to give it:
+
+| | [Claude subscription](/connect/claude-subscription) | [Anthropic API key](/connect/anthropic-api-key) | [ChatGPT subscription](/connect/chatgpt-subscription) | [OpenAI API key](/connect/openai-api-key) |
+| --- | --- | --- | --- | --- |
+| Lane | Claude | Claude | Codex | Codex |
+| You pay | Flat plan fee | Per token | Flat plan fee | Per token |
+| Monthly cap in quellbot | Not applied | Applied | Not applied | Applied |
+| Cost per run in the console | No | Yes | No | Yes |
+| Lasts | About a year | Until deleted | Refreshed by quellbot; can be rejected | Until deleted |
+| Connect with | `claude setup-token` via the [CLI](/connect/cli), or paste | CLI or paste | The [CLI](/connect/cli) only | CLI or paste |
+| Upkeep | Reconnect yearly | None | Reconnect if OpenAI rejects it | None |
+
+**Start with a subscription** if someone on the team already pays for one and use will be moderate: it costs nothing extra, but it shares that plan's usage limits and its terms decide whether automated use is allowed, so check your provider's current terms. **Use an API key** for daily, team-wide use: spend is per token, visible per run, and capped by quellbot and by your provider. All four are checked before they are saved and stored encrypted with the server's `SECRET_KEY`.
+
 ## Which models each lane offers
 
 quellbot runs its work on one of two **lanes**: Claude (the Claude Code CLI) or Codex (the OpenAI Codex CLI). Each lane only ever uses a model from its own family, so switching a repository from one lane to the other never hands a Claude model to Codex or the reverse.
