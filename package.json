@@ -3,7 +3,7 @@
   "version": "0.9.0",
   "private": true,
   "type": "module",
-  "license": "UNLICENSED",
+  "license": "AGPL-3.0-only",
   "description": "A GitHub App that is an AI dev teammate: it plans and builds fixes as pull requests, reviews PRs, and triages CI, running on your own runner and your own model credential.",
   "engines": {
     "node": ">=22"

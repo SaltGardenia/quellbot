@@ -171,6 +171,10 @@ The full spec, plan, data model, and interface contracts live in
 
 ## License
 
-All rights reserved. See [LICENSE](LICENSE). quellbot is a hosted service at
-[console.quellbot.dev](https://console.quellbot.dev); this source is not
-licensed for reuse, redistribution, or self-hosting.
+quellbot is free software, released under the
+[GNU Affero General Public License v3.0](LICENSE). You may run it, study it,
+change it and share it. If you run a modified version as a service for other
+people, the AGPL requires you to offer them your source code.
+
+The name and logos are covered by the [trademark policy](TRADEMARKS.md).
+Contributions are welcome under the [Contributor License Agreement](CLA.md).

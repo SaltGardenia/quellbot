@@ -1,0 +1,115 @@
+name: CLA
+
+# Asks first-time contributors to sign the Contributor License Agreement
+# (CLA.md) by posting one comment on their pull request. Signatures are kept
+# as JSON in the `cla-signatures` branch, and the result is reported as a
+# "CLA" commit status on the pull request's head commit.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: write
+  pull-requests: write
+  statuses: write
+
+concurrency:
+  group: cla-${{ github.event.pull_request.number || github.event.issue.number }}
+
+jobs:
+  cla:
+    runs-on: ubuntu-latest
+    if: >-
+      github.event_name == 'pull_request_target' ||
+      (github.event.issue.pull_request &&
+       (github.event.comment.body == 'recheck' ||
+        github.event.comment.body == 'I have read the CLA Document and I hereby sign the CLA'))
+    steps:
+      # Never checks out pull request code: everything runs through the API.
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const PHRASE = 'I have read the CLA Document and I hereby sign the CLA';
+            const BRANCH = 'cla-signatures';
+            const FILE = 'signatures.json';
+            const ALLOW = new Set(['abdulmunimjemal']);
+            const { owner, repo } = context.repo;
+            const number = context.payload.pull_request?.number ?? context.payload.issue.number;
+            const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: number });
+
+            // Everyone who authored a commit in the pull request must have signed.
+            const commits = await github.paginate(github.rest.pulls.listCommits, { owner, repo, pull_number: number });
+            const people = new Map();
+            for (const c of commits) {
+              const u = c.author;
+              if (!u) { people.set(`unlinked:${c.commit.author.email}`, null); continue; }
+              if (u.type === 'Bot' || ALLOW.has(u.login)) continue;
+              people.set(u.login, u.id);
+            }
+
+            // Load the signature file; the branch is created on the first signature.
+            async function load() {
+              try {
+                const { data } = await github.rest.repos.getContent({ owner, repo, path: FILE, ref: BRANCH });
+                return { list: JSON.parse(Buffer.from(data.content, 'base64').toString('utf8')), sha: data.sha };
+              } catch (e) { if (e.status === 404) return { list: [], sha: undefined }; throw e; }
+            }
+            let { list: signatures, sha } = await load();
+            const signed = new Set(signatures.map((s) => s.id));
+
+            // A signing comment counts only from someone the pull request needs.
+            // Runs for different pull requests can race on the shared file, so a
+            // write that loses (409/422) reloads and tries again.
+            const comment = context.payload.comment;
+            if (comment && comment.body.trim() === PHRASE && people.get(comment.user.login) === comment.user.id && !signed.has(comment.user.id)) {
+              try {
+                await github.rest.git.getRef({ owner, repo, ref: `heads/${BRANCH}` });
+              } catch (e) {
+                if (e.status !== 404) throw e;
+                const { data: tree } = await github.rest.git.createTree({ owner, repo, tree: [{ path: 'README.md', mode: '100644', type: 'blob', content: 'Signatures for the quellbot Contributor License Agreement.\n' }] });
+                const { data: root } = await github.rest.git.createCommit({ owner, repo, message: 'chore: start the CLA signature record', tree: tree.sha, parents: [] });
+                await github.rest.git.createRef({ owner, repo, ref: `refs/heads/${BRANCH}`, sha: root.sha }).catch((e) => { if (e.status !== 422) throw e; });
+              }
+              const entry = { login: comment.user.login, id: comment.user.id, pullRequest: number, commentId: comment.id, signedAt: new Date().toISOString() };
+              for (let attempt = 1; ; attempt++) {
+                if (!signatures.some((s) => s.id === entry.id)) signatures.push(entry);
+                try {
+                  await github.rest.repos.createOrUpdateFileContents({
+                    owner, repo, path: FILE, branch: BRANCH, sha,
+                    message: `chore: record CLA signature from @${entry.login}`,
+                    content: Buffer.from(JSON.stringify(signatures, null, 2) + '\n').toString('base64'),
+                  });
+                  break;
+                } catch (e) {
+                  if (![409, 422].includes(e.status) || attempt === 5) throw e;
+                  await new Promise((r) => setTimeout(r, 1000 * attempt));
+                  ({ list: signatures, sha } = await load());
+                }
+              }
+              for (const s of signatures) signed.add(s.id);
+            }
+
+            const missing = [...people].filter(([, id]) => id === null || !signed.has(id)).map(([login]) => login);
+            await github.rest.repos.createCommitStatus({
+              owner, repo, sha: pr.head.sha, context: 'CLA',
+              state: missing.length ? 'failure' : 'success',
+              description: missing.length ? `Waiting for: ${missing.join(', ')}`.slice(0, 140) : 'All contributors have signed the CLA',
+            });
+
+            // One explanatory comment per pull request, only while someone still has to sign.
+            if (missing.length && context.eventName === 'pull_request_target' && context.payload.action === 'opened') {
+              const docUrl = `https://github.com/${owner}/${repo}/blob/${context.payload.repository.default_branch}/CLA.md`;
+              const unlinked = missing.some((m) => m.startsWith('unlinked:'));
+              await github.rest.issues.createComment({ owner, repo, issue_number: number, body: [
+                'Thank you for contributing to quellbot. Before we can merge this, every commit author needs to sign our [Contributor License Agreement](' + docUrl + ') once.',
+                '',
+                'To sign, post this exact comment on this pull request:',
+                '',
+                '```',
+                PHRASE,
+                '```',
+                unlinked ? '\nSome commits use an email address that is not linked to a GitHub account. Add that address to your GitHub account, then comment `recheck`.' : '',
+              ].join('\n') });
+            }

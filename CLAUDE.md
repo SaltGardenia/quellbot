@@ -5,13 +5,11 @@ agent that fixes it and opens a PR; PRs get reviewed, failed CI gets triaged,
 and @-mentions get answered. It never merges and never touches default branches
 or workflows.
 
-quellbot is a **hosted service** at console.quellbot.dev, and only that. The
-code is proprietary (see LICENSE) and there is no self-host distribution, so
-never write docs, UI copy, or comments that offer one.
-
-We run the control plane and hold the user's credential encrypted at rest. All
-model compute runs in ephemeral machines in the **user's own** Fly account,
-never ours.
+quellbot is **free, self-hosted, open-source software** (AGPL-3.0, see
+LICENSE and TRADEMARKS.md). A team runs its own instance for its own GitHub
+organisation; there is no hosted service and no payments. Agent compute runs in
+throwaway sandboxes on Fly.io (recommended) or Docker, never inside the control
+plane. Docs, UI copy and comments should describe the self-hosted product.
 
 ## Ground rules
 
