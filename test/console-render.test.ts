@@ -8,11 +8,11 @@ function ctx(lanes: { claude: boolean; codex: boolean }, urlStr = 'http://x/app/
   const tenant = new TenantStore('k');
   tenant.ensureAccount('acme', 'test', {});
   return {
-    login: 'acme', isAdmin: false, theme: 'dark' as const,
+    login: 'acme', theme: 'dark' as const,
     url: new URL(urlStr),
     deps: {
       tenant, sessionSecret: 's', publicUrl: 'http://x', installUrl: 'http://i',
-      adminLogins: new Set<string>(), clientId: '', clientSecret: '',
+      clientId: '', clientSecret: '',
       verifyInstall: async () => ({ installed: true, repos: [] }) as never,
       listModels: async () => [], listCodexModels: async () => [],
       createConnectCode: () => ({ code: 'ABCD-2345', expiresInSec: 600 }),

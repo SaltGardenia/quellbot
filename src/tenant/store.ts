@@ -105,14 +105,13 @@ export interface RepoSettings {
 export interface Account {
   login: string;
   /**
-   * How the account came into being ('oauth', 'admin-seed', 'system'). Named
+   * How the account came into being ('oauth', 'system'). Named
    * for the `accounts.invited_by` column it maps onto, which predates the
    * removal of invitations; migrations here are additive, so the column and
    * this field stay.
    */
   invitedBy: string;
   createdAt: Date;
-  role?: 'admin' | 'user';
   email?: string;
   /** Account-wide default model id for the claude lane (applies to all repos). */
   defaultModel?: string;
@@ -177,12 +176,11 @@ export class TenantStore {
   async load(): Promise<void> {
     if (!this.sql) return;
     const sql = this.sql;
-    for (const r of await sql`select login, invited_by, created_at, role, email, default_model, default_lane, codex_model, codex_effort, pr_review_on, pr_review_max_adds, ci_triage_on, monthly_cap_cents, max_model_calls_per_run, terms_accepted_at, terms_version, welcome_email_at, first_result_email_at, deleted_at from accounts`)
+    for (const r of await sql`select login, invited_by, created_at, email, default_model, default_lane, codex_model, codex_effort, pr_review_on, pr_review_max_adds, ci_triage_on, monthly_cap_cents, max_model_calls_per_run, terms_accepted_at, terms_version, welcome_email_at, first_result_email_at, deleted_at from accounts`)
       this.accounts.set(String(r['login']).toLowerCase(), {
         login: r['login'] as string,
         invitedBy: r['invited_by'] as string,
         createdAt: new Date(r['created_at'] as string),
-        ...(r['role'] ? { role: r['role'] as 'admin' | 'user' } : {}),
         ...(r['email'] ? { email: r['email'] as string } : {}),
         ...(r['default_model'] ? { defaultModel: r['default_model'] as string } : {}),
         ...(r['default_lane'] === 'codex' ? { defaultLane: 'codex' as const } : {}),
@@ -245,14 +243,14 @@ export class TenantStore {
   }
 
   // --- accounts (created on first successful sign-in) ---
-  ensureAccount(login: string, invitedBy = 'system', opts: { role?: 'admin' | 'user'; email?: string } = {}): Account {
+  ensureAccount(login: string, invitedBy = 'system', opts: { email?: string } = {}): Account {
     const key = login.toLowerCase();
     const existing = this.accounts.get(key);
     if (existing) {
-      let changed = false;
-      if (opts.role && existing.role !== opts.role) { existing.role = opts.role; changed = true; }
-      if (opts.email && existing.email !== opts.email) { existing.email = opts.email; changed = true; }
-      if (changed) this.p((sql) => sql`update accounts set role = ${existing.role ?? null}, email = ${existing.email ?? null} where login = ${key}`);
+      if (opts.email && existing.email !== opts.email) {
+        existing.email = opts.email;
+        this.p((sql) => sql`update accounts set email = ${existing.email ?? null} where login = ${key}`);
+      }
       return existing;
     }
     // Postgres remains authoritative for created_at (the insert below leaves it
@@ -261,27 +259,13 @@ export class TenantStore {
     // which made every account created since the last restart look like 1970 to
     // anything reporting on it, and made the memory adapter unable to count a
     // signup at all.
-    const acct: Account = { login, invitedBy, createdAt: this.now(), ...(opts.role ? { role: opts.role } : {}), ...(opts.email ? { email: opts.email } : {}) };
+    const acct: Account = { login, invitedBy, createdAt: this.now(), ...(opts.email ? { email: opts.email } : {}) };
     this.accounts.set(key, acct);
-    this.p((sql) => sql`insert into accounts (login, invited_by, role, email) values (${key}, ${invitedBy}, ${opts.role ?? null}, ${opts.email ?? null}) on conflict (login) do update set role = coalesce(excluded.role, accounts.role), email = coalesce(excluded.email, accounts.email)`);
+    this.p((sql) => sql`insert into accounts (login, invited_by, email) values (${key}, ${invitedBy}, ${opts.email ?? null}) on conflict (login) do update set email = coalesce(excluded.email, accounts.email)`);
     return acct;
   }
   getAccount(login: string): Account | undefined {
     return this.accounts.get(login.toLowerCase());
-  }
-  /**
-   * Every account, for the operator's admin console only.
-   *
-   * Cheap: the map is hydrated at boot and kept write-through, so this costs no
-   * query. Two caveats for anything reporting on it. For an account created
-   * since this process booted, `createdAt` comes from this store's clock, not
-   * from Postgres, which stays authoritative via `default now()` and is only
-   * read back by load(); the two agree to within the write's latency, but a
-   * report that must be exact should read the column. And deleted accounts are
-   * included: the delete is soft, and an operator counting churn needs them.
-   */
-  listAccounts(): readonly Account[] {
-    return [...this.accounts.values()];
   }
   /**
    * Soft delete: mark the account and drop every secret it holds right away, so
@@ -312,12 +296,6 @@ export class TenantStore {
   }
   isDeleted(login: string): boolean {
     return Boolean(this.accounts.get(login.toLowerCase())?.deletedAt);
-  }
-  setRole(login: string, role: 'admin' | 'user'): void {
-    this.ensureAccount(login, 'role', { role });
-  }
-  isAdmin(login: string): boolean {
-    return this.accounts.get(login.toLowerCase())?.role === 'admin';
   }
   /**
    * Record that an account accepted a Terms/Privacy version. Idempotent: two

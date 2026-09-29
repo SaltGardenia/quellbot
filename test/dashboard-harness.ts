@@ -9,8 +9,6 @@ import { ZERO_COUNTS, ZERO_USAGE } from '../src/domain/feed.ts';
 import { TenantStore } from '../src/tenant/store.ts';
 import { sessionCookieValue } from '../src/server/dashboard.ts';
 import { CURRENT_TERMS_VERSION } from '../src/shared/terms.ts';
-import type { AdminStore } from '../src/ports/index.ts';
-import { fillDays } from '../src/domain/admin.ts';
 
 export const SECRET = 'test-session-secret';
 
@@ -66,30 +64,6 @@ export interface DepsOverrides {
   runs?: RunRow[];
   /** Snapshot fields the test cares about; the rest read as an idle account. */
   snapshot?: Partial<Snapshot>;
-  /** GitHub logins the deployment treats as operators. */
-  adminLogins?: string[];
-  /** The operator console's data source. Omit to leave the surface switched off. */
-  admin?: DashboardDeps['admin'];
-}
-
-/** A deployment-wide store with nothing in it, for rendering the admin pages. */
-export function emptyAdminStore(): AdminStore {
-  return {
-    pulse: async (days: number) => ({
-      signups: { total: 0, deleted: 0, window: 0, prevWindow: 0, daily: fillDays([], days, new Date()) },
-      runs: {
-        window: 0, prevWindow: 0, failedWindow: 0, failedPrevWindow: 0, prsWindow: 0, costCentsWindow: 0,
-        daily: fillDays([], days, new Date()), failedDaily: fillDays([], days, new Date()),
-      },
-      activity: { window: 0, prevWindow: 0, costCentsWindow: 0 },
-      activeAccounts: 0,
-      recentSignups: [],
-      recentFailures: [],
-      errorBuckets: [],
-    }),
-    runsPage: async () => ({ rows: [], counts: { all: 0, active: 0, failed: 0, prs: 0 }, next: null }),
-    accountLedgers: async () => new Map(),
-  };
 }
 
 /**
@@ -139,7 +113,6 @@ export function makeDeps(tenant: TenantStore, o: DepsOverrides = {}): DashboardD
     sessionSecret: SECRET,
     publicUrl: 'http://localhost',
     installUrl: 'http://localhost/install',
-    adminLogins: new Set<string>((o.adminLogins ?? []).map((l) => l.toLowerCase())),
     clientId: 'cid',
     clientSecret: 'csecret',
     flyDefaults: { app: 'app', image: 'img' },
@@ -150,7 +123,6 @@ export function makeDeps(tenant: TenantStore, o: DepsOverrides = {}): DashboardD
     laneStatus: () => ({ claude: true, codex: false }),
     data: fakeData(o.runs ?? [], o.snapshot ?? {}),
     alerts: { unreadCount: async () => 0, list: async () => [] } as unknown as DashboardDeps['alerts'],
-    ...(o.admin ? { admin: o.admin } : {}),
   };
 }
 

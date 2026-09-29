@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { handleDashboard } from '../src/server/dashboard.ts';
 import { TenantStore } from '../src/tenant/store.ts';
 import { fakeReq, fakeRes, makeDeps, consented, SECRET } from './dashboard-harness.ts';
+import { ZERO_COUNTS } from '../src/domain/feed.ts';
 
 test('setup: a fresh account sees the guided steps, install first, later steps gated', async () => {
   const res = fakeRes();
@@ -54,4 +55,20 @@ test('setup: connect-code returns to the page that asked, never off-site', async
   const evil = fakeRes();
   await handleDashboard(fakeReq('POST', '/app/api/connect-code', { login: 'coder', body: 'to=https%3A%2F%2Fevil.example' }), evil, deps);
   assert.equal(evil.headers['location'], '/app/connections?code=TEST-CODE');
+});
+
+test('setup: an account on the deployment runner is not asked to connect its own', async () => {
+  const tenant = consented('team');
+  tenant.setAccountCredential('team', 'anthropic_api_key', 'sk-ant-test');
+  const deps = { ...makeDeps(tenant, { snapshot: { counts: { ...ZERO_COUNTS, all: 1, fixes: 1 } } }), deploymentRunner: true };
+
+  const setup = fakeRes();
+  await handleDashboard(fakeReq('GET', '/app/setup', { login: 'team' }), setup, deps);
+  assert.ok(setup.body.includes('Provided by this deployment'), 'the Fly step reads done');
+
+  const overview = fakeRes();
+  await handleDashboard(fakeReq('GET', '/app', { login: 'team' }), overview, deps);
+  assert.equal(overview.statusCode, 200);
+  assert.doesNotMatch(overview.body, /connect a Fly\.io runner/);
+  assert.doesNotMatch(overview.body, /href="\/app\/setup"/, 'setup is finished, so it leaves the nav');
 });

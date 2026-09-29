@@ -16,7 +16,7 @@ import { LocalClaudeRunner } from '../adapters/runner/local-claude.ts';
 import { FlyMachinesRunner } from '../adapters/runner/fly-machines.ts';
 import { SshRunner } from '../adapters/runner/ssh.ts';
 import { RunnerTaskRegistry, flyPromptEngineRun } from '../adapters/runner/prompt-runner.ts';
-import type { AdminStore, RunnerBackend } from '../ports/index.ts';
+import type { RunnerBackend } from '../ports/index.ts';
 import { mintAppJwt, loadPrivateKey, createInstallationToken, listInstallations, listInstallationRepos } from '../adapters/github/app-auth.ts';
 import { createMailer } from '../shared/email.ts';
 import { SUPPORT_EMAIL } from '../shared/terms.ts';
@@ -35,22 +35,17 @@ import { listModels, listCodexModels } from '../shared/models.ts';
 import { reviewDiff, renderProgress, renderSummaryComment, renderReReviewDelta, renderReviewStub, inlineBody, answerComment, decideResolvedThreads, parseLinkedIssues, verdictFor, verdictEvent, REVIEW_MARKER, type Finding, type OpenThread, type ReviewExtras, type ReviewVerdict } from '../shared/review.ts';
 import { analyzeCiFailure, renderCiComment } from '../shared/ci.ts';
 import { laneRunner, computePlacement, type LaneId } from '../shared/lane.ts';
-import { RateLimiter, clientIp, LIMITS, fromCloudflare, CF_ORIGIN_SECRET, CF_ORIGIN_REQUIRED } from './rate-limit.ts';
+import { RateLimiter, clientIp, LIMITS } from './rate-limit.ts';
 import { readCappedBody } from './body.ts';
 import { acknowledgeRun, replyAlreadyRunning } from './trigger-ack.ts';
 import { redactString } from '../shared/redact.ts';
 import { setSecurityHeaders } from './headers.ts';
-import { isAdminLogin } from '../tenant/admin.ts';
-import { AdminData } from './admin-data.ts';
-import { PgAdminStore } from '../adapters/postgres/admin-stores.ts';
-import { MemoryAdminStore } from '../adapters/memory/admin-store.ts';
 import { findPlan, isQuellbotComment, renderPlanComment, PLAN_SYSTEM_PROMPT, planUserPrompt } from '../shared/plan.ts';
 import { TRIAGE_LABELS, TRIAGE_SYSTEM_PROMPT, triageUserPrompt, parseTriageLabels } from '../shared/triage.ts';
 import type { EngineCred, EngineRun } from '../shared/engine-types.ts';
 import { computeCostCents, isPriced, flyRunCostUsd, overCap } from '../shared/cost.ts';
 import { envCredentialProvider, loadEnv } from '../shared/env.ts';
 import { handleGatewayProxy } from '../gateway/proxy.ts';
-import { opsPageHtml, type OpsState } from './ops.ts';
 import { handleDashboard, setSecureCookies } from './dashboard.ts';
 import { TenantStore } from '../tenant/store.ts';
 import postgres from 'postgres';
@@ -62,7 +57,6 @@ import { ConnectTokenStore } from './connect-tokens.ts';
 import { connectCredential, isConnectKind } from '../tenant/connect-credential.ts';
 import { normalizeCodexAuthJson } from '../shared/codex-cli.ts';
 
-import { timingSafeEqualStr } from '../shared/crypto.ts';
 import type { TriggerSource, CredentialProvider, RunStore, GatewayTokenStore, RunRecord, AlertStore, AlertType, ActivityStore, ActivityKind } from '../ports/index.ts';
 
 // --- load .env (no dependency) ---
@@ -86,11 +80,9 @@ const PRIVATE_KEY = process.env['GITHUB_APP_PRIVATE_KEY']?.trim()
   : KEY_PATH
     ? loadPrivateKey(KEY_PATH)
     : '';
-const OPS_TOKEN = process.env['OPS_TOKEN'];
 /** Release tag baked into the image by the deploy workflow; 'dev' outside a release build. */
 const APP_VERSION = process.env['APP_VERSION']?.trim() || 'dev';
 const RUNNER_BACKEND = process.env['RUNNER_BACKEND'] ?? 'local-claude';
-const REQUIRE_OWN_FLY = process.env['REQUIRE_OWN_FLY'] !== 'false'; // SaaS: each account brings its own Fly runner
 // Feature 008: run review/CI/reply model calls on the user's Fly runner instead
 // of in-process on the control plane. Rollout flag so the cutover is a secret
 // flip (and an instant off-switch), not an all-or-nothing deploy.
@@ -124,7 +116,7 @@ const clock = new SystemClock();
 const runner = new LocalClaudeRunner();
 const credential = envCredentialProvider(loadEnv(process.env, false));
 
-// repoId -> "owner/repo", populated as webhooks arrive, for the ops page.
+// repoId -> "owner/repo", populated as webhooks arrive, for the console.
 const repoNames = new Map<string, string>();
 
 // Persistence: Postgres (Supabase or any) when DATABASE_URL is set - durable
@@ -136,10 +128,6 @@ let gatewayTokens: GatewayTokenStore;
 let tenant: TenantStore;
 let alerts: AlertStore;
 let activity: ActivityStore;
-// Deployment-wide reads, for the operator console only. Kept in its own binding
-// (and its own adapter) so the account-scoped stores above never grow a way to
-// read across tenants.
-let adminStore: AdminStore;
 if (DATABASE_URL) {
   const sql = postgres(DATABASE_URL);
   dbPing = () => sql`select 1`.then(() => true, () => false);
@@ -150,20 +138,15 @@ if (DATABASE_URL) {
   activity = new PgActivityStore(sql);
   tenant = new TenantStore(SECRET_KEY, sql, () => clock.now());
   await tenant.load();
-  adminStore = new PgAdminStore(sql);
   console.log('  persistence: postgres');
 } else {
-  const memRuns = new MemoryRunStore(clock);
-  const memActivity = new MemoryActivityStore(clock);
-  store = memRuns;
+  store = new MemoryRunStore(clock);
   gatewayTokens = new MemoryGatewayTokenStore(clock);
   alerts = new MemoryAlertStore(clock);
-  activity = memActivity;
+  activity = new MemoryActivityStore(clock);
   tenant = new TenantStore(SECRET_KEY, undefined, () => clock.now());
-  adminStore = new MemoryAdminStore(memRuns, memActivity, tenant, () => repoNames, () => clock.now());
   console.log('  persistence: in-memory (set DATABASE_URL to persist)');
 }
-const adminData = new AdminData(adminStore, tenant, () => clock.now());
 // Hydrate the repo id -> name cache so PR links resolve after a restart.
 for (const [id, name] of Object.entries(await store.repoNameMap())) repoNames.set(id, name);
 
@@ -175,15 +158,6 @@ for (const [id, name] of Object.entries(await store.repoNameMap())) repoNames.se
 // re-triggered), revokes any orphaned sandbox token, and closes the stuck
 // progress comment honestly.
 await reconcileInterruptedRuns();
-
-// Admins come from ADMIN_LOGINS; seed an account for each so the admin role
-// exists before they ever sign in.
-const adminLogins = new Set(
-  (process.env['ADMIN_LOGINS'] ?? 'abdulmunimjemal').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
-);
-for (const login of adminLogins) {
-  tenant.ensureAccount(login, 'admin-seed', { role: 'admin' });
-}
 
 const mailer = createMailer({
   apiKey: process.env['RESEND_API_KEY'],
@@ -408,14 +382,13 @@ const dashboardDeps = {
   sessionSecret: SECRET_KEY,
   publicUrl: PUBLIC_URL,
   installUrl: process.env['INSTALL_URL'] ?? `https://github.com/apps/${APP_SLUG}/installations/new`,
-  adminLogins,
-  admin: adminData,
   verifyInstall,
   flyDefaults: {
     app: process.env['DEFAULT_SANDBOX_APP'] ?? process.env['FLY_SANDBOX_APP'] ?? 'quellbot-sandbox',
     image: process.env['DEFAULT_SANDBOX_IMAGE'] ?? process.env['SANDBOX_IMAGE_DIGEST'] ?? '',
   },
   appVersion: APP_VERSION,
+  deploymentRunner: Boolean(process.env['FLY_API_TOKEN'] && process.env['FLY_SANDBOX_APP'] && process.env['SANDBOX_IMAGE_DIGEST']),
   // Only when mail can actually leave. With no mailer the console hides the
   // widget and offers the support address instead, rather than taking a report
   // it has nowhere to put.
@@ -442,7 +415,6 @@ const dashboardDeps = {
   log: (m: string) => console.log(m),
 };
 console.log(`  email: ${mailer.configured ? `on (${mailer.from})` : 'off (set RESEND_API_KEY)'}`);
-console.log(`  admins: ${[...adminLogins].join(', ') || 'none'}`);
 console.log(`  model credential: ${credential.isConfigured() ? credential.kind() : 'UNSET (runs will be refused)'}`);
 
 function json(res: ServerResponse, status: number, body: unknown): void {
@@ -667,6 +639,22 @@ async function labelNewIssue(payload: IssuesPayload): Promise<void> {
 const planningNow = new Set<string>();
 
 /**
+ * The Fly runner a run on this repository uses: the repo's own override, then
+ * the account's connection, then the deployment's env config
+ * (FLY_API_TOKEN / FLY_SANDBOX_APP / SANDBOX_IMAGE_DIGEST). A self-hosted
+ * instance serves one team, so the deployment's runner is open to every
+ * account on it. Any field can come back undefined when nothing supplies it.
+ */
+function resolveFlyRunner(accountLogin: string, repoFullName: string): { apiToken?: string | undefined; app?: string | undefined; image?: string | undefined } {
+  const own = tenant.resolveFly(accountLogin, repoFullName);
+  return {
+    apiToken: own?.apiToken ?? process.env['FLY_API_TOKEN'],
+    app: own?.app ?? process.env['FLY_SANDBOX_APP'],
+    image: own?.image ?? process.env['SANDBOX_IMAGE_DIGEST'],
+  };
+}
+
+/**
  * Feature 005: produce the plan for an issue, on the account's own runner with
  * the repository cloned so the agent can read the code.
  *
@@ -687,11 +675,7 @@ async function runPlan(opts: {
   guidance: string | null;
   conventions?: string | undefined;
 }): Promise<{ text: string; costUsd?: number } | null> {
-  const flyConfig = tenant.resolveFly(opts.accountLogin, opts.repoFullName);
-  const flyDefaultAllowed = !REQUIRE_OWN_FLY || isAdminLogin(adminLogins, tenant, opts.accountLogin);
-  const flyApiToken = flyConfig?.apiToken ?? (flyDefaultAllowed ? process.env['FLY_API_TOKEN'] : undefined);
-  const app = flyConfig?.app ?? (flyDefaultAllowed ? process.env['FLY_SANDBOX_APP'] : undefined);
-  const image = flyConfig?.image ?? (flyDefaultAllowed ? process.env['SANDBOX_IMAGE_DIGEST'] : undefined);
+  const { apiToken: flyApiToken, app, image } = resolveFlyRunner(opts.accountLogin, opts.repoFullName);
   if (!flyApiToken || !app || !image || !/^https:\/\//.test(PUBLIC_URL)) {
     console.log(`[plan] ${opts.repoFullName}#${opts.issue.number}: no runner resolved; cannot plan`);
     return null;
@@ -763,8 +747,8 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
   // OpenAI API key IS billed, so it is metered like any API key.
   const subsidizedRun = !isMeteredKind(runLane === 'codex' ? codexCred?.kind : runCredential.kind());
   const repoSettings = tenant.getRepoSettings(repoFullName);
-  // Each account brings its own Fly runner (repo override -> account).
-  const flyConfig = tenant.resolveFly(accountLogin, repoFullName);
+  // Repo override -> account -> the deployment's own Fly runner.
+  const fly = resolveFlyRunner(accountLogin, repoFullName);
 
   try {
     const jwt = mintAppJwt(APP_ID, PRIVATE_KEY, Math.floor(clock.now().getTime() / 1000));
@@ -792,18 +776,15 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
     const modelKind = runLane === 'codex' ? codexCred!.kind : runCredential.kind();
     const laneOpts = runLane === 'codex' ? { lane: 'codex' as const, ...(runEffort ? { effort: runEffort } : {}) } : {};
     let runnerForRun: RunnerBackend = runner;
-    // SaaS: each account brings its own Fly runner. The deployment default Fly
-    // is allowed only for admin accounts (and when REQUIRE_OWN_FLY is off).
-    const flyDefaultAllowed = !REQUIRE_OWN_FLY || isAdminLogin(adminLogins, tenant, accountLogin);
-    if (backend === 'fly-machines' && !flyConfig && !flyDefaultAllowed) {
-      await github.createIssueComment(issueNumber, "### quellbot\n\nThis account hasn't connected a **Fly.io runner** yet, so I can't run fixes here. Fixes run in your own ephemeral Fly Machines \u2014 connect yours in the console under **Connections \u2192 Fly.io** (API token, sandbox app, and image ref), then re-trigger.\n\nSetup guide: https://quellbot.dev/#guide").catch(() => {});
+    // No runner from the repo, the account, or the deployment: say so rather
+    // than run the fix anywhere else.
+    if (backend === 'fly-machines' && (!fly.apiToken || !fly.app || !fly.image)) {
+      await github.createIssueComment(issueNumber, "### quellbot\n\nThere is no **Fly.io runner** for this repository, so I can't run fixes here. Fixes run in ephemeral Fly Machines: connect one in the console under **Connections \u2192 Fly.io** (API token, sandbox app, and image ref), or set the deployment's `FLY_API_TOKEN`, `FLY_SANDBOX_APP` and `SANDBOX_IMAGE_DIGEST`, then re-trigger.").catch(() => {});
       console.log(`[process] ${owner}/${repo}#${issueNumber} refused: no Fly runner for @${accountLogin}`);
       return;
     }
     if (backend === 'fly-machines') {
-      const flyToken = flyConfig?.apiToken ?? (flyDefaultAllowed ? process.env['FLY_API_TOKEN'] : undefined);
-      const flyApp = flyConfig?.app ?? (flyDefaultAllowed ? process.env['FLY_SANDBOX_APP'] : undefined);
-      const image = flyConfig?.image ?? (flyDefaultAllowed ? process.env['SANDBOX_IMAGE_DIGEST'] : undefined);
+      const { apiToken: flyToken, app: flyApp, image } = fly;
       if (flyToken && flyApp && image && modelToken) {
         // A codex-subscription fix run can outlive its access token, so give it
         // a slot to return the rotated chain (feature 009).
@@ -812,7 +793,10 @@ async function processTrigger(event: string, source: TriggerSource, guidance: st
           : null;
         runnerForRun = new FlyMachinesRunner({ flyApiToken: flyToken, app: flyApp, image, cloneToken: token, modelToken, modelKind, ...laneOpts, github, ...(repoSettings.env ? { extraEnv: repoSettings.env } : {}), ...(wb ? { codexWritebackUrl: `${PUBLIC_URL.replace(/\/+$/, '')}/runner/codex-auth/${wb.id}?token=${wb.token}` } : {}) });
       } else {
-        console.error('[process] RUNNER_BACKEND=fly-machines but FLY_API_TOKEN/FLY_SANDBOX_APP/SANDBOX_IMAGE_DIGEST/credential missing; falling back to local');
+        // Never fall back to running the fix on the control plane.
+        await github.createIssueComment(issueNumber, "### quellbot\n\nThere is no model credential available for this run, so I can't run fixes here. Connect one in the console under **Connections**, then re-trigger.").catch(() => {});
+        console.log(`[process] ${owner}/${repo}#${issueNumber} refused: no model credential for @${accountLogin}`);
+        return;
       }
     } else if (backend === 'ssh') {
       const host = process.env['SSH_HOST'];
@@ -1052,18 +1036,15 @@ async function editOrComment(github: RestGitHubClient, prNumber: number, id: num
 }
 
 /**
- * Feature 008: resolve an EngineRun that runs on the account's own Fly runner,
- * or null to keep running in-process. Mirrors the fix path's Fly resolution
- * (repo override -> account -> deployment default for admins). Gated by
+ * Resolve an EngineRun that runs on a Fly runner, or null when
+ * none resolves. The caller treats null as "feature off" (see computePlacement);
+ * only the dev-only REVIEW_ON_RUNNER=false runs in-process. Mirrors the fix path's Fly resolution
+ * (repo override -> account -> deployment default). Gated by
  * REVIEW_ON_RUNNER so the cutover is a deliberate flip.
  */
 function resolveFlyPromptRun(accountLogin: string, repoFullName: string, lane: LaneId): EngineRun | null {
   if (!REVIEW_ON_RUNNER || RUNNER_BACKEND !== 'fly-machines') return null;
-  const flyConfig = tenant.resolveFly(accountLogin, repoFullName);
-  const flyDefaultAllowed = !REQUIRE_OWN_FLY || isAdminLogin(adminLogins, tenant, accountLogin);
-  const flyApiToken = flyConfig?.apiToken ?? (flyDefaultAllowed ? process.env['FLY_API_TOKEN'] : undefined);
-  const app = flyConfig?.app ?? (flyDefaultAllowed ? process.env['FLY_SANDBOX_APP'] : undefined);
-  const image = flyConfig?.image ?? (flyDefaultAllowed ? process.env['SANDBOX_IMAGE_DIGEST'] : undefined);
+  const { apiToken: flyApiToken, app, image } = resolveFlyRunner(accountLogin, repoFullName);
   // Require an https origin: the machine reaches PUBLIC_URL over the internet to
   // fetch the prompt and post the result (both carry the per-task token), and a
   // missing/plain-http/trailing-slash URL would send it in cleartext or produce
@@ -1814,50 +1795,6 @@ async function handleWebhook(req: IncomingMessage, res: ServerResponse): Promise
   void processTrigger(headers.event ?? '', routed.source, routed.guidance, payload);
 }
 
-function opsAuthed(url: string): boolean {
-  if (!OPS_TOKEN) return !process.env['FLY_APP_NAME']; // no token: open only off-platform (dev), closed in production
-  const token = new URL(url, 'http://x').searchParams.get('token');
-  return token !== null && timingSafeEqualStr(token, OPS_TOKEN);
-}
-
-async function buildOpsState(): Promise<OpsState> {
-  const [runs, counters] = await Promise.all([store.listRuns(100), store.counterSnapshot()]);
-  return {
-    service: 'quellbot',
-    config: {
-      runnerBackend: RUNNER_BACKEND,
-      modelTier: process.env['DEFAULT_MODEL_TIER'] === 'opus' ? 'opus' : 'sonnet',
-      credentialKind: credential.kind(),
-      credentialConfigured: credential.isConfigured(),
-      appId: APP_ID ?? null,
-      perRunCapCents: defaults.perRunCapCents,
-      monthlyCapCents: defaults.monthlyCapCents,
-      maxConcurrency: defaults.maxConcurrency,
-      maxModelCallsPerRun: defaults.maxModelCallsPerRun,
-    },
-    version: APP_VERSION,
-    counters,
-    runs: runs.map((r) => {
-      const repo = repoNames.get(String(r.repoId)) ?? String(r.repoId);
-      const named = repoNames.has(String(r.repoId));
-      return {
-        id: r.id,
-        repo,
-        issueNumber: r.issueNumber,
-        status: r.status,
-        subPhase: r.subPhase,
-        model: r.model,
-        costCents: r.costCents,
-        prNumber: r.prNumber,
-        prUrl: r.prNumber && named ? `https://github.com/${repo}/pull/${r.prNumber}` : null,
-        createdAt: r.createdAt.toISOString(),
-        finishedAt: r.finishedAt ? r.finishedAt.toISOString() : null,
-        errorCode: r.errorCode ?? r.abortReason ?? null,
-      };
-    }),
-  };
-}
-
 const limiter = new RateLimiter();
 
 /**
@@ -1897,14 +1834,6 @@ const server = createServer((req, res) => {
     res.end();
     return;
   }
-  // With Cloudflare in front and enforcement on, anything that bypasses it and
-  // hits Fly directly is refused, so the edge's DDoS protection cannot be
-  // side-stepped by resolving the origin. This runs after the canonical-host
-  // redirect so quellbot.fly.dev still sends browsers to the console, and
-  // Fly's own health check stays open.
-  if (CF_ORIGIN_REQUIRED && CF_ORIGIN_SECRET && path !== '/healthz' && !fromCloudflare(req)) {
-    res.writeHead(403, { 'content-type': 'text/plain' }); res.end('direct origin access is not allowed'); return;
-  }
   if (path === '/' || path.startsWith('/auth') || path === '/app' || path.startsWith('/app/')) {
     // Sign-in is the expensive unauthenticated path (the callback makes two
     // GitHub API calls per hit) and the one an abuser reaches first, so it is
@@ -1927,19 +1856,6 @@ const server = createServer((req, res) => {
     // A machine that cannot reach Postgres must not pass the deploy smoke check.
     void Promise.race([dbPing(), new Promise<boolean>((r) => setTimeout(() => r(false), 2000))])
       .then((db) => json(res, db ? 200 : 503, { ok: db, service: 'quellbot', version: APP_VERSION, db, appConfigured: Boolean(APP_ID && PRIVATE_KEY), credential: credential.isConfigured() }));
-    return;
-  }
-  if (req.method === 'GET' && (url === '/ops' || url.startsWith('/ops?'))) {
-    if (rateLimited(req, res, 'ops')) return;
-    if (!opsAuthed(url)) return json(res, 401, { error: 'ops_token_required' });
-    const html = opsPageHtml();
-    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-length': Buffer.byteLength(html) });
-    return res.end(html);
-  }
-  if (req.method === 'GET' && url.startsWith('/ops/api/state')) {
-    if (rateLimited(req, res, 'ops')) return;
-    if (!opsAuthed(url)) return json(res, 401, { error: 'ops_token_required' });
-    buildOpsState().then((s) => json(res, 200, s)).catch((err) => json(res, 500, { error: String(err) }));
     return;
   }
   if (url.startsWith('/gateway/')) {
@@ -2098,5 +2014,4 @@ server.maxHeadersCount = 100;
 server.listen(PORT, () => {
   console.log(`quellbot ${APP_VERSION} listening on :${PORT}  (app=${APP_ID ?? 'unset'}, runner=${RUNNER_BACKEND})`);
   console.log(`  POST /webhooks/github   <- point your smee tunnel here`);
-  console.log(`  GET  /ops               <- control panel${OPS_TOKEN ? ' (append ?token=…)' : ' (open; set OPS_TOKEN to lock)'}`);
 });

@@ -63,7 +63,6 @@ function makeDeps(tenant: TenantStore, ownedRepos: string[]): DashboardDeps {
     sessionSecret: SECRET,
     publicUrl: 'http://localhost',
     installUrl: 'http://localhost/install',
-    adminLogins: new Set<string>(),
     clientId: 'cid',
     clientSecret: 'csecret',
     flyDefaults: { app: 'app', image: 'img' },

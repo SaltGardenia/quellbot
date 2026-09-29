@@ -36,21 +36,21 @@ async function deliverPrEvent(w: World, o: { installationId: number; repoId: num
 test('waiting: a merged pull request leaves the card and the tile, and stays in the feed', async () => {
   const { w, runId } = await acmeWithOnePr();
 
-  const before = await w.data.snapshot('acme', false);
+  const before = await w.data.snapshot('acme');
   assert.equal(before.waiting.length, 1, 'an open pull request is waiting on someone');
   assert.equal(before.waitingTotal, 1, 'and the tile says so');
 
   await deliverPrEvent(w, { installationId: 7, repoId: 100, prNumber: 1, action: 'closed', merged: true });
 
-  const after = await w.data.snapshot('acme', false);
+  const after = await w.data.snapshot('acme');
   assert.deepEqual(after.waiting, [], 'a merged pull request is not a review request');
   assert.equal(after.waitingTotal, 0, 'and the number agrees with the list');
 
   // It is still history: the run happened, cost money, and opened a PR.
-  const feed = await w.data.runs('acme', false, query());
+  const feed = await w.data.runs('acme', query());
   assert.deepEqual(feed.rows.map((r) => r.id), [runId], 'the run stays in the runs feed');
   assert.equal(feed.counts.all, 1, 'and still counts as a run');
-  const detail = await w.data.run('acme', false, runId);
+  const detail = await w.data.run('acme', runId);
   assert.equal(detail?.prState, 'merged', 'the run detail knows what became of it');
 });
 
@@ -58,21 +58,21 @@ test('waiting: a closed, unmerged pull request drops out the same way', async ()
   const { w, runId } = await acmeWithOnePr();
   await deliverPrEvent(w, { installationId: 7, repoId: 100, prNumber: 1, action: 'closed', merged: false });
 
-  const snap = await w.data.snapshot('acme', false);
+  const snap = await w.data.snapshot('acme');
   assert.deepEqual(snap.waiting, [], 'nobody has to review a pull request that was dropped');
   assert.equal(snap.waitingTotal, 0);
-  assert.equal((await w.data.run('acme', false, runId))?.prState, 'closed');
-  assert.equal((await w.data.runs('acme', false, query())).rows.length, 1, 'still in the feed');
+  assert.equal((await w.data.run('acme', runId))?.prState, 'closed');
+  assert.equal((await w.data.runs('acme', query())).rows.length, 1, 'still in the feed');
 });
 
 test('waiting: reopening a pull request brings it back', async () => {
   const { w } = await acmeWithOnePr();
   await deliverPrEvent(w, { installationId: 7, repoId: 100, prNumber: 1, action: 'closed', merged: false });
-  assert.equal((await w.data.snapshot('acme', false)).waitingTotal, 0);
+  assert.equal((await w.data.snapshot('acme')).waitingTotal, 0);
 
   await deliverPrEvent(w, { installationId: 7, repoId: 100, prNumber: 1, action: 'reopened' });
 
-  const snap = await w.data.snapshot('acme', false);
+  const snap = await w.data.snapshot('acme');
   assert.equal(snap.waitingTotal, 1, 'it wants a review again');
   assert.equal(snap.waiting[0]?.prNumber, 1);
 });
@@ -88,9 +88,9 @@ test('waiting: an event for one tenant never rewrites another tenant\'s row', as
 
   await deliverPrEvent(w, { installationId: 7, repoId: 100, prNumber: 9, action: 'closed', merged: true });
 
-  assert.equal((await w.data.snapshot('acme', false)).waitingTotal, 0, 'acme\'s pull request was merged');
-  assert.equal((await w.data.snapshot('globex', false)).waitingTotal, 1, 'globex\'s was not touched');
-  assert.equal((await w.data.snapshot('globex', false)).waiting[0]?.title, 'globex work');
+  assert.equal((await w.data.snapshot('acme')).waitingTotal, 0, 'acme\'s pull request was merged');
+  assert.equal((await w.data.snapshot('globex')).waitingTotal, 1, 'globex\'s was not touched');
+  assert.equal((await w.data.snapshot('globex')).waiting[0]?.title, 'globex work');
 });
 
 test('waiting: only the actions that say something change the state', () => {
@@ -109,15 +109,15 @@ test('waiting: the card only re-checks rows nobody has asked about recently', as
   const asked: number[] = [];
   const { w } = await acmeWithOnePr({ prLookup: async (pr) => { asked.push(pr.prNumber); return 'open'; } });
 
-  await w.data.snapshot('acme', false);
+  await w.data.snapshot('acme');
   assert.deepEqual(asked, [1], 'a row nothing has ever told us about is verified once');
 
-  await w.data.snapshot('acme', false);
+  await w.data.snapshot('acme');
   assert.deepEqual(asked, [1], 'and a page refresh a moment later asks GitHub nothing');
 
   // Once the answer is old enough to be worth doubting, it is asked again.
   w.clock.advance(11 * 60_000);
-  await w.data.snapshot('acme', false);
+  await w.data.snapshot('acme');
   assert.deepEqual(asked, [1, 1], 'a stale answer is re-checked');
 });
 
@@ -127,17 +127,17 @@ test('waiting: the re-check finds what the webhook missed, and persists it', asy
   let asked = 0;
   const { w, runId } = await acmeWithOnePr({ prLookup: async (): Promise<PrState> => { asked += 1; return 'merged'; } });
 
-  const snap = await w.data.snapshot('acme', false);
+  const snap = await w.data.snapshot('acme');
   assert.equal(asked, 1);
   assert.deepEqual(snap.waiting, [], 'the merged pull request leaves the card on this very render');
   assert.equal(snap.waitingTotal, 0, 'and the tile beside it agrees');
-  assert.equal((await w.data.run('acme', false, runId))?.prState, 'merged', 'what was learnt was kept');
+  assert.equal((await w.data.run('acme', runId))?.prState, 'merged', 'what was learnt was kept');
 });
 
 test('waiting: a GitHub failure leaves the pull request on the card', async () => {
   const { w } = await acmeWithOnePr({ prLookup: async () => { throw new Error('502 Bad Gateway'); } });
 
-  const snap = await w.data.snapshot('acme', false);
+  const snap = await w.data.snapshot('acme');
   assert.equal(snap.waitingTotal, 1, 'an outage is not evidence that a pull request was merged');
   assert.equal(snap.waiting.length, 1, 'so it is still shown, exactly as before');
 
@@ -167,7 +167,7 @@ test('waiting: the card holds one scroller, renders every row it was given, and 
     await seedRun(w, { installationId: 7, repoId: 100, issue: i, title: `open pr ${i}`, end: 'pr' });
   }
 
-  const snap = await w.data.snapshot('acme', false);
+  const snap = await w.data.snapshot('acme');
   assert.ok(snap.waiting.length < snap.waitingTotal, 'the store bounds the list well below the real total');
 
   const html = await get(w, 'acme', '/app');

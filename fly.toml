@@ -20,6 +20,9 @@ primary_region = "iad"
 [env]
   PORT = "8080"
   RUNNER_BACKEND = "fly-machines"
+  # Only Fly's proxy reaches the app, and it sets Fly-Client-IP itself, so the
+  # rate limiter may key on that header.
+  TRUST_PROXY = "true"
 
 [http_service]
   internal_port = 8080

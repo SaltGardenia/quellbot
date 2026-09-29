@@ -1,10 +1,14 @@
 # Where runs happen
 
 Every run — fix, build, review, CI triage, reply — executes in an **ephemeral
-machine in your own Fly.io account**. quellbot's control plane orchestrates
+machine in a Fly.io account**: your own, or the one the deployment provides for
+its team. quellbot's control plane orchestrates
 (webhooks, GitHub I/O, the dashboard, your data) and runs **no agent compute**.
-If your Fly account isn't connected, compute features are simply off for your
-account; nothing silently runs on quellbot's servers instead.
+If the deployment sets its own runner (`FLY_API_TOKEN`, `FLY_SANDBOX_APP` and
+`SANDBOX_IMAGE_DIGEST`), every account on it uses that runner unless it
+connects its own; a repository's or account's own connection always wins. With
+no runner from any of those, compute features are simply off; nothing silently
+runs on quellbot's servers instead.
 
 ```mermaid
 flowchart TB

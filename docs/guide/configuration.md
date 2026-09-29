@@ -50,7 +50,9 @@ does it.
 
 ### Fly.io
 
-Runs happen in your own Fly account. Connect it either way:
+Runs happen in a Fly account. If the deployment sets `FLY_API_TOKEN`,
+`FLY_SANDBOX_APP` and `SANDBOX_IMAGE_DIGEST`, every account on it uses that
+runner by default. To use your own instead, connect it either way:
 
 - **Browser**: create a token at Fly.io → Account → Access Tokens and paste it
   under Connections (the sandbox app and image default automatically).

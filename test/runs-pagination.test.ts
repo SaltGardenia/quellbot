@@ -26,7 +26,7 @@ async function walkPages(data: DashboardData, login: string, q: Partial<RunsQuer
   let before: string | undefined;
   let pages = 0;
   for (;;) {
-    const page = await data.runs(login, false, query({ ...q, ...(before ? { before } : {}) }));
+    const page = await data.runs(login, query({ ...q, ...(before ? { before } : {}) }));
     pages += 1;
     ids.push(...page.rows.map((r) => r.id));
     if (!page.next) break;
@@ -50,7 +50,7 @@ test('runs page: walks 60 runs in bounded pages with no duplicates and no gaps',
   assert.deepEqual(ids, [...seeded].reverse(), 'newest first, in creation order reversed');
   assert.equal(pages, 3, '60 rows at 25 a page');
 
-  const first = await w.data.runs('acme', false, query());
+  const first = await w.data.runs('acme', query());
   assert.equal(first.rows.length, 25, 'a page is bounded even though the account has 60 runs');
   assert.ok(first.next, 'more pages are offered');
 });
@@ -74,7 +74,7 @@ test('runs page: one account never sees another account\'s runs, at any page', a
   assert.deepEqual([...theirs.ids].sort(), [...globex].sort());
 
   // An account with no installation at all owns nothing, rather than everything.
-  const stranger = await w.data.runs('nobody', false, query());
+  const stranger = await w.data.runs('nobody', query());
   assert.deepEqual(stranger.rows, []);
   assert.equal(stranger.counts.all, 0);
 });
@@ -86,9 +86,9 @@ test('runs page: a cursor from one account is worthless to another', async () =>
   for (let i = 1; i <= 30; i += 1) await seedRun(w, { installationId: 7, repoId: 100, issue: i, title: `acme ${i}` });
   for (let i = 1; i <= 3; i += 1) await seedRun(w, { installationId: 8, repoId: 200, issue: i, title: `globex ${i}` });
 
-  const acmePage = await w.data.runs('acme', false, query());
+  const acmePage = await w.data.runs('acme', query());
   assert.ok(acmePage.next);
-  const stolen = await w.data.runs('globex', false, query({ before: acmePage.next! }));
+  const stolen = await w.data.runs('globex', query({ before: acmePage.next! }));
   assert.equal(stolen.rows.every((r) => r.repo === 'globex/core'), true, 'a borrowed cursor still only reads globex rows');
 });
 
@@ -103,27 +103,27 @@ test('runs page: filters narrow the rows and the counts together', async () => {
   await seedActivity(w, { account: 'acme', repo: 'acme/web', kind: 'ci_triage', note: 'triaged the build' });
   await seedActivity(w, { account: 'acme', repo: 'acme/web', kind: 'hotfix', note: 'hotfixed the build' });
 
-  const all = await w.data.runs('acme', false, query());
+  const all = await w.data.runs('acme', query());
   assert.equal(all.rows.length, 7);
   assert.deepEqual(all.counts, { all: 7, active: 1, fixes: 5, reviews: 1, ci: 1, replies: 0, blocked: 1 });
 
-  const active = await w.data.runs('acme', false, query({ filter: 'active' }));
+  const active = await w.data.runs('acme', query({ filter: 'active' }));
   assert.deepEqual(active.rows.map((r) => r.title), ['still going']);
 
-  const blocked = await w.data.runs('acme', false, query({ filter: 'blocked' }));
+  const blocked = await w.data.runs('acme', query({ filter: 'blocked' }));
   assert.deepEqual(blocked.rows.map((r) => r.title), ['gate said no']);
 
-  const reviews = await w.data.runs('acme', false, query({ filter: 'reviews' }));
+  const reviews = await w.data.runs('acme', query({ filter: 'reviews' }));
   assert.deepEqual(reviews.rows.map((r) => r.title), ['reviewed the pr']);
 
   // "Fixes" is every run plus the hotfix activity the console files with them.
-  const fixes = await w.data.runs('acme', false, query({ filter: 'fixes' }));
+  const fixes = await w.data.runs('acme', query({ filter: 'fixes' }));
   assert.equal(fixes.rows.length, 5);
   assert.equal(fixes.rows.filter((r) => r.kind === 'hotfix').length, 1);
 
   // The counts a chip shows are the counts clicking it produces.
   for (const filter of ['all', 'active', 'fixes', 'reviews', 'ci', 'replies', 'blocked'] as const) {
-    const page = await w.data.runs('acme', false, query({ filter }));
+    const page = await w.data.runs('acme', query({ filter }));
     assert.equal(page.rows.length, all.counts[filter], `${filter} chip count matches its rows`);
   }
 });
@@ -136,19 +136,19 @@ test('runs page: repository and search narrow both ledgers', async () => {
   await seedActivity(w, { account: 'acme', repo: 'acme/api', kind: 'review', note: 'reviewed the login fix' });
   await seedActivity(w, { account: 'acme', repo: 'acme/web', kind: 'reply', note: 'answered a question' });
 
-  const api = await w.data.runs('acme', false, query({ repo: 'acme/api' }));
+  const api = await w.data.runs('acme', query({ repo: 'acme/api' }));
   assert.deepEqual(api.rows.map((r) => r.title).sort(), ['flaky login test', 'reviewed the login fix']);
   assert.equal(api.counts.all, 2, 'the chips count the narrowed set, not the whole account');
 
   // Case-insensitive, and it reaches the activity ledger too.
-  const login = await w.data.runs('acme', false, query({ q: 'LOGIN' }));
+  const login = await w.data.runs('acme', query({ q: 'LOGIN' }));
   assert.deepEqual(login.rows.map((r) => r.title).sort(), ['flaky login test', 'reviewed the login fix']);
 
   // A search matches the repository name as well as the title.
-  const web = await w.data.runs('acme', false, query({ q: 'web' }));
+  const web = await w.data.runs('acme', query({ q: 'web' }));
   assert.deepEqual(web.rows.map((r) => r.title).sort(), ['answered a question', 'broken pagination']);
 
-  const nothing = await w.data.runs('acme', false, query({ q: 'kubernetes' }));
+  const nothing = await w.data.runs('acme', query({ q: 'kubernetes' }));
   assert.deepEqual(nothing.rows, []);
   assert.equal(nothing.counts.all, 0);
 });
@@ -167,7 +167,7 @@ test('runs page: runs and activity interleave by time across page boundaries', a
   const titles: string[] = [];
   let before: string | undefined;
   for (;;) {
-    const page = await w.data.runs('acme', false, query({ limit: 3, ...(before ? { before } : {}) }));
+    const page = await w.data.runs('acme', query({ limit: 3, ...(before ? { before } : {}) }));
     assert.ok(page.rows.length <= 3, 'the page size is respected across the merge');
     titles.push(...page.rows.map((r) => r.title));
     if (!page.next) break;
@@ -192,7 +192,7 @@ test('snapshot: aggregates are computed by the store, not from a page of rows', 
   await seedRun(w, { installationId: 8, repoId: 300, issue: 9, title: 'theirs', end: 'pr', costCents: 999, durationMs: 60_000 });
   await seedActivity(w, { account: 'globex', repo: 'globex/core', kind: 'review', note: 'theirs', costCents: 777 });
 
-  const snap = await w.data.snapshot('acme', false);
+  const snap = await w.data.snapshot('acme');
 
   assert.deepEqual(snap.counts, { all: 6, active: 1, fixes: 4, reviews: 1, ci: 1, replies: 0, blocked: 0 });
   assert.equal(snap.usage.runs, 6, 'four runs and two activity rows in the window');
@@ -218,7 +218,7 @@ test('snapshot: aggregates are computed by the store, not from a page of rows', 
   assert.equal(snap.recent[0]!.title, 'c', 'ci triage is the newest thing that happened');
   assert.equal(snap.recent.some((r) => r.title === 'theirs'), false, 'never another tenant\'s row');
 
-  assert.deepEqual((await w.data.snapshot('globex', false)).usage.byRepo, [
+  assert.deepEqual((await w.data.snapshot('globex')).usage.byRepo, [
     { repo: 'globex/core', runs: 2, prs: 1, costCents: 999 + 777 },
   ]);
 });
@@ -228,7 +228,7 @@ test('snapshot: the Overview lists stay bounded however busy the account is', as
   await install(w, 'acme', 7, { 100: 'acme/api' });
   for (let i = 1; i <= 40; i += 1) await seedRun(w, { installationId: 7, repoId: 100, issue: i, title: `Fix ${i}`, end: 'pr' });
 
-  const snap = await w.data.snapshot('acme', false);
+  const snap = await w.data.snapshot('acme');
   assert.equal(snap.counts.all, 40, 'the count is the truth');
   assert.equal(snap.recent.length, 8, 'the live feed is not');
   assert.equal(snap.waiting.length, 5);
@@ -375,7 +375,7 @@ test('keyset: rows sharing one instant still page exactly once, in id order', as
     const seen: string[] = [];
     let before: string | undefined;
     for (let guard = 0; guard < 20; guard += 1) {
-      const page = await w.data.runs('acme', false, query({ limit, ...(before ? { before } : {}) }));
+      const page = await w.data.runs('acme', query({ limit, ...(before ? { before } : {}) }));
       seen.push(...page.rows.map((r) => r.id));
       if (!page.next) break;
       before = page.next;
@@ -436,8 +436,8 @@ test('run detail: a storage failure is an error, not a missing run', async () =>
   const id = await seedRun(w, { installationId: 7, repoId: 100, issue: 1, title: 'a run' });
 
   // An id that cannot be a run key is genuinely not found.
-  assert.equal(await w.data.run('acme', false, 'a1'), null);
-  assert.ok(await w.data.run('acme', false, id));
+  assert.equal(await w.data.run('acme', 'a1'), null);
+  assert.ok(await w.data.run('acme', id));
 
   // A database that is down must not be reported to the user as "no such run":
   // that hides an outage behind a page that looks merely empty.
@@ -446,7 +446,7 @@ test('run detail: a storage failure is an error, not a missing run', async () =>
     activity: w.activity, tenant: w.tenant, clock: w.clock, repoNames: w.repoNames,
     defaults: DEFAULTS, credential: new StaticCredential(false), flyRate: 0,
   });
-  await assert.rejects(() => broken.run('acme', false, id), /connection terminated/);
+  await assert.rejects(() => broken.run('acme', id), /connection terminated/);
 });
 
 test('GET /app/runs: paging is correct wherever the boundary falls between the two ledgers', async () => {
@@ -492,7 +492,7 @@ test('Overview: the waiting tile counts every open pull request, not the five it
   }
   await seedRun(w, { installationId: 7, repoId: 100, issue: 50, title: 'nothing to do', end: 'no_fix' });
 
-  const snap = await w.data.snapshot('acme', false);
+  const snap = await w.data.snapshot('acme');
   assert.equal(snap.waiting.length, 5, 'the list stays bounded');
   assert.equal(snap.waitingTotal, 8, 'the count does not');
 
@@ -507,7 +507,7 @@ test('Overview: the activity card holds its whole feed in one list, under a head
     await seedRun(w, { installationId: 7, repoId: 100, issue: i, title: `fix ${i}` });
   }
 
-  const snap = await w.data.snapshot('acme', false);
+  const snap = await w.data.snapshot('acme');
   assert.ok(snap.recent.length >= 5, 'the account has a feed long enough to outgrow its column');
 
   const html = await get(w, 'acme', '/app');

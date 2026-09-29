@@ -18,7 +18,7 @@ test('a review resolves on the detail page instead of "Run not found"', async ()
   const [row] = await w.activity.list('acme');
   assert.ok(row, 'the activity was seeded');
 
-  const detail = await w.data.run('acme', false, row.id);
+  const detail = await w.data.run('acme', row.id);
   assert.ok(detail, 'the console resolves an activity id');
   assert.equal(detail.kind, 'review');
   assert.equal(detail.repo, 'acme/api');
@@ -51,7 +51,7 @@ test('one account cannot open another account\'s activity', async () => {
   const [row] = await w.activity.list('acme');
 
   // Indistinguishable from a row that does not exist: not an error, not a leak.
-  assert.equal(await w.data.run('other', false, row!.id), null);
+  assert.equal(await w.data.run('other', row!.id), null);
   const html = await get(w, 'other', `/app/run/${row!.id}`, ['other/api']);
   assert.match(html, /Run not found/);
   assert.doesNotMatch(html, /Answered a mention/, 'no detail of another tenant leaks into the page');

@@ -34,11 +34,6 @@ import {
   validateFeedback,
   type FeedbackReport,
 } from '../shared/feedback.ts';
-import { isAdminLogin } from '../tenant/admin.ts';
-import { AdminData, PULSE_DAYS } from './admin-data.ts';
-import { ADMIN_RUNS_PAGE_SIZE, viewAdminAccount, viewAdminAccounts, viewAdminPulse, viewAdminRuns } from './admin-views.ts';
-import { ACCOUNTS_PAGE_SIZE, ACCOUNT_PAGE_SIZES, type AccountsQuery } from './admin-data.ts';
-import { asAccountFilter, asAccountSort, asAdminRunFilter, decodeRunCursor, encodeRunCursor, type AdminRunsQuery } from '../domain/admin.ts';
 import type { TenantStore, RepoSettings } from '../tenant/store.ts';
 import { DEFAULT_ACCOUNT_TRIGGERS } from '../tenant/store.ts';
 import type { Alert, AlertStore } from '../ports/index.ts';
@@ -144,10 +139,10 @@ export interface RunsPage {
 }
 
 export interface DashboardData {
-  snapshot(login: string, isAdmin: boolean): Promise<Snapshot>;
+  snapshot(login: string): Promise<Snapshot>;
   /** One account-scoped page of the run feed. Never reads the whole ledger. */
-  runs(login: string, isAdmin: boolean, query: RunsQuery): Promise<RunsPage>;
-  run(login: string, isAdmin: boolean, id: string): Promise<RunDetail | null>;
+  runs(login: string, query: RunsQuery): Promise<RunsPage>;
+  run(login: string, id: string): Promise<RunDetail | null>;
 }
 
 export interface DashboardDeps {
@@ -159,14 +154,6 @@ export interface DashboardDeps {
   sessionSecret: string;
   publicUrl: string;
   installUrl: string;
-  adminLogins: Set<string>;
-  /**
-   * Deployment-wide reads for the operator console. Absent means this
-   * deployment has no admin surface at all, and the routes 404 through to the
-   * usual redirect; present does NOT mean the caller may use it, which is what
-   * the isAdmin check at the route is for.
-   */
-  admin?: AdminData;
   verifyInstall: (login: string) => Promise<InstallStatus>;
   listModels: () => Promise<ModelInfo[]>;
   /** Whether each lane can actually run for this account, so the UI never
@@ -186,6 +173,11 @@ export interface DashboardDeps {
   sendFeedback?: (report: FeedbackReport) => Promise<{ ok: boolean; error?: string }>;
   /** APP_VERSION, attached to a feedback report so it names what was deployed. */
   appVersion?: string;
+  /**
+   * Whether the deployment configures its own Fly runner, which every account
+   * on the instance uses when it has not connected one of its own.
+   */
+  deploymentRunner?: boolean;
   /** Called once when sign-in creates a brand-new account (welcome mail). */
   onAccountCreated?: (login: string) => void;
   /**
@@ -224,7 +216,7 @@ const THEME = 'qb_theme';
 /** Where to land after sign-in; set by /auth/github?next=, honored once. */
 const NEXT = 'qb_next';
 
-type View = 'overview' | 'setup' | 'runs' | 'run' | 'repos' | 'conn' | 'triggers' | 'usage' | 'profile' | 'alerts' | 'admin' | 'adminRuns' | 'adminAccounts' | 'adminAccount';
+type View = 'overview' | 'setup' | 'runs' | 'run' | 'repos' | 'conn' | 'triggers' | 'usage' | 'profile' | 'alerts';
 
 // ------------------------------- plumbing -------------------------------
 
@@ -526,18 +518,11 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       const login = user.login;
       const email = await primaryVerifiedEmail(tok.access_token, user.email ?? null);
 
-      // The allowlist alone, deliberately: this decides whether to SEED the
-      // admin role, and the durable half of isAdminLogin reads the very role
-      // the next line is about to write.
-      const isAdmin = deps.adminLogins.has(login.toLowerCase());
       const isNewAccount = !deps.tenant.getAccount(login);
       // A soft-deleted account that signs in before the purge is reactivated;
       // its secrets are gone, so setup starts over.
       const reactivated = deps.tenant.reactivateAccount(login);
-      deps.tenant.ensureAccount(login, isAdmin ? 'admin-seed' : 'oauth', {
-        ...(isAdmin ? { role: 'admin' as const } : {}),
-        ...(email ? { email } : {}),
-      });
+      deps.tenant.ensureAccount(login, 'oauth', email ? { email } : {});
       // Isolated: this is optional mail running INSIDE the OAuth callback. A
       // synchronous throw would fail sign-in after the account already exists,
       // and the retry would see an existing account and skip the welcome
@@ -676,8 +661,6 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       redirect(res, '/app/consent');
       return true;
     }
-
-    const isAdmin = isAdminLogin(deps.adminLogins, deps.tenant, login);
 
     // live test endpoints. POST tests the value typed into the form (before
     // saving, nothing is stored); with no typed value it falls back to the
@@ -942,7 +925,6 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     // views
     let view: View = 'overview';
     let runId: string | null = null;
-    let adminLogin: string | null = null;
     if (path === '/app/runs') view = 'runs';
     else if (path.startsWith('/app/run/')) { view = 'run'; runId = decodeURIComponent(path.slice('/app/run/'.length)); }
     else if (path === '/app/repositories') view = 'repos';
@@ -952,100 +934,28 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     else if (path === '/app/profile') view = 'profile';
     else if (path === '/app/alerts') view = 'alerts';
     else if (path === '/app/setup') view = 'setup';
-    // The operator surface. Cross-tenant data sits behind these two paths, so
-    // the check is here, at the routes, and a non-admin is sent back to their
-    // own console rather than shown a 403 that confirms the page exists.
-    else if (path === '/app/admin' || path.startsWith('/app/admin/')) {
-      // The dependency is part of the gate: with no operator console configured
-      // these paths do not exist, and saying so to an admin is still saying it.
-      if (!isAdmin || !deps.admin) { redirect(res, '/app'); return true; }
-      if (path === '/app/admin') view = 'admin';
-      else if (path === '/app/admin/runs') view = 'adminRuns';
-      else if (path === '/app/admin/accounts') view = 'adminAccounts';
-      else if (path.startsWith('/app/admin/accounts/')) {
-        view = 'adminAccount';
-        // A login, so cap it the way every other user-supplied segment is: this
-        // becomes a map key and a rendered value. decodeURIComponent throws on a
-        // lone '%', and an operator typing a URL badly should land back on the
-        // list rather than on a 500.
-        try {
-          adminLogin = decodeURIComponent(path.slice('/app/admin/accounts/'.length)).slice(0, 80);
-        } catch {
-          redirect(res, '/app/admin/accounts');
-          return true;
-        }
-        if (!adminLogin) { redirect(res, '/app/admin/accounts'); return true; }
-      }
-      else { redirect(res, '/app/admin'); return true; }
-    }
     else if (path !== '/app') { redirect(res, '/app'); return true; }
 
-    html(res, 200, await renderConsole(view, { login, isAdmin, theme, deps, url, runId, adminLogin }));
+    html(res, 200, await renderConsole(view, { login, theme, deps, url, runId }));
     return true;
   }
 
   return false;
 }
 
-/**
- * Read the admin run list's narrowing out of the URL.
- *
- * Every value is length-capped before it reaches a SQL predicate, and anything
- * unrecognised falls back to the widest sane default rather than erroring: a
- * hand-edited or stale link should land on page one, not on a 500.
- */
-export function adminRunsQueryFrom(url: URL): AdminRunsQuery {
-  const p = url.searchParams;
-  const repo = (p.get('repo') ?? '').trim().slice(0, 140);
-  const lane = p.get('lane');
-  const before = decodeRunCursor((p.get('before') ?? '').slice(0, 200));
-  return {
-    limit: ADMIN_RUNS_PAGE_SIZE,
-    filter: asAdminRunFilter(p.get('filter')),
-    ...(lane === 'claude' || lane === 'codex' ? { lane } : {}),
-    ...(repo ? { repo } : {}),
-    ...(before ? { before } : {}),
-  };
-}
-
-/**
- * Read the accounts list's narrowing out of the URL. Same rule as every other
- * parser here: cap what reaches a predicate, and fall back rather than error.
- */
-export function accountsQueryFrom(url: URL): AccountsQuery {
-  const p = url.searchParams;
-  const q = (p.get('q') ?? '').trim().slice(0, 120);
-  const page = Number.parseInt(p.get('page') ?? '1', 10);
-  const per = Number.parseInt(p.get('per') ?? '', 10);
-  return {
-    filter: asAccountFilter(p.get('filter')),
-    sort: asAccountSort(p.get('sort')),
-    ...(q ? { q } : {}),
-    // A page number out of range lands on page one rather than on an empty list
-    // with no way back. AdminData.accounts clamps it again against what exists.
-    page: Number.isFinite(page) && page > 0 ? Math.min(page, 10_000) : 1,
-    // A page size only off the offered list: this one is sliced in the process,
-    // so an arbitrary ?per= is a way to ask us to render ten thousand rows.
-    limit: (ACCOUNT_PAGE_SIZES as readonly number[]).includes(per) ? per : ACCOUNTS_PAGE_SIZE,
-  };
-}
-
 // ------------------------------- console render -------------------------------
 
 interface Ctx {
   login: string;
-  isAdmin: boolean;
   theme: 'dark' | 'light';
   deps: DashboardDeps;
   url: URL;
   runId: string | null;
-  /** The account an operator is drilling into; null on every other view. */
-  adminLogin?: string | null;
 }
 
 export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
-  const { deps, login, isAdmin } = ctx;
-  const snap = await deps.data.snapshot(login, isAdmin);
+  const { deps, login } = ctx;
+  const snap = await deps.data.snapshot(login);
   const activeCount = snap.counts.active;
   const unread = await deps.alerts.unreadCount(login).catch(() => 0);
   // The bell popover lists alerts, so it only costs a query when there is
@@ -1054,12 +964,12 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
 
   let body = '';
   if (view === 'run' && ctx.runId) {
-    const detail = await deps.data.run(login, isAdmin, ctx.runId);
+    const detail = await deps.data.run(login, ctx.runId);
     body = detail ? viewRunDetail(detail) : `<a href="/app/runs" class="backlink mb16"><span class="arr">←</span>All runs</a><div class="card"><div class="b">Run not found</div><p class="dim sm mt6">It may belong to another account, or it was a review, CI triage, or reply, which live on GitHub rather than here.</p></div>`;
   } else if (view === 'runs') {
     const query = runsQueryFrom(ctx.url);
     const [page, inst] = await Promise.all([
-      deps.data.runs(login, isAdmin, query),
+      deps.data.runs(login, query),
       // The repository picker offers the account's installed repos, the same
       // list the Repositories page shows; a failed check just means no picker.
       deps.verifyInstall(login).catch((): InstallStatus => ({ installed: false, repos: [], privateRepos: [], detail: '' })),
@@ -1075,37 +985,10 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
       deps.listCodexModels(login).catch((): ModelInfo[] => []),
     ]);
     body = viewRepos(deps, login, ctx.url, snap, inst, models, codexModels);
-  } else if (view.startsWith('admin')) {
-    // Unreachable without the isAdmin gate at the route, and belt-and-braces
-    // here too: a view that reads every tenant must never render off a stale
-    // assumption about who asked for it.
-    if (!isAdmin || !deps.admin) body = emptyState('Not available', 'This deployment has no operator console.');
-    else if (view === 'admin') {
-      body = viewAdminPulse(await deps.admin.pulse(), PULSE_DAYS);
-    } else if (view === 'adminAccounts') {
-      const q = accountsQueryFrom(ctx.url);
-      body = viewAdminAccounts(await deps.admin.accounts(q), q);
-    } else if (view === 'adminAccount') {
-      const detail = ctx.adminLogin ? await deps.admin.account(ctx.adminLogin) : null;
-      body = detail
-        ? viewAdminAccount(detail, new Date())
-        : `<a href="/app/admin/accounts" class="backlink mb16"><span class="arr">&larr;</span>All accounts</a>${emptyState('No such account', 'Nothing has ever signed in under that login.')}`;
-    } else {
-      const q = adminRunsQueryFrom(ctx.url);
-      // The view is told about `before` only when it actually narrowed the
-      // query. Handing it the raw parameter meant a junk cursor rendered as
-      // page two, with a Newer link, over page one's rows.
-      const before = q.before ? encodeRunCursor(q.before) : null;
-      body = viewAdminRuns(
-        await deps.admin.runs(q),
-        { filter: q.filter, ...(q.lane ? { lane: q.lane } : {}), ...(q.repo ? { repo: q.repo } : {}), ...(before ? { before } : {}) },
-        ctx.url,
-      );
-    }
   } else if (view === 'conn') body = await viewConnections(deps, login, ctx.url);
   else if (view === 'triggers') body = viewTriggers(deps, login, ctx.url);
   else if (view === 'usage') body = viewUsage(snap, ctx.url);
-  else if (view === 'profile') body = viewProfile(deps, login, isAdmin, ctx.url);
+  else if (view === 'profile') body = viewProfile(deps, login, ctx.url);
   else if (view === 'alerts') body = viewAlerts(await deps.alerts.list(login).catch(() => []), ctx.url);
   else if (view === 'setup') {
     const inst = await deps.verifyInstall(login).catch((): InstallStatus => ({ installed: false, repos: [], privateRepos: [], detail: '' }));
@@ -1126,10 +1009,6 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
     profile: ['Profile', ''],
     alerts: ['Alerts', ''],
     setup: ['Get started', 'first run in minutes'],
-    admin: ['Admin', `deployment-wide · last ${PULSE_DAYS} days`],
-    adminRuns: ['Admin', 'every run, every tenant'],
-    adminAccounts: ['Admin', 'every account'],
-    adminAccount: ['Admin', ctx.adminLogin ? `@${ctx.adminLogin}` : 'account'],
   };
   const [title, sub] = titles[view];
   return shell({ view, title, sub, ctx, activeCount, snap, body, unread, alerts });
@@ -1405,22 +1284,17 @@ const SELECT_SCRIPT = `<script id="qbsel">
 
 function shell(o: { view: View; title: string; sub: string; ctx: Ctx; activeCount: number; snap: Snapshot; body: string; unread: number; alerts: Alert[] }): string {
   const { ctx, snap } = o;
-  const { login, isAdmin, theme } = ctx;
+  const { login, theme } = ctx;
   // "Get started" leads the nav until the account can actually run something:
   // a model, a runner, and at least one run. Cheap tenant reads only; the live
   // GitHub install check stays on the setup page itself.
   const setupOpen =
     (!ctx.deps.tenant.accountCredentialInfo(login) && !ctx.deps.tenant.accountCodexCredentialInfo(login)) ||
-    !ctx.deps.tenant.accountFlyInfo(login) || snap.counts.all === 0;
+    !hasRunner(ctx.deps, login) || snap.counts.all === 0;
   const spendPct = o.snap.monthlyCapCents > 0 ? Math.min(100, Math.round((o.snap.spendCents / o.snap.monthlyCapCents) * 100)) : 0;
-  // The rail's spend card is the signed-in account's OWN month. On the operator
-  // pages every other number is deployment-wide, so leaving it there invites
-  // reading one personal figure as a company one.
-  const ownSpend = !o.view.startsWith('admin');
   const nav = (v: View | 'run', href: string, label: string, icon: string, extra = '') => {
-    // A detail page keeps its list's entry lit: /app/run/:id belongs to Runs,
-    // and both operator pages belong to the one Admin entry.
-    const on = o.view === v || (v === 'runs' && o.view === 'run') || (v === 'admin' && o.view.startsWith('admin'));
+    // A detail page keeps its list's entry lit: /app/run/:id belongs to Runs.
+    const on = o.view === v || (v === 'runs' && o.view === 'run');
     return `<a href="${href}" class="navlink${on ? ' on' : ''}" aria-label="${label}"${on ? ' aria-current="page"' : ''}>${icon}<span>${label}</span>${extra}</a>`;
   };
   return `<!doctype html><html lang="en" data-theme="${theme}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>quellbot &middot; ${escapeHtml(o.title)}</title>${HEAD}</head><body>
@@ -1437,19 +1311,18 @@ function shell(o: { view: View; title: string; sub: string; ctx: Ctx; activeCoun
       ${nav('conn', '/app/connections', 'Connections', icon('link-2'))}
       ${nav('triggers', '/app/triggers', 'Triggers', icon('zap'))}
       ${nav('alerts', '/app/alerts', 'Alerts', icon('bell'), o.unread ? `<span class="navbadge">${o.unread}</span>` : '')}
-      ${isAdmin && ctx.deps.admin ? `<div class="navsect">Operator</div>${nav('admin', '/app/admin', 'Admin', icon('terminal'))}` : ''}
     </nav>
     <div class="side-foot">
-      ${ownSpend ? `<div class="spendcard">
+      <div class="spendcard">
         <div class="spendtop"><span class="dim">This month</span><span>${money(snap.subsidized ? snap.subsidizedCents : snap.spendCents)}</span></div>
         ${snap.subsidized
           ? `<div class="spendfoot mt4">subscription &middot; not billed</div>`
           : `<div class="track"><span style="width:${spendPct}%" class="fill-accent"></span></div><div class="spendfoot">${spendPct}% of ${money(snap.monthlyCapCents)} monthly cap</div>`}
-      </div>` : ''}
+      </div>
       <div class="acct">
         <a class="acct-link" href="/app/profile">
           <span class="avatar">${escapeHtml(initials(login))}</span>
-          <span class="acct-id"><span class="acct-login block">@${escapeHtml(login)}</span><span class="acct-role block">${isAdmin ? 'Admin' : 'Member'}</span></span>
+          <span class="acct-id"><span class="acct-login block">@${escapeHtml(login)}</span></span>
         </a>
         <a href="/auth/logout" class="signout">Sign out</a>
       </div>
@@ -1710,13 +1583,12 @@ function modelDefaultsForm(o: {
 function viewOverview(deps: DashboardDeps, login: string, snap: Snapshot, inst: InstallStatus, url: URL): string {
   const claudeCred = deps.tenant.accountCredentialInfo(login);
   const codexCred = deps.tenant.accountCodexCredentialInfo(login);
-  const fly = deps.tenant.accountFlyInfo(login);
   const missing: string[] = [];
   // Installing the App is a separate GitHub flow from OAuth sign-in; without it
   // no repos are connected and nothing ever runs, so surface it first.
   if (!inst.installed) missing.push('install the GitHub App');
   if (!claudeCred && !codexCred) missing.push('connect a model credential');
-  if (!fly) missing.push('connect a Fly.io runner');
+  if (!hasRunner(deps, login)) missing.push('connect a Fly.io runner');
   const missingText = missing.length === 2 ? missing.join(' and ') : missing.join(', ');
   const setup = missing.length
     ? `<div class="setupbar">
@@ -1738,7 +1610,7 @@ function viewOverview(deps: DashboardDeps, login: string, snap: Snapshot, inst: 
 
   const services = [
     { icon: 'github', name: 'GitHub App', ok: inst.installed },
-    { icon: 'flydotio', name: 'Fly.io runner', ok: Boolean(fly) },
+    { icon: 'flydotio', name: 'Fly.io runner', ok: hasRunner(deps, login) },
   ];
   const lanes = accountLanes(deps, login, snap);
   const unhealthy = [...services, ...lanes].filter((x) => !x.ok).length;
@@ -2946,6 +2818,11 @@ export function consentPage(theme: 'dark' | 'light', login: string, again: boole
  * step is computed from live state rather than stored progress, so the page is always honest: connect Fly from your terminal and
  * the step reads done on the next load, no matter where you did it.
  */
+/** Whether runs for this account have a Fly runner: its own, or the deployment's. */
+function hasRunner(deps: DashboardDeps, login: string): boolean {
+  return Boolean(deps.tenant.accountFlyInfo(login)) || Boolean(deps.deploymentRunner);
+}
+
 function viewSetup(deps: DashboardDeps, login: string, snap: Snapshot, inst: InstallStatus, url: URL): string {
   const cred = deps.tenant.accountCredentialInfo(login);
   const codex = deps.tenant.accountCodexCredentialInfo(login);
@@ -2959,7 +2836,7 @@ function viewSetup(deps: DashboardDeps, login: string, snap: Snapshot, inst: Ins
   // Pressing "I posted it" reloads this page. Without a marker the reload looks
   // identical to the click doing nothing, which is what it did before.
   const checkedNoRun = url.searchParams.get('checked') === '1' && !ran;
-  const states = [inst.installed, brain, Boolean(fly), ran];
+  const states = [inst.installed, brain, hasRunner(deps, login), ran];
   const done = states.filter(Boolean).length;
   const current = states.indexOf(false); // -1 when everything is done
 
@@ -3007,7 +2884,7 @@ function viewSetup(deps: DashboardDeps, login: string, snap: Snapshot, inst: Ins
     `<div class="frow"><span class="n">${n}</span><span class="t">${text}</span>${action ? `<span class="a">${action}</span>` : ''}</div>`;
   const flyStep = step(2, 'Connect your Fly.io runner',
     'Why an org token? quellbot creates the sandbox app in your org and destroys each machine when the run ends. Your compute, your isolation.',
-    fly ? `Connected &middot; sandbox app <code>${escapeHtml(fly.app)}</code>.` : '',
+    fly ? `Connected &middot; sandbox app <code>${escapeHtml(fly.app)}</code>.` : deps.deploymentRunner ? 'Provided by this deployment. Connect your own to use it instead.' : '',
     `<p class="sbodyp">Your repository is only ever cloned into a throwaway machine in your own Fly.io account, and it is destroyed when the run ends.</p>
      ${frow(1, 'Create a free Fly.io account', `<a class="btn btns sm" href="https://fly.io/app/sign-up" target="_blank" rel="noopener">Create account${icon('external-link', 14)}</a>`)}
      ${frow(2, 'Create an access token named <code>quellbot</code>', `<a class="btn btns sm" href="https://fly.io/user/personal_access_tokens" target="_blank" rel="noopener">Open access tokens${icon('external-link', 14)}</a>`)}
@@ -3048,7 +2925,7 @@ function viewSetup(deps: DashboardDeps, login: string, snap: Snapshot, inst: Ins
 /**
  * Profile: who is signed in, and the way out.
  */
-function viewProfile(deps: DashboardDeps, login: string, isAdmin: boolean, url: URL): string {
+function viewProfile(deps: DashboardDeps, login: string, url: URL): string {
   const acct = deps.tenant.getAccount(login);
   // An in-memory account has no real creation date, so the row is only shown
   // once the store has one to show.
@@ -3061,7 +2938,7 @@ function viewProfile(deps: DashboardDeps, login: string, isAdmin: boolean, url: 
   const accountCard = `<div class="card p0">
     <div class="row-c gap12" style="padding:20px 22px">
       <span class="avatar">${escapeHtml(initials(login))}</span>
-      <span class="grow min0"><span class="acctname block">@${escapeHtml(login)}</span><span class="acctsub block">${isAdmin ? 'Admin' : 'Member'} &middot; signed in with GitHub</span></span>
+      <span class="grow min0"><span class="acctname block">@${escapeHtml(login)}</span><span class="acctsub block">Signed in with GitHub</span></span>
     </div>
     <div class="acctkv">
       ${kv('GitHub', '@' + escapeHtml(login))}
@@ -3101,10 +2978,9 @@ function minimalPage(title: string, body: string, theme: 'dark' | 'light'): stri
 // ------------------------------- shared bits -------------------------------
 
 /*
- * The shared console UI kit. These are exported only so the operator views in
- * ./admin-views.ts render in the same design system rather than growing a
- * second one beside it, which is how /ops ended up with its own palette, its
- * own markup and an unescaped render. Not part of any public API.
+ * The shared console UI kit. Exported so any other server-rendered page can use
+ * the same design system rather than growing a second one beside it. Not part
+ * of any public API.
  */
 export function pill(status: string): string {
   const m = statusMeta(status);
@@ -3319,7 +3195,6 @@ svg[data-icon][data-fill]{fill:currentColor;stroke:none;stroke-width:0}
 .acct-link{display:flex;align-items:center;gap:9px;flex:1;min-width:0;color:inherit}
 .acct-id{min-width:0;flex:1}
 .acct-login{font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.acct-role{font-size:12px;color:var(--faint)}
 .signout{flex:none;font-size:12.5px;color:var(--faint);cursor:pointer}
 .signout:hover{color:var(--ink)}
 .legalrow{display:flex;gap:8px;align-items:center;font-size:11.5px;color:var(--faint);padding-left:2px}
@@ -3372,52 +3247,6 @@ input[type="checkbox"]:disabled:hover{border-color:var(--line2)}
 .repopick select{font:500 13px/1 var(--sans);padding:7px 26px 7px 11px;border-radius:var(--r-full);border:1px solid var(--line);background:var(--panel);color:var(--dim);cursor:pointer;max-width:230px}
 .repopick .qbsel{max-width:230px}
 .repopick .qbsel-btn{font:500 13px/1 var(--sans);padding:8px 11px;border-radius:var(--r-full);border-color:var(--line);background:var(--panel);color:var(--dim)}
-/* ---- operator console ----
-   A table, not a feed: this surface exists to compare accounts against each
-   other on the same axes, and a stack of prose rows makes you read every one to
-   compare any two. Grid rather than <table> so a row can be one <a>. */
-.admtools{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:16px}
-.admtools .searchbox{flex:1 1 240px;max-width:340px}
-.chips.inline{margin-bottom:0}
-.chip.xs{padding:5px 10px;font-size:12px}
-.admtable{overflow:hidden}
-.admrow{position:relative;display:grid;grid-template-columns:minmax(0,2fr) 88px minmax(0,1.4fr) 96px 112px 104px 110px;align-items:center;gap:12px;padding:12px 20px;border-top:1px solid var(--line);color:inherit;transition:background var(--dur-1) var(--ease-out)}
-.admrow:first-of-type{border-top:none}
-.admrow:hover{background:var(--panel2)}
-/* The stretched link: the anchor keeps its own role and its own focus, and its
-   pseudo-element makes the whole row the click target. */
-.admrow .rowlink::after{content:'';position:absolute;inset:0}
-.admrow:has(.rowlink:focus-visible){background:var(--panel2);box-shadow:var(--ring-focus)}
-.admhead{padding:10px 20px;border-top:none;background:var(--bg2);position:sticky;top:0;z-index:1}
-.admth,.admth-h{font:600 var(--fs-label)/1 var(--mono);letter-spacing:var(--ls-wide);text-transform:uppercase;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.admth-h>a{color:inherit}
-a.admth-s{color:var(--faint);transition:var(--t-color)}
-a.admth-s:hover{color:var(--ink)}
-.admth-s.on{color:var(--accent)}
-.admth .arrow{font-size:11px}
-.admrow .c-n,.admrow .c-when{text-align:right}
-.admrow .c-flags{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end}
-.admrow .who{font-size:13.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.admrow .sub{margin-top:3px;font-size:11.5px;color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.admrow .num{font:500 13.5px/1 var(--mono);font-variant-numeric:tabular-nums}
-.admrow .c-when{font-size:12px;color:var(--faint);font-variant-numeric:tabular-nums}
-.admrow .c-n .sub{text-align:right}
-.admfoot{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 20px;border-top:1px solid var(--line);background:var(--bg2)}
-/* Bounded, so a card that fills up scrolls instead of pushing the page down
-   forever. Same rule the Overview's waiting card follows. */
-.admscroll{max-height:392px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
-@media (max-width:1180px){
-  /* Below this the seven columns stop lining up, so the row becomes a card:
-     identity and flags on top, the numbers in a row under them. */
-  .admhead{display:none}
-  .admrow{grid-template-columns:1fr auto;gap:8px 12px;padding:14px 18px}
-  .admrow .c-who{grid-column:1}
-  .admrow .c-plan{grid-column:2;justify-self:end}
-  .admrow .c-flags{grid-column:1/-1;justify-content:flex-start}
-  .admrow .c-n,.admrow .c-when{grid-column:auto;text-align:left}
-  .admrow .c-n .sub{text-align:left}
-  .admrow .c-when::before{content:attr(data-l) ' ';color:var(--faint)}
-}
 .streampager{display:flex;align-items:center;gap:10px;margin-top:18px}
 .streampager .pgnote{flex:1;text-align:center}
 .streampager .off{visibility:hidden}

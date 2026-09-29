@@ -10,7 +10,6 @@ export interface Env {
   githubWebhookSecret: string;
   modelCredential: string | null;
   modelCredentialKind: CredentialKind;
-  opsToken: string | null;
   runnerBackend: string;
   defaultModelTier: 'sonnet' | 'opus';
   logLevel: string;
@@ -51,7 +50,6 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env, requireSecrets 
     githubWebhookSecret,
     modelCredential: source['MODEL_CREDENTIAL'] ?? null,
     modelCredentialKind: credentialKind(source['MODEL_CREDENTIAL_KIND']),
-    opsToken: source['OPS_TOKEN'] ?? null,
     runnerBackend: source['RUNNER_BACKEND'] ?? 'local-docker',
     defaultModelTier: source['DEFAULT_MODEL_TIER'] === 'opus' ? 'opus' : 'sonnet',
     logLevel: source['LOG_LEVEL'] ?? 'info',

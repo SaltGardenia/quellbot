@@ -18,7 +18,6 @@ import type {
   TriggerVerdict,
 } from '../domain/types.ts';
 import type { FeedCounts, FeedFilter, FeedCursor, FeedPage, FeedUsage } from '../domain/feed.ts';
-import type { AccountLedger, AdminPulse, AdminRunRow, AdminRunsPage, AdminRunsQuery } from '../domain/admin.ts';
 import type { RepoConfig } from '../config/schema.ts';
 import type { FileChange } from '../domain/policy.ts';
 
@@ -200,7 +199,7 @@ export interface RunStore {
    * terminal state + comment (credential_invalid, rate_limited, budget_exceeded,
    * runaway_stopped). */
   recordAbort(runId: string, reason: string): Promise<void>;
-  /** Most-recent runs first, SYSTEM-WIDE (the ops page and boot reconciliation
+  /** Most-recent runs first, SYSTEM-WIDE (boot reconciliation
    *  only). Every per-account read goes through listRunsPage instead. */
   listRuns(limit?: number): Promise<RunRecord[]>;
   /**
@@ -406,34 +405,6 @@ export interface RunnerBackend {
   cancel(runId: string): Promise<void>;
 }
 
-/**
- * Deliberately UNSCOPED reads, for the operator's admin console only.
- *
- * Every other read on this page takes a FeedScope, because tenant isolation
- * here is a predicate rather than a filter applied afterwards. This interface
- * is the one exception and it is a separate interface on purpose: adding an
- * "all tenants" branch to the scoped queries would put a bypass inside the
- * isolation code path, where a future edit could reach it by accident.
- *
- * Nothing behind this interface may be reached without an isAdminLogin check at
- * the route, and it is read-only by construction: there are no writes on it.
- */
-export interface AdminStore {
-  /** Every number the Pulse page shows, over a trailing window of `days`. */
-  pulse(days: number): Promise<AdminPulse>;
-  /** One page of the system-wide run list, newest first, by keyset. */
-  runsPage(query: AdminRunsQuery): Promise<AdminRunsPage>;
-  /**
-   * All-time totals per account, keyed by lowercased login.
-   *
-   * One query rather than one per account: the accounts list needs a figure
-   * beside every row, and asking per row is how a list of fifty becomes a
-   * hundred round trips.
-   */
-  accountLedgers(): Promise<Map<string, AccountLedger>>;
-}
-
 export type { RepoConfig, FileChange };
 export type { RepoPermission, CredentialKind, RunStatus, SubPhase, TriggerSource, TriggerVerdict, CounterName, TokenUsage, ActivityKind };
 export type { FeedCounts, FeedCursor, FeedFilter, FeedPage, FeedUsage };
-export type { AccountLedger, AdminPulse, AdminRunRow, AdminRunsPage, AdminRunsQuery };

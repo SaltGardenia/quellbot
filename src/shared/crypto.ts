@@ -4,8 +4,8 @@
  *
  * Post-D7 quellbot stores no third-party credentials, so this module needs
  * only: SHA-256 hashing (gateway token lookup), timing-safe comparison
- * (OPS_TOKEN + webhook HMAC), random token generation, and a small
- * HMAC-signed cookie for the ops session.
+ * (webhook HMAC), random token generation, and a small
+ * HMAC-signed cookie for the console session.
  */
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
@@ -55,7 +55,7 @@ export function verifyWebhookSignature(
 
 /**
  * Sign a value into a tamper-evident cookie string: `<value>.<hmac>`.
- * Used for the ops-page session after OPS_TOKEN entry.
+ * Used for the console's sign-in session.
  */
 export function signCookie(value: string, secret: string): string {
   const mac = createHmac('sha256', secret).update(value).digest('base64url');

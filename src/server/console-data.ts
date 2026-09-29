@@ -3,8 +3,7 @@
  * activity rows are turned into what the dashboard renders.
  *
  * STRICT tenant isolation. An account only ever sees rows on installations it
- * owns; admin status grants team management, never visibility into another
- * tenant's runs, spend or budgets (the system-wide view lives on /ops). That
+ * owns, never another tenant's runs, spend or budgets. That
  * rule is enforced by scoping the QUERY, not by filtering its result: every
  * read below takes a FeedScope built from the account's own installations, so
  * there is no code path on which another tenant's row is fetched at all.
@@ -261,9 +260,8 @@ export function createDashboardData(deps: ConsoleDataDeps): DashboardData {
 
   const data: DashboardData = {
     // STRICT tenant isolation: an account only ever sees runs on installations it
-    // owns - admin status grants team management, never visibility into other
-    // tenants' runs, spend, or budgets. (System-wide view lives on /ops.)
-    async snapshot(login, _isAdmin) {
+    // owns, never other tenants' runs, spend, or budgets.
+    async snapshot(login) {
       const scope = feedScope(login);
       const usageQuery = { month: monthKey(clock.now()), days: USAGE_DAYS };
       // Aggregates and two small lists. Nothing here reads the account's feed: a
@@ -314,7 +312,7 @@ export function createDashboardData(deps: ConsoleDataDeps): DashboardData {
      * counts are aggregates over the same narrowing rather than a tally of the
      * rows that happened to fit.
      */
-    async runs(login, _isAdmin, query): Promise<RunsPage> {
+    async runs(login, query): Promise<RunsPage> {
       const scope = feedScope(login);
       const narrowing = { ...(query.repo ? { repo: query.repo } : {}), ...(query.q ? { q: query.q } : {}) };
       const [page, runCounts, actCounts] = await Promise.all([
@@ -324,7 +322,7 @@ export function createDashboardData(deps: ConsoleDataDeps): DashboardData {
       ]);
       return { rows: page.rows, counts: addCounts(runCounts, actCounts), next: page.next };
     },
-    async run(login, _isAdmin, id): Promise<RunDetail | null> {
+    async run(login, id): Promise<RunDetail | null> {
       // Two ledgers answer to one id space here. A fix or build run lives in
       // `runs`; a review, CI triage or reply lives in `activity`. The store
       // recognises an id that cannot be one of its keys and answers null, so

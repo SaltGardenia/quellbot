@@ -201,3 +201,20 @@ test('feedback: with no mailer there is no widget, only the address', async () =
   assert.doesNotMatch(html, /id="fbopen"/, 'nothing offers to send what cannot be sent');
   assert.ok(html.includes('mailto:support@quellbot.dev'), 'and the address is still there');
 });
+
+test('feedback: the profile page still offers a way to reach support with no mailer', async () => {
+  // A real configuration (local, CI, a deployment with no Resend key), and it
+  // must not leave that console with no support route at all.
+  const w = world({ noMailer: true });
+  const html = await page(w.deps, '/app/profile');
+  assert.match(html, /mailto:support@quellbot\.dev/);
+});
+
+test('feedback: the profile page carries no second feedback door', async () => {
+  // With a mailer the floating widget renders: the point is that it is the ONE
+  // way in, not that neither exists.
+  const w = world();
+  const html = await page(w.deps, '/app/profile');
+  assert.doesNotMatch(html, /Support &amp; feedback/);
+  assert.match(html, /id="fbopen"/);
+});
