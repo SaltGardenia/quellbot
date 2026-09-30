@@ -4,15 +4,27 @@
  * pipeline in the end-to-end test.
  */
 import type {
+  CheckRun,
   Clock,
+  CommitFile,
   CredentialProvider,
+  FileChange,
   GitHubClient,
+  InlineComment,
+  IssueComment,
   IssueContext,
   ProgressView,
+  PullFile,
+  PullRequestInfo,
+  RepoGitHub,
   RepoPermission,
+  ReviewComment,
+  ReviewEvent,
+  ReviewThread,
   RunnerBackend,
   RunResult,
   RunTask,
+  WorkflowJob,
 } from '../src/ports/index.ts';
 import type { CredentialKind } from '../src/domain/types.ts';
 
@@ -100,6 +112,141 @@ export class FakeGitHub implements GitHubClient {
   }
   async getDefaultBranch(): Promise<string> {
     return this.opts.defaultBranch ?? 'main';
+  }
+}
+
+/** What a FakeRepoGitHub answers with; everything defaults to empty. */
+export interface FakeRepoData extends FakeGitHubOptions {
+  pr?: PullRequestInfo;
+  files?: PullFile[];
+  /** Files between two commits, for a re-review of a push. */
+  compare?: PullFile[];
+  threads?: ReviewThread[];
+  checkRuns?: CheckRun[];
+  reviewComments?: ReviewComment[];
+  jobs?: WorkflowJob[];
+  logs?: string;
+  pullsForSha?: Array<{ number: number; state: string }>;
+  commit?: { message?: string; files?: CommitFile[] };
+  releases?: Array<{ tag_name: string; draft: boolean; prerelease: boolean }>;
+  commits?: Array<{ sha: string; message: string; author: string }>;
+  repoLabels?: string[];
+  /** Repository files by path, for conventions and whole-file review context. */
+  fileText?: Record<string, string>;
+  /** Comments already on an issue or PR, by number. */
+  existingComments?: Record<number, IssueComment[]>;
+}
+
+/**
+ * A fake of the whole repository-facing GitHub surface the features use.
+ * It records every write (comments, reviews, labels, resolved threads) so a
+ * test asserts what quellbot said and did, not how.
+ */
+export class FakeRepoGitHub extends FakeGitHub implements RepoGitHub {
+  /** Every comment posted on an issue or PR, in order. Edits replace the body. */
+  comments: Array<{ id: number; issue: number; body: string }> = [];
+  commitComments: Array<{ sha: string; body: string }> = [];
+  reviews: Array<{ pr: number; body: string; comments: InlineComment[]; event: ReviewEvent }> = [];
+  replies: Array<{ pr: number; inReplyTo: number; body: string }> = [];
+  labelsAdded: Array<{ issue: number; labels: string[] }> = [];
+  labelsCreated: string[] = [];
+  resolvedThreads: string[] = [];
+  private nextId = 5000;
+
+  constructor(private readonly data: FakeRepoData = {}) {
+    super(data);
+  }
+
+  /** The bodies of every comment posted on one issue or PR. */
+  commentsOn(issue: number): string[] {
+    return this.comments.filter((c) => c.issue === issue).map((c) => c.body);
+  }
+
+  async createIssueComment(issue: number, body: string): Promise<void> {
+    this.comments.push({ id: ++this.nextId, issue, body });
+  }
+  async postIssueComment(issue: number, body: string): Promise<number> {
+    const id = ++this.nextId;
+    this.comments.push({ id, issue, body });
+    return id;
+  }
+  async editIssueComment(id: number, body: string): Promise<void> {
+    const c = this.comments.find((x) => x.id === id);
+    if (!c) throw new Error(`no comment ${id}`);
+    c.body = body;
+  }
+  async listIssueComments(issue: number): Promise<IssueComment[]> {
+    const posted = this.comments.filter((c) => c.issue === issue).map((c) => ({ id: c.id, body: c.body, user: { login: 'quellbot[bot]' } }));
+    return [...(this.data.existingComments?.[issue] ?? []), ...posted];
+  }
+  async getFileText(path: string): Promise<string | null> {
+    return this.data.fileText?.[path] ?? null;
+  }
+  async getPullRequest(n: number): Promise<PullRequestInfo> {
+    return this.data.pr ?? {
+      additions: 1, deletions: 0, changed_files: 1, title: `PR ${n}`, body: null,
+      head: { ref: 'feature', sha: 'h'.repeat(40) }, base: { ref: 'main' }, user: { login: 'dev', type: 'User' },
+    };
+  }
+  async listPullFiles(): Promise<PullFile[]> {
+    return this.data.files ?? [];
+  }
+  async compareFiles(): Promise<PullFile[]> {
+    return this.data.compare ?? [];
+  }
+  async listCheckRuns(): Promise<CheckRun[]> {
+    return this.data.checkRuns ?? [];
+  }
+  async listReviewThreads(): Promise<ReviewThread[]> {
+    return this.data.threads ?? [];
+  }
+  async resolveReviewThread(id: string): Promise<void> {
+    this.resolvedThreads.push(id);
+  }
+  async createReviewWithComments(pr: number, body: string, comments: InlineComment[], event: ReviewEvent = 'COMMENT'): Promise<void> {
+    this.reviews.push({ pr, body, comments, event });
+  }
+  async listReviewComments(): Promise<ReviewComment[]> {
+    return this.data.reviewComments ?? [];
+  }
+  async replyToReviewComment(pr: number, inReplyTo: number, body: string): Promise<void> {
+    this.replies.push({ pr, inReplyTo, body });
+  }
+  async listWorkflowJobs(): Promise<WorkflowJob[]> {
+    return this.data.jobs ?? [];
+  }
+  async getJobLogs(): Promise<string> {
+    return this.data.logs ?? '';
+  }
+  async listPullsForSha(): Promise<Array<{ number: number; state: string }>> {
+    return this.data.pullsForSha ?? [];
+  }
+  async getCommit(): Promise<{ message?: string; files?: CommitFile[] }> {
+    return this.data.commit ?? { files: [] };
+  }
+  async createCommitComment(sha: string, body: string): Promise<void> {
+    this.commitComments.push({ sha, body });
+  }
+  async listReleases(): Promise<Array<{ tag_name: string; draft: boolean; prerelease: boolean }>> {
+    return this.data.releases ?? [];
+  }
+  async listCommitsBetween(): Promise<Array<{ sha: string; message: string; author: string }>> {
+    return this.data.commits ?? [];
+  }
+  async addLabels(issue: number, labels: string[]): Promise<void> {
+    this.labelsAdded.push({ issue, labels });
+  }
+  async listRepoLabels(): Promise<string[]> {
+    return this.data.repoLabels ?? [];
+  }
+  async ensureLabel(name: string): Promise<void> {
+    this.labelsCreated.push(name);
+  }
+  async branchHead(): Promise<string | null> {
+    return 'b'.repeat(40);
+  }
+  async compareChanges(): Promise<FileChange[]> {
+    return [];
   }
 }
 

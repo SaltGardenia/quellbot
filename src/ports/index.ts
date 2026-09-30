@@ -363,6 +363,151 @@ export interface GitHubClient {
   deleteBranch?(repoId: bigint, branch: string): Promise<void>;
 }
 
+/** A pull request as the review, reply and CI paths read it. */
+export interface PullRequestInfo {
+  additions: number;
+  deletions: number;
+  changed_files: number;
+  title: string;
+  body: string | null;
+  head: { ref: string; sha: string };
+  base: { ref: string };
+  user: { login: string; type: string };
+  // Whether the pull request is still waiting on a human. `state` is only
+  // open/closed, so `merged` is what separates "someone shipped it" from
+  // "someone dropped it"; the console shows the difference.
+  state?: string;
+  merged?: boolean;
+  merged_at?: string | null;
+}
+
+/** One changed file of a pull request or a compare, with its unified patch. */
+export interface PullFile {
+  filename: string;
+  additions: number;
+  deletions: number;
+  status: string;
+  patch?: string;
+}
+
+/** A changed file of a single commit; GitHub leaves more of it optional. */
+export interface CommitFile {
+  filename: string;
+  status?: string;
+  additions?: number;
+  deletions?: number;
+  patch?: string;
+}
+
+export interface IssueComment {
+  id: number;
+  body: string;
+  user: { login: string };
+}
+
+/** An inline review comment, with its thread link. */
+export interface ReviewComment {
+  id: number;
+  in_reply_to_id?: number;
+  user: { login: string };
+  body: string;
+  path?: string;
+  diff_hunk?: string;
+}
+
+/** A review thread, described by its first comment. */
+export interface ReviewThread {
+  id: string;
+  isResolved: boolean;
+  isOutdated: boolean;
+  author: string;
+  body: string;
+  path: string | null;
+  line: number | null;
+}
+
+/** An inline comment to attach to a review, anchored to a diff line (or range). */
+export interface InlineComment {
+  path: string;
+  line: number;
+  side: 'RIGHT' | 'LEFT';
+  body: string;
+  start_line?: number;
+  start_side?: 'RIGHT' | 'LEFT';
+}
+
+export type ReviewEvent = 'COMMENT' | 'APPROVE' | 'REQUEST_CHANGES';
+
+export interface CheckRun {
+  name: string;
+  status: string;
+  conclusion: string | null;
+}
+
+export interface WorkflowJob {
+  id: number;
+  name: string;
+  conclusion: string | null;
+  steps?: Array<{ name: string; conclusion: string | null }>;
+}
+
+/**
+ * Everything the features do against one repository: the run pipeline's
+ * GitHubClient plus comments, pull requests, reviews, CI, releases and labels.
+ * The REST client implements it for real; tests use an in-memory fake, so a
+ * feature is exercised end to end without a network.
+ */
+export interface RepoGitHub extends GitHubClient {
+  // --- issue and PR conversation comments ---
+  createIssueComment(issueNumber: number, body: string): Promise<void>;
+  /** Post a comment and return its id, for later in-place edits. */
+  postIssueComment(issueNumber: number, body: string): Promise<number>;
+  editIssueComment(commentId: number, body: string): Promise<void>;
+  listIssueComments(issueNumber: number): Promise<IssueComment[]>;
+  /** Read a text file from the repository; null if absent. */
+  getFileText(path: string, ref?: string): Promise<string | null>;
+
+  // --- pull requests and reviews ---
+  getPullRequest(prNumber: number): Promise<PullRequestInfo>;
+  listPullFiles(prNumber: number): Promise<PullFile[]>;
+  /** Files changed between base...head, the same shape as listPullFiles. */
+  compareFiles(base: string, head: string): Promise<PullFile[]>;
+  listCheckRuns(ref: string): Promise<CheckRun[]>;
+  listReviewThreads(prNumber: number): Promise<ReviewThread[]>;
+  resolveReviewThread(threadId: string): Promise<void>;
+  createReviewWithComments(prNumber: number, body: string, comments: InlineComment[], event?: ReviewEvent): Promise<void>;
+  listReviewComments(prNumber: number): Promise<ReviewComment[]>;
+  replyToReviewComment(prNumber: number, inReplyToId: number, body: string): Promise<void>;
+
+  // --- CI ---
+  listWorkflowJobs(runId: number): Promise<WorkflowJob[]>;
+  /** Plain-text logs for one job; '' when unavailable. */
+  getJobLogs(jobId: number): Promise<string>;
+  /** Pull requests whose head is this commit, to tell a CI run from a deploy. */
+  listPullsForSha(sha: string): Promise<Array<{ number: number; state: string }>>;
+
+  // --- commits and releases ---
+  getCommit(sha: string): Promise<{ message?: string; files?: CommitFile[] }>;
+  createCommitComment(sha: string, body: string): Promise<void>;
+  /** The most recent releases, newest first. */
+  listReleases(limit?: number): Promise<Array<{ tag_name: string; draft: boolean; prerelease: boolean }>>;
+  /** Commit subjects between base...head, oldest first. */
+  listCommitsBetween(base: string, head: string): Promise<Array<{ sha: string; message: string; author: string }>>;
+
+  // --- labels ---
+  /** Add labels to an issue. Additive: a maintainer's own labels stay. */
+  addLabels(issueNumber: number, labels: string[]): Promise<void>;
+  listRepoLabels(): Promise<string[]>;
+  /** Create a label if it is missing; losing a creation race is not an error. */
+  ensureLabel(name: string, color: string, description: string): Promise<void>;
+
+  // --- what a runner pushed ---
+  /** Head SHA of a branch, or null if it does not exist. */
+  branchHead(branch: string): Promise<string | null>;
+  /** Diff base...head parsed into policy-gate file changes. */
+  compareChanges(base: string, head: string): Promise<FileChange[]>;
+}
+
 /** Whether the deployment has a usable model credential (D7/D8). */
 export interface CredentialProvider {
   isConfigured(): boolean;

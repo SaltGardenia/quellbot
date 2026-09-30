@@ -7,19 +7,16 @@
  * server accepts webhooks means a re-trigger arriving in the boot window cannot
  * coalesce onto a run that is about to be terminated.
  */
-import { createInstallationToken, mintAppJwt } from '../adapters/github/app-auth.ts';
-import { RestGitHubClient } from '../adapters/github/rest-client.ts';
+import type { InstallationClients } from '../adapters/github/installation-client.ts';
 import { isActive } from '../domain/types.ts';
-import type { Clock, GatewayTokenStore, RunRecord, RunStore } from '../ports/index.ts';
+import type { GatewayTokenStore, RunRecord, RunStore } from '../ports/index.ts';
 
 export interface ReconcileDeps {
   store: RunStore;
   gatewayTokens: GatewayTokenStore;
   /** repo id -> "owner/repo", to find the run's progress comment. */
   repoNames: Map<string, string>;
-  appId: string | undefined;
-  privateKey: string;
-  clock: Clock;
+  github: InstallationClients;
   log?: (m: string) => void;
   logError?: (m: string) => void;
 }
@@ -34,7 +31,7 @@ export interface ReconcileDeps {
 export async function reconcileInterruptedRuns(deps: ReconcileDeps): Promise<void> {
   const log = deps.log ?? ((m: string) => console.log(m));
   const logError = deps.logError ?? ((m: string) => console.error(m));
-  const { store, gatewayTokens, repoNames, appId, privateKey, clock } = deps;
+  const { store, gatewayTokens, repoNames, github: clients } = deps;
   let runs: RunRecord[];
   try {
     runs = (await store.listRuns(500)).filter((r) => isActive(r.status));
@@ -53,16 +50,14 @@ export async function reconcileInterruptedRuns(deps: ReconcileDeps): Promise<voi
     // Stop any orphaned runner still spending against a valid run token.
     await gatewayTokens.revoke(r.id).catch(() => {});
     // Best-effort honest comment on the run's progress comment.
-    if (appId && privateKey && r.progressCommentId) {
+    if (clients.configured && r.progressCommentId) {
       const full = repoNames.get(String(r.repoId));
       const slash = full ? full.indexOf('/') : -1;
       if (full && slash > 0) {
         const owner = full.slice(0, slash);
         const repo = full.slice(slash + 1);
         try {
-          const jwt = mintAppJwt(appId, privateKey, Math.floor(clock.now().getTime() / 1000));
-          const { token } = await createInstallationToken(jwt, Number(r.installationId));
-          const github = new RestGitHubClient({ owner, repo, token });
+          const { github } = await clients.forRepo(Number(r.installationId), owner, repo);
           await github.upsertProgressComment(r.repoId, r.issueNumber, r.progressCommentId, {
             status: 'error',
             costCents: r.costCents,

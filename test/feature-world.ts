@@ -1,0 +1,107 @@
+/**
+ * A feature world: the deps every feature module takes, filled with the
+ * in-memory stores, a fake GitHub and scripted runners, so a test drives a
+ * whole feature from a webhook payload and asserts what it posted and recorded.
+ */
+import type { InstallationClients } from '../src/adapters/github/installation-client.ts';
+import { MemoryActivityStore, MemoryAlertStore, MemoryGatewayTokenStore, MemoryRunStore } from '../src/adapters/memory/store.ts';
+import { deploymentDefaults } from '../src/config/resolve.ts';
+import { createBudgetGate } from '../src/features/shared/budget.ts';
+import type { FeatureDeps } from '../src/features/shared/deps.ts';
+import { createNotifier } from '../src/features/shared/notify.ts';
+import type { FixRunInput, FlyRunner, RunnerResolution, Runners } from '../src/features/shared/runner.ts';
+import type { CredentialProvider, RunnerBackend } from '../src/ports/index.ts';
+import type { EngineResult } from '../src/shared/engine-types.ts';
+import type { LaneId } from '../src/shared/lane.ts';
+import { TenantStore } from '../src/tenant/store.ts';
+import { FakeRepoGitHub, FixedClock, StaticCredential } from './helpers.ts';
+
+/** One model call a feature made on the runner. */
+export interface PromptCall {
+  lane: LaneId;
+  model: string;
+  system: string;
+  user: string;
+  clone?: { fullName: string; baseBranch: string; cloneToken: string } | undefined;
+}
+
+/**
+ * Runners that never boot a machine: prompt runs answer from a script, and a
+ * fix run is whatever backend the test hands in. `resolution` stands in for
+ * the runner configuration (connected or not).
+ */
+export class ScriptedRunners implements Runners {
+  prompts: PromptCall[] = [];
+  /** Fix-run backends prepared, one per build that got past its checks. */
+  fixRuns: FixRunInput[] = [];
+  constructor(
+    private readonly answer: (call: PromptCall) => EngineResult | null,
+    private readonly fix: RunnerBackend | null = null,
+    public resolution: RunnerResolution = { ok: true, fly: { apiToken: 't', app: 'sandbox', image: 'img' } },
+  ) {}
+  resolve(): RunnerResolution {
+    return this.resolution;
+  }
+  promptRun(_account: string, _repo: string, lane: LaneId, clone?: PromptCall['clone']) {
+    if (!this.resolution.ok) return null;
+    return async (_cred: unknown, model: string, system: string, user: string): Promise<EngineResult | null> => {
+      const call = { lane, model, system, user, clone };
+      this.prompts.push(call);
+      return this.answer(call);
+    };
+  }
+  fixRunner(_runner: FlyRunner, input: FixRunInput): RunnerBackend {
+    // The backend is prepared before planning; only executing it is a run.
+    this.fixRuns.push(input);
+    return this.fix ?? {
+      execute: async () => { throw new Error('this test did not expect a fix run'); },
+      cancel: async () => {},
+    };
+  }
+}
+
+/** Installation clients that always hand back the one fake repository. */
+export function fakeInstallations(github: FakeRepoGitHub, configured = true): InstallationClients {
+  return {
+    configured,
+    appJwt: () => 'app-jwt',
+    installationToken: async () => 'installation-token',
+    forRepo: async () => ({ github, token: 'installation-token' }),
+  };
+}
+
+export interface WorldOptions {
+  github?: FakeRepoGitHub;
+  runners?: ScriptedRunners;
+  credential?: CredentialProvider;
+}
+
+export function featureWorld(opts: WorldOptions = {}) {
+  const clock = new FixedClock(new Date('2026-09-15T12:00:00Z'));
+  const store = new MemoryRunStore(clock);
+  const activity = new MemoryActivityStore(clock);
+  const alerts = new MemoryAlertStore(clock);
+  const gatewayTokens = new MemoryGatewayTokenStore(clock);
+  const tenant = new TenantStore('test-key', undefined, () => clock.now());
+  const credential = opts.credential ?? new StaticCredential(true, 'claude_oauth_token');
+  const github = opts.github ?? new FakeRepoGitHub();
+  const runners = opts.runners ?? new ScriptedRunners(() => null);
+  const defaults = deploymentDefaults({});
+  const deps: FeatureDeps = {
+    tenant, store, gatewayTokens, activity, credential, clock, defaults,
+    repoNames: new Map(),
+    budget: createBudgetGate({ tenant, credential, store, activity, clock, defaults }),
+    notify: createNotifier({ alerts, mailer: { configured: false, sendAlertEmail: async () => ({ ok: false }) }, tenant, clock, publicUrl: 'https://quellbot.example.com' }),
+    github: fakeInstallations(github),
+    runners,
+    config: { publicUrl: 'https://quellbot.example.com', runnerBackend: 'fly-machines', botHandle: 'quellbot', appSlug: 'quellbot', defaultModelTier: 'sonnet' },
+  };
+  return { deps, clock, store, activity, alerts, tenant, github, runners };
+}
+
+/** The repository every feature test's payloads name. */
+export const REPO = { id: 100, name: 'app', owner: { login: 'acme' } };
+export const INSTALLATION = { id: 1 };
+
+/** Let fire-and-forget writes (activity rows) land before asserting. */
+export const settle = (): Promise<void> => new Promise((r) => setImmediate(r));

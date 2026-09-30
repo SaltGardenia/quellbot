@@ -12,8 +12,7 @@
  * Uses the Machines REST API directly (fetch); flyctl is only needed to build
  * and push the image, not at runtime.
  */
-import type { RunnerBackend, RunResult, RunTask } from '../../ports/index.ts';
-import type { RestGitHubClient } from '../github/rest-client.ts';
+import type { RepoGitHub, RunnerBackend, RunResult, RunTask } from '../../ports/index.ts';
 
 import { MACHINES_API, ensureFlyApp } from './fly-app.ts';
 
@@ -31,10 +30,10 @@ export interface FlyRunnerConfig {
   /** Codex reasoning effort (low|medium|high); ignored on the claude lane. */
   effort?: string;
   /** GitHub client (control plane) used to inspect the pushed branch. */
-  github: RestGitHubClient;
+  github: Pick<RepoGitHub, 'branchHead' | 'compareChanges'>;
   /** Extra environment injected into the run (per-repo env from the dashboard). */
   extraEnv?: Record<string, string>;
-  /** Feature 009: URL the machine POSTs a rotated ChatGPT OAuth chain to. */
+  /** URL the machine POSTs a rotated ChatGPT OAuth chain to. */
   codexWritebackUrl?: string;
   guest?: { cpus: number; memory_mb: number };
   /** Fly org to create the sandbox app in if missing (default 'personal'). */

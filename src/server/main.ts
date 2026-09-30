@@ -8,6 +8,7 @@
  *
  * Run: `pnpm dev` (after `.env` is populated).
  */
+import { createInstallationClients } from '../adapters/github/installation-client.ts';
 import { SystemClock } from '../adapters/memory/store.ts';
 import { RunnerTaskRegistry } from '../adapters/runner/prompt-runner.ts';
 import { DEFAULT_CONFIG } from '../config/schema.ts';
@@ -15,6 +16,7 @@ import { bootProblems, KNOWN_RUNNER_BACKENDS, loadDotEnv, readServerConfig } fro
 import { createFeatures } from '../features/index.ts';
 import { createBudgetGate } from '../features/shared/budget.ts';
 import { createNotifier } from '../features/shared/notify.ts';
+import { createRunners } from '../features/shared/runner.ts';
 import { rateGuard } from '../http/rate-limit.ts';
 import { consoleRoute } from '../http/routes/console.ts';
 import { connectRoute } from '../http/routes/connect.ts';
@@ -57,7 +59,8 @@ const repoNames = new Map<string, string>(Object.entries(await store.repoNameMap
 
 // Terminate runs a restart orphaned BEFORE accepting webhooks, so a re-trigger
 // in the boot window cannot coalesce onto a run about to be terminated.
-await reconcileInterruptedRuns({ store, gatewayTokens, repoNames, appId: config.appId, privateKey: config.privateKey, clock });
+const github = createInstallationClients({ appId: config.appId, privateKey: config.privateKey, clock });
+await reconcileInterruptedRuns({ store, gatewayTokens, repoNames, github });
 
 const mailer = createMailer(config.mail);
 const runnerTasks = new RunnerTaskRegistry();
@@ -65,12 +68,13 @@ const codexWriteback = new CodexWritebackSlots();
 const connectTokens = new ConnectTokenStore();
 
 const startWork = createFeatures({
-  tenant, store, gatewayTokens, activity, credential, clock, repoNames, runnerTasks, codexWriteback, config,
+  tenant, store, gatewayTokens, activity, credential, clock, repoNames, github, config,
   defaults: config.defaults,
+  runners: createRunners({ tenant, runnerBackend: config.runnerBackend, deploymentFly: config.deploymentFly, publicUrl: config.publicUrl, runnerTasks, codexWriteback }),
   budget: createBudgetGate({ tenant, credential, store, activity, clock, defaults: config.defaults }),
   notify: createNotifier({ alerts, mailer, tenant, clock, publicUrl: config.publicUrl }),
 });
-const dashboard = createConsoleDeps({ config, store, activity, alerts, tenant, credential, clock, repoNames, connectTokens });
+const dashboard = createConsoleDeps({ config, store, activity, alerts, tenant, credential, clock, repoNames, connectTokens, github });
 
 console.log(`  alert email: ${mailer.summary}`);
 if (KNOWN_RUNNER_BACKENDS.includes(config.runnerBackend)) console.log(`  runner: ${config.runnerBackend}`);
@@ -82,7 +86,7 @@ const server = createHttpServer({
   publicUrl: config.publicUrl,
   routes: [
     consoleRoute({ dashboard, rateLimited }),
-    healthRoute({ dbPing: db.dbPing, version: config.appVersion, appConfigured: Boolean(config.appId && config.privateKey), credentialConfigured: () => credential.isConfigured() }),
+    healthRoute({ dbPing: db.dbPing, version: config.appVersion, appConfigured: github.configured, credentialConfigured: () => credential.isConfigured() }),
     githubWebhookRoute({
       secret: config.webhookSecret,
       store,

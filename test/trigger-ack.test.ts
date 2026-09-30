@@ -7,7 +7,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { acknowledgeRun, replyAlreadyRunning } from '../src/server/trigger-ack.ts';
+import { acknowledgeRun, replyAlreadyRunning } from '../src/features/build/ack.ts';
 import { MemoryRunStore } from '../src/adapters/memory/store.ts';
 import { FixedClock } from './helpers.ts';
 

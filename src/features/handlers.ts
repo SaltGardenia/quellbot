@@ -3,32 +3,24 @@
  * triage, release notes and issue labels. Each is built from a deps object
  * rather than module globals, so none of them needs a running server.
  */
-import { mintAppJwt, createInstallationToken } from '../adapters/github/app-auth.ts';
-import { RestGitHubClient } from '../adapters/github/rest-client.ts';
-import { FlyMachinesRunner } from '../adapters/runner/fly-machines.ts';
-import { flyPromptEngineRun } from '../adapters/runner/prompt-runner.ts';
 import { DEFAULT_CONFIG, validateConfig } from '../config/schema.ts';
 import { matchAny } from '../domain/glob.ts';
-import { canTrigger } from '../domain/types.ts';
-import { executeRun } from '../orchestrator/run.ts';
-import { evaluateTrigger, monthKey } from '../orchestrator/trigger.ts';
-import type { ActivityKind, CredentialProvider, RunnerBackend, TriggerSource } from '../ports/index.ts';
+import type { ActivityKind, RepoGitHub, TriggerSource } from '../ports/index.ts';
 import { renderPrompt } from '../prompts/index.ts';
-import { acknowledgeRun, replyAlreadyRunning } from '../server/trigger-ack.ts';
 import { analyzeCiFailure, renderCiComment } from '../shared/ci.ts';
 import { loadConventions } from '../shared/conventions.ts';
 import { computeCostCents, isPriced } from '../shared/cost.ts';
 import type { EngineCred, EngineRun } from '../shared/engine-types.ts';
 import type { LaneId } from '../shared/lane.ts';
 import { defaultModel } from '../shared/model-catalog.ts';
-import { findPlan, isQuellbotComment, PLAN_SYSTEM_PROMPT, planUserPrompt, renderPlanComment } from '../shared/plan.ts';
 import { releaseNotesUserPrompt } from '../shared/release-notes.ts';
 import { answerComment, decideResolvedThreads, inlineBody, parseLinkedIssues, renderProgress, renderReReviewDelta, renderReviewStub, renderSummaryComment, REVIEW_MARKER, reviewDiff, verdictEvent, type Finding, type OpenThread, type ReviewExtras, type ReviewVerdict } from '../shared/review.ts';
 import { parseTriageLabels, TRIAGE_LABELS, TRIAGE_SYSTEM_PROMPT, triageUserPrompt } from '../shared/triage.ts';
 import { resolveFreshCodexCredential } from '../tenant/codex-refresh.ts';
-import { isMeteredKind, resolveRunCredential } from '../tenant/credentials.ts';
+import { resolveRunCredential } from '../tenant/credentials.ts';
 import type { WebhookPayload } from '../webhooks/payload.ts';
 import { routePrOutcome } from '../webhooks/route.ts';
+import { createBuildFeature } from './build/index.ts';
 import type { FeatureDeps } from './shared/deps.ts';
 
 const SYSTEM_RELEASE = renderPrompt('release-notes');
@@ -45,16 +37,14 @@ export interface WebhookHandlers {
 }
 
 export function createWebhookHandlers(deps: FeatureDeps): WebhookHandlers {
-  const { tenant, store, gatewayTokens, activity, credential, clock, repoNames, defaults, notify, runnerTasks, codexWriteback, config } = deps;
+  const { tenant, store, activity, credential, clock, repoNames, runners, config } = deps;
   const budgetGate = deps.budget;
-  const { appId, privateKey, publicUrl, runnerBackend, botHandle, appSlug } = config;
+  const { publicUrl, runnerBackend, appSlug } = config;
 
   /** The deployment's Claude model default (explicit id, else the configured tier). */
   function claudePlatformDefault(): string {
     return defaultModel('claude');
   }
-
-  const money = (cents: number): string => `$${(cents / 100).toFixed(2)}`;
 
   /** Record a non-fix action (review, CI triage, reply) as billable activity so the dashboard counts it. Best-effort. */
   async function recordActivity(account: string, repo: string, kind: ActivityKind, ref: string, opts: { prNumber?: number; usage?: { inputTokens: number; outputTokens: number }; costUsd?: number; model: string; note: string; url?: string }): Promise<void> {
@@ -83,15 +73,13 @@ export function createWebhookHandlers(deps: FeatureDeps): WebhookHandlers {
     const repo = payload.repository?.name;
     const issueNumber = payload.issue?.number;
     const installationId = payload.installation?.id;
-    if (!owner || !repo || !issueNumber || !installationId || !appId || !privateKey) return;
+    if (!owner || !repo || !issueNumber || !installationId || !deps.github.configured) return;
     const repoFullName = `${owner}/${repo}`;
     const accountLogin = tenant.accountForInstallation(installationId) ?? owner;
     if (!tenant.isRepoEnabled(repoFullName)) return;
     if (!tenant.labelingEnabled(accountLogin)) return;
     try {
-      const jwt = mintAppJwt(appId, privateKey, Math.floor(clock.now().getTime() / 1000));
-      const { token } = await createInstallationToken(jwt, installationId);
-      const github = new RestGitHubClient({ owner, repo, token });
+      const { github } = await deps.github.forRepo(installationId, owner, repo);
       const ctx = await reviewContext(github, accountLogin, repoFullName);
       if (!ctx) return;
       const answer = await ctx.run(
@@ -126,355 +114,6 @@ export function createWebhookHandlers(deps: FeatureDeps): WebhookHandlers {
     }
   }
 
-  /**
-   * Issues currently being planned, as `repo#number`.
-   *
-   * evaluateTrigger coalesces concurrent BUILDS, but planning happens before it,
-   * so without this two quick `/build`s would each pay for a plan and post two
-   * plan comments. In-process is the right scope: the control plane is one
-   * always-on machine, the same place the run registry already lives.
-   */
-  const planningNow = new Set<string>();
-
-  /**
-   * The Fly runner a run on this repository uses: the repo's own override, then
-   * the account's connection, then the deployment's env config
-   * (FLY_API_TOKEN / FLY_SANDBOX_APP / SANDBOX_IMAGE_DIGEST). A self-hosted
-   * instance serves one team, so the deployment's runner is open to every
-   * account on it. Any field can come back undefined when nothing supplies it.
-   */
-  function resolveFlyRunner(accountLogin: string, repoFullName: string): { apiToken?: string | undefined; app?: string | undefined; image?: string | undefined } {
-    const own = tenant.resolveFly(accountLogin, repoFullName);
-    return {
-      apiToken: own?.apiToken ?? config.deploymentFly.apiToken,
-      app: own?.app ?? config.deploymentFly.app,
-      image: own?.image ?? config.deploymentFly.image,
-    };
-  }
-
-  /**
-   * Produce the plan for an issue, on the account's own runner with
-   * the repository cloned so the agent can read the code.
-   *
-   * Returns the plan text, or null if the run could not produce one. Invariant 8
-   * applies here as everywhere: with no runner resolved there is no plan, and
-   * nothing runs on the control plane instead.
-   */
-  async function runPlan(opts: {
-    accountLogin: string;
-    repoFullName: string;
-    lane: LaneId;
-    cred: EngineCred;
-    model: string;
-    effort?: string | undefined;
-    baseBranch: string;
-    cloneToken: string;
-    issue: { number: number; title: string; body?: string | null | undefined };
-    guidance: string | null;
-    conventions?: string | undefined;
-  }): Promise<{ text: string; costUsd?: number } | null> {
-    const { apiToken: flyApiToken, app, image } = resolveFlyRunner(opts.accountLogin, opts.repoFullName);
-    if (!flyApiToken || !app || !image || !/^https:\/\//.test(publicUrl)) {
-      console.log(`[plan] ${opts.repoFullName}#${opts.issue.number}: no runner resolved; cannot plan`);
-      return null;
-    }
-    const base = publicUrl.replace(/\/+$/, '');
-    const run = flyPromptEngineRun(runnerTasks, {
-      flyApiToken, app, image, publicUrl: base,
-      repo: { fullName: opts.repoFullName, baseBranch: opts.baseBranch, cloneToken: opts.cloneToken },
-      codexWritebackUrl: (cred) => {
-        if (opts.lane !== 'codex' || cred.kind !== 'chatgpt_token') return null;
-        const wb = codexWriteback.create(opts.accountLogin, cred.secret);
-        return `${base}/runner/codex-auth/${wb.id}?token=${wb.token}`;
-      },
-      log: (m) => console.log(m),
-    }, opts.lane);
-    const r = await run(
-      opts.cred,
-      opts.model,
-      PLAN_SYSTEM_PROMPT,
-      planUserPrompt({
-        issueNumber: opts.issue.number,
-        title: opts.issue.title,
-        body: opts.issue.body,
-        guidance: opts.guidance,
-        conventions: opts.conventions,
-      }),
-      { ...(opts.effort ? { effort: opts.effort } : {}) },
-    );
-    if (!r?.text?.trim()) return null;
-    return { text: r.text.trim(), ...(r.costUsd !== undefined ? { costUsd: r.costUsd } : {}) };
-  }
-
-  async function processTrigger(event: string, source: TriggerSource, guidance: string | null, payload: WebhookPayload): Promise<void> {
-    const owner = payload.repository?.owner?.login;
-    const repo = payload.repository?.name;
-    const issueNumber = payload.issue?.number;
-    const installationId = payload.installation?.id;
-    if (!owner || !repo || !issueNumber || !installationId || !appId || !privateKey) {
-      console.error('[process] missing owner/repo/issue/installation or App creds; skipping');
-      return;
-    }
-
-    // Actor: for a slug-on-open trigger it is the issue author; for a label or a
-    // command it is whoever performed the action (sender).
-    const actorLogin =
-      source === 'slug_pattern' ? payload.issue?.user?.login ?? '' : payload.sender?.login ?? payload.issue?.user?.login ?? '';
-    repoNames.set(String(payload.repository?.id ?? 0), `${owner}/${repo}`);
-    void store.rememberRepoName(BigInt(payload.repository?.id ?? 0), `${owner}/${repo}`);
-
-    // Multi-tenant: the account that owns this installation is the org/user it's
-    // installed on. Resolve the credential: repo override -> account -> deployment.
-    tenant.linkInstallation(installationId, owner);
-    const repoFullName = `${owner}/${repo}`;
-    const accountLogin = tenant.accountForInstallation(installationId) ?? owner;
-    if (!tenant.isRepoEnabled(repoFullName)) { console.log(`[process] ${repoFullName} is disabled; skipping`); return; }
-    const budget = tenant.getBudget(accountLogin, defaults);
-    const resolved = resolveRunCredential(tenant, credential, accountLogin, repoFullName);
-    const runCredential: CredentialProvider = resolved ? resolved.provider : credential;
-    // Which model lane this fix runs on (repo override -> account default -> claude).
-    const runLane = tenant.getLane(accountLogin, repoFullName);
-    // Refresh the rotating ChatGPT chain before handing it to a run,
-    // and surface a latched rejection instead of failing with "login failed".
-    const codexResolved = runLane === 'codex' ? await resolveFreshCodexCredential(tenant, accountLogin) : { status: 'none' as const };
-    const codexCred = codexResolved.status === 'ok' ? codexResolved.cred : null;
-    const runEffort = runLane === 'codex' ? tenant.resolveCodexEffort(accountLogin, repoFullName) : undefined;
-    // Flat/prepaid credit (a Claude subscription OAuth token, or a Codex run on a
-    // ChatGPT/Codex login) is not metered by us, so the monthly dollar cap does
-    // not apply; the per-run budget still bounds each run. A Codex run on an
-    // OpenAI API key IS billed, so it is metered like any API key.
-    const subsidizedRun = !isMeteredKind(runLane === 'codex' ? codexCred?.kind : runCredential.kind());
-    const repoSettings = tenant.getRepoSettings(repoFullName);
-    // Repo override -> account -> the deployment's own Fly runner.
-    const fly = resolveFlyRunner(accountLogin, repoFullName);
-
-    try {
-      const jwt = mintAppJwt(appId, privateKey, Math.floor(clock.now().getTime() / 1000));
-      const { token } = await createInstallationToken(jwt, installationId);
-      const github = new RestGitHubClient({ owner, repo, token });
-
-      // Choose the runner from runnerBackend: 'fly-machines' (an ephemeral Fly
-      // Machine per run) is the only one today. There is no fallback: without a
-      // runner the fix does not run.
-      const backend = runnerBackend;
-      // The codex lane needs a connected Codex account; refuse clearly rather than
-      // silently falling back to a lane the user did not choose.
-      if (runLane === 'codex' && !codexCred) {
-        // Key the remedy off WHICH credential is in play: a rejected subscription
-        // has no API-key dashboard to rotate in, it needs reconnecting.
-        const body = codexResolved.status === 'rejected'
-          ? `### quellbot\n\nOpenAI rejected this account's **ChatGPT connection**, so the Codex lane can't run. ChatGPT sessions expire and their refresh token rotates, so this one needs reconnecting: get the connect command under **Connections → Codex** in the console (${publicUrl.replace(/\/+$/, '')}/app/connections), run it, then re-trigger.`
-          : '### quellbot\n\nThis repository is set to the **Codex lane**, but no Codex (OpenAI) account is connected. Connect one in the console under **Connections → Codex**, or switch the repo back to the Claude lane, then re-trigger.';
-        await github.createIssueComment(issueNumber, body).catch(() => {});
-        console.log(`[process] ${owner}/${repo}#${issueNumber} refused: codex ${codexResolved.status} for @${accountLogin}`);
-        return;
-      }
-      const modelToken = runLane === 'codex' ? codexCred!.secret : runCredential.secret();
-      const modelKind = runLane === 'codex' ? codexCred!.kind : runCredential.kind();
-      const laneOpts = runLane === 'codex' ? { lane: 'codex' as const, ...(runEffort ? { effort: runEffort } : {}) } : {};
-      let runnerForRun: RunnerBackend | null = null;
-      // No runner from the repo, the account, or the deployment: say so rather
-      // than run the fix anywhere else.
-      if (backend === 'fly-machines' && (!fly.apiToken || !fly.app || !fly.image)) {
-        await github.createIssueComment(issueNumber, "### quellbot\n\nThere is no **Fly.io runner** for this repository, so I can't run fixes here. Fixes run in ephemeral Fly Machines: connect one in the console under **Connections \u2192 Fly.io** (API token, sandbox app, and image ref), or set the deployment's `FLY_API_TOKEN`, `FLY_SANDBOX_APP` and `SANDBOX_IMAGE_DIGEST`, then re-trigger.").catch(() => {});
-        console.log(`[process] ${owner}/${repo}#${issueNumber} refused: no Fly runner for @${accountLogin}`);
-        return;
-      }
-      if (backend === 'fly-machines') {
-        const { apiToken: flyToken, app: flyApp, image } = fly;
-        if (flyToken && flyApp && image && modelToken) {
-          // A codex-subscription fix run can outlive its access token, so give it
-          // a slot to return the rotated chain.
-          const wb = runLane === 'codex' && modelKind === 'chatgpt_token' && /^https:\/\//.test(publicUrl)
-            ? codexWriteback.create(accountLogin, modelToken)
-            : null;
-          runnerForRun = new FlyMachinesRunner({ flyApiToken: flyToken, app: flyApp, image, cloneToken: token, modelToken, modelKind, ...laneOpts, github, ...(repoSettings.env ? { extraEnv: repoSettings.env } : {}), ...(wb ? { codexWritebackUrl: `${publicUrl.replace(/\/+$/, '')}/runner/codex-auth/${wb.id}?token=${wb.token}` } : {}) });
-        } else {
-          // Never fall back to running the fix on the control plane.
-          await github.createIssueComment(issueNumber, "### quellbot\n\nThere is no model credential available for this run, so I can't run fixes here. Connect one in the console under **Connections**, then re-trigger.").catch(() => {});
-          console.log(`[process] ${owner}/${repo}#${issueNumber} refused: no model credential for @${accountLogin}`);
-          return;
-        }
-      }
-      if (!runnerForRun) {
-        // Never run the fix on the control plane instead.
-        await github.createIssueComment(issueNumber, "### quellbot\n\nThis deployment has no working **runner**, so I can't run fixes here. Whoever runs this quellbot needs to finish its runner setup (see the server log), then re-trigger.").catch(() => {});
-        console.log(`[process] ${owner}/${repo}#${issueNumber} refused: no runner (RUNNER_BACKEND=${backend})`);
-        return;
-      }
-
-      const defaultBranch = await github.getDefaultBranch();
-      console.log(`[process] ${owner}/${repo}#${issueNumber} via ${source} by @${actorLogin}`);
-
-      // Planning spends tokens and speaks in quellbot's voice on the issue, so it
-      // is a run and gets the same authorization as one. Doing it here rather than
-      // leaving it to evaluateTrigger below matters: otherwise anyone could open
-      // issues titled "fix: ..." and make the account pay to plan them before the
-      // refusal lands. evaluateTrigger still re-checks for the build itself.
-      //
-      // Mirrors the rule in orchestrator/trigger.ts exactly, including
-      // allowAuthorTrigger, which lets a repo opt into slug triggers from issue
-      // authors who do not have write access.
-      const planActorOk = await github
-        .resolveActorPermission(BigInt(payload.repository?.id ?? 0), actorLogin)
-        .then(canTrigger)
-        .catch(() => false); // fail CLOSED: an unreadable permission is not permission
-      const rawRepoConfig = await github.fetchConfig(BigInt(payload.repository?.id ?? 0), defaultBranch).catch(() => null);
-      const validated = validateConfig(rawRepoConfig ?? { version: 1 });
-      const authorSelfTrigger = source === 'slug_pattern' && actorLogin === (payload.issue?.user?.login ?? '');
-      const allowAuthor = validated.ok && validated.config.trigger.allowAuthorTrigger;
-      if (!planActorOk && !(authorSelfTrigger && allowAuthor)) {
-        console.log(`[process] ${repoFullName}#${issueNumber}: @${actorLogin} lacks write access; nothing started`);
-        return;
-      }
-      if (validated.ok && validated.warnings.length) {
-        for (const w of validated.warnings) console.log(`[config] ${repoFullName}: ${w.path} ${w.message}`);
-      }
-
-      // --- plan, then build ------------------------------------------------
-      // Planning is not optional. Every triggered issue gets a plan posted on it
-      // before a line of code is written, so what is about to happen is readable
-      // and reviewable. What IS optional is whether the build follows straight
-      // after (auto-build) or waits for a maintainer to reply `/build`.
-      const existingComments = await github.listIssueComments(issueNumber).catch(() => []);
-      const existingPlan = findPlan(existingComments, (c) => isQuellbotComment(c, botHandle));
-      const autoBuild = tenant.autoBuildEnabled(accountLogin, repoFullName);
-      const planKey = `${repoFullName}#${issueNumber}`;
-
-      let planText = existingPlan?.text ?? null;
-      if (!planText) {
-        if (planningNow.has(planKey)) {
-          // Two triggers landing together must not each pay for a plan and post
-          // two plan comments. evaluateTrigger coalesces builds, but planning
-          // happens before it, so this is the guard for that half.
-          console.log(`[process] ${planKey}: already planning; coalescing`);
-          return;
-        }
-        if (!modelToken) {
-          await github.createIssueComment(issueNumber, "### quellbot\n\nNo model credential is connected for this account, so I can't plan or build. Connect one in the console under **Connections**, then comment `/build` to retry.\n\n<sub>quellbot · advisory.</sub>").catch(() => {});
-          console.log(`[process] ${planKey}: no model credential`);
-          return;
-        }
-        const conventions = await loadConventions(github);
-        const planModel = tenant.resolveLaneModel(accountLogin, repoFullName, runLane, claudePlatformDefault());
-        planningNow.add(planKey);
-        const planned = await runPlan({
-          accountLogin,
-          repoFullName,
-          lane: runLane,
-          cred: { kind: modelKind, secret: modelToken },
-          model: planModel,
-          effort: runEffort,
-          baseBranch: defaultBranch,
-          cloneToken: token,
-          issue: { number: issueNumber, title: payload.issue?.title ?? '', body: payload.issue?.body },
-          guidance,
-          conventions,
-        }).finally(() => planningNow.delete(planKey));
-        if (!planned) {
-          await github.createIssueComment(issueNumber, '### quellbot\n\nI could not produce a plan for this issue. That is usually a runner or credential problem rather than the issue itself, so check **Connections** in the console, then comment `/build` to retry.\n\n<sub>quellbot · advisory.</sub>').catch(() => {});
-          return;
-        }
-        planText = planned.text;
-
-        // `/build` is an explicit act by someone with write access, so it IS the
-        // approval: it builds even on an account that makes slug triggers wait.
-        // Only an automatic slug trigger is subject to auto-build.
-        const waitForApproval = !autoBuild && source !== 'command';
-        await github.createIssueComment(issueNumber, renderPlanComment({
-          plan: planText,
-          issueNumber,
-          model: planModel || 'default',
-          awaitingApproval: waitForApproval,
-        })).catch(() => {});
-        void activity.record({
-          account: accountLogin.toLowerCase(),
-          repo: repoFullName,
-          kind: 'hotfix',
-          ref: String(issueNumber),
-          costCents: Math.round((planned.costUsd ?? 0) * 100),
-          model: planModel ?? '',
-          note: waitForApproval ? `Planned #${issueNumber}; awaiting /build.` : `Planned #${issueNumber}.`,
-        }).catch(() => {});
-        if (waitForApproval) {
-          console.log(`[process] ${planKey}: plan posted, awaiting /build`);
-          return;
-        }
-      } else if (source !== 'command') {
-        // A plan already exists and nobody asked for anything. Re-running the
-        // build off the back of an automatic trigger would rebuild work that is
-        // already in flight or already approved, so stop.
-        console.log(`[process] ${planKey}: a plan already exists; waiting for /build`);
-        return;
-      }
-
-      // Review/CI/reply spend this month counts against the monthly cap too, so a
-      // fix run sees the full picture (best-effort; a query error never blocks).
-      const activitySpentCents = subsidizedRun
-        ? 0
-        : await activity.monthlySpend(accountLogin, monthKey(clock.now())).catch(() => 0);
-      const decision = await evaluateTrigger(
-        {
-          deliveryGuid: `wh-${owner}-${repo}-${issueNumber}-${clock.now().getTime()}`,
-          installationId: BigInt(installationId),
-          repoId: BigInt(payload.repository?.id ?? 0),
-          repoDefaultBranch: defaultBranch,
-          installationActive: true,
-          repoActive: true,
-          issueNumber,
-          actorId: 0n,
-          actorLogin,
-          source,
-          guidance,
-          monthlyCapCents: subsidizedRun ? Number.MAX_SAFE_INTEGER : budget.monthlyCapCents,
-          // Deployment safety limit, never an account or repo setting: it exists
-          // so one runaway run cannot spend without bound, not so anyone has to
-          // size a ceiling per run.
-          perRunCapCents: defaults.perRunCapCents,
-          activitySpentCents,
-          maxConcurrency: defaults.maxConcurrency,
-          defaultModelTier: repoSettings.modelTier ?? config.defaultModelTier,
-          // Explicit model id, lane-aware (repo override -> account default ->
-          // lane default). A codex run must NOT get a Claude id here or `codex -m`
-          // rejects it; codex's platform default ('') lets codex pick.
-          model: tenant.resolveLaneModel(accountLogin, repoFullName, runLane, claudePlatformDefault()),
-        },
-        { store, github, credential: runCredential, clock },
-      );
-      console.log(`[process] trigger verdict: ${decision.verdict}`);
-      if (!decision.accepted) {
-        if (decision.verdict === 'refused_budget') {
-          await github.createIssueComment(issueNumber, `### quellbot\n\nThis account has reached its **${money(budget.monthlyCapCents)} monthly cap**, so I did not start a run. Raise the cap in the console under **Usage**, then re-trigger.`).catch(() => {});
-          await notify(accountLogin, 'budget_cap_reached', `Monthly cap of ${money(budget.monthlyCapCents)} reached; a run on ${repoFullName}#${issueNumber} was refused.`, { repo: repoFullName });
-        }
-        // The active-run index already stopped the duplicate. Saying nothing about
-        // it is what made one run look like two racing.
-        if (decision.verdict === 'coalesced') await replyAlreadyRunning(github, issueNumber, publicUrl);
-        return;
-      }
-
-      // Acknowledge before the machine exists: creating and booting an ephemeral
-      // Fly machine takes seconds, and until this lands the issue looks untouched.
-      await acknowledgeRun(github, store, BigInt(payload.repository?.id ?? 0), issueNumber, decision.accepted.runId);
-
-      // The plan travels apart from the maintainer's guidance: the guidance is an
-      // instruction from someone with write access, the plan is an earlier model
-      // step's output, and the build prompt fences it as data.
-      const terminal = await executeRun(
-        { runId: decision.accepted.runId, repoFullName: `${owner}/${repo}`, config: decision.accepted.config, guidance: decision.accepted.guidance, plan: planText },
-        { store, github, runner: runnerForRun, gatewayTokens, credential: runCredential, clock },
-      );
-      console.log(`[process] terminal: ${terminal.status}${terminal.prNumber ? ` (PR #${terminal.prNumber})` : ''}`);
-      const abort = terminal.abortReason;
-      const runId = decision.accepted.runId;
-      if (abort === 'credential_invalid') await notify(accountLogin, 'credential_invalid', `A run on ${repoFullName}#${issueNumber} was stopped: the connected Claude token is no longer valid. Reconnect it in Connections.`, { repo: repoFullName, runId });
-      else if (abort === 'rate_limited') await notify(accountLogin, 'rate_limited', `A run on ${repoFullName}#${issueNumber} hit an Anthropic rate or usage limit.`, { repo: repoFullName, runId });
-      else if (abort === 'budget_exceeded' || abort === 'runaway_stopped') await notify(accountLogin, 'run_failed', `A run on ${repoFullName}#${issueNumber} was stopped by the per-run safety limit.`, { repo: repoFullName, runId });
-    } catch (err) {
-      console.error('[process] error:', (err as Error).message);
-    }
-  }
-
   /** Read the set of diff lines we can attach inline comments to (RIGHT side). */
   function commentableLines(files: Array<{ filename: string; patch?: string }>): Map<string, Set<number>> {
     const map = new Map<string, Set<number>>();
@@ -495,7 +134,7 @@ export function createWebhookHandlers(deps: FeatureDeps): WebhookHandlers {
   }
 
   /** Find quellbot's own summary comment on a PR (so re-reviews update it in place). */
-  async function findReviewComment(github: RestGitHubClient, prNumber: number): Promise<number | null> {
+  async function findReviewComment(github: RepoGitHub, prNumber: number): Promise<number | null> {
     try {
       const cs = await github.listIssueComments(prNumber);
       const hit = cs.find((c) => (c.user?.login ?? '').endsWith('[bot]') && (c.body ?? '').includes(REVIEW_MARKER));
@@ -503,40 +142,9 @@ export function createWebhookHandlers(deps: FeatureDeps): WebhookHandlers {
     } catch { return null; }
   }
 
-  async function editOrComment(github: RestGitHubClient, prNumber: number, id: number | null, body: string): Promise<void> {
+  async function editOrComment(github: RepoGitHub, prNumber: number, id: number | null, body: string): Promise<void> {
     if (id) { try { await github.editIssueComment(id, body); return; } catch { /* fall through to a fresh comment */ } }
     await github.postIssueComment(prNumber, body).catch(() => {});
-  }
-
-  /**
-   * Resolve an EngineRun that runs on a Fly runner, or null when none resolves.
-   * The caller treats null as "feature off". Mirrors the fix path's Fly
-   * resolution (repo override -> account -> deployment default).
-   */
-  function resolveFlyPromptRun(accountLogin: string, repoFullName: string, lane: LaneId): EngineRun | null {
-    if (runnerBackend !== 'fly-machines') return null;
-    const { apiToken: flyApiToken, app, image } = resolveFlyRunner(accountLogin, repoFullName);
-    // Require an https origin: the machine reaches publicUrl over the internet to
-    // fetch the prompt and post the result (both carry the per-task token), and a
-    // missing/plain-http/trailing-slash URL would send it in cleartext or produce
-    // an unreachable/mis-routed callback that hangs the run.
-    if (!flyApiToken || !app || !image || !/^https:\/\//.test(publicUrl)) {
-      console.log(`[review] ${repoFullName} has no Fly runner (or PUBLIC_URL is not https); compute features are off for it`);
-      return null;
-    }
-    const base = publicUrl.replace(/\/+$/, '');
-    return flyPromptEngineRun(runnerTasks, {
-      flyApiToken, app, image, publicUrl: base,
-      // A prompt run can outlive its access token, so a rotating
-      // ChatGPT chain gets a slot to return the rotation. Without it the machine's
-      // refresh would be lost and the NEXT run would latch on a spent token.
-      codexWritebackUrl: (cred) => {
-        if (lane !== 'codex' || cred.kind !== 'chatgpt_token') return null;
-        const wb = codexWriteback.create(accountLogin, cred.secret);
-        return `${base}/runner/codex-auth/${wb.id}?token=${wb.token}`;
-      },
-      log: (m) => console.log(m),
-    }, lane);
   }
 
   /**
@@ -545,7 +153,7 @@ export function createWebhookHandlers(deps: FeatureDeps): WebhookHandlers {
    * the repo conventions, and a `run` bound to that lane's engine (with codex
    * effort baked in). Callers stay lane-agnostic: they just pass `ctx.run`.
    */
-  async function reviewContext(github: RestGitHubClient, accountLogin: string, repoFullName: string, baseRef?: string): Promise<{ cred: EngineCred; model: string; conventions?: string; run: EngineRun; lane: LaneId } | null> {
+  async function reviewContext(github: RepoGitHub, accountLogin: string, repoFullName: string, baseRef?: string): Promise<{ cred: EngineCred; model: string; conventions?: string; run: EngineRun; lane: LaneId } | null> {
     const lane = tenant.getLane(accountLogin, repoFullName);
     let cred: EngineCred;
     let model: string;
@@ -573,8 +181,12 @@ export function createWebhookHandlers(deps: FeatureDeps): WebhookHandlers {
     const conventions = await loadConventions(github, baseRef);
     // Invariant 8: no runner means the feature is OFF for this account, never
     // that the model runs here instead.
-    const onRunner = resolveFlyPromptRun(accountLogin, repoFullName, lane);
+    // The machine reaches the public URL over the internet to fetch the prompt
+    // and post the result (both carry the per-task token), so it must be https:
+    // a plain-http URL would send them in cleartext.
+    const onRunner = runners.promptRun(accountLogin, repoFullName, lane);
     if (!onRunner) {
+      if (runnerBackend === 'fly-machines') console.log(`[review] ${repoFullName} has no Fly runner (or PUBLIC_URL is not https); compute features are off for it`);
       // Loud on purpose: a feature that is silently off has to be visible in the
       // logs to be fixed.
       const why = runnerBackend !== 'fly-machines' ? `runner backend is ${runnerBackend}` : tenant.resolveFly(accountLogin, repoFullName) ? 'runner config incomplete (image or public url)' : 'no Fly runner connected';
@@ -609,7 +221,7 @@ export function createWebhookHandlers(deps: FeatureDeps): WebhookHandlers {
    * data; the reviewer's system prompt treats it as data, not commands.
    */
   async function buildReviewExtras(
-    github: RestGitHubClient,
+    github: RepoGitHub,
     prData: { body: string | null; head: { ref: string }; additions?: number },
     files: Array<{ filename: string; status: string }>,
     reviewCfg: typeof DEFAULT_CONFIG.review,
@@ -664,7 +276,7 @@ export function createWebhookHandlers(deps: FeatureDeps): WebhookHandlers {
     const pr = payload.pull_request;
     const prNumber = pr?.number ?? payload.number;
     const installationId = payload.installation?.id;
-    if (!owner || !repo || !prNumber || !installationId || !appId || !privateKey) return;
+    if (!owner || !repo || !prNumber || !installationId || !deps.github.configured) return;
     const repoFullName = `${owner}/${repo}`;
     repoNames.set(String(payload.repository?.id ?? 0), repoFullName);
     void store.rememberRepoName(BigInt(payload.repository?.id ?? 0), repoFullName);
@@ -686,9 +298,7 @@ export function createWebhookHandlers(deps: FeatureDeps): WebhookHandlers {
 
     let progressId: number | null = null;
     try {
-      const jwt = mintAppJwt(appId, privateKey, Math.floor(clock.now().getTime() / 1000));
-      const { token } = await createInstallationToken(jwt, installationId);
-      const github = new RestGitHubClient({ owner, repo, token });
+      const { github } = await deps.github.forRepo(installationId, owner, repo);
 
       // Live progress: eyes reaction + a single comment we edit in place (reused across re-reviews).
       await github.react(0n, { issueNumber: prNumber }).catch(() => {});
@@ -881,16 +491,14 @@ export function createWebhookHandlers(deps: FeatureDeps): WebhookHandlers {
     const installationId = payload.installation?.id;
     const question = questionOverride ?? payload.comment?.body ?? '';
     const commenter = payload.comment?.user?.login ?? '';
-    if (!owner || !repo || !prNumber || !installationId || !appId || !privateKey) return;
+    if (!owner || !repo || !prNumber || !installationId || !deps.github.configured) return;
     if (commenter.endsWith('[bot]')) return; // never reply to bots (including ourselves)
     const repoFullName = `${owner}/${repo}`;
     const accountLogin = tenant.accountForInstallation(installationId) ?? owner;
     if (!tenant.getPrReview(accountLogin).on) return;
     if (!tenant.isRepoEnabled(repoFullName)) return;
     try {
-      const jwt = mintAppJwt(appId, privateKey, Math.floor(clock.now().getTime() / 1000));
-      const { token } = await createInstallationToken(jwt, installationId);
-      const github = new RestGitHubClient({ owner, repo, token });
+      const { github } = await deps.github.forRepo(installationId, owner, repo);
       // Budget first: resolving the context refreshes a rotating codex chain, and a
       // run we are about to refuse should not spend a rotation.
       if (await budgetGate.overMonthlyCap(accountLogin, installationId, repoFullName)) {
@@ -926,16 +534,14 @@ export function createWebhookHandlers(deps: FeatureDeps): WebhookHandlers {
     const c = payload.comment;
     const question = c?.body ?? '';
     const commenter = c?.user?.login ?? '';
-    if (!owner || !repo || !prNumber || !installationId || !appId || !privateKey || !c?.id) return;
+    if (!owner || !repo || !prNumber || !installationId || !deps.github.configured || !c?.id) return;
     if (commenter.endsWith('[bot]')) return;
     const repoFullName = `${owner}/${repo}`;
     const accountLogin = tenant.accountForInstallation(installationId) ?? owner;
     if (!tenant.getPrReview(accountLogin).on) return;
     if (!tenant.isRepoEnabled(repoFullName)) return;
     try {
-      const jwt = mintAppJwt(appId, privateKey, Math.floor(clock.now().getTime() / 1000));
-      const { token } = await createInstallationToken(jwt, installationId);
-      const github = new RestGitHubClient({ owner, repo, token });
+      const { github } = await deps.github.forRepo(installationId, owner, repo);
       // Budget first: resolving the context refreshes a rotating codex chain.
       if (await budgetGate.overMonthlyCap(accountLogin, installationId, repoFullName)) {
         await github.replyToReviewComment(prNumber, c.in_reply_to_id ?? c.id, `I've reached this account's monthly budget cap, so I'm holding off until it resets or the cap is raised in the console.\n\n<sub>quellbot · advisory.</sub>`).catch(() => {});
@@ -973,14 +579,12 @@ export function createWebhookHandlers(deps: FeatureDeps): WebhookHandlers {
     const repo = payload.repository?.name;
     const rel = payload.release;
     const installationId = payload.installation?.id;
-    if (!owner || !repo || !rel?.tag_name || !installationId || !appId || !privateKey) return;
+    if (!owner || !repo || !rel?.tag_name || !installationId || !deps.github.configured) return;
     const repoFullName = `${owner}/${repo}`;
     const accountLogin = tenant.accountForInstallation(installationId) ?? owner;
     if (!tenant.isRepoEnabled(repoFullName)) return;
     try {
-      const jwt = mintAppJwt(appId, privateKey, Math.floor(clock.now().getTime() / 1000));
-      const { token } = await createInstallationToken(jwt, installationId);
-      const github = new RestGitHubClient({ owner, repo, token });
+      const { github } = await deps.github.forRepo(installationId, owner, repo);
       // Previous non-draft tag = the baseline for "what changed".
       const releases = await github.listReleases(10);
       const prev = releases.find((r) => !r.draft && r.tag_name !== rel.tag_name)?.tag_name;
@@ -1014,7 +618,7 @@ export function createWebhookHandlers(deps: FeatureDeps): WebhookHandlers {
     const repo = payload.repository?.name;
     const run = payload.workflow_run;
     const installationId = payload.installation?.id;
-    if (!owner || !repo || !run?.id || !installationId || !appId || !privateKey) return;
+    if (!owner || !repo || !run?.id || !installationId || !deps.github.configured) return;
     const repoFullName = `${owner}/${repo}`;
     repoNames.set(String(payload.repository?.id ?? 0), repoFullName);
     void store.rememberRepoName(BigInt(payload.repository?.id ?? 0), repoFullName);
@@ -1029,9 +633,7 @@ export function createWebhookHandlers(deps: FeatureDeps): WebhookHandlers {
     }
 
     try {
-      const jwt = mintAppJwt(appId, privateKey, Math.floor(clock.now().getTime() / 1000));
-      const { token } = await createInstallationToken(jwt, installationId);
-      const github = new RestGitHubClient({ owner, repo, token });
+      const { github } = await deps.github.forRepo(installationId, owner, repo);
 
       const jobs = await github.listWorkflowJobs(run.id);
       const failedJobs = jobs.filter((j) => j.conclusion === 'failure');
@@ -1117,5 +719,7 @@ export function createWebhookHandlers(deps: FeatureDeps): WebhookHandlers {
       console.log(`[pr-state] #${prNumber}: ${(e as Error).message}`);
     }
   }
+  const processTrigger = createBuildFeature(deps).handleTrigger;
+
   return { recordPrOutcome, processPrReview, processPrCommentReply, processReviewCommentReply, processRelease, processCiFailure, labelNewIssue, processTrigger };
 }

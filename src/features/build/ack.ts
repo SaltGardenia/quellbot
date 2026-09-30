@@ -7,15 +7,9 @@
  * active-run index said nothing at all. People re-triggered into the silence,
  * which is how one run came to look like two racing.
  *
- * They live here rather than inline in main.ts so they can be tested without
- * booting a server.
+ * Each takes only the calls it makes, so it can be tested on its own.
  */
-import type { GitHubClient, RunStore } from '../ports/index.ts';
-
-/** Posting a plain issue comment lives on the concrete client, not the port. */
-interface CommentPoster {
-  createIssueComment(issueNumber: number, body: string): Promise<unknown>;
-}
+import type { GitHubClient, RepoGitHub, RunStore } from '../../ports/index.ts';
 
 /**
  * Post the queued state and remember which comment it is.
@@ -51,7 +45,7 @@ export async function acknowledgeRun(
  * about it is what made that read as a conflict.
  */
 export async function replyAlreadyRunning(
-  github: CommentPoster,
+  github: Pick<RepoGitHub, 'createIssueComment'>,
   issueNumber: number,
   consoleUrl: string,
 ): Promise<boolean> {

@@ -2,16 +2,15 @@
  * The two live GitHub reads the console makes: whether the App is installed
  * for an account, and what a pull request looks like right now.
  */
-import { createInstallationToken, listInstallationRepos, listInstallations, mintAppJwt } from '../adapters/github/app-auth.ts';
-import { RestGitHubClient } from '../adapters/github/rest-client.ts';
+import { listInstallationRepos, listInstallations } from '../adapters/github/app-auth.ts';
+import type { InstallationClients } from '../adapters/github/installation-client.ts';
 import type { PrState } from '../domain/types.ts';
 import type { Clock } from '../ports/index.ts';
 import type { TenantStore } from '../tenant/store.ts';
 import type { InstallStatus } from '../console/types.ts';
 
 export interface InstallStatusDeps {
-  appId: string | undefined;
-  privateKey: string;
+  github: InstallationClients;
   tenant: TenantStore;
   clock: Clock;
 }
@@ -37,16 +36,15 @@ export function createInstallCheck(deps: InstallStatusDeps): (login: string) => 
 }
 
 async function checkInstall(deps: InstallStatusDeps, login: string): Promise<InstallStatus> {
-  const { appId, privateKey, tenant, clock } = deps;
-  if (!appId || !privateKey) return { installed: false, detail: 'This deployment has no GitHub App configured.' };
+  const { github, tenant } = deps;
+  if (!github.configured) return { installed: false, detail: 'This deployment has no GitHub App configured.' };
   try {
-    const jwt = mintAppJwt(appId, privateKey, Math.floor(clock.now().getTime() / 1000));
-    const installs = await listInstallations(jwt);
+    const installs = await listInstallations(github.appJwt());
     const mine = installs.find((i) => i.account.login.toLowerCase() === login.toLowerCase());
     if (!mine) return { installed: false, detail: `The App isn't installed on @${login} yet. Click Install above. Note: quellbot currently binds to the account you sign in as; team/org installs are not yet reflected here.` };
     tenant.linkInstallation(mine.id, login);
-    const it = await createInstallationToken(jwt, mine.id);
-    const repos = await listInstallationRepos(it.token).catch(() => ({ repositories: [] }));
+    const token = await github.installationToken(mine.id);
+    const repos = await listInstallationRepos(token).catch(() => ({ repositories: [] }));
     // Order like GitHub: most recently pushed first, name as a stable tiebreak.
     const ordered = repos.repositories
       .slice()
@@ -74,15 +72,13 @@ async function checkInstall(deps: InstallStatusDeps, login: string): Promise<Ins
  * limit) means "we did not find out", which leaves the stored state alone: a
  * pull request genuinely waiting on someone is never hidden by a failed lookup.
  */
-export function createPrStateLookup(deps: Omit<InstallStatusDeps, 'tenant'>): (pr: { installationId: bigint; repo: string; prNumber: number }) => Promise<PrState | null> {
+export function createPrStateLookup(clients: InstallationClients): (pr: { installationId: bigint; repo: string; prNumber: number }) => Promise<PrState | null> {
   return async (pr) => {
-    const { appId, privateKey, clock } = deps;
-    if (!appId || !privateKey) return null;
+    if (!clients.configured) return null;
     const [owner, repo] = pr.repo.split('/');
     if (!owner || !repo) return null;
-    const jwt = mintAppJwt(appId, privateKey, Math.floor(clock.now().getTime() / 1000));
-    const { token } = await createInstallationToken(jwt, Number(pr.installationId));
-    const data = await new RestGitHubClient({ owner, repo, token }).getPullRequest(pr.prNumber);
+    const { github } = await clients.forRepo(Number(pr.installationId), owner, repo);
+    const data = await github.getPullRequest(pr.prNumber);
     if (data.merged || data.merged_at) return 'merged';
     return data.state === 'closed' ? 'closed' : 'open';
   };

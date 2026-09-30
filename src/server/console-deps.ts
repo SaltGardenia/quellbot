@@ -2,6 +2,7 @@
  * Wires the console (the dashboard module) to the stores, the App and the
  * deployment's settings.
  */
+import type { InstallationClients } from '../adapters/github/installation-client.ts';
 import type { ServerConfig } from '../config/server-env.ts';
 import { hasDeploymentRunner } from '../config/server-env.ts';
 import type { ActivityStore, AlertStore, Clock, CredentialProvider, RunStore } from '../ports/index.ts';
@@ -13,7 +14,7 @@ import type { DashboardDeps } from '../console/types.ts';
 import { createInstallCheck, createPrStateLookup } from './install-status.ts';
 
 export interface ConsoleWiring {
-  config: Pick<ServerConfig, 'appId' | 'privateKey' | 'oauth' | 'secretKey' | 'publicUrl' | 'installUrl' | 'consoleFlyDefaults' | 'deploymentFly' | 'repoUrl' | 'defaults' | 'flyRate'>;
+  config: Pick<ServerConfig, 'oauth' | 'secretKey' | 'publicUrl' | 'installUrl' | 'consoleFlyDefaults' | 'deploymentFly' | 'repoUrl' | 'defaults' | 'flyRate'>;
   store: RunStore;
   activity: ActivityStore;
   alerts: AlertStore;
@@ -22,13 +23,14 @@ export interface ConsoleWiring {
   clock: Clock;
   repoNames: Map<string, string>;
   connectTokens: ConnectTokenStore;
+  github: InstallationClients;
 }
 
 export function createConsoleDeps(w: ConsoleWiring): DashboardDeps {
   const { config, tenant, credential, clock } = w;
   const data = createDashboardData({
     store: w.store, activity: w.activity, tenant, credential, clock, repoNames: w.repoNames, defaults: config.defaults,
-    prLookup: createPrStateLookup({ appId: config.appId, privateKey: config.privateKey, clock }),
+    prLookup: createPrStateLookup(w.github),
     ...(config.flyRate === undefined ? {} : { flyRate: config.flyRate }),
   });
   return {
@@ -40,7 +42,7 @@ export function createConsoleDeps(w: ConsoleWiring): DashboardDeps {
     sessionSecret: config.secretKey,
     publicUrl: config.publicUrl,
     installUrl: config.installUrl,
-    verifyInstall: createInstallCheck({ appId: config.appId, privateKey: config.privateKey, tenant, clock }),
+    verifyInstall: createInstallCheck({ github: w.github, tenant, clock }),
     flyDefaults: config.consoleFlyDefaults,
     deploymentRunner: hasDeploymentRunner(config),
     repoUrl: config.repoUrl,

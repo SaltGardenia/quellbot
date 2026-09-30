@@ -6,7 +6,23 @@
  * push carries the installation's identity too.
  */
 import { parse as parseYaml } from 'yaml';
-import type { GitHubClient, IssueContext, ProgressView, RepoPermission, FileChange } from '../../ports/index.ts';
+import type {
+  CheckRun,
+  CommitFile,
+  FileChange,
+  InlineComment,
+  IssueComment,
+  IssueContext,
+  ProgressView,
+  PullFile,
+  PullRequestInfo,
+  RepoGitHub,
+  RepoPermission,
+  ReviewComment,
+  ReviewEvent,
+  ReviewThread,
+  WorkflowJob,
+} from '../../ports/index.ts';
 import { renderProgressComment } from '../../orchestrator/render.ts';
 
 export interface RestClientOptions {
@@ -16,7 +32,7 @@ export interface RestClientOptions {
   log?: (msg: string) => void;
 }
 
-export class RestGitHubClient implements GitHubClient {
+export class RestGitHubClient implements RepoGitHub {
   private readonly slug: string;
   private readonly log: (msg: string) => void;
 
@@ -121,31 +137,23 @@ export class RestGitHubClient implements GitHubClient {
   }
 
   // --- pull-request review ---
-  async getPullRequest(n: number): Promise<{
-    additions: number; deletions: number; changed_files: number; title: string; body: string | null;
-    head: { ref: string; sha: string }; base: { ref: string }; user: { login: string; type: string };
-    // Whether the pull request is still waiting on a human. `state` is only
-    // open/closed, so `merged` is what separates "someone shipped it" from
-    // "someone dropped it"; the console shows the difference.
-    state?: string; merged?: boolean; merged_at?: string | null;
-  }> {
+  async getPullRequest(n: number): Promise<PullRequestInfo> {
     return this.api(`/repos/${this.slug}/pulls/${n}`);
   }
-  async listPullFiles(n: number): Promise<Array<{ filename: string; additions: number; deletions: number; status: string; patch?: string }>> {
+  async listPullFiles(n: number): Promise<PullFile[]> {
     // Paginate: GitHub returns 100 files per page, up to 3000 for this endpoint.
     // Without this a PR of >100 files would be reviewed only in part.
-    type F = { filename: string; additions: number; deletions: number; status: string; patch?: string };
-    const all: F[] = [];
+    const all: PullFile[] = [];
     for (let page = 1; page <= 30; page++) {
-      const batch = await this.api<F[]>(`/repos/${this.slug}/pulls/${n}/files?per_page=100&page=${page}`);
+      const batch = await this.api<PullFile[]>(`/repos/${this.slug}/pulls/${n}/files?per_page=100&page=${page}`);
       all.push(...batch);
       if (batch.length < 100) break;
     }
     return all;
   }
   /** Check runs on a commit (CI status). Used to fold failing checks into a review. */
-  async listCheckRuns(ref: string): Promise<Array<{ name: string; status: string; conclusion: string | null }>> {
-    const r = await this.api<{ check_runs?: Array<{ name: string; status: string; conclusion: string | null }> }>(`/repos/${this.slug}/commits/${ref}/check-runs?per_page=100`);
+  async listCheckRuns(ref: string): Promise<CheckRun[]> {
+    const r = await this.api<{ check_runs?: CheckRun[] }>(`/repos/${this.slug}/commits/${ref}/check-runs?per_page=100`);
     return r.check_runs ?? [];
   }
   async createReview(n: number, body: string, event: 'COMMENT' | 'APPROVE' | 'REQUEST_CHANGES' = 'COMMENT'): Promise<void> {
@@ -165,7 +173,7 @@ export class RestGitHubClient implements GitHubClient {
   async editIssueComment(commentId: number, body: string): Promise<void> {
     await this.api(`/repos/${this.slug}/issues/comments/${commentId}`, 'PATCH', { body });
   }
-  async listIssueComments(n: number): Promise<Array<{ id: number; body: string; user: { login: string } }>> {
+  async listIssueComments(n: number): Promise<IssueComment[]> {
     return this.api(`/repos/${this.slug}/issues/${n}/comments?per_page=100`);
   }
 
@@ -197,8 +205,8 @@ export class RestGitHubClient implements GitHubClient {
   async createReviewWithComments(
     n: number,
     body: string,
-    comments: Array<{ path: string; line: number; side: 'RIGHT' | 'LEFT'; body: string; start_line?: number; start_side?: 'RIGHT' | 'LEFT' }>,
-    event: 'COMMENT' | 'APPROVE' | 'REQUEST_CHANGES' = 'COMMENT',
+    comments: InlineComment[],
+    event: ReviewEvent = 'COMMENT',
   ): Promise<void> {
     // GitHub rejects the whole review if any comment's line does not sit on the
     // diff, so a multi-line anchor is best-effort: keep start_line only when it
@@ -220,8 +228,8 @@ export class RestGitHubClient implements GitHubClient {
   }
 
   // --- CI failure triage ---
-  async listWorkflowJobs(runId: number): Promise<Array<{ id: number; name: string; conclusion: string | null; steps?: Array<{ name: string; conclusion: string | null }> }>> {
-    const r = await this.api<{ jobs?: Array<{ id: number; name: string; conclusion: string | null; steps?: Array<{ name: string; conclusion: string | null }> }> }>(`/repos/${this.slug}/actions/runs/${runId}/jobs?per_page=100`);
+  async listWorkflowJobs(runId: number): Promise<WorkflowJob[]> {
+    const r = await this.api<{ jobs?: WorkflowJob[] }>(`/repos/${this.slug}/actions/runs/${runId}/jobs?per_page=100`);
     return r.jobs ?? [];
   }
   /** Plain-text logs for one job (follows the redirect GitHub returns). Trimmed by the caller. */
@@ -241,8 +249,8 @@ export class RestGitHubClient implements GitHubClient {
       return '';
     }
   }
-  async getCommit(sha: string): Promise<{ message?: string; files?: Array<{ filename: string; status?: string; additions?: number; deletions?: number; patch?: string }> }> {
-    const r = await this.api<{ commit?: { message?: string }; files?: Array<{ filename: string; status?: string; additions?: number; deletions?: number; patch?: string }> }>(`/repos/${this.slug}/commits/${sha}`);
+  async getCommit(sha: string): Promise<{ message?: string; files?: CommitFile[] }> {
+    const r = await this.api<{ commit?: { message?: string }; files?: CommitFile[] }>(`/repos/${this.slug}/commits/${sha}`);
     return { ...(r.commit?.message ? { message: r.commit.message } : {}), files: r.files ?? [] };
   }
   async createCommitComment(sha: string, body: string): Promise<void> {
@@ -260,14 +268,14 @@ export class RestGitHubClient implements GitHubClient {
     return this.api(`/repos/${this.slug}/releases?per_page=${limit}`);
   }
 
-  /** Commit subjects between two refs (base..head), oldest first. For release-note drafting. */
   /** Files changed between base..head (compare API), same shape as listPullFiles, for delta re-reviews. */
-  async compareFiles(base: string, head: string): Promise<Array<{ filename: string; additions: number; deletions: number; status: string; patch?: string }>> {
+  async compareFiles(base: string, head: string): Promise<PullFile[]> {
     const r = await this.api<{ files?: Array<{ filename: string; additions?: number; deletions?: number; status?: string; patch?: string }> }>(
       `/repos/${this.slug}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`,
     );
     return (r.files ?? []).map((f) => ({ filename: f.filename, additions: f.additions ?? 0, deletions: f.deletions ?? 0, status: f.status ?? 'modified', ...(f.patch ? { patch: f.patch } : {}) }));
   }
+  /** Commit subjects between two refs (base..head), oldest first. For release-note drafting. */
   async listCommitsBetween(base: string, head: string): Promise<Array<{ sha: string; message: string; author: string }>> {
     const r = await this.api<{ commits?: Array<{ sha: string; commit: { message: string }; author?: { login?: string } | null }> }>(
       `/repos/${this.slug}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}?per_page=250`,
@@ -275,7 +283,7 @@ export class RestGitHubClient implements GitHubClient {
     return (r.commits ?? []).map((c) => ({ sha: c.sha, message: c.commit.message.split('\n')[0] ?? '', author: c.author?.login ?? '' }));
   }
   /** All inline review comments on a PR (with thread links), so a reply can read the whole thread. */
-  async listReviewComments(n: number): Promise<Array<{ id: number; in_reply_to_id?: number; user: { login: string }; body: string; path?: string; diff_hunk?: string }>> {
+  async listReviewComments(n: number): Promise<ReviewComment[]> {
     return this.api(`/repos/${this.slug}/pulls/${n}/comments?per_page=100`);
   }
 
@@ -299,7 +307,7 @@ export class RestGitHubClient implements GitHubClient {
   }
 
   /** Unresolved review threads on a PR, with each thread's first comment (author + text + anchor). */
-  async listReviewThreads(n: number): Promise<Array<{ id: string; isResolved: boolean; isOutdated: boolean; author: string; body: string; path: string | null; line: number | null }>> {
+  async listReviewThreads(n: number): Promise<ReviewThread[]> {
     const q = `query($owner:String!,$repo:String!,$pr:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$pr){reviewThreads(first:100){nodes{id isResolved isOutdated comments(first:1){nodes{author{login} body path line}}}}}}}`;
     type Node = { id: string; isResolved: boolean; isOutdated: boolean; comments: { nodes: Array<{ author: { login: string } | null; body: string; path: string | null; line: number | null }> } };
     const d = await this.graphql<{ repository: { pullRequest: { reviewThreads: { nodes: Node[] } } } }>(q, { owner: this.opts.owner, repo: this.opts.repo, pr: n });

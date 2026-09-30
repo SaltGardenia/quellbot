@@ -80,16 +80,21 @@ dependency needs a maintainer's agreement first.
   routing decision (`route.ts`).
 - `src/features/`: the work a webhook starts (build, review, replies, CI
   triage, release notes, issue labels), each built from a deps object.
+  `features/build/` plans and builds; `features/shared/runner.ts` is the one
+  place a runner is chosen.
 - `src/console/`: the server-rendered console. `router.ts` is the route table,
   `routes/` the handlers, `views/` one file per page, `layout.ts`,
   `components.ts` and `format.ts` what the views share, `types.ts` its data
   types, `data.ts` its data provider, and `assets/` the stylesheet, script and
   design tokens, served as files.
-- `src/orchestrator/`: trigger evaluation and the plan, build and fix run flow.
+- `src/orchestrator/`: trigger evaluation, the fix run lifecycle, and boot-time
+  cleanup of interrupted runs.
 - `src/domain/`: pure logic (policy gate, globs, slugs, budget math, run state
   machine). No I/O.
 - `src/adapters/`: implementations of `src/ports/`: GitHub, Postgres and
-  in-memory stores, runners.
+  in-memory stores, runners. `adapters/github/installation-client.ts` is the
+  one path from the App's key to a client for a repository. Features code
+  against the `RepoGitHub` port, not the REST client.
 - `src/tenant/`: accounts, repository settings, credentials, Codex token
   refresh.
 - `src/shared/`: lanes, model lists, review, CI triage and planning, cost,
