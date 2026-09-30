@@ -18,7 +18,10 @@ import { findPlan, isQuellbotComment, renderPlanComment } from '../../shared/pla
 import { resolveFreshCodexCredential } from '../../tenant/codex-refresh.ts';
 import { isMeteredKind, resolveRunCredential } from '../../tenant/credentials.ts';
 import type { WebhookPayload } from '../../webhooks/payload.ts';
+import { activityRecorder } from '../shared/activity.ts';
+import { advisoryFooter, renderComment } from '../shared/comment.ts';
 import type { FeatureDeps } from '../shared/deps.ts';
+import { webhookTarget } from '../shared/preamble.ts';
 import { acknowledgeRun, replyAlreadyRunning } from './ack.ts';
 import { runPlan } from './plan.ts';
 
@@ -30,8 +33,9 @@ export interface BuildFeature {
 const money = (cents: number): string => `$${(cents / 100).toFixed(2)}`;
 
 export function createBuildFeature(deps: FeatureDeps): BuildFeature {
-  const { tenant, store, gatewayTokens, activity, credential, clock, repoNames, defaults, notify, runners, config } = deps;
+  const { tenant, store, gatewayTokens, activity, credential, clock, defaults, notify, runners, config } = deps;
   const { publicUrl, botHandle } = config;
+  const recordActivity = activityRecorder(activity);
 
   /**
    * Issues currently being planned, as `repo#number`.
@@ -44,29 +48,23 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
   const planningNow = new Set<string>();
 
   async function handleTrigger(_event: string, source: TriggerSource, guidance: string | null, payload: WebhookPayload): Promise<void> {
-    const owner = payload.repository?.owner?.login;
-    const repo = payload.repository?.name;
-    const issueNumber = payload.issue?.number;
-    const installationId = payload.installation?.id;
-    if (!owner || !repo || !issueNumber || !installationId || !deps.github.configured) {
-      console.error('[process] missing owner/repo/issue/installation or App creds; skipping');
-      return;
-    }
-
+    // The account that owns this installation is the org or user it is
+    // installed on, so the installation is linked to the repo owner first.
+    const t = webhookTarget(deps, payload, payload.issue?.number, {
+      remember: true,
+      link: true,
+      onSkip: (why, repoFullName) => {
+        if (why === 'missing') console.error('[process] missing owner/repo/issue/installation or App creds; skipping');
+        else console.log(`[process] ${repoFullName} is disabled; skipping`);
+      },
+    });
+    if (!t) return;
+    const { owner, repo, repoFullName, repoId, installationId, accountLogin, subject: issueNumber } = t;
     // Actor: for a slug-on-open trigger it is the issue author; for a command
     // it is whoever performed the action (sender).
     const actorLogin =
       source === 'slug_pattern' ? payload.issue?.user?.login ?? '' : payload.sender?.login ?? payload.issue?.user?.login ?? '';
-    const repoId = BigInt(payload.repository?.id ?? 0);
-    repoNames.set(String(payload.repository?.id ?? 0), `${owner}/${repo}`);
-    void store.rememberRepoName(repoId, `${owner}/${repo}`);
-
-    // The account that owns this installation is the org or user it is
-    // installed on. The credential resolves repo override -> account -> deployment.
-    tenant.linkInstallation(installationId, owner);
-    const repoFullName = `${owner}/${repo}`;
-    const accountLogin = tenant.accountForInstallation(installationId) ?? owner;
-    if (!tenant.isRepoEnabled(repoFullName)) { console.log(`[process] ${repoFullName} is disabled; skipping`); return; }
+    // The credential resolves repo override -> account -> deployment.
     const budget = tenant.getBudget(accountLogin, defaults);
     const resolved = resolveRunCredential(tenant, credential, accountLogin, repoFullName);
     const runCredential: CredentialProvider = resolved ? resolved.provider : credential;
@@ -93,9 +91,9 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
       if (runLane === 'codex' && !codexCred) {
         // Key the remedy off WHICH credential is in play: a rejected subscription
         // has no API-key dashboard to rotate in, it needs reconnecting.
-        const body = codexResolved.status === 'rejected'
-          ? `### quellbot\n\nOpenAI rejected this account's **ChatGPT connection**, so the Codex lane can't run. ChatGPT sessions expire and their refresh token rotates, so this one needs reconnecting: get the connect command under **Connections → Codex** in the console (${publicUrl.replace(/\/+$/, '')}/app/connections), run it, then re-trigger.`
-          : '### quellbot\n\nThis repository is set to the **Codex lane**, but no Codex (OpenAI) account is connected. Connect one in the console under **Connections → Codex**, or switch the repo back to the Claude lane, then re-trigger.';
+        const body = renderComment({ body: codexResolved.status === 'rejected'
+          ? `OpenAI rejected this account's **ChatGPT connection**, so the Codex lane can't run. ChatGPT sessions expire and their refresh token rotates, so this one needs reconnecting: get the connect command under **Connections → Codex** in the console (${publicUrl.replace(/\/+$/, '')}/app/connections), run it, then re-trigger.`
+          : 'This repository is set to the **Codex lane**, but no Codex (OpenAI) account is connected. Connect one in the console under **Connections → Codex**, or switch the repo back to the Claude lane, then re-trigger.' });
         await github.createIssueComment(issueNumber, body).catch(() => {});
         console.log(`[process] ${owner}/${repo}#${issueNumber} refused: codex ${codexResolved.status} for @${accountLogin}`);
         return;
@@ -105,17 +103,17 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
       // There is no fallback anywhere below: without a runner and a credential
       // the fix does not run, and the issue says why.
       if (!placement.ok && placement.reason === 'not_connected') {
-        await github.createIssueComment(issueNumber, "### quellbot\n\nThere is no **Fly.io runner** for this repository, so I can't run fixes here. Fixes run in ephemeral Fly Machines: connect one in the console under **Connections → Fly.io** (API token, sandbox app, and image ref), or set the deployment's `FLY_API_TOKEN`, `FLY_SANDBOX_APP` and `SANDBOX_IMAGE_DIGEST`, then re-trigger.").catch(() => {});
+        await github.createIssueComment(issueNumber, renderComment({ body: "There is no **Fly.io runner** for this repository, so I can't run fixes here. Fixes run in ephemeral Fly Machines: connect one in the console under **Connections → Fly.io** (API token, sandbox app, and image ref), or set the deployment's `FLY_API_TOKEN`, `FLY_SANDBOX_APP` and `SANDBOX_IMAGE_DIGEST`, then re-trigger." })).catch(() => {});
         console.log(`[process] ${owner}/${repo}#${issueNumber} refused: no Fly runner for @${accountLogin}`);
         return;
       }
       if (placement.ok && !modelToken) {
-        await github.createIssueComment(issueNumber, "### quellbot\n\nThere is no model credential available for this run, so I can't run fixes here. Connect one in the console under **Connections**, then re-trigger.").catch(() => {});
+        await github.createIssueComment(issueNumber, renderComment({ body: "There is no model credential available for this run, so I can't run fixes here. Connect one in the console under **Connections**, then re-trigger." })).catch(() => {});
         console.log(`[process] ${owner}/${repo}#${issueNumber} refused: no model credential for @${accountLogin}`);
         return;
       }
       if (!placement.ok || !modelToken) {
-        await github.createIssueComment(issueNumber, "### quellbot\n\nThis deployment has no working **runner**, so I can't run fixes here. Whoever runs this quellbot needs to finish its runner setup (see the server log), then re-trigger.").catch(() => {});
+        await github.createIssueComment(issueNumber, renderComment({ body: "This deployment has no working **runner**, so I can't run fixes here. Whoever runs this quellbot needs to finish its runner setup (see the server log), then re-trigger." })).catch(() => {});
         console.log(`[process] ${owner}/${repo}#${issueNumber} refused: no runner (RUNNER_BACKEND=${config.runnerBackend})`);
         return;
       }
@@ -189,7 +187,10 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
           conventions,
         }).finally(() => planningNow.delete(planKey));
         if (!planned) {
-          await github.createIssueComment(issueNumber, '### quellbot\n\nI could not produce a plan for this issue. That is usually a runner or credential problem rather than the issue itself, so check **Connections** in the console, then comment `/build` to retry.\n\n<sub>quellbot · advisory.</sub>').catch(() => {});
+          await github.createIssueComment(issueNumber, renderComment({
+            body: 'I could not produce a plan for this issue. That is usually a runner or credential problem rather than the issue itself, so check **Connections** in the console, then comment `/build` to retry.',
+            footer: advisoryFooter(),
+          })).catch(() => {});
           return;
         }
         planText = planned.text;
@@ -204,15 +205,11 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
           model: planModel || 'default',
           awaitingApproval: waitForApproval,
         })).catch(() => {});
-        void activity.record({
-          account: accountLogin.toLowerCase(),
-          repo: repoFullName,
-          kind: 'hotfix',
-          ref: String(issueNumber),
-          costCents: Math.round((planned.costUsd ?? 0) * 100),
+        void recordActivity(accountLogin, repoFullName, 'hotfix', String(issueNumber), {
+          costUsd: planned.costUsd,
           model: planModel ?? '',
           note: waitForApproval ? `Planned #${issueNumber}; awaiting /build.` : `Planned #${issueNumber}.`,
-        }).catch(() => {});
+        });
         if (waitForApproval) {
           console.log(`[process] ${planKey}: plan posted, awaiting /build`);
           return;
@@ -261,7 +258,7 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
       console.log(`[process] trigger verdict: ${decision.verdict}`);
       if (!decision.accepted) {
         if (decision.verdict === 'refused_budget') {
-          await github.createIssueComment(issueNumber, `### quellbot\n\nThis account has reached its **${money(budget.monthlyCapCents)} monthly cap**, so I did not start a run. Raise the cap in the console under **Usage**, then re-trigger.`).catch(() => {});
+          await github.createIssueComment(issueNumber, renderComment({ body: `This account has reached its **${money(budget.monthlyCapCents)} monthly cap**, so I did not start a run. Raise the cap in the console under **Usage**, then re-trigger.` })).catch(() => {});
           await notify(accountLogin, 'budget_cap_reached', `Monthly cap of ${money(budget.monthlyCapCents)} reached; a run on ${repoFullName}#${issueNumber} was refused.`, { repo: repoFullName });
         }
         // The active-run index already stopped the duplicate. Saying nothing about

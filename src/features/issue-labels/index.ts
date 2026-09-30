@@ -1,0 +1,62 @@
+/**
+ * Issue labels: apply triage labels from a fixed taxonomy to a newly opened
+ * issue.
+ *
+ * Additive and advisory. It never removes a maintainer's label, never closes
+ * the issue, and never starts a run. Failure is silent: an issue that opens
+ * without labels is a non-event, and a comment apologising for it would be
+ * worse than the missing label.
+ */
+import { parseTriageLabels, TRIAGE_LABELS, TRIAGE_SYSTEM_PROMPT, triageUserPrompt } from '../../shared/triage.ts';
+import type { WebhookPayload } from '../../webhooks/payload.ts';
+import { activityRecorder } from '../shared/activity.ts';
+import type { FeatureDeps } from '../shared/deps.ts';
+import { resolveEngine } from '../shared/engine.ts';
+import { webhookTarget } from '../shared/preamble.ts';
+
+export interface IssueLabelsFeature {
+  /** Label a newly opened issue. Background work: never throws. */
+  label(payload: WebhookPayload): Promise<void>;
+}
+
+export function createIssueLabelsFeature(deps: FeatureDeps): IssueLabelsFeature {
+  const recordActivity = activityRecorder(deps.activity);
+
+  async function label(payload: WebhookPayload): Promise<void> {
+    const t = webhookTarget(deps, payload, payload.issue?.number, { enabled: (tn, account) => tn.labelingEnabled(account) });
+    if (!t) return;
+    const { owner, repo, repoFullName, installationId, accountLogin, subject: issueNumber } = t;
+    try {
+      const { github } = await deps.github.forRepo(installationId, owner, repo);
+      const ctx = await resolveEngine(deps, github, accountLogin, repoFullName);
+      if (!ctx) return;
+      const answer = await ctx.run(
+        ctx.cred,
+        ctx.model,
+        TRIAGE_SYSTEM_PROMPT,
+        triageUserPrompt({ title: payload.issue?.title ?? '', body: payload.issue?.body }),
+        { timeoutMs: 120_000 },
+      );
+      const labels = parseTriageLabels(answer?.text ?? '');
+      if (!labels.length) return;
+      // Create only the ones this repo is missing, and only from the fixed
+      // taxonomy, so triage can never invent a label in someone's repository.
+      const existing = new Set((await github.listRepoLabels().catch(() => [])).map((l) => l.toLowerCase()));
+      for (const name of labels) {
+        if (existing.has(name)) continue;
+        const def = TRIAGE_LABELS.find((l) => l.name === name);
+        if (def) await github.ensureLabel(def.name, def.color, def.description);
+      }
+      await github.addLabels(issueNumber, labels);
+      await recordActivity(accountLogin, repoFullName, 'reply', String(issueNumber), {
+        costUsd: answer?.costUsd,
+        model: ctx.model,
+        note: `Triaged #${issueNumber}: ${labels.join(', ')}.`,
+      });
+    } catch (e) {
+      console.log(`[triage] ${repoFullName}#${issueNumber}: ${(e as Error).message.slice(0, 120)}`);
+    }
+  }
+
+  return { label };
+}

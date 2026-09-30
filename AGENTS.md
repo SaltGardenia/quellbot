@@ -78,10 +78,13 @@ dependency needs a maintainer's agreement first.
   webhook, runner-callback, connect, health and console routes.
 - `src/webhooks/`: signature verification, the payload type, and every event
   routing decision (`route.ts`).
-- `src/features/`: the work a webhook starts (build, review, replies, CI
-  triage, release notes, issue labels), each built from a deps object.
-  `features/build/` plans and builds; `features/shared/runner.ts` is the one
-  place a runner is chosen.
+- `src/features/`: the work a webhook starts, one module each: `build/`
+  (plan, then fix), `review/`, `reply/` (conversation and inline mentions),
+  `ci-triage/`, `release-notes/`, `issue-labels/`. Each is built from a deps
+  object (`features/shared/deps.ts`) and has a behaviour test driven by the
+  fakes in `test/feature-world.ts`. `features/shared/` holds what they share:
+  the webhook preamble, the comment chrome, activity recording, the engine
+  context and runner selection (`runner.ts`, the one place a runner is chosen).
 - `src/console/`: the server-rendered console. `router.ts` is the route table,
   `routes/` the handlers, `views/` one file per page, `layout.ts`,
   `components.ts` and `format.ts` what the views share, `types.ts` its data

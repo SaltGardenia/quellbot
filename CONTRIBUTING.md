@@ -104,7 +104,10 @@ title becomes the commit on `main`; give it the same form.
 test asserts what the code does from the outside (the comment posted, the run
 state, the HTTP response), never private details, so that a refactor does not
 break it. [Testing](docs/contribute/testing.md) covers the in-memory fakes for
-GitHub and the database.
+GitHub and the database. To test a feature, build its deps with
+`featureWorld()` from `test/feature-world.ts` (in-memory stores, a
+`FakeRepoGitHub`, scripted runners), call the feature with a webhook payload,
+and assert what it posted and recorded.
 
 **No new dependencies without a conversation.** The runtime depends on
 `postgres` and `yaml` and nothing else, on purpose. Node's standard library
@@ -157,7 +160,7 @@ more depth.
 | `src/server/` | The composition root `main.ts` (read settings, open stores, wire everything, listen), and the console wiring. |
 | `src/http/` | The HTTP server, its route table, and `routes/` for webhooks, runner callbacks, connect, health and the console. |
 | `src/webhooks/` | Signature verification and every event routing decision, in `route.ts`. |
-| `src/features/` | The work a webhook starts: build, review, replies, CI triage, release notes, issue labels. Runner selection lives in `features/shared/runner.ts`. |
+| `src/features/` | The work a webhook starts, one module each: `build/`, `review/`, `reply/`, `ci-triage/`, `release-notes/`, `issue-labels/`, plus `shared/` (webhook preamble, comment chrome, activity recording, runner selection). |
 | `src/console/` | The console: a route table (`router.ts`), handlers in `routes/`, one view per page in `views/`, shared layout, components and formatting, and the stylesheet and script in `assets/`. |
 | `src/orchestrator/` | Trigger evaluation, the fix run lifecycle, and boot-time cleanup of interrupted runs. |
 | `src/domain/` | Pure logic with no I/O: the policy gate, glob matching, slugs, budget math, the run state machine. The safest place to start. |

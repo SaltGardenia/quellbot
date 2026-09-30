@@ -1,27 +1,38 @@
 /**
- * The feature handlers behind the webhook router. `createFeatures` builds every
- * handler from one deps object and returns the function the webhook route
- * calls for each piece of routed work.
+ * The feature modules behind the webhook router. `createFeatures` builds each
+ * one from the same deps object and returns the function the webhook route
+ * calls for every piece of routed work.
  */
 import type { WebhookWork } from '../webhooks/route.ts';
-import { createWebhookHandlers } from './handlers.ts';
+import { createBuildFeature } from './build/index.ts';
+import { recordPrOutcome } from './build/pr-outcome.ts';
+import { createCiTriageFeature } from './ci-triage/index.ts';
+import { createIssueLabelsFeature } from './issue-labels/index.ts';
+import { createReleaseNotesFeature } from './release-notes/index.ts';
+import { createReplyFeature } from './reply/index.ts';
+import { createReviewFeature } from './review/index.ts';
 import type { FeatureDeps } from './shared/deps.ts';
 
 /** Start one piece of routed work in the background. Never throws. */
 export type StartWork = (work: WebhookWork) => void;
 
 export function createFeatures(deps: FeatureDeps): StartWork {
-  const h = createWebhookHandlers(deps);
+  const build = createBuildFeature(deps);
+  const review = createReviewFeature(deps);
+  const reply = createReplyFeature(deps);
+  const ci = createCiTriageFeature(deps);
+  const release = createReleaseNotesFeature(deps);
+  const labels = createIssueLabelsFeature(deps);
   return (work) => {
     switch (work.kind) {
-      case 'pr_outcome': void h.recordPrOutcome(work.payload); return;
-      case 'review': void h.processPrReview(work.payload, work.reReview); return;
-      case 'pr_reply': void h.processPrCommentReply(work.payload, work.question); return;
-      case 'inline_reply': void h.processReviewCommentReply(work.payload); return;
-      case 'release_notes': void h.processRelease(work.payload); return;
-      case 'ci_triage': void h.processCiFailure(work.payload); return;
-      case 'issue_labels': void h.labelNewIssue(work.payload); return;
-      case 'build': void h.processTrigger(work.event, work.source, work.guidance, work.payload); return;
+      case 'pr_outcome': void recordPrOutcome(deps, work.payload); return;
+      case 'review': void review.review(work.payload, work.reReview); return;
+      case 'pr_reply': void reply.replyInConversation(work.payload, work.question); return;
+      case 'inline_reply': void reply.replyInline(work.payload); return;
+      case 'release_notes': void release.draft(work.payload); return;
+      case 'ci_triage': void ci.triage(work.payload); return;
+      case 'issue_labels': void labels.label(work.payload); return;
+      case 'build': void build.handleTrigger(work.event, work.source, work.guidance, work.payload); return;
     }
   };
 }

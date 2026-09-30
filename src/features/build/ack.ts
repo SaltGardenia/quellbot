@@ -10,6 +10,7 @@
  * Each takes only the calls it makes, so it can be tested on its own.
  */
 import type { GitHubClient, RepoGitHub, RunStore } from '../../ports/index.ts';
+import { renderComment } from '../shared/comment.ts';
 
 /**
  * Post the queued state and remember which comment it is.
@@ -52,7 +53,7 @@ export async function replyAlreadyRunning(
   try {
     await github.createIssueComment(
       issueNumber,
-      `### quellbot\n\nI am already working on this issue, so I did not start a second run. Watch this thread, or follow it in the [console](${consoleUrl}/app/runs).`,
+      renderComment({ body: `I am already working on this issue, so I did not start a second run. Watch this thread, or follow it in the [console](${consoleUrl}/app/runs).` }),
     );
     return true;
   } catch (e) {

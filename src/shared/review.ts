@@ -396,10 +396,16 @@ export function renderProgress(stage: 'start' | 'reading' | 'reviewing', reRevie
 /** The GitHub review verdict a set of findings implies. */
 export type ReviewVerdict = 'approve' | 'request_changes' | 'comment';
 
-/** Decide the verdict: any blocker requests changes; any warning is a comment; otherwise approve. */
-export function verdictFor(findings: Finding[]): ReviewVerdict {
+/**
+ * Decide the verdict. A blocker requests changes. Otherwise a warning, or an
+ * earlier finding still open (`openThreads`, on a re-review), is a comment.
+ * Only when everything is addressed and nothing new was found does it
+ * approve, which is what lets a converging PR end at "Approved" instead of
+ * looping.
+ */
+export function verdictFor(findings: Finding[], openThreads = 0): ReviewVerdict {
   if (findings.some((f) => f.severity === 'blocker')) return 'request_changes';
-  if (findings.some((f) => f.severity === 'warning')) return 'comment';
+  if (openThreads > 0 || findings.some((f) => f.severity === 'warning')) return 'comment';
   return 'approve';
 }
 
