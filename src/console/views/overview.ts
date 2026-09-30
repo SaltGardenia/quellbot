@@ -40,7 +40,9 @@ export function viewOverview(deps: DashboardDeps, login: string, snap: Snapshot,
 
   const services = [
     { icon: 'github', name: 'GitHub App', ok: inst.installed },
-    { icon: 'flydotio', name: 'Fly.io runner', ok: hasRunner(deps, login) },
+    deps.runnerBackend === 'docker'
+      ? { icon: 'terminal', name: 'Docker runner', ok: true }
+      : { icon: 'flydotio', name: 'Fly.io runner', ok: hasRunner(deps, login) },
   ];
   const lanes = accountLanes(deps, login, snap);
   const unhealthy = [...services, ...lanes].filter((x) => !x.ok).length;

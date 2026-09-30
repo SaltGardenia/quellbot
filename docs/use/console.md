@@ -60,7 +60,7 @@ A new account lands here after its first sign-in. It walks through four steps, o
 
 1. **Install the GitHub App** on the repositories quellbot may work in.
 2. **Connect a model**: Claude or Codex, with the connect command or by pasting a key on Connections.
-3. **Connect your Fly.io runner**: paste a Fly access token or use `npx quellbot-connect fly`. If the server already has a runner configured, this step says it is provided by the deployment.
+3. **Connect your Fly.io runner**: paste a Fly access token or use `npx quellbot-connect fly`. If the server already has a runner configured, this step says it is provided by the deployment. On a server that uses the [Docker runner](/deploy/docker#the-docker-runner), the step is called **Runner** and is already done: runs start on the server's own Docker host, so there is nothing to connect.
 4. **Fire your first run**: comment `/build` on an issue in a connected repository.
 
 The step checks are live. If a Fly token verifies but the Fly organization has no payment method, the step says so, since Fly will not start machines without one.

@@ -130,10 +130,13 @@ export interface DashboardDeps {
    */
   repoUrl?: string;
   /**
-   * Whether the deployment configures its own Fly runner, which every account
-   * on the instance uses when it has not connected one of its own.
+   * Whether the deployment runs work for every account itself: the Docker
+   * runner, or a Fly runner of its own that an account uses when it has not
+   * connected one.
    */
   deploymentRunner?: boolean;
+  /** RUNNER_BACKEND, so the console names the runner this deployment really uses. */
+  runnerBackend?: string;
   log?: (m: string) => void;
 }
 

@@ -6,6 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { RunnerTaskRegistry } from '../src/adapters/runner/task-registry.ts';
+import { readDockerSettings } from '../src/config/server-env.ts';
 import { createRunners, type RunnerDeps } from '../src/features/shared/runner.ts';
 import { CodexWritebackSlots } from '../src/server/codex-writeback.ts';
 import { TenantStore } from '../src/tenant/store.ts';
@@ -19,6 +20,7 @@ function deps(over: Partial<RunnerDeps> = {}): RunnerDeps & { tenant: TenantStor
     publicUrl: 'https://quellbot.example.com',
     runnerTasks: new RunnerTaskRegistry(),
     codexWriteback: new CodexWritebackSlots(),
+    log: () => {},
     ...over,
   } as RunnerDeps & { tenant: TenantStore };
 }
@@ -47,4 +49,22 @@ test('runner: a prompt run needs an https public URL, since the machine calls ba
   const complete = { apiToken: 't', app: 'a', image: 'i' };
   assert.equal(createRunners(deps({ deploymentFly: complete, publicUrl: 'http://localhost:8788' })).promptRun('acme', 'acme/app', 'claude'), null);
   assert.equal(typeof createRunners(deps({ deploymentFly: complete })).promptRun('acme', 'acme/app', 'claude'), 'function');
+});
+
+test('runner: when prompt runs are off, the reason names what to fix', () => {
+  const complete = { apiToken: 't', app: 'a', image: 'i' };
+  assert.equal(createRunners(deps({ deploymentFly: complete })).offReason('acme', 'acme/app'), null);
+  assert.match(createRunners(deps()).offReason('acme', 'acme/app')!, /no Fly runner connected/);
+  assert.match(createRunners(deps({ deploymentFly: complete, publicUrl: 'http://localhost:8788' })).offReason('acme', 'acme/app')!, /must be https/);
+  assert.match(createRunners(deps({ runnerBackend: 'kubernetes' })).offReason('acme', 'acme/app')!, /RUNNER_BACKEND=kubernetes/);
+
+  const docker = { ...readDockerSettings({}) };
+  const onHost = createRunners(deps({ runnerBackend: 'docker', docker, runnerCallbackUrl: 'http://quellbot:8080' }));
+  assert.equal(onHost.offReason('acme', 'acme/app'), null);
+  assert.equal(typeof onHost.promptRun('acme', 'acme/app', 'claude'), 'function');
+  const publicHttp = createRunners(deps({ runnerBackend: 'docker', docker, publicUrl: 'http://quellbot.example.com' }));
+  assert.equal(publicHttp.promptRun('acme', 'acme/app', 'claude'), null);
+  assert.match(publicHttp.offReason('acme', 'acme/app')!, /RUNNER_CALLBACK_URL/);
+  const badHost = createRunners(deps({ runnerBackend: 'docker', docker: { ...docker, host: 'ssh://me@host' } }));
+  assert.match(badHost.offReason('acme', 'acme/app')!, /DOCKER_HOST/);
 });

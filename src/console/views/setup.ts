@@ -68,7 +68,11 @@ export function viewSetup(deps: DashboardDeps, login: string, snap: Snapshot, in
 
   const frow = (n: number, text: string, action: string) =>
     `<div class="frow"><span class="n">${n}</span><span class="t">${text}</span>${action ? `<span class="a">${action}</span>` : ''}</div>`;
-  const flyStep = step(2, 'Connect your Fly.io runner',
+  // On a Docker deployment the runner is the server's own host: nothing to connect.
+  const flyStep = deps.runnerBackend === 'docker' ? step(2, 'Runner',
+    "Every run starts a throwaway container on this server's Docker host, and the container is removed when the run ends.",
+    'This deployment runs work in Docker containers on its own host, so there is nothing to connect.',
+    '') : step(2, 'Connect your Fly.io runner',
     'Why an org token? quellbot creates the sandbox app in your org and destroys each machine when the run ends. Your compute, your isolation.',
     fly ? `Connected &middot; sandbox app <code>${escapeHtml(fly.app)}</code>.` : deps.deploymentRunner ? 'Provided by this deployment. Connect your own to use it instead.' : '',
     `<p class="sbodyp">Your repository is only ever cloned into a throwaway machine in your own Fly.io account, and it is destroyed when the run ends.</p>

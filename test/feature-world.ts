@@ -42,6 +42,9 @@ export class ScriptedRunners implements Runners {
   resolve(): RunnerResolution {
     return this.resolution;
   }
+  offReason(): string | null {
+    return this.resolution.ok ? null : 'no runner connected';
+  }
   promptRun(_account: string, _repo: string, lane: LaneId, clone?: PromptCall['clone']) {
     if (!this.resolution.ok) return null;
     return async (_cred: unknown, model: string, system: string, user: string): Promise<EngineResult | null> => {

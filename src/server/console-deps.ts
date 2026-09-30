@@ -45,6 +45,7 @@ export function createConsoleDeps(w: ConsoleWiring): DashboardDeps {
     verifyInstall: createInstallCheck({ github: w.github, tenant, clock }),
     flyDefaults: config.consoleFlyDefaults,
     deploymentRunner: hasDeploymentRunner(config),
+    runnerBackend: config.runnerBackend,
     repoUrl: config.repoUrl,
     listModels: () => {
       const s = credential.isConfigured() ? credential.secret() : null;

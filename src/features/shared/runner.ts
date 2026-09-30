@@ -74,6 +74,11 @@ export interface Runners {
   ): EngineRun | null;
   /** A fix-run backend on a resolved runner. */
   fixRunner(runner: ResolvedRunner, input: FixRunInput): RunnerBackend;
+  /**
+   * Why no prompt run is available for this repository, in words an operator
+   * can act on, or null when one is.
+   */
+  offReason(accountLogin: string, repoFullName: string): string | null;
 }
 
 export interface RunnerDeps {
@@ -187,6 +192,19 @@ export function createRunners(deps: RunnerDeps): Runners {
 
   return {
     resolve,
+
+    offReason(accountLogin, repoFullName) {
+      const r = resolve(accountLogin, repoFullName);
+      if (!r.ok) {
+        if (r.reason === 'unknown_backend') return `RUNNER_BACKEND=${deps.runnerBackend} is not a runner quellbot knows`;
+        if (deps.runnerBackend === 'docker') return 'the Docker runner is not set up (DOCKER_HOST is not an address quellbot can use)';
+        return deps.tenant.resolveFly(accountLogin, repoFullName) ? 'the Fly runner is missing its app or image' : 'no Fly runner connected';
+      }
+      if (callbackBaseFor(r.backend, callbackUrl)) return null;
+      return r.backend === 'docker'
+        ? `runner containers cannot call back to ${callbackUrl} (set RUNNER_CALLBACK_URL to https, or to an address on this host)`
+        : `Fly Machines cannot call back to ${callbackUrl} (it must be https)`;
+    },
 
     promptRun(accountLogin, repoFullName, lane, clone) {
       const r = resolve(accountLogin, repoFullName);

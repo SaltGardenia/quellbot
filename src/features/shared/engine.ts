@@ -24,14 +24,13 @@ export interface EngineContext {
 
 /** Null means the feature is off for this repo: no credential, or no runner. */
 export async function resolveEngine(
-  deps: Pick<FeatureDeps, 'tenant' | 'credential' | 'runners' | 'config'>,
+  deps: Pick<FeatureDeps, 'tenant' | 'credential' | 'runners'>,
   github: Pick<RepoGitHub, 'getFileText'>,
   accountLogin: string,
   repoFullName: string,
   baseRef?: string,
 ): Promise<EngineContext | null> {
   const { tenant, credential, runners } = deps;
-  const { runnerBackend } = deps.config;
   const lane = tenant.getLane(accountLogin, repoFullName);
   let cred: EngineCred;
   let model: string;
@@ -61,10 +60,9 @@ export async function resolveEngine(
   // that the model runs here instead.
   const onRunner = runners.promptRun(accountLogin, repoFullName, lane);
   if (!onRunner) {
-    if (runnerBackend === 'fly-machines') console.log(`[review] ${repoFullName} has no Fly runner (or PUBLIC_URL is not https); compute features are off for it`);
     // Loud on purpose: a feature that is silently off has to be visible in the
     // logs to be fixed.
-    const why = runnerBackend !== 'fly-machines' ? `runner backend is ${runnerBackend}` : tenant.resolveFly(accountLogin, repoFullName) ? 'runner config incomplete (image or public url)' : 'no Fly runner connected';
+    const why = runners.offReason(accountLogin, repoFullName) ?? 'no runner';
     console.error(`[placement] OFF account=@${accountLogin} repo=${repoFullName} lane=${lane} reason=${why}`);
     return null;
   }

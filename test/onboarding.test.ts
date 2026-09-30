@@ -54,3 +54,19 @@ test('setup: an account on the deployment runner is not asked to connect its own
   assert.doesNotMatch(overview.body, /connect a Fly\.io runner/);
   assert.doesNotMatch(overview.body, /href="\/app\/setup"/, 'setup is finished, so it leaves the nav');
 });
+
+test('setup: a Docker deployment names its runner and asks nobody to connect Fly', async () => {
+  const tenant = withAccount('solo');
+  tenant.setAccountCredential('solo', 'anthropic_api_key', 'sk-ant-test');
+  const deps = { ...makeDeps(tenant, { install: { installed: true, repos: ['a/b'], detail: '' } }), deploymentRunner: true, runnerBackend: 'docker' };
+
+  const setup = fakeRes();
+  await handleDashboard(fakeReq('GET', '/app/setup', { login: 'solo' }), setup, deps);
+  assert.ok(setup.body.includes('runs work in Docker containers on its own host'));
+  assert.doesNotMatch(setup.body, /Connect your Fly\.io runner|Provided by this deployment/);
+
+  const overview = fakeRes();
+  await handleDashboard(fakeReq('GET', '/app', { login: 'solo' }), overview, deps);
+  assert.ok(overview.body.includes('Docker runner'));
+  assert.doesNotMatch(overview.body, /Fly\.io runner/);
+});
