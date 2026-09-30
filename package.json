@@ -8,6 +8,7 @@
   "engines": {
     "node": ">=22"
   },
+  "packageManager": "pnpm@12.3.4",
   "bin": {
     "quellbot": "./src/cli/init.ts"
   },
@@ -36,10 +37,5 @@
   "dependencies": {
     "postgres": "^3.4.9",
     "yaml": "^2.9.0"
-  },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "esbuild"
-    ]
   }
 }
