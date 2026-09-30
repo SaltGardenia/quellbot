@@ -1,0 +1,131 @@
+# Review benchmark
+
+How good is quellbot's pull-request review? This page reports a first, honest number on a public benchmark, explains exactly how it was measured and where the method differs from the official one, and shows how to reproduce it.
+
+The short version: on a 20-PR sample of AACR-Bench, quellbot's reviewer scored an F1 of about 26 to 27%, with precision around 43% and recall around 19%. That is in the same range as the best published result on this benchmark, but the sample is small and the judge model differs from Alibaba's, so treat it as a first reading, not a ranking.
+
+## The benchmark
+
+[AACR-Bench](https://github.com/alibaba/aacr-bench) is a code-review benchmark published by Alibaba ([paper](https://arxiv.org/abs/2601.19494), [dataset](https://huggingface.co/datasets/Alibaba-Aone/aacr-bench)). It has 200 real pull requests from 50 open-source projects in 10 languages (C, C++, C#, Go, Java, JavaScript, PHP, Python, Rust, TypeScript). Each PR comes with review comments that senior engineers verified over several rounds: 1,505 of them are marked correct and form the ground truth. Each one has a file, a line range, a category (code defect, maintainability and readability, performance, security) and the context level it needs (the diff alone, the whole file, or the wider repository).
+
+The dataset gives each PR as a GitHub URL plus two commits. The code under review is the change between them.
+
+### How a review is scored
+
+The official evaluator (`evaluation/judge.py` and `evaluate.py` in the AACR-Bench repository) matches each ground-truth comment against the reviewer's comments in four stages:
+
+1. same file,
+2. same side of the diff,
+3. line ranges that overlap or are at most one line apart,
+4. an LLM judge that answers "yes" when the two comments "express the same concern or suggestion".
+
+A reviewer comment can satisfy at most one ground-truth comment. Then, over all PRs together:
+
+- **Precision** = matched comments / comments the reviewer wrote
+- **Recall** = matched comments / ground-truth comments
+- **F1** = the harmonic mean of the two
+
+Stopping after stage 3 gives the "line" precision and recall, which only check that the reviewer commented in the right place.
+
+## What we ran
+
+The harness is `scripts/bench/aacr.ts`. For each sampled PR it:
+
+1. fetches the PR title and description, and the diff between the two commits (from their merge base, the same `base...head` range the official reviewers use) from the GitHub API;
+2. rebuilds what the production review path hands the reviewer: the diff in the same framing, the linked issue if the description closes one, the repository's `AGENTS.md` or `CLAUDE.md`, and the full text of the changed files when the PR is small enough. It uses the production helpers for this (`collectDiff` in `src/features/shared/diff.ts` and `buildReviewExtras` in `src/features/review/context.ts`), so the reviewer's input matches what it gets on a real PR;
+3. calls the real `reviewDiff` from `src/shared/review.ts` with the real prompts from `prompts/`, so large PRs are split into parts and merged exactly as they are in production;
+4. runs the model through the local `claude` CLI with the flags the sandbox uses for a review (JSON output, 12 turns, every tool denied, the review prompt appended to the system prompt), plus flags that keep the developer's own settings, MCP servers and `CLAUDE.md` files out of the call;
+5. scores the findings with a TypeScript port of the official matching code (`scripts/bench/aacr-score.ts`, covered by `test/aacr-score.test.ts`), using the official judge prompt word for word and the official rule for reading its answer.
+
+Each finding becomes one reviewer comment: its file, its line range (`line` to `endLine`), the right-hand side of the diff, and its note. A finding with no line is compared anywhere in its file, as the official code does.
+
+### The sample
+
+20 of the 200 PRs, two per language, drawn at random within each language with seed 1. Together they carry 118 of the 1,505 ground-truth comments.
+
+We ran the sample twice:
+
+- **Claude Opus 4.6**, the model behind Alibaba's best published result, so the two can sit side by side;
+- **Claude Sonnet 5**, quellbot's default model.
+
+The judge was Claude Sonnet 5 in both runs.
+
+## Results
+
+| Reviewer | Model | PRs | F1 | Precision | Recall | Line precision | Line recall | Avg time | Avg tokens (in / out) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| quellbot | Claude Opus 4.6 | 20 | **27.1%** | 44.2% (23/52) | 19.5% (23/118) | 53.8% | 23.7% | 86 s | 26K / 4K |
+| quellbot | Claude Sonnet 5 | 20 | **25.8%** | 42.3% (22/52) | 18.6% (22/118) | 67.3% | 29.7% | 102 s | 80K / 11K |
+| Open Code Review 1.3.1 | Claude Opus 4.6 | 200 | 25.1% | 33.9% (301/889) | 20.0% (301/1505) | | | 1 m 23 s | 375K / 10K |
+| Open Code Review 1.8.7 | Qwen3.8-Max | 200 | 23.0% | 33.9% (262/774) | 17.4% (262/1505) | | | 5 m 14 s | 303K / 32K |
+| Open Code Review 1.3.1 | Claude Opus 4.8 | 200 | 17.9% | 37.8% (176/465) | 11.7% (176/1505) | | | 1 m 6 s | 342K / 11K |
+| Claude Code 2.1.169 | Claude Opus 4.8 | 200 | 14.1% | 15.9% (191/1200) | 12.7% (191/1505) | | | 5 m 38 s | 2,039K / 23K |
+| Claude Code 2.1.169 | Claude Opus 4.6 | 200 | 11.6% | 7.2% (435/5980) | 28.9% (435/1505) | | | 13 m 6 s | 5,603K / 60K |
+
+The last five rows are Alibaba's published numbers from the [Open Code Review README](https://github.com/alibaba/open-code-review#benchmark), over all 200 PRs. Alibaba does not publish line-level figures or name its judge model.
+
+### How much to trust these numbers
+
+Not much yet, for four reasons.
+
+- **The sample is small.** A bootstrap over the 20 PRs gives these 95% intervals:
+
+  | Model | F1 | Precision | Recall |
+  | --- | --- | --- | --- |
+  | Opus 4.6 | 19% to 34% | 36% to 55% | 13% to 27% |
+  | Sonnet 5 | 17% to 34% | 26% to 58% | 13% to 26% |
+
+  Both runs overlap Alibaba's best result, and they overlap each other. One PR (lvgl #8689) carries 33 of the 118 ground-truth comments, so it moves the totals a lot.
+- **The judge is different.** The official evaluator calls whatever OpenAI-compatible model you configure (temperature 0.7, thinking off) and Alibaba does not say which one it used. We used Claude Sonnet 5 through the CLI with the same prompt and the same answer parsing. A stricter or looser judge moves precision and recall together.
+- **The reviewers see different inputs.** The official reviewers run as agents in a checkout of the repository and can read any file. quellbot's reviewer, by design, gets the diff and, for small PRs, the changed files in full, with no tools. That is the product as it runs today, so it is the right thing to measure, but it is not the same task.
+- **Ground truth is incomplete.** Several "unmatched" quellbot findings are real bugs the annotators did not list (see below). Precision here is a lower bound on how often a finding is worth reading.
+
+Other differences from the official method, all small: praise notes are left out (quellbot posts at most one, never on a line, and it is not an issue report; there were 4 in the Opus run and 1 in the Sonnet run); a review that fails counts as a review with no findings (one Opus review failed, see below); there is no CI section and no `quellbot.yml`, so the defaults apply; time is wall-clock per PR including the GitHub fetches, with three PRs running at once; input tokens count fresh, cache-read and cache-write tokens, as the official evaluator does for Claude, and include roughly 13K tokens of the CLI's own system prompt per call.
+
+## Where the reviewer misses
+
+Recall by the ground truth's own labels, Opus 4.6 run:
+
+| Category | Found | Of |
+| --- | --- | --- |
+| Code defect | 15 | 55 |
+| Security vulnerability | 2 | 6 |
+| Maintainability and readability | 5 | 45 |
+| Performance | 1 | 12 |
+
+| Context needed | Found | Of |
+| --- | --- | --- |
+| The diff alone | 15 | 58 |
+| The whole file | 7 | 44 |
+| The wider repository | 1 | 16 |
+
+The Sonnet 5 run looks the same: 14 of 55 defects, 4 of 6 security issues, 4 of 45 maintainability comments, 0 of 12 performance comments.
+
+Three patterns stand out in the findings themselves.
+
+1. **Maintainability and performance suggestions are mostly skipped, on purpose.** The review prompt asks for "a few decisive findings over many shallow ones" and to "skip trivial taste". The ground truth is full of exactly those suggestions, for example "change `edge_thresh_label` to a `const char*` pointer to avoid unnecessary copying" or "the checkpoint comment is overly verbose; restructure it using bullet points". quellbot finds 1 in 4 code defects but about 1 in 10 of these. This is the largest block of missed recall, and it is a deliberate trade-off: a noisier prompt would raise recall and lower precision, which is how the Claude Code rows above reach 29% recall at 7% precision.
+2. **Unmatched findings are often real issues the ground truth does not list.** In facebook/react #33059 the reviewer flagged an `it.only(...)` left in the test file, which silently skips every other test in the file; it is there at the reviewed commit and is not in the ground truth. In openai/codex #3212 it flagged that `store` was removed from two test struct literals although the struct still has the field, a compile error; also not in the ground truth. Both count as false positives here. On the other side, a handful of genuine false positives are style nits the ground truth rightly ignores, such as "file does not end with a newline" three times in one lvgl PR.
+3. **Right place, different framing.** In the Opus run, 8 ground-truth comments had a quellbot finding at the right lines that the judge did not accept as the same concern. In gofr-dev/gofr #1617 both the annotator and quellbot flagged the JetStream failure path in the connection retry loop (lines 83 to 91); the annotator framed it as "`connManager` is not reset, so `checkClient()` wrongly reports healthy" and quellbot as "the open NATS connection leaks", and the judge scored them as different issues. The gap between line precision and semantic precision (54% against 44% for Opus, 67% against 42% for Sonnet) is the size of this effect.
+
+Two more observations:
+
+- **Repository-level issues are mostly out of reach.** Only 1 of the 16 comments that need the wider repository was found by Opus 4.6, and 3 by Sonnet 5. quellbot's reviewer sees only the diff and, for small PRs, the changed files, so it cannot see a caller in another file.
+- **One review failed outright.** On n8n-io/n8n #15057 (Opus 4.6) the model returned JSON with a raw control character inside a string, `JSON.parse` rejected it, and the review returned nothing. quellbot retries once when the reply has no JSON at all, but not when the JSON is malformed. In production this PR would have received a "could not reach the model" comment. All 12 of that PR's ground-truth comments count as missed in the Opus run; the Sonnet 5 review of the same PR succeeded.
+
+## Reproduce it
+
+You need Node 22 to 24, the `claude` CLI signed in, and read access to GitHub (`GITHUB_TOKEN`, or a signed-in `gh`). The run bills whatever account `claude` is signed in to: the 20-PR sample above cost about $5 at list prices per model for the reviews (as reported by the CLI), plus a few dozen short judge calls.
+
+```bash
+# the Opus 4.6 run
+node --experimental-transform-types scripts/bench/aacr.ts \
+  --sample 20 --seed 1 --model claude-opus-4-6 --judge-model claude-sonnet-5 \
+  --concurrency 3 --out ./aacr-opus-4-6
+
+# the default model (Sonnet 5), same sample
+node --experimental-transform-types scripts/bench/aacr.ts --sample 20 --seed 1 --out ./aacr-sonnet-5
+```
+
+The dataset is downloaded from Hugging Face on first use (or pass `--data dataset.json`). The results directory holds one JSON file per PR (findings, tokens, cost, time) and `summary.json` with every ground-truth comment and what it matched. Runs resume: a PR that already has a result file is not reviewed again, so if the CLI hits a usage limit the harness stops cleanly and a rerun picks up where it left off. `--score-only` rescores existing results, and the judge's answers are cached, so rescoring is free. `--prs <url>,<url>` reviews specific PRs, and `--sample 200` runs the whole benchmark.
+
+The numbers vary from run to run, because the reviewer and the judge are both sampled models.

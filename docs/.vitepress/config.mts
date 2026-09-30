@@ -73,6 +73,7 @@ const sidebar: DefaultTheme.SidebarItem[] = [
       { text: 'How a run works', link: '/understand/how-a-run-works' },
       { text: 'Security model', link: '/understand/security' },
       { text: 'Prompt design', link: '/understand/prompts' },
+      { text: 'Review benchmark', link: '/understand/benchmark' },
       { text: 'Known limitations', link: '/understand/limitations' },
     ],
   },
