@@ -5,7 +5,7 @@
  * (unguessable, checked in constant time); there is no session or cookie, and
  * the prompt carries no credential.
  */
-import type { RunnerTaskRegistry } from '../../adapters/runner/prompt-runner.ts';
+import type { RunnerTaskRegistry } from '../../adapters/runner/task-registry.ts';
 import type { CodexWritebackSlots } from '../../server/codex-writeback.ts';
 import { normalizeCodexAuthJson } from '../../shared/codex-cli.ts';
 import type { TenantStore } from '../../tenant/store.ts';

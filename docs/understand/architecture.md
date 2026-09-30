@@ -20,3 +20,37 @@ flowchart TB
 ```
 
 This page explains each part, why the control plane never runs model work itself, and how the pieces talk to each other.
+
+## Runners
+
+A runner is where agent work happens. For every run the control plane starts a fresh sandbox from the sandbox image (`sandbox/Dockerfile`), and the sandbox is removed when the run ends. `RUNNER_BACKEND` picks where sandboxes start; every backend speaks the same protocol, so the only thing that differs between them is how a sandbox is started, watched and removed.
+
+The protocol has two kinds of run:
+
+- **A prompt run** (plan, review, reply, CI triage, release notes, issue labels) registers its prompt with the control plane under a random id and a short-lived token, then starts a sandbox whose environment holds the model credential and two URLs. The sandbox fetches its prompt from `TASK_URL`, runs the model CLI, and posts the answer to `RESULT_URL`. Both URLs carry the token, which is checked in constant time and stops working when the run settles or times out. The prompt never carries a credential, and a planning run also gets a clone token so the agent can read the code.
+- **A fix run** (build) starts a sandbox with the issue, the plan and a short-lived installation token in its environment. The sandbox clones the repository, runs the agent and pushes to a quarantine branch. The control plane then reads that branch back through its own GitHub client and runs the policy gate before any pull request is opened.
+
+Either kind of run on a ChatGPT sign-in may rotate its refresh token inside the sandbox, so the sandbox also gets a one-use `CODEX_WRITEBACK_URL` to return the rotated sign-in to; without it the stored token would be spent and the next run would fail.
+
+```mermaid
+sequenceDiagram
+  participant CP as Control plane
+  participant B as Backend
+  participant S as Sandbox
+  CP->>CP: register the task (id + token)
+  CP->>B: start a sandbox (image, env, limits)
+  B->>S: create and start
+  S->>CP: GET TASK_URL
+  CP-->>S: the prompt
+  S->>S: run the model CLI with your credential
+  S->>CP: POST RESULT_URL
+  CP->>B: remove the sandbox
+```
+
+While a prompt run waits, the control plane checks on its sandbox. A sandbox that exits or disappears without answering ends the run at once instead of holding it until the timeout.
+
+| Backend | `RUNNER_BACKEND` | How a sandbox starts |
+| --- | --- | --- |
+| Fly.io (recommended) | `fly-machines` (default) | An `auto_destroy` Fly Machine, created through the Machines API in the Fly app you connect. See [Deploy on Fly.io](/deploy/fly). |
+
+The code lives in `src/adapters/runner/`: `sandbox-runner.ts` is the protocol, `fix-backend.ts` reads a fix back, `task-registry.ts` holds the in-flight prompt tasks, and one file per backend does the starting. `src/features/shared/runner.ts` picks the backend and its settings.

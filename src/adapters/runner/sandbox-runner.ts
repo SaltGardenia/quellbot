@@ -1,0 +1,222 @@
+/**
+ * The runner protocol, written once for every backend.
+ *
+ * A {@link SandboxRunner} turns a fix or a prompt task into one sandbox start
+ * on its {@link SandboxBackend} and owns everything around it that must not
+ * differ between Fly and Docker:
+ *
+ * - the environment the sandbox image reads (see `sandbox/entrypoint.sh`),
+ *   with the run inputs set after any per-repository env so a repository's
+ *   configured variables can never replace them;
+ * - the prompt task: registered here with a short-lived per-run token, fetched
+ *   by the sandbox from TASK_URL, answered to RESULT_URL;
+ * - the codex writeback slot, so a ChatGPT sign-in the run rotates comes back;
+ * - watching the sandbox, so one that dies without answering fails fast, and
+ *   removing it however the run ended.
+ *
+ * Secrets travel only in the sandbox env handed to the backend's create call;
+ * the task payload a sandbox fetches carries no credential.
+ */
+import type {
+  FixExit,
+  FixTask,
+  PromptResult,
+  PromptTask,
+  Runner,
+  RunnerModelAuth,
+  SandboxBackend,
+  SandboxHandle,
+  SandboxResources,
+} from '../../ports/index.ts';
+import type { CodexWritebackSlots } from '../../server/codex-writeback.ts';
+import { codexTimeoutMs } from '../../shared/codex-cli.ts';
+import type { RunnerTaskRegistry } from './task-registry.ts';
+
+/** One shared vCPU and 1 GB, the size every run has used on Fly. */
+export const DEFAULT_SANDBOX_RESOURCES: SandboxResources = { cpus: 1, memoryMb: 1024 };
+
+/** The model budget of a claude prompt run when the caller names none. */
+const CLAUDE_PROMPT_TIMEOUT_MS = 280_000;
+
+/** Room for the sandbox to boot and call back, beyond the model's own budget. */
+const PROMPT_ALLOWANCE_MS = 45_000;
+
+/** The quarantine branch a fix for this issue is pushed to. */
+export function fixBranch(issueNumber: number): string {
+  return `quellbot/issue-${issueNumber}`;
+}
+
+/** The env carrying the lane and the credential, the same for fix and prompt runs. */
+export function modelAuthEnv(auth: Pick<RunnerModelAuth, 'lane' | 'cred'>): Record<string, string> {
+  const { lane, cred } = auth;
+  if (lane === 'codex') return { LANE: 'codex', CODEX_AUTH_KIND: cred.kind, CODEX_AUTH_SECRET: cred.secret };
+  return cred.kind === 'anthropic_api_key'
+    ? { LANE: 'claude', ANTHROPIC_API_KEY: cred.secret }
+    : { LANE: 'claude', CLAUDE_CODE_OAUTH_TOKEN: cred.secret };
+}
+
+export interface SandboxRunnerOptions {
+  backend: SandboxBackend;
+  /** The sandbox image every run starts from. */
+  image: string;
+  tasks: RunnerTaskRegistry;
+  codexWriteback: Pick<CodexWritebackSlots, 'create'>;
+  /**
+   * The base URL a sandbox reaches the control plane at, or null when there is
+   * none it can use. Without one a fix still runs (it reports back by pushing
+   * a branch) but cannot return a rotated codex sign-in, and a prompt run
+   * cannot run at all.
+   */
+  callbackBase: string | null;
+  resources?: SandboxResources | undefined;
+  /** How often a prompt run checks its sandbox is still alive (default 4000ms). */
+  pollIntervalMs?: number | undefined;
+  log?: ((m: string) => void) | undefined;
+}
+
+export class SandboxRunner implements Runner {
+  private readonly log: (m: string) => void;
+  private readonly base: string | null;
+
+  constructor(private readonly opts: SandboxRunnerOptions) {
+    this.log = opts.log ?? ((m) => console.log(m));
+    this.base = opts.callbackBase ? opts.callbackBase.replace(/\/+$/, '') : null;
+  }
+
+  /**
+   * A slot for a run to return a rotated ChatGPT OAuth chain. A run can
+   * outlive its access token, and a rotation that dies with the sandbox leaves
+   * the stored refresh token spent, so the NEXT run would fail and force a
+   * reconnect. Only a codex run on a ChatGPT sign-in rotates.
+   */
+  private writebackEnv(accountLogin: string, auth: RunnerModelAuth): Record<string, string> {
+    if (auth.lane !== 'codex' || auth.cred.kind !== 'chatgpt_token' || !this.base) return {};
+    const slot = this.opts.codexWriteback.create(accountLogin, auth.cred.secret);
+    return { CODEX_WRITEBACK_URL: `${this.base}/runner/codex-auth/${slot.id}?token=${slot.token}` };
+  }
+
+  private get resources(): SandboxResources {
+    return this.opts.resources ?? DEFAULT_SANDBOX_RESOURCES;
+  }
+
+  async startFix(task: FixTask): Promise<FixExit> {
+    const { run } = task;
+    const env: Record<string, string> = {
+      // Tenant-supplied env goes FIRST so the fixed run vars below always win:
+      // a repo's configured env can never overwrite CLONE_TOKEN, REPO,
+      // BASE_BRANCH, the model token or the writeback URL.
+      ...(task.extraEnv ?? {}),
+      REPO: run.repoFullName,
+      BASE_BRANCH: run.baseBranch,
+      RESULT_BRANCH: fixBranch(run.issue.number),
+      ISSUE_NUMBER: String(run.issue.number),
+      ISSUE_TITLE: run.issue.title,
+      ISSUE_BODY: run.issue.body ?? '',
+      GUIDANCE: run.guidance ?? '',
+      PLAN: run.plan ?? '',
+      MODEL: run.model,
+      CLONE_TOKEN: task.cloneToken,
+      ...modelAuthEnv(task),
+      ...(task.lane === 'codex' && task.effort ? { EFFORT: task.effort } : {}),
+      ...this.writebackEnv(task.accountLogin, task),
+    };
+    // A start failure throws to the caller, which records the run as failed.
+    const sandbox = await this.opts.backend.start({
+      image: this.opts.image,
+      env,
+      resources: this.resources,
+      timeoutMs: Math.max(1_000, task.deadline.getTime() - Date.now()),
+      label: `${run.repoFullName}#${run.issue.number}`,
+    });
+    try {
+      await sandbox.waitForExit(task.deadline);
+      return { exited: true };
+    } catch (err) {
+      const error = (err as Error).message.slice(0, 200);
+      this.log(`  [${this.opts.backend.name}] error: ${error}`);
+      return { exited: false, error };
+    } finally {
+      await sandbox.destroy();
+    }
+  }
+
+  async startPrompt(task: PromptTask): Promise<PromptResult | null> {
+    if (!this.base) return null; // the sandbox could not fetch its prompt or answer
+    const { tasks, backend } = this.opts;
+    // Match the lane's own budget. For codex that follows the effort tier, so a
+    // high-effort run is not killed mid-thought by a claude-sized cap.
+    const modelTimeout = task.timeoutMs ?? (task.lane === 'codex' ? codexTimeoutMs(task.effort) : CLAUDE_PROMPT_TIMEOUT_MS);
+    const budget = modelTimeout + PROMPT_ALLOWANCE_MS;
+    const { id, token, wait } = tasks.create(
+      {
+        lane: task.lane,
+        model: task.model,
+        ...(task.effort ? { effort: task.effort } : {}),
+        systemPrompt: task.systemPrompt,
+        userPrompt: task.userPrompt,
+      },
+      budget,
+    );
+    const env: Record<string, string> = {
+      ...(task.extraEnv ?? {}),
+      // 'plan' is 'prompt' plus a repo checkout: same task fetch, same result
+      // callback, same credential handling, with the agent given the code.
+      MODE: task.repo ? 'plan' : 'prompt',
+      ...(task.repo ? { REPO: task.repo.fullName, BASE_BRANCH: task.repo.baseBranch, CLONE_TOKEN: task.repo.cloneToken } : {}),
+      TASK_URL: `${this.base}/runner/task/${id}?token=${token}`,
+      RESULT_URL: `${this.base}/runner/result/${id}?token=${token}`,
+      ...modelAuthEnv(task),
+      ...this.writebackEnv(task.accountLogin, task),
+    };
+    let sandbox: SandboxHandle;
+    try {
+      sandbox = await backend.start({ image: this.opts.image, env, resources: this.resources, timeoutMs: budget, label: `prompt task ${id.slice(0, 8)}` });
+    } catch (e) {
+      this.log(`[runner] ${backend.name} sandbox start failed: ${(e as Error).message.slice(0, 160)}`);
+      tasks.cancel(id);
+      return null;
+    }
+    const watching = { settled: false };
+    void this.watch(sandbox, id, budget, watching);
+    const result = await wait; // settles on the sandbox's callback, its exit, or the timeout
+    watching.settled = true;
+    // Best-effort cleanup; the backend removes a sandbox that exits on its own.
+    void sandbox.destroy();
+    if (!result || !result.text) {
+      this.log(`[runner] task ${id.slice(0, 8)} returned no result`);
+      return null;
+    }
+    return {
+      text: result.text,
+      ...(result.usage ? { usage: result.usage } : {}),
+      ...(typeof result.costUsd === 'number' ? { costUsd: result.costUsd } : {}),
+    };
+  }
+
+  /**
+   * Watch a prompt run's sandbox. A stale image, a pull failure or a crash
+   * means the callback never comes, and one review makes several sequential
+   * calls, so waiting out the full timeout each time would stall for many
+   * minutes. A sandbox that has exited, or that the backend can no longer
+   * find, settles the task with no result. Two consecutive "missing" reads
+   * are needed, so a backend that briefly cannot see a sandbox it just created
+   * does not cancel a healthy run.
+   */
+  private async watch(sandbox: SandboxHandle, taskId: string, budget: number, watching: { settled: boolean }): Promise<void> {
+    const pollMs = this.opts.pollIntervalMs ?? 4000;
+    const stopAt = Date.now() + budget;
+    let missing = 0;
+    while (!watching.settled && Date.now() < stopAt) {
+      await new Promise((r) => { const t = setTimeout(r, pollMs); (t as { unref?: () => void }).unref?.(); });
+      if (watching.settled) return;
+      const status = await sandbox.status();
+      if (status === 'missing') {
+        if (++missing >= 2) { this.opts.tasks.cancel(taskId); return; }
+        continue;
+      }
+      missing = 0;
+      if (status === 'exited') { this.opts.tasks.cancel(taskId); return; }
+      // running, or unknown this time: keep waiting for the callback
+    }
+  }
+}

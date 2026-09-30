@@ -5,7 +5,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { RunnerTaskRegistry } from '../src/adapters/runner/prompt-runner.ts';
+import { RunnerTaskRegistry } from '../src/adapters/runner/task-registry.ts';
 import { createRunners, type RunnerDeps } from '../src/features/shared/runner.ts';
 import { CodexWritebackSlots } from '../src/server/codex-writeback.ts';
 import { TenantStore } from '../src/tenant/store.ts';
@@ -25,15 +25,15 @@ function deps(over: Partial<RunnerDeps> = {}): RunnerDeps & { tenant: TenantStor
 
 test('runner: the deployment runner serves an account that connected none', () => {
   const r = createRunners(deps({ deploymentFly: { apiToken: 'dep', app: 'dep-app', image: 'dep-img' } }));
-  assert.deepEqual(r.resolve('acme', 'acme/app'), { ok: true, fly: { apiToken: 'dep', app: 'dep-app', image: 'dep-img' } });
+  assert.deepEqual(r.resolve('acme', 'acme/app'), { ok: true, backend: 'fly-machines', fly: { apiToken: 'dep', app: 'dep-app', image: 'dep-img' } });
 });
 
 test('runner: an account connection wins over the deployment, and a repo override over both', () => {
   const d = deps({ deploymentFly: { apiToken: 'dep', app: 'dep-app', image: 'dep-img' } });
   d.tenant.setAccountFly('acme', 'acct-token', 'acct-app', 'acct-img');
   const r = createRunners(d);
-  assert.deepEqual(r.resolve('acme', 'acme/app'), { ok: true, fly: { apiToken: 'acct-token', app: 'acct-app', image: 'acct-img' } });
-  assert.deepEqual(r.resolve('other', 'other/app'), { ok: true, fly: { apiToken: 'dep', app: 'dep-app', image: 'dep-img' } });
+  assert.deepEqual(r.resolve('acme', 'acme/app'), { ok: true, backend: 'fly-machines', fly: { apiToken: 'acct-token', app: 'acct-app', image: 'acct-img' } });
+  assert.deepEqual(r.resolve('other', 'other/app'), { ok: true, backend: 'fly-machines', fly: { apiToken: 'dep', app: 'dep-app', image: 'dep-img' } });
 });
 
 test('runner: an incomplete runner, or an unknown backend, resolves to nothing', () => {

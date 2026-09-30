@@ -1,191 +1,96 @@
 /**
- * A RunnerBackend that runs the agent inside an ephemeral Fly Machine.
+ * The Fly.io sandbox backend: one ephemeral Fly Machine per run.
  *
- * Per run it creates a Machine from the sandbox image, which clones the repo
- * with a short-lived installation token, runs the real Claude Code CLI
- * (authed by the subscription OAuth token, passed as a Fly env), fixes the
- * issue, and pushes to a bot branch. The Machine is destroyed afterward. The
- * control plane then policy-gates the pushed branch (via the compare API) and
- * opens the PR - so the deterministic gate stays on the control plane even
- * though the agent ran remotely.
+ * This is the only Fly-specific part of running agent work. It creates an
+ * `auto_destroy` machine from the sandbox image with the run's env and size,
+ * watches it, and destroys it; everything else (what goes in the env, the
+ * task and result callbacks, the credential writeback, reading back a fix) is
+ * the shared runner protocol in `sandbox-runner.ts`.
  *
- * Uses the Machines REST API directly (fetch); flyctl is only needed to build
- * and push the image, not at runtime.
+ * It uses the Machines REST API directly; flyctl is only needed to build and
+ * push the image, never at runtime.
  */
-import type { RepoGitHub, RunnerBackend, RunResult, RunTask } from '../../ports/index.ts';
+import type { SandboxBackend, SandboxHandle, SandboxSpec, SandboxStatus } from '../../ports/index.ts';
+import { ensureFlyApp, flyApi, flyRequest } from './fly-app.ts';
 
-import { MACHINES_API, ensureFlyApp } from './fly-app.ts';
-
-export interface FlyRunnerConfig {
-  flyApiToken: string;
-  app: string; // Fly app that hosts the ephemeral sandbox machines
-  image: string; // pinned sandbox image ref (registry.fly.io/... @sha256:...)
-  /** Per-run installation token for clone + push inside the machine. */
-  cloneToken: string;
-  /** The model credential the machine authenticates with (claude or codex lane). */
-  modelToken: string;
-  modelKind: string; // claude_oauth_token | anthropic_api_key | openai_api_key | chatgpt_token
-  /** Which model lane the sandbox agent runs on (default claude). */
-  lane?: 'claude' | 'codex';
-  /** Codex reasoning effort (low|medium|high); ignored on the claude lane. */
-  effort?: string;
-  /** GitHub client (control plane) used to inspect the pushed branch. */
-  github: Pick<RepoGitHub, 'branchHead' | 'compareChanges'>;
-  /** Extra environment injected into the run (per-repo env from the dashboard). */
-  extraEnv?: Record<string, string>;
-  /** URL the machine POSTs a rotated ChatGPT OAuth chain to. */
-  codexWritebackUrl?: string;
-  guest?: { cpus: number; memory_mb: number };
-  /** Fly org to create the sandbox app in if missing (default 'personal'). */
-  orgSlug?: string;
+export interface FlySandboxConfig {
+  apiToken: string;
+  /** The Fly app that hosts the ephemeral sandbox machines. */
+  app: string;
+  /** Fly org to create the sandbox app in if it is missing (default 'personal'). */
+  orgSlug?: string | undefined;
   log?: (msg: string) => void;
 }
 
-interface MachineCreated {
-  id: string;
-}
-interface MachineState {
-  id: string;
-  state: string;
-}
-
-export class FlyMachinesRunner implements RunnerBackend {
+export class FlyMachinesSandbox implements SandboxBackend {
+  readonly name = 'fly-machines';
+  readonly description = 'an ephemeral Fly Machine';
   private readonly log: (msg: string) => void;
 
-  constructor(private readonly cfg: FlyRunnerConfig) {
+  constructor(private readonly cfg: FlySandboxConfig) {
     this.log = cfg.log ?? ((m) => console.log(m));
   }
 
-  private async api<T>(path: string, method: string, body?: unknown): Promise<T> {
-    const res = await fetch(`${MACHINES_API}${path}`, {
-      method,
-      headers: {
-        Authorization: `Bearer ${this.cfg.flyApiToken}`,
-        'Content-Type': 'application/json',
-      },
-      ...(body ? { body: JSON.stringify(body) } : {}),
-    });
-    const text = await res.text();
-    if (!res.ok) throw new Error(`Fly ${method} ${path} -> ${res.status}: ${text.slice(0, 300)}`);
-    return (text ? JSON.parse(text) : {}) as T;
-  }
-
-  /** Shared with the prompt runner so both paths create the app identically. */
-  private ensureApp(): Promise<void> {
-    return ensureFlyApp(this.cfg.flyApiToken, this.cfg.app, {
-      ...(this.cfg.orgSlug ? { orgSlug: this.cfg.orgSlug } : {}),
-      log: this.log,
-    });
-  }
-
-  async execute(task: RunTask, opts?: { deadline: Date; gatewayToken: string }): Promise<RunResult> {
-    const [owner, repo] = task.repoFullName.split('/');
-    const branch = `quellbot/issue-${task.issue.number}`;
-    // Lane-specific model auth. Codex authenticates a private CODEX_HOME inside
-    // the machine from these; claude reads its env var directly.
-    const modelEnv: Record<string, string> =
-      this.cfg.lane === 'codex'
-        ? { LANE: 'codex', CODEX_AUTH_KIND: this.cfg.modelKind, CODEX_AUTH_SECRET: this.cfg.modelToken, ...(this.cfg.effort ? { EFFORT: this.cfg.effort } : {}) }
-        : this.cfg.modelKind === 'anthropic_api_key'
-          ? { ANTHROPIC_API_KEY: this.cfg.modelToken }
-          : { CLAUDE_CODE_OAUTH_TOKEN: this.cfg.modelToken };
-
-    const env: Record<string, string> = {
-      // Tenant-supplied env goes FIRST so the fixed run vars below (and the
-      // trailing modelEnv) always win: a repo's configured env can never
-      // overwrite CLONE_TOKEN, REPO, BASE_BRANCH, or the model token.
-      ...(this.cfg.extraEnv ?? {}),
-      REPO: task.repoFullName,
-      BASE_BRANCH: task.baseBranch,
-      RESULT_BRANCH: branch,
-      ISSUE_NUMBER: String(task.issue.number),
-      ISSUE_TITLE: task.issue.title,
-      ISSUE_BODY: task.issue.body ?? '',
-      GUIDANCE: task.guidance ?? '',
-      PLAN: task.plan ?? '',
-      MODEL: task.model,
-      CLONE_TOKEN: this.cfg.cloneToken,
-      ...modelEnv,
-      // After the fixed vars so a repo's configured env can never redirect it.
-      ...(this.cfg.codexWritebackUrl ? { CODEX_WRITEBACK_URL: this.cfg.codexWritebackUrl } : {}),
-    };
-
-    await this.ensureApp();
-    this.log(`  [fly] creating machine for ${task.repoFullName}#${task.issue.number}`);
-    const created = await this.api<MachineCreated>(`/apps/${this.cfg.app}/machines`, 'POST', {
+  async start(spec: SandboxSpec): Promise<SandboxHandle> {
+    const { apiToken, app } = this.cfg;
+    await ensureFlyApp(apiToken, app, { orgSlug: this.cfg.orgSlug, log: this.log });
+    this.log(`  [fly] creating machine for ${spec.label}`);
+    const created = await flyApi<{ id: string }>(apiToken, `/apps/${app}/machines`, 'POST', {
       config: {
-        image: this.cfg.image,
-        env,
+        image: spec.image,
+        env: spec.env,
         auto_destroy: true,
         restart: { policy: 'no' },
-        guest: this.cfg.guest ?? { cpu_kind: 'shared', cpus: 1, memory_mb: 1024 },
+        guest: { cpu_kind: 'shared', cpus: spec.resources.cpus, memory_mb: spec.resources.memoryMb },
       },
     });
-    const machineId = created.id;
+    return new FlyMachine(apiToken, app, created.id, this.log);
+  }
+}
 
-    try {
-      await this.waitForStop(machineId, opts?.deadline ?? new Date(Date.now() + task.config.run.timeoutMinutes * 60_000));
+class FlyMachine implements SandboxHandle {
+  constructor(
+    private readonly token: string,
+    private readonly app: string,
+    readonly id: string,
+    private readonly log: (msg: string) => void,
+  ) {}
 
-      // The machine pushes the branch on success. Its existence (with commits
-      // beyond base) is the signal; the control plane gates it next.
-      const head = await this.cfg.github.branchHead(branch);
-      if (!head || head === task.baseSha) {
-        return {
-          outcome: 'no_fix',
-          report: { outcome: 'no_fix', summary: 'The sandbox produced no changes.', noFix: { reason: 'could_not_verify' } },
-          changes: [],
-          bundlePath: null,
-          usage: { inputTokens: 0, outputTokens: 0 },
-        };
-      }
-      const changes = await this.cfg.github.compareChanges(task.baseSha, head);
-      return {
-        outcome: 'fixed',
-        report: {
-          outcome: 'fixed',
-          summary: `Fixed issue #${task.issue.number} in a Fly sandbox.`,
-          approach: 'Produced by the Claude agent running in an ephemeral Fly Machine.',
-          changedFiles: changes.map((c) => c.path),
-          verification: { attempted: false, notVerified: ['verification runs inside the sandbox; not surfaced in this v1'] },
-          confidence: 'high',
-        },
-        changes,
-        bundlePath: `remote://${branch}`,
-        usage: { inputTokens: 0, outputTokens: 0 }, // OAuth-direct mode: no gateway metering
-      };
-    } catch (err) {
-      this.log(`  [fly] error: ${(err as Error).message.slice(0, 200)}`);
-      return {
-        outcome: 'crashed',
-        report: { outcome: 'crashed', summary: 'The Fly sandbox failed before producing a result.' },
-        changes: [],
-        bundlePath: null,
-        usage: { inputTokens: 0, outputTokens: 0 },
-      };
-    } finally {
-      await this.api(`/apps/${this.cfg.app}/machines/${machineId}?force=true`, 'DELETE').catch(() => {});
-      this.log(`  [fly] destroyed machine ${machineId}`);
-    }
+  private get path(): string {
+    return `/apps/${this.app}/machines/${this.id}`;
   }
 
   /** Poll the machine's wait endpoint until it stops or the deadline passes. */
-  private async waitForStop(machineId: string, deadline: Date): Promise<void> {
+  async waitForExit(deadline: Date): Promise<void> {
     for (;;) {
       if (Date.now() > deadline.getTime()) throw new Error('machine timed out');
       const remaining = Math.min(60, Math.max(1, Math.floor((deadline.getTime() - Date.now()) / 1000)));
       try {
-        await this.api(`/apps/${this.cfg.app}/machines/${machineId}/wait?state=stopped&timeout=${remaining}`, 'GET');
+        await flyApi(this.token, `${this.path}/wait?state=stopped&timeout=${remaining}`, 'GET');
         return;
       } catch {
-        const m = await this.api<MachineState>(`/apps/${this.cfg.app}/machines/${machineId}`, 'GET').catch(() => null);
+        const m = await flyApi<{ state: string }>(this.token, this.path, 'GET').catch(() => null);
         if (m && (m.state === 'stopped' || m.state === 'destroyed')) return;
         // otherwise loop and wait again until the deadline
       }
     }
   }
 
-  async cancel(): Promise<void> {
-    /* per-run machines are destroyed in execute()'s finally; a mid-run cancel
-       would list machines by metadata and destroy - omitted in v1 */
+  async status(): Promise<SandboxStatus | null> {
+    try {
+      const res = await flyRequest(this.token, this.path, 'GET');
+      // The machine is auto_destroy, so one that exited is removed and reads as 404.
+      if (res.status === 404 || res.status === 410) return 'missing';
+      if (!res.ok) return null; // 5xx, rate limit: transient
+      const m = (await res.json()) as { state?: string };
+      return m.state && ['stopped', 'failed', 'destroyed'].includes(m.state) ? 'exited' : 'running';
+    } catch {
+      return null; // network hiccup
+    }
+  }
+
+  async destroy(): Promise<void> {
+    await flyApi(this.token, `${this.path}?force=true`, 'DELETE').catch(() => {});
+    this.log(`  [fly] destroyed machine ${this.id}`);
   }
 }

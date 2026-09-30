@@ -3,13 +3,19 @@
  * run it there (a prompt run for plan, review, CI triage, replies and labels;
  * a fix run for a build).
  *
+ * RUNNER_BACKEND picks the backend. Every backend speaks the same runner
+ * protocol (`adapters/runner/sandbox-runner.ts`); this file only decides which
+ * sandbox backend a run starts on and with what settings.
+ *
  * The control plane runs no model or CLI compute (Invariant 8). When no runner
  * resolves, the feature is off for that account, and nothing runs here instead.
  */
-import { FlyMachinesRunner } from '../../adapters/runner/fly-machines.ts';
-import { flyPromptEngineRun, type RunnerTaskRegistry } from '../../adapters/runner/prompt-runner.ts';
+import { SandboxFixBackend } from '../../adapters/runner/fix-backend.ts';
+import { FlyMachinesSandbox } from '../../adapters/runner/fly-machines.ts';
+import { SandboxRunner } from '../../adapters/runner/sandbox-runner.ts';
+import type { RunnerTaskRegistry } from '../../adapters/runner/task-registry.ts';
 import type { DeploymentFly } from '../../config/server-env.ts';
-import type { RepoGitHub, RunnerBackend } from '../../ports/index.ts';
+import type { RepoGitHub, Runner, RunnerBackend } from '../../ports/index.ts';
 import type { CodexWritebackSlots } from '../../server/codex-writeback.ts';
 import type { EngineCred, EngineRun } from '../../shared/engine-types.ts';
 import type { LaneId } from '../../shared/lane.ts';
@@ -22,13 +28,16 @@ export interface FlyRunner {
   image: string;
 }
 
+/** A runner that resolved: which backend, and its settings. */
+export type ResolvedRunner = { ok: true; backend: 'fly-machines'; fly: FlyRunner };
+
 /**
  * Where a repository's work runs, or why nowhere: the deployment names a
  * backend quellbot does not know, or no Fly runner is connected (or it is
  * missing its app or image).
  */
 export type RunnerResolution =
-  | { ok: true; fly: FlyRunner }
+  | ResolvedRunner
   | { ok: false; reason: 'unknown_backend' | 'not_connected' };
 
 /** What a fix run needs beyond the runner itself. */
@@ -37,7 +46,7 @@ export interface FixRunInput {
   lane: LaneId;
   effort?: string | undefined;
   cred: EngineCred;
-  /** The installation token the machine clones and pushes with. */
+  /** The installation token the sandbox clones and pushes with. */
   cloneToken: string;
   /** The control plane's client, to inspect the branch the runner pushed. */
   github: RepoGitHub;
@@ -49,9 +58,9 @@ export interface Runners {
   resolve(accountLogin: string, repoFullName: string): RunnerResolution;
   /**
    * A prompt run on the resolved runner, or null when there is none or the
-   * public URL is not https (the machine fetches its prompt and posts its
-   * result over it). With `clone`, the machine checks the repository out first
-   * so a planning run can read the code.
+   * sandbox has no callback URL it can use (it fetches its prompt and posts
+   * its result over it). With `clone`, the sandbox checks the repository out
+   * first so a planning run can read the code.
    */
   promptRun(
     accountLogin: string,
@@ -60,7 +69,7 @@ export interface Runners {
     clone?: { fullName: string; baseBranch: string; cloneToken: string },
   ): EngineRun | null;
   /** A fix-run backend on a resolved runner. */
-  fixRunner(runner: FlyRunner, input: FixRunInput): RunnerBackend;
+  fixRunner(runner: ResolvedRunner, input: FixRunInput): RunnerBackend;
 }
 
 export interface RunnerDeps {
@@ -76,21 +85,9 @@ export interface RunnerDeps {
 
 export function createRunners(deps: RunnerDeps): Runners {
   const log = deps.log ?? ((m: string) => console.log(m));
-  const https = /^https:\/\//.test(deps.publicUrl);
-  const base = deps.publicUrl.replace(/\/+$/, '');
-
-  /**
-   * A slot for a run to return a rotated ChatGPT OAuth chain. A run can
-   * outlive its access token, and a rotation that dies with the machine leaves
-   * the stored refresh token spent, so the NEXT run would latch and force a
-   * reconnect. Only a codex run on a ChatGPT sign-in rotates, and the machine
-   * can only reach an https origin.
-   */
-  function writebackUrl(accountLogin: string, lane: LaneId, cred: EngineCred): string | null {
-    if (lane !== 'codex' || cred.kind !== 'chatgpt_token' || !https) return null;
-    const wb = deps.codexWriteback.create(accountLogin, cred.secret);
-    return `${base}/runner/codex-auth/${wb.id}?token=${wb.token}`;
-  }
+  // A Fly Machine calls back over the public internet, so only an https
+  // public URL will do.
+  const flyCallback = /^https:\/\//.test(deps.publicUrl) ? deps.publicUrl : null;
 
   /**
    * The repo's own Fly runner, then the account's connection, then the
@@ -104,7 +101,21 @@ export function createRunners(deps: RunnerDeps): Runners {
     const app = own?.app ?? deps.deploymentFly.app;
     const image = own?.image ?? deps.deploymentFly.image;
     if (!apiToken || !app || !image) return { ok: false, reason: 'not_connected' };
-    return { ok: true, fly: { apiToken, app, image } };
+    return { ok: true, backend: 'fly-machines', fly: { apiToken, app, image } };
+  }
+
+  /** The protocol runner for a resolved placement, and how a report names it. */
+  function runnerFor(placement: ResolvedRunner): { runner: Runner; where: string; canCallBack: boolean } {
+    const backend = new FlyMachinesSandbox({ apiToken: placement.fly.apiToken, app: placement.fly.app, log });
+    const runner = new SandboxRunner({
+      backend,
+      image: placement.fly.image,
+      tasks: deps.runnerTasks,
+      codexWriteback: deps.codexWriteback,
+      callbackBase: flyCallback,
+      log,
+    });
+    return { runner, where: backend.description, canCallBack: flyCallback !== null };
   }
 
   return {
@@ -112,27 +123,28 @@ export function createRunners(deps: RunnerDeps): Runners {
 
     promptRun(accountLogin, repoFullName, lane, clone) {
       const r = resolve(accountLogin, repoFullName);
-      if (!r.ok || !https) return null;
-      return flyPromptEngineRun(deps.runnerTasks, {
-        flyApiToken: r.fly.apiToken, app: r.fly.app, image: r.fly.image, publicUrl: base,
-        ...(clone ? { repo: clone } : {}),
-        codexWritebackUrl: (cred) => writebackUrl(accountLogin, lane, cred),
-        log,
-      }, lane);
+      if (!r.ok) return null;
+      const { runner, canCallBack } = runnerFor(r);
+      if (!canCallBack) return null;
+      return (cred, model, systemPrompt, userPrompt, opts) =>
+        runner.startPrompt({
+          accountLogin, lane, cred, model, systemPrompt, userPrompt,
+          ...(opts?.effort ? { effort: opts.effort } : {}),
+          ...(opts?.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
+          ...(clone ? { repo: clone } : {}),
+        });
     },
 
-    fixRunner(runner, input) {
-      const wb = writebackUrl(input.accountLogin, input.lane, input.cred);
-      return new FlyMachinesRunner({
-        flyApiToken: runner.apiToken, app: runner.app, image: runner.image,
+    fixRunner(placement, input) {
+      const { runner, where } = runnerFor(placement);
+      return new SandboxFixBackend(runner, {
+        accountLogin: input.accountLogin,
+        lane: input.lane,
+        effort: input.effort,
+        cred: input.cred,
         cloneToken: input.cloneToken,
-        modelToken: input.cred.secret,
-        modelKind: input.cred.kind,
-        ...(input.lane === 'codex' ? { lane: 'codex' as const, ...(input.effort ? { effort: input.effort } : {}) } : {}),
-        github: input.github,
-        ...(input.extraEnv ? { extraEnv: input.extraEnv } : {}),
-        ...(wb ? { codexWritebackUrl: wb } : {}),
-      });
+        extraEnv: input.extraEnv,
+      }, input.github, where);
     },
   };
 }

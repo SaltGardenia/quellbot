@@ -10,7 +10,7 @@
  */
 import { createInstallationClients } from '../adapters/github/installation-client.ts';
 import { SystemClock } from '../adapters/memory/store.ts';
-import { RunnerTaskRegistry } from '../adapters/runner/prompt-runner.ts';
+import { RunnerTaskRegistry } from '../adapters/runner/task-registry.ts';
 import { DEFAULT_CONFIG } from '../config/schema.ts';
 import { bootProblems, KNOWN_RUNNER_BACKENDS, loadDotEnv, readServerConfig } from '../config/server-env.ts';
 import { createFeatures } from '../features/index.ts';

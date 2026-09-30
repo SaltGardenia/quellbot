@@ -547,10 +547,122 @@ export interface RunResult {
   usage: TokenUsage;
 }
 
-/** The pluggable execution backend (local-docker / fly-machines). */
+/** What the orchestrator runs a fix on. `SandboxFixBackend` is the real one. */
 export interface RunnerBackend {
   execute(task: RunTask, opts: { deadline: Date; gatewayToken: string }): Promise<RunResult>;
   cancel(runId: string): Promise<void>;
+}
+
+// --- The runner protocol --------------------------------------------------
+//
+// Every place agent work can run (a Fly Machine, a Docker container) speaks
+// the same protocol, defined once in `adapters/runner/sandbox-runner.ts`:
+// the control plane starts a sandbox from the sandbox image with the task
+// inputs in its environment; a prompt run fetches its prompt from TASK_URL and
+// posts its answer to RESULT_URL, both gated by a short-lived per-run token; a
+// fix run pushes a quarantine branch that the control plane inspects and
+// gates; a codex run on a ChatGPT sign-in returns its rotated chain to
+// CODEX_WRITEBACK_URL. The only thing a backend decides is how a sandbox
+// starts, stops and is cleaned up.
+
+/** CPU and memory a sandbox may use. */
+export interface SandboxResources {
+  cpus: number;
+  memoryMb: number;
+}
+
+/** Everything a backend needs to start one sandbox. */
+export interface SandboxSpec {
+  image: string;
+  /** The run's inputs, secrets included. Only ever sent in the create call. */
+  env: Record<string, string>;
+  resources: SandboxResources;
+  /** Wall-clock limit for the whole run. The sandbox must not outlive it. */
+  timeoutMs: number;
+  /** What the run is, for logs. Never a secret. */
+  label: string;
+}
+
+/**
+ * Where a started sandbox is. `missing` means the backend cannot find it,
+ * which is how an auto-removed sandbox looks once it exits, but can also be a
+ * short lag right after it was created.
+ */
+export type SandboxStatus = 'running' | 'exited' | 'missing';
+
+/** One started sandbox. */
+export interface SandboxHandle {
+  readonly id: string;
+  /** Resolves once the sandbox has stopped; rejects if it is still running at the deadline. */
+  waitForExit(deadline: Date): Promise<void>;
+  /** Its status, or null when the backend could not tell this time (a transient error). */
+  status(): Promise<SandboxStatus | null>;
+  /** Stop and remove it. Best-effort: never throws. */
+  destroy(): Promise<void>;
+}
+
+/** How one kind of infrastructure starts a sandbox. The only runner-specific part. */
+export interface SandboxBackend {
+  /** The RUNNER_BACKEND value it serves, for logs. */
+  readonly name: string;
+  /** How a run report describes where it ran, e.g. "an ephemeral Fly Machine". */
+  readonly description: string;
+  /** Start a sandbox. Throws when it could not be started. */
+  start(spec: SandboxSpec): Promise<SandboxHandle>;
+}
+
+/** The model a sandbox runs and the credential it authenticates with. */
+export interface RunnerModelAuth {
+  lane: 'claude' | 'codex';
+  /** The account's own credential: `kind` names the type, `secret` is the value. */
+  cred: { kind: string; secret: string };
+  /** Codex reasoning effort; ignored on the claude lane. */
+  effort?: string | undefined;
+}
+
+/** A build: clone the repository, run the agent, push a quarantine branch. */
+export interface FixTask extends RunnerModelAuth {
+  accountLogin: string;
+  run: RunTask;
+  /** The installation token the sandbox clones and pushes with. */
+  cloneToken: string;
+  /** Per-repository environment from the console. Never overrides a run input. */
+  extraEnv?: Record<string, string> | undefined;
+  deadline: Date;
+}
+
+/**
+ * How a fix sandbox ended. The result itself is the branch it pushed, which
+ * the control plane reads back and runs through the policy gate.
+ */
+export type FixExit = { exited: true } | { exited: false; error: string };
+
+/** A prompt run: plan, review, reply, CI triage, release notes, labels. */
+export interface PromptTask extends RunnerModelAuth {
+  accountLogin: string;
+  model: string;
+  systemPrompt: string;
+  userPrompt: string;
+  /** The model's own time budget; the lane's default when absent. */
+  timeoutMs?: number | undefined;
+  /** Check this repository out first, so a planning run can read the code. */
+  repo?: { fullName: string; baseBranch: string; cloneToken: string } | undefined;
+  extraEnv?: Record<string, string> | undefined;
+}
+
+/** A prompt run's answer, as the sandbox posted it to the result callback. */
+export interface PromptResult {
+  text: string;
+  usage?: { inputTokens: number; outputTokens: number };
+  costUsd?: number;
+}
+
+/** The runner contract: the same two calls on every backend. */
+export interface Runner {
+  /** Run a fix to completion. Throws when the sandbox could not be started. */
+  startFix(task: FixTask): Promise<FixExit>;
+  /** Run one model call. Null on any failure, which callers treat as "no answer". */
+  startPrompt(task: PromptTask): Promise<PromptResult | null>;
 }
 
 export type { RepoConfig, FileChange };

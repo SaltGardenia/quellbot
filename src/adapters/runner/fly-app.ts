@@ -1,14 +1,22 @@
 /**
- * The Fly Machines API surface both runners share.
+ * The Fly Machines API: one fetch wrapper, and creating the sandbox app.
  *
  * Onboarding is a token and nothing else: the user never runs `fly apps create`,
- * so whichever runner reaches their account first has to create the sandbox app.
- * Keeping that in one place is what stops the two paths disagreeing — the fix
- * runner created the app and the prompt runner did not, so flipping reviews onto
- * the user's machine failed with "app not found" for anyone who had never run a
- * fix.
+ * so whichever run reaches their account first has to create the sandbox app.
+ * Doing that in the one place every sandbox starts from is what stops a prompt
+ * run and a fix run disagreeing about it (a prompt run that skipped it failed
+ * with "app not found" for anyone who had never run a fix).
  */
 export const MACHINES_API = 'https://api.machines.dev/v1';
+
+/** One request to the Machines API, returning the raw response. */
+export function flyRequest(token: string, path: string, method: string, body?: unknown): Promise<Response> {
+  return fetch(`${MACHINES_API}${path}`, {
+    method,
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+}
 
 /** Call the Machines API, throwing with the response body on a non-2xx. */
 export async function flyApi<T>(
@@ -17,13 +25,9 @@ export async function flyApi<T>(
   method: string,
   body?: unknown,
 ): Promise<T> {
-  const res = await fetch(`${MACHINES_API}${path}`, {
-    method,
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    ...(body ? { body: JSON.stringify(body) } : {}),
-  });
+  const res = await flyRequest(token, path, method, body);
   const text = await res.text();
-  if (!res.ok) throw new Error(`Fly ${method} ${path} -> ${res.status}: ${text.slice(0, 200)}`);
+  if (!res.ok) throw new Error(`Fly ${method} ${path} -> ${res.status}: ${text.slice(0, 300)}`);
   return (text ? JSON.parse(text) : {}) as T;
 }
 
@@ -35,7 +39,7 @@ export async function flyApi<T>(
 export async function ensureFlyApp(
   token: string,
   app: string,
-  opts: { orgSlug?: string; log?: (m: string) => void } = {},
+  opts: { orgSlug?: string | undefined; log?: (m: string) => void } = {},
 ): Promise<void> {
   const log = opts.log ?? ((m: string) => console.log(m));
   try {

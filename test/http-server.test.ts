@@ -13,7 +13,7 @@ import { rateGuard } from '../src/http/rate-limit.ts';
 import { githubWebhookRoute } from '../src/http/routes/github-webhook.ts';
 import { healthRoute } from '../src/http/routes/health.ts';
 import { runnerCallbackRoutes } from '../src/http/routes/runner-callbacks.ts';
-import { RunnerTaskRegistry } from '../src/adapters/runner/prompt-runner.ts';
+import { RunnerTaskRegistry } from '../src/adapters/runner/task-registry.ts';
 import { CodexWritebackSlots } from '../src/server/codex-writeback.ts';
 import { MemoryRunStore } from '../src/adapters/memory/store.ts';
 import { TenantStore } from '../src/tenant/store.ts';

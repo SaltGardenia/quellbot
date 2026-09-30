@@ -117,7 +117,7 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
         console.log(`[process] ${owner}/${repo}#${issueNumber} refused: no runner (RUNNER_BACKEND=${config.runnerBackend})`);
         return;
       }
-      const runner: RunnerBackend = runners.fixRunner(placement.fly, {
+      const runner: RunnerBackend = runners.fixRunner(placement, {
         accountLogin,
         lane: runLane,
         effort: runEffort,

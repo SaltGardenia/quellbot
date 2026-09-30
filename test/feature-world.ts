@@ -9,7 +9,7 @@ import { deploymentDefaults } from '../src/config/resolve.ts';
 import { createBudgetGate } from '../src/features/shared/budget.ts';
 import type { FeatureDeps } from '../src/features/shared/deps.ts';
 import { createNotifier } from '../src/features/shared/notify.ts';
-import type { FixRunInput, FlyRunner, RunnerResolution, Runners } from '../src/features/shared/runner.ts';
+import type { FixRunInput, ResolvedRunner, RunnerResolution, Runners } from '../src/features/shared/runner.ts';
 import type { CredentialProvider, RunnerBackend } from '../src/ports/index.ts';
 import type { EngineResult } from '../src/shared/engine-types.ts';
 import type { LaneId } from '../src/shared/lane.ts';
@@ -37,7 +37,7 @@ export class ScriptedRunners implements Runners {
   constructor(
     private readonly answer: (call: PromptCall) => EngineResult | null,
     private readonly fix: RunnerBackend | null = null,
-    public resolution: RunnerResolution = { ok: true, fly: { apiToken: 't', app: 'sandbox', image: 'img' } },
+    public resolution: RunnerResolution = { ok: true, backend: 'fly-machines', fly: { apiToken: 't', app: 'sandbox', image: 'img' } },
   ) {}
   resolve(): RunnerResolution {
     return this.resolution;
@@ -50,7 +50,7 @@ export class ScriptedRunners implements Runners {
       return this.answer(call);
     };
   }
-  fixRunner(_runner: FlyRunner, input: FixRunInput): RunnerBackend {
+  fixRunner(_runner: ResolvedRunner, input: FixRunInput): RunnerBackend {
     // The backend is prepared before planning; only executing it is a run.
     this.fixRuns.push(input);
     return this.fix ?? {
