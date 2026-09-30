@@ -4,7 +4,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { handleDashboard } from '../src/server/dashboard.ts';
+import { handleDashboard } from '../src/console/router.ts';
 import { fakeReq, fakeRes, makeDeps, withAccount } from './dashboard-harness.ts';
 import { ZERO_COUNTS } from '../src/domain/feed.ts';
 

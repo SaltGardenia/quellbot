@@ -154,7 +154,8 @@ more depth.
 
 | Path | What it holds |
 |---|---|
-| `src/server/` | The control plane: `main.ts` (the HTTP entry), the webhook handler, the console, runner callbacks. |
+| `src/server/` | The control plane: `main.ts` (the HTTP entry), the webhook handler, runner callbacks. |
+| `src/console/` | The console: a route table (`router.ts`), handlers in `routes/`, one view per page in `views/`, shared layout, components and formatting, and the stylesheet and script in `assets/`. |
 | `src/orchestrator/` | Trigger evaluation and the run lifecycle for plan, build and fix. |
 | `src/domain/` | Pure logic with no I/O: the policy gate, glob matching, slugs, budget math, the run state machine. The safest place to start. |
 | `src/shared/` | The review engine, CI triage, planning, lanes, model lists, cost, crypto and redaction. |

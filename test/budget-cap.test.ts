@@ -11,7 +11,8 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { handleDashboard, type DashboardDeps, type RunDetail, type RunRow } from '../src/server/dashboard.ts';
+import { handleDashboard } from '../src/console/router.ts';
+import type { DashboardDeps, RunDetail, RunRow } from '../src/console/types.ts';
 import { TenantStore } from '../src/tenant/store.ts';
 import { fakeReq, fakeRes, fakeData, makeDeps } from './dashboard-harness.ts';
 

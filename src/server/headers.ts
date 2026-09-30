@@ -10,9 +10,10 @@ import type { ServerResponse } from 'node:http';
  * The Content Security Policy.
  *
  * `unsafe-inline` for scripts and styles is a real weakening and is called out
- * rather than hidden: the console is server-rendered with inline `<style>` and
- * inline `onclick` handlers, so a nonce-based policy would need the whole
- * renderer reworked. What the policy still buys:
+ * rather than hidden. The console's stylesheet and script are files served
+ * from its own origin, but its markup still carries inline `style` attributes
+ * and inline `onclick` handlers, which a hash- or nonce-based policy would
+ * block. What the policy still buys:
  *
  *  - `frame-ancestors 'none'` stops the console being framed, which is the
  *    clickjacking path to its settings and delete buttons.

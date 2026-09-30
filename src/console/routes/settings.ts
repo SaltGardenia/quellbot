@@ -1,0 +1,179 @@
+/**
+ * Settings: the account's model defaults, triggers, review, CI triage and
+ * budget, and the per-repository overrides.
+ */
+import type { Route, SignedInCtx } from '../http.ts';
+import type { DashboardDeps } from '../types.ts';
+import type { CredentialKind } from '../../domain/types.ts';
+import { empty, isXhr, redirect, safeAppPath, withParam } from '../http.ts';
+import { DEFAULT_ACCOUNT_TRIGGERS } from '../../tenant/store.ts';
+
+/**
+ * The repos (lowercased "owner/repo") the signed-in account actually has the
+ * quellbot App installed on. Repo-settings writes are gated on this so one user
+ * can never configure, disable, or plant a credential/env on another tenant's
+ * repo. Fails CLOSED (owns nothing) if the live install check errors.
+ */
+async function ownedRepos(deps: DashboardDeps, login: string): Promise<Set<string>> {
+  try {
+    const inst = await deps.verifyInstall(login);
+    return new Set((inst.repos ?? []).map((r) => r.toLowerCase()));
+  } catch {
+    return new Set();
+  }
+}
+
+/**
+ * The account's model defaults have ONE writer, because they are one
+ * setting: a model only means anything on the lane it belongs to. Both the
+ * page that calls this "Default model" and the page that calls it "Model
+ * lane" post the same four fields here, so there is nowhere for two copies
+ * of them to drift apart. Each field is only written when the form carried
+ * it, so a form offering a subset can never read as "clear the rest".
+ */
+function saveModelDefaults({ res, deps, login, body }: SignedInCtx): void {
+  // Back to whichever page this was posted from, rather than always to
+  // Connections: saving from Repositories used to bounce the user away.
+  const back = safeAppPath(body['to']) ?? '/app/connections';
+  if (body['defaultLane'] !== undefined) deps.tenant.setDefaultLane(login, body['defaultLane'] === 'codex' ? 'codex' : 'claude');
+  if (body['model'] !== undefined) deps.tenant.setAccountModel(login, (body['model'] ?? '').trim() || null);
+  if (body['codexModel'] !== undefined || body['codexEffort'] !== undefined) {
+    // The store writes both codex fields at once, so a field the form did not
+    // carry is written back as it is, never as a blank.
+    const acct = deps.tenant.getAccount(login);
+    const field = (key: string, current: string | undefined): string | null =>
+      body[key] === undefined ? current ?? null : body[key]!.trim() || null;
+    deps.tenant.setCodexDefaults(login, field('codexModel', acct?.codexModel), field('codexEffort', acct?.codexEffort));
+  }
+  redirect(res, withParam(back, 'lane=ok'));
+}
+
+async function saveRepo({ req, res, deps, login, body }: SignedInCtx): Promise<void> {
+  const repo = (body['repo'] ?? '').trim();
+  if (!repo.includes('/')) {
+    if (isXhr(req)) empty(res, 400);
+    else redirect(res, '/app/repositories?repo=bad&msg=' + encodeURIComponent('Repository must be in owner/repo form.'));
+    return;
+  }
+  // Only ever write settings for a repo this account owns (App installed on it).
+  if (!(await ownedRepos(deps, login)).has(repo.toLowerCase())) {
+    if (isXhr(req)) empty(res, 403);
+    else redirect(res, '/app/repositories?repo=bad&msg=' + encodeURIComponent('You can only configure repositories the quellbot App is installed on for your account.'));
+    return;
+  }
+  const patch: Record<string, unknown> = { accountLogin: login };
+  // A model is saved against its own lane, so switching lanes can never
+  // hand a Claude id to codex (or the reverse).
+  const model = (body['model'] ?? '').trim();
+  patch['model'] = model || undefined; // '' = inherit account/platform default
+  const codexModel = (body['codexModel'] ?? '').trim();
+  patch['codexModel'] = codexModel || undefined;
+  const lane = body['lane'];
+  patch['lane'] = lane === 'codex' || lane === 'claude' ? lane : undefined; // '' = inherit account default lane
+  const effort = (body['effort'] ?? '').trim();
+  patch['effort'] = effort || undefined;
+  // Blank means "inherit the account default", so an empty box clears the
+  // override rather than configuring the repo with no triggers at all.
+  const slugs = (body['triggerSlugs'] ?? '').split('\n').map((s) => s.trim()).filter(Boolean).slice(0, 10);
+  patch['trigger'] = slugs.length ? { slugs } : undefined;
+  const ab = (body['autoBuild'] ?? '').trim();
+  patch['autoBuild'] = ab === 'on' ? true : ab === 'off' ? false : undefined;
+  // A form without the field keeps the saved env; a blank field clears it.
+  const envRaw = body['env'];
+  if (envRaw !== undefined) {
+    const env: Record<string, string> = {};
+    for (const line of envRaw.split('\n')) {
+      const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)$/);
+      if (m) env[m[1]!] = m[2]!.trim();
+    }
+    patch['env'] = Object.keys(env).length ? env : undefined;
+  }
+  deps.tenant.setRepoSettings(repo, patch);
+  const repoSecret = body['repoSecret']?.trim();
+  if (repoSecret) {
+    const k = (body['repoKind'] === 'anthropic_api_key' ? 'anthropic_api_key' : 'claude_oauth_token') as CredentialKind;
+    deps.tenant.setRepoCredential(repo, k, repoSecret);
+  }
+  if (isXhr(req)) empty(res, 204);
+  else redirect(res, '/app/repositories?repo=ok');
+}
+
+async function setRepoEnabled({ req, res, deps, login, body }: SignedInCtx): Promise<void> {
+  const repo = (body['repo'] ?? '').trim();
+  const enabled = body['enabled'] === 'true';
+  if (repo.includes('/')) {
+    // Only ever toggle a repo this account owns (App installed on it).
+    if (!(await ownedRepos(deps, login)).has(repo.toLowerCase())) {
+      if (isXhr(req)) empty(res, 403);
+      else redirect(res, '/app/repositories');
+      return;
+    }
+    deps.tenant.setRepoSettings(repo, { enabled, accountLogin: login });
+  }
+  if (isXhr(req)) empty(res, 204);
+  else redirect(res, '/app/repositories');
+}
+
+async function setReposEnabled({ req, res, deps, login, body }: SignedInCtx): Promise<void> {
+  const enabled = body['enabled'] === 'true';
+  const repos = (body['repos'] ?? '').split(',').map((s) => s.trim()).filter((r) => r.includes('/'));
+  // Only ever toggle repos this account owns (App installed on them).
+  const owned = await ownedRepos(deps, login);
+  for (const r of repos) if (owned.has(r.toLowerCase())) deps.tenant.setRepoSettings(r, { enabled, accountLogin: login });
+  if (isXhr(req)) empty(res, 204);
+  else redirect(res, '/app/repositories');
+}
+
+function savePrReview({ res, deps, login, body }: SignedInCtx): void {
+  const on = body['on'] === 'on';
+  const maxAdds = Math.max(100, Number.parseInt(body['maxAdds'] ?? '', 10) || 7000);
+  deps.tenant.setPrReview(login, on, maxAdds);
+  redirect(res, '/app/triggers?saved=1');
+}
+
+function saveCiTriage({ res, deps, login, body }: SignedInCtx): void {
+  deps.tenant.setCiTriage(login, body['on'] === 'on');
+  redirect(res, '/app/triggers?saved=1');
+}
+
+function saveBudget({ res, deps, login, body }: SignedInCtx): void {
+  const toCents = (v?: string): number | null | undefined => {
+    if (v === undefined) return undefined; // not on the form: leave unchanged
+    const t = v.trim();
+    if (!t) return null; // blank clears back to the deployment default
+    // Number(), not parseFloat: the whole string must be a number, so
+    // "10oops" is refused rather than read as 10.
+    const n = Number(t);
+    const cents = Math.round(n * 100);
+    return n >= 0 && Number.isSafeInteger(cents) ? cents : undefined; // invalid = leave unchanged
+  };
+  const patch: { monthlyCapCents?: number | null } = {};
+  const m = toCents(body['monthlyCap']); if (m !== undefined) patch.monthlyCapCents = m;
+  deps.tenant.setBudget(login, patch);
+  redirect(res, '/app/usage?saved=1');
+}
+
+function saveTriggers({ res, deps, login, body }: SignedInCtx): void {
+  // The slug box is one-per-line. An empty list would silently disable
+  // auto-triggering while the toggle still said "on", so it falls back to
+  // the defaults; turning it off is what the toggle is for.
+  const slugs = (body['slugs'] ?? '').split('\n').map((s) => s.trim()).filter(Boolean).slice(0, 10);
+  deps.tenant.setAccountTriggers(login, {
+    slugOn: body['slugOn'] === 'on',
+    slugs: slugs.length ? slugs : [...DEFAULT_ACCOUNT_TRIGGERS.slugs],
+    autoBuild: body['autoBuild'] === 'on',
+    labelingOn: body['labelingOn'] === 'on',
+  });
+  redirect(res, '/app/triggers?saved=1');
+}
+
+export const SETTINGS_ROUTES: ReadonlyArray<Route<SignedInCtx>> = [
+  { method: 'POST', path: '/app/api/lane', handle: saveModelDefaults },
+  { method: 'POST', path: '/app/api/repo', handle: saveRepo },
+  { method: 'POST', path: '/app/api/repo/enabled', handle: setRepoEnabled },
+  { method: 'POST', path: '/app/api/repo/bulk-enabled', handle: setReposEnabled },
+  { method: 'POST', path: '/app/api/prreview', handle: savePrReview },
+  { method: 'POST', path: '/app/api/ci', handle: saveCiTriage },
+  { method: 'POST', path: '/app/api/budget', handle: saveBudget },
+  { method: 'POST', path: '/app/api/triggers', handle: saveTriggers },
+];

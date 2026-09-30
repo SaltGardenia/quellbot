@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { jwtExpiryMs, needsRefresh, isRefreshable, refreshCodexAuth, parseCodexAuth } from '../src/shared/codex-oauth.ts';
 import { resolveFreshCodexCredential, _resetInFlight } from '../src/tenant/codex-refresh.ts';
 import { TenantStore } from '../src/tenant/store.ts';
-import { handleDashboard } from '../src/server/dashboard.ts';
+import { handleDashboard } from '../src/console/router.ts';
 import { fakeReq, fakeRes, makeDeps, withAccount } from './dashboard-harness.ts';
 
 const jwt = (payload: Record<string, unknown>): string =>

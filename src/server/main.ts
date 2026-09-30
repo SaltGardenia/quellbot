@@ -19,8 +19,8 @@ import type { RunnerBackend } from '../ports/index.ts';
 import { mintAppJwt, loadPrivateKey, createInstallationToken, listInstallations, listInstallationRepos } from '../adapters/github/app-auth.ts';
 import { createMailer, mailerOptionsFromEnv } from '../shared/email.ts';
 import { repoUrlFrom } from '../shared/project.ts';
-import type { InstallStatus } from './dashboard.ts';
-import { createDashboardData } from './console-data.ts';
+import type { InstallStatus } from '../console/types.ts';
+import { createDashboardData } from '../console/data.ts';
 import { evaluateTrigger, monthKey } from '../orchestrator/trigger.ts';
 import { executeRun } from '../orchestrator/run.ts';
 import { isActive } from '../domain/types.ts';
@@ -47,7 +47,7 @@ import { renderPrompt } from '../prompts/index.ts';
 import type { EngineCred, EngineRun } from '../shared/engine-types.ts';
 import { computeCostCents, isPriced, flyRunCostUsd, overCap } from '../shared/cost.ts';
 import { envCredentialProvider, loadEnv } from '../shared/env.ts';
-import { handleDashboard, setSecureCookies } from './dashboard.ts';
+import { handleDashboard } from '../console/router.ts';
 import { TenantStore } from '../tenant/store.ts';
 import postgres from 'postgres';
 import { migrate } from '../db/migrate.ts';
@@ -1703,7 +1703,6 @@ function rateLimited(req: IncomingMessage, res: ServerResponse, bucket: keyof ty
 }
 
 const HTTPS = /^https:\/\//.test(PUBLIC_URL);
-setSecureCookies(HTTPS);
 /** The host the console answers as. Every other hostname redirects to it. */
 const CANONICAL_HOST = (() => { try { return new URL(PUBLIC_URL).host; } catch { return ''; } })();
 

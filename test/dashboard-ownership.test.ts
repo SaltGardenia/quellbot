@@ -9,10 +9,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { handleDashboard, type DashboardDeps, type InstallStatus } from '../src/server/dashboard.ts';
+import { handleDashboard } from '../src/console/router.ts';
+import type { DashboardDeps, InstallStatus } from '../src/console/types.ts';
 import { TenantStore } from '../src/tenant/store.ts';
-import { sessionCookieValue } from '../src/server/dashboard.ts';
-import { fakeData } from './dashboard-harness.ts';
+import { sessionCookieValue } from '../src/console/session.ts';
+import { fakeData, linkedAsset } from './dashboard-harness.ts';
 
 const SECRET = 'test-session-secret';
 
@@ -120,8 +121,11 @@ test('GET /app/repositories: the repo list stays scrollable past the .card.p0 ov
   const handled = await handleDashboard(req, res, deps);
   assert.equal(handled, true);
   assert.equal(res.statusCode, 200);
-  const cardP0 = /\.card\.p0\{[^}]*overflow:hidden[^}]*\}/.exec(res.body);
-  const repolist = /(#repolist(?:\.repolist)?|\.repolist)\{[^}]*overflow-y:auto[^}]*\}/.exec(res.body);
+  // The rules live in the stylesheet the page links, so read that as the
+  // browser would.
+  const css = (await linkedAsset(res.body, 'css')).body;
+  const cardP0 = /\.card\.p0\{[^}]*overflow:hidden[^}]*\}/.exec(css);
+  const repolist = /(#repolist(?:\.repolist)?|\.repolist)\{[^}]*overflow-y:auto[^}]*\}/.exec(css);
   assert.ok(cardP0, 'expected the .card.p0 overflow:hidden rule to still exist');
   assert.ok(repolist, 'expected an overflow-y:auto rule for the repo list');
   const repolistSelector = repolist[1] ?? '';

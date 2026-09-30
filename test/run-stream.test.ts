@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { handleDashboard, type RunDetail, type RunRow } from '../src/server/dashboard.ts';
+import { handleDashboard } from '../src/console/router.ts';
+import type { RunDetail, RunRow } from '../src/console/types.ts';
 import { fakeReq, fakeRes, fakeData, makeDeps, withAccount } from './dashboard-harness.ts';
 
 const LOGIN = 'octocat';

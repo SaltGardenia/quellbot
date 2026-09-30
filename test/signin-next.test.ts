@@ -10,7 +10,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { ServerResponse } from 'node:http';
-import { handleDashboard, safeAppPath } from '../src/server/dashboard.ts';
+import { handleDashboard } from '../src/console/router.ts';
+import { safeAppPath } from '../src/console/http.ts';
 import { setSecurityHeaders } from '../src/server/headers.ts';
 import { TenantStore } from '../src/tenant/store.ts';
 import { fakeReq, fakeRes, makeDeps, SECRET } from './dashboard-harness.ts';

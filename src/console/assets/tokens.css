@@ -1,5 +1,5 @@
 /* quellbot tokens: the single source of truth for BOTH the site and the console.
-   The console inlines this file at boot; the site links it. Edit here only.
+   The console serves this file ahead of console.css; the site links it. Edit here only.
 
    THE ACCENT IS ONE VARIABLE. Change --accent (once per theme) and every
    derived value (soft fills, hairlines, glow, accent-as-text, selection) follows

@@ -28,7 +28,7 @@ import type {
 } from '../ports/index.ts';
 import type { FeedCounts, FeedPage } from '../domain/feed.ts';
 import type { TenantStore } from '../tenant/store.ts';
-import type { DashboardData, RunDetail, RunRow, RunsPage, RunsQuery } from './dashboard.ts';
+import type { DashboardData, RunDetail, RunRow, RunsPage, RunsQuery } from './types.ts';
 import { addCounts, addUsage, decodeFeedPosition, encodeFeedPosition, mergeFeedPage } from '../domain/feed.ts';
 import { flyRunCostUsd } from '../shared/cost.ts';
 import { monthKey } from '../orchestrator/trigger.ts';

@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { IncomingMessage } from 'node:http';
-import { handleDashboard, sessionLogin, sessionCookieValue } from '../src/server/dashboard.ts';
+import { handleDashboard } from '../src/console/router.ts';
+import { sessionLogin, sessionCookieValue } from '../src/console/session.ts';
 import { fakeReq, fakeRes, makeDeps, withAccount, SECRET, type TestRes } from './dashboard-harness.ts';
 import { TenantStore } from '../src/tenant/store.ts';
 

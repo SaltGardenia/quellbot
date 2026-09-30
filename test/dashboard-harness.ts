@@ -4,10 +4,11 @@
  * sent, and a deps object with everything network-y stubbed out.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { DashboardData, DashboardDeps, InstallStatus, RunRow, RunsPage, Snapshot } from '../src/server/dashboard.ts';
+import type { DashboardData, DashboardDeps, InstallStatus, RunRow, RunsPage, Snapshot } from '../src/console/types.ts';
 import { ZERO_COUNTS, ZERO_USAGE } from '../src/domain/feed.ts';
 import { TenantStore } from '../src/tenant/store.ts';
-import { sessionCookieValue } from '../src/server/dashboard.ts';
+import { sessionCookieValue } from '../src/console/session.ts';
+import { handleDashboard } from '../src/console/router.ts';
 
 export const SECRET = 'test-session-secret';
 
@@ -130,4 +131,17 @@ export function withAccount(login: string): TenantStore {
   const tenant = new TenantStore(SECRET);
   tenant.ensureAccount(login);
   return tenant;
+}
+
+/**
+ * Fetch the asset a rendered page links (`css` or `js`) the way a browser
+ * would: from the href in the page, with no session.
+ */
+export async function linkedAsset(page: string, kind: 'css' | 'js'): Promise<TestRes> {
+  const re = kind === 'css' ? /<link rel="stylesheet" href="([^"]+)">/ : /<script src="([^"]+)" defer><\/script>/;
+  const href = re.exec(page)?.[1];
+  if (!href) throw new Error(`the page links no ${kind}`);
+  const res = fakeRes();
+  await handleDashboard(fakeReq('GET', href), res, makeDeps(new TenantStore(SECRET)));
+  return res;
 }

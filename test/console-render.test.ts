@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { renderConsole, handleDashboard } from '../src/server/dashboard.ts';
+import { renderConsole } from '../src/console/render.ts';
+import { handleDashboard } from '../src/console/router.ts';
 import { TenantStore } from '../src/tenant/store.ts';
-import { fakeData, fakeReq, fakeRes, makeDeps, withAccount } from './dashboard-harness.ts';
+import { fakeData, fakeReq, fakeRes, linkedAsset, makeDeps, withAccount } from './dashboard-harness.ts';
 
 function ctx(lanes: { claude: boolean; codex: boolean }, urlStr = 'http://x/app/connections') {
   const tenant = new TenantStore('k');
@@ -89,6 +90,18 @@ test('render: the connections cards read in one order, with nothing stranded in 
   assert.deepEqual(seen, [...seen].sort((a, b) => a - b), `read in order: ${order.map(([m]) => m).join(', ')}`);
 });
 
+/**
+ * How many times a page loads the console script, after checking the link
+ * serves it. The dropdown enhancement lives in that one file, so a page that
+ * loads it once enhances every select once.
+ */
+async function consoleScripts(html: string): Promise<number> {
+  const js = await linkedAsset(html, 'js');
+  assert.equal(js.statusCode, 200);
+  assert.match(String(js.headers['content-type']), /^text\/javascript/);
+  return (html.match(/<script src="\/app\/assets\/console\.js[^"]*" defer><\/script>/g) ?? []).length;
+}
+
 test('render: a dropdown is still a real select, and the styled one ships once a page', async () => {
   const html = await renderConsole('conn', ctx({ claude: true, codex: false }) as never);
   // Named, id'd and posted exactly as before: with JavaScript off the form is
@@ -97,7 +110,7 @@ test('render: a dropdown is still a real select, and the styled one ships once a
   assert.ok(selects >= 4, `connections posts its selects (found ${selects})`);
   // The posted name is the contract the server reads; the id is decoration.
   assert.match(html, /<select id="[^"]+" name="defaultLane">/);
-  assert.equal((html.match(/<script id="qbsel">/g) ?? []).length, 1);
+  assert.equal(await consoleScripts(html), 1);
 });
 
 test('render: the repository modal keeps its named selects and ships the same one script', async () => {
@@ -105,18 +118,18 @@ test('render: the repository modal keeps its named selects and ships the same on
   for (const name of ['lane', 'model', 'codexModel', 'autoBuild', 'effort']) {
     assert.match(html, new RegExp(`<select name="${name}"`), `the modal still posts ${name}`);
   }
-  assert.equal((html.match(/<script id="qbsel">/g) ?? []).length, 1);
+  assert.equal(await consoleScripts(html), 1);
 });
 
 test('render: the console draws its own checkboxes, and the controls that draw their own out-rank it', async () => {
-  const html = await renderConsole('repos', ctx({ claude: true, codex: true }) as never);
+  const css = (await linkedAsset(await renderConsole('repos', ctx({ claude: true, codex: true }) as never), 'css')).body;
   // The native control is painted by the OS and ignores the palette, so a stark
   // white system square sat in every dark repository row until this rule.
-  assert.match(html, /input\[type="checkbox"\]\{[^}]*appearance:none/);
+  assert.match(css, /input\[type="checkbox"\]\{[^}]*appearance:none/);
 
   // The switch toggle hides the input and draws its own box. Its reset is
   // `.toggle input`, which ties (0,1,1) with `input[type="checkbox"]` and would
   // then be settled by source order: it names the type, or every switch on
   // Triggers becomes a square.
-  assert.match(html, /\.toggle input\[type="checkbox"\]\{/, 'the switch out-ranks the generic rule');
+  assert.match(css, /\.toggle input\[type="checkbox"\]\{/, 'the switch out-ranks the generic rule');
 });

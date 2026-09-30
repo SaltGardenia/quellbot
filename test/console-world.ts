@@ -9,8 +9,9 @@
 import assert from 'node:assert/strict';
 import type { IncomingMessage } from 'node:http';
 import { MemoryRunStore, MemoryActivityStore } from '../src/adapters/memory/store.ts';
-import { createDashboardData, type ConsoleDataDeps } from '../src/server/console-data.ts';
-import { handleDashboard, type DashboardData, type RunsQuery } from '../src/server/dashboard.ts';
+import { createDashboardData, type ConsoleDataDeps } from '../src/console/data.ts';
+import { handleDashboard } from '../src/console/router.ts';
+import type { DashboardData, RunsQuery } from '../src/console/types.ts';
 import { TenantStore } from '../src/tenant/store.ts';
 import type { ActivityKind, RunStatus } from '../src/domain/types.ts';
 import { FixedClock, StaticCredential } from './helpers.ts';

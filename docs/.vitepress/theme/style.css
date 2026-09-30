@@ -1,7 +1,7 @@
 /* quellbot docs theme.
  *
  * Colours, type and motion come from the console's design tokens in
- * src/server/assets/tokens.css. Values are copied here rather than imported
+ * src/console/assets/tokens.css. Values are copied here rather than imported
  * because the docs build must not depend on the server's assets. When a token
  * changes there, change it here too.
  *

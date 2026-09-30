@@ -11,10 +11,11 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { handleDashboard, type DashboardData, type RunsQuery } from '../src/server/dashboard.ts';
+import { handleDashboard } from '../src/console/router.ts';
+import type { DashboardData, RunsQuery } from '../src/console/types.ts';
 import { flyRunCostUsd } from '../src/shared/cost.ts';
 import { decodeFeedPosition, encodeFeedPosition } from '../src/domain/feed.ts';
-import { createDashboardData } from '../src/server/console-data.ts';
+import { createDashboardData } from '../src/console/data.ts';
 import { TenantStore } from '../src/tenant/store.ts';
 import { StaticCredential } from './helpers.ts';
 import { fakeReq, fakeRes, makeDeps, SECRET } from './dashboard-harness.ts';

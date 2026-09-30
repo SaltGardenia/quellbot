@@ -151,8 +151,9 @@ Layout:
   back the tests).
 - `src/shared/`: the review engine, lanes and model lists, cost, and
   credential verification.
-- `src/server/` — the control plane: webhook ingest, the SSR dashboard, and the
-  runner callbacks.
+- `src/server/`: the control plane, webhook ingest and the runner callbacks.
+- `src/console/`: the server-rendered console, its routes, views,
+  stylesheet and script.
 - `packages/connect/` — the `quellbot-connect` CLI users run to connect
   credentials without pasting secrets.
 - `test/` — unit, contract, integration, and red-team suites.

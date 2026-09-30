@@ -71,8 +71,13 @@ dependency needs a maintainer's agreement first.
 
 ## Layout
 
-- `src/server/`: the HTTP entry (`main.ts`), console, webhook handler, runner
+- `src/server/`: the HTTP entry (`main.ts`), webhook handler, runner
   callbacks.
+- `src/console/`: the server-rendered console. `router.ts` is the route table,
+  `routes/` the handlers, `views/` one file per page, `layout.ts`,
+  `components.ts` and `format.ts` what the views share, `types.ts` its data
+  types, `data.ts` its data provider, and `assets/` the stylesheet, script and
+  design tokens, served as files.
 - `src/orchestrator/`: trigger evaluation and the plan, build and fix run flow.
 - `src/domain/`: pure logic (policy gate, globs, slugs, budget math, run state
   machine). No I/O.
