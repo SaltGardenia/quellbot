@@ -147,8 +147,8 @@ Layout:
 - `src/config/` — repo-config schema, validation, and deployment caps.
 - `src/ports/` — the interfaces every external system is reached through.
 - `src/adapters/` — implementations of those ports: Postgres stores, the REST
-  GitHub client, and the Fly Machines sandbox runners (in-memory variants
-  back the tests).
+  GitHub client, and the Fly Machines and Docker sandbox runners (in-memory
+  variants back the tests).
 - `src/shared/`: the review engine, lanes and model lists, cost, and
   credential verification.
 - `src/server/`: the composition root (`main.ts`) and the console wiring.

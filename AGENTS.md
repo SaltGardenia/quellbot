@@ -67,7 +67,9 @@ dependency needs a maintainer's agreement first.
   by `src/db/migrate.ts` at boot and by `pnpm migrate`. Never edit an applied
   migration; add the next number. A failed migration stops the server.
 - The Fly Machines API (`api.machines.dev/v1`) starts ephemeral
-  `auto_destroy` runners.
+  `auto_destroy` runners; the Docker runner talks to the Docker Engine API
+  over its unix socket with `node:http`. Both share one runner protocol
+  (`src/adapters/runner/sandbox-runner.ts`).
 
 ## Layout
 

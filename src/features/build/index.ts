@@ -102,6 +102,11 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
       const modelKind = runLane === 'codex' ? codexCred!.kind : runCredential.kind();
       // There is no fallback anywhere below: without a runner and a credential
       // the fix does not run, and the issue says why.
+      if (!placement.ok && placement.reason === 'not_connected' && config.runnerBackend === 'docker') {
+        await github.createIssueComment(issueNumber, renderComment({ body: "This deployment's **Docker runner** is not set up, so I can't run fixes here. Whoever runs this quellbot needs to fix its `DOCKER_HOST` setting (see the server log), then re-trigger." })).catch(() => {});
+        console.log(`[process] ${owner}/${repo}#${issueNumber} refused: the Docker runner is not set up`);
+        return;
+      }
       if (!placement.ok && placement.reason === 'not_connected') {
         await github.createIssueComment(issueNumber, renderComment({ body: "There is no **Fly.io runner** for this repository, so I can't run fixes here. Fixes run in ephemeral Fly Machines: connect one in the console under **Connections → Fly.io** (API token, sandbox app, and image ref), or set the deployment's `FLY_API_TOKEN`, `FLY_SANDBOX_APP` and `SANDBOX_IMAGE_DIGEST`, then re-trigger." })).catch(() => {});
         console.log(`[process] ${owner}/${repo}#${issueNumber} refused: no Fly runner for @${accountLogin}`);

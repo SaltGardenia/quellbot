@@ -104,6 +104,21 @@ test('build: with no runner connected it says so on the issue and runs nothing',
   assert.equal(runners.fixRuns.length, 0);
 });
 
+test('build: a Docker runner that is not set up says so, without pointing at Fly', async () => {
+  const github = maintainerRepo();
+  const runners = new ScriptedRunners(() => ({ text: 'never' }), null, { ok: false, reason: 'not_connected' });
+  const w = featureWorld({ github, runners });
+  w.deps.config = { ...w.deps.config, runnerBackend: 'docker' };
+
+  await createBuildFeature(w.deps).handleTrigger('issues', 'slug_pattern', null, slugPayload());
+
+  const [only, ...rest] = github.commentsOn(7);
+  assert.equal(rest.length, 0);
+  assert.ok(only!.includes('**Docker runner** is not set up'));
+  assert.ok(!only!.includes('Fly'));
+  assert.equal(runners.fixRuns.length, 0);
+});
+
 test('build: someone without write access starts nothing, not even a plan', async () => {
   const github = new FakeRepoGitHub({ permissions: {} });
   const runners = new ScriptedRunners(() => ({ text: 'never' }), new FakeRunner(fixed()));

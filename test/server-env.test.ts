@@ -42,6 +42,26 @@ test('server env: a deployment runner needs all three Fly settings', () => {
   assert.equal(hasDeploymentRunner(readServerConfig({ FLY_API_TOKEN: 't', FLY_SANDBOX_APP: 'a', SANDBOX_IMAGE_DIGEST: 'i' })), true);
 });
 
+test('server env: the Docker runner is the deployment runner, with safe defaults and overrides', () => {
+  const c = readServerConfig({ RUNNER_BACKEND: 'docker' });
+  assert.equal(hasDeploymentRunner(c), true);
+  assert.equal(c.runnerCallbackUrl, undefined);
+  assert.deepEqual(c.docker, {
+    host: undefined, image: 'ghcr.io/abdulmunimjemal/quellbot-sandbox:latest', network: 'quellbot-runners',
+    cpus: 1, memoryMb: 1024, pidsLimit: 512, user: undefined, streamLogs: false,
+  });
+  const o = readServerConfig({
+    RUNNER_BACKEND: 'docker', RUNNER_CALLBACK_URL: 'http://quellbot:8788', DOCKER_HOST: 'unix:///run/docker.sock',
+    SANDBOX_IMAGE: 'registry.example/sandbox:1', DOCKER_RUNNER_NETWORK: 'runs', DOCKER_RUNNER_CPUS: '2.5',
+    DOCKER_RUNNER_MEMORY_MB: '4096', DOCKER_RUNNER_PIDS: 'lots', DOCKER_RUNNER_USER: '1001', DOCKER_RUNNER_LOGS: 'all',
+  });
+  assert.equal(o.runnerCallbackUrl, 'http://quellbot:8788');
+  assert.deepEqual(o.docker, {
+    host: 'unix:///run/docker.sock', image: 'registry.example/sandbox:1', network: 'runs',
+    cpus: 2.5, memoryMb: 4096, pidsLimit: 512, user: '1001', streamLogs: true,
+  });
+});
+
 test('server env: production refuses to boot on defaulted secrets and warns on a shared one', () => {
   const missing = { FLY_APP_NAME: 'q' };
   assert.equal(bootProblems(missing, readServerConfig(missing)).fatal.length, 1);

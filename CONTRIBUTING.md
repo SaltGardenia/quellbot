@@ -52,9 +52,12 @@ node --experimental-transform-types --test test/pg.integration.test.ts
 `pnpm demo` walks the whole pipeline with in-memory stores, and `pnpm dev`
 starts the HTTP server on port 8788. The README shows how to send it a signed
 test webhook. A local server never runs agent work itself: plans, builds,
-reviews, CI triage and replies need a Fly.io runner and an `https` `PUBLIC_URL`
-(a tunnel works), exactly as in production. Without one those features are off
-and the log says why.
+reviews, CI triage and replies need a runner, exactly as in production: a Fly.io
+runner with an `https` `PUBLIC_URL` (a tunnel works), or the Docker runner on
+your own machine (`RUNNER_BACKEND=docker` with
+`RUNNER_CALLBACK_URL=http://host.docker.internal:8788`, see
+[docs/deploy/docker.md](docs/deploy/docker.md)). Without one those features are
+off and the log says why.
 
 ## Run the checks
 

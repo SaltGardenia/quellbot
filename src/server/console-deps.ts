@@ -14,7 +14,7 @@ import type { DashboardDeps } from '../console/types.ts';
 import { createInstallCheck, createPrStateLookup } from './install-status.ts';
 
 export interface ConsoleWiring {
-  config: Pick<ServerConfig, 'oauth' | 'secretKey' | 'publicUrl' | 'installUrl' | 'consoleFlyDefaults' | 'deploymentFly' | 'repoUrl' | 'defaults' | 'flyRate'>;
+  config: Pick<ServerConfig, 'oauth' | 'secretKey' | 'publicUrl' | 'installUrl' | 'consoleFlyDefaults' | 'deploymentFly' | 'runnerBackend' | 'repoUrl' | 'defaults' | 'flyRate'>;
   store: RunStore;
   activity: ActivityStore;
   alerts: AlertStore;

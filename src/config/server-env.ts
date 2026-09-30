@@ -22,6 +22,26 @@ export interface DeploymentFly {
   image?: string | undefined;
 }
 
+/** The Docker runner's settings, read whether or not it is the backend in use. */
+export interface DockerRunnerSettings {
+  /** DOCKER_HOST: the daemon's socket or tcp address; the default socket when unset. */
+  host: string | undefined;
+  /** The sandbox image each container starts from. */
+  image: string;
+  /** The bridge network runner containers join. */
+  network: string;
+  cpus: number;
+  memoryMb: number;
+  pidsLimit: number;
+  /** Run containers as this user instead of the image's own. */
+  user: string | undefined;
+  /** Stream every line of container output to the log (redacted). */
+  streamLogs: boolean;
+}
+
+/** The sandbox image the Docker runner uses when SANDBOX_IMAGE names none. */
+export const DEFAULT_DOCKER_SANDBOX_IMAGE = 'ghcr.io/abdulmunimjemal/quellbot-sandbox:latest';
+
 export interface ServerConfig {
   port: number;
   webhookSecret: string;
@@ -39,6 +59,13 @@ export interface ServerConfig {
    */
   runnerBackend: string;
   publicUrl: string;
+  /**
+   * Where a runner sandbox reaches the control plane (task, result and
+   * writeback callbacks). Defaults to the public URL; a Docker runner on the
+   * same host usually needs an address on the Docker network instead.
+   */
+  runnerCallbackUrl: string | undefined;
+  docker: DockerRunnerSettings;
   databaseUrl: string | undefined;
   appSlug: string;
   /** The @-handle replies answer to, lowercased. */
@@ -64,7 +91,27 @@ export interface ServerConfig {
 }
 
 /** The runner backends quellbot knows. */
-export const KNOWN_RUNNER_BACKENDS: readonly string[] = ['fly-machines'];
+export const KNOWN_RUNNER_BACKENDS: readonly string[] = ['fly-machines', 'docker'];
+
+/** A positive number from the environment, or the default when unset or not one. */
+function positive(raw: string | undefined, fallback: number): number {
+  const n = raw === undefined || raw.trim() === '' ? Number.NaN : Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
+/** The Docker runner's settings from the environment. */
+export function readDockerSettings(env: Source): DockerRunnerSettings {
+  return {
+    host: env['DOCKER_HOST']?.trim() || undefined,
+    image: env['SANDBOX_IMAGE']?.trim() || DEFAULT_DOCKER_SANDBOX_IMAGE,
+    network: env['DOCKER_RUNNER_NETWORK']?.trim() || 'quellbot-runners',
+    cpus: positive(env['DOCKER_RUNNER_CPUS'], 1),
+    memoryMb: Math.round(positive(env['DOCKER_RUNNER_MEMORY_MB'], 1024)),
+    pidsLimit: Math.round(positive(env['DOCKER_RUNNER_PIDS'], 512)),
+    user: env['DOCKER_RUNNER_USER']?.trim() || undefined,
+    streamLogs: env['DOCKER_RUNNER_LOGS']?.trim() === 'all',
+  };
+}
 
 /**
  * Load a `.env` file into the environment without a dependency. Variables that
@@ -102,6 +149,8 @@ export function readServerConfig(env: Source, readKey: (path: string) => string 
     appVersion: env['APP_VERSION']?.trim() || 'dev',
     runnerBackend: env['RUNNER_BACKEND']?.trim() || 'fly-machines',
     publicUrl: env['PUBLIC_URL'] ?? `http://localhost:${port}`,
+    runnerCallbackUrl: env['RUNNER_CALLBACK_URL']?.trim() || undefined,
+    docker: readDockerSettings(env),
     databaseUrl: env['DATABASE_URL'],
     appSlug,
     botHandle: (env['BOT_HANDLE'] ?? appSlug).toLowerCase(),
@@ -130,8 +179,12 @@ export function readServerConfig(env: Source, readKey: (path: string) => string 
   };
 }
 
-/** Whether the deployment configures a complete Fly runner of its own. */
-export function hasDeploymentRunner(cfg: Pick<ServerConfig, 'deploymentFly'>): boolean {
+/**
+ * Whether the deployment runs work itself, for every account: the Docker
+ * runner on its own host, or a complete Fly runner of its own.
+ */
+export function hasDeploymentRunner(cfg: Pick<ServerConfig, 'deploymentFly' | 'runnerBackend'>): boolean {
+  if (cfg.runnerBackend === 'docker') return true;
   const f = cfg.deploymentFly;
   return Boolean(f.apiToken && f.app && f.image);
 }

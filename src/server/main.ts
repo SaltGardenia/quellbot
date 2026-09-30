@@ -16,7 +16,7 @@ import { bootProblems, KNOWN_RUNNER_BACKENDS, loadDotEnv, readServerConfig } fro
 import { createFeatures } from '../features/index.ts';
 import { createBudgetGate } from '../features/shared/budget.ts';
 import { createNotifier } from '../features/shared/notify.ts';
-import { createRunners } from '../features/shared/runner.ts';
+import { createRunners, dockerBootReport } from '../features/shared/runner.ts';
 import { rateGuard } from '../http/rate-limit.ts';
 import { consoleRoute } from '../http/routes/console.ts';
 import { connectRoute } from '../http/routes/connect.ts';
@@ -70,7 +70,10 @@ const connectTokens = new ConnectTokenStore();
 const startWork = createFeatures({
   tenant, store, gatewayTokens, activity, credential, clock, repoNames, github, config,
   defaults: config.defaults,
-  runners: createRunners({ tenant, runnerBackend: config.runnerBackend, deploymentFly: config.deploymentFly, publicUrl: config.publicUrl, runnerTasks, codexWriteback }),
+  runners: createRunners({
+    tenant, runnerBackend: config.runnerBackend, deploymentFly: config.deploymentFly, docker: config.docker,
+    publicUrl: config.publicUrl, runnerCallbackUrl: config.runnerCallbackUrl, runnerTasks, codexWriteback,
+  }),
   budget: createBudgetGate({ tenant, credential, store, activity, clock, defaults: config.defaults }),
   notify: createNotifier({ alerts, mailer, tenant, clock, publicUrl: config.publicUrl }),
 });
@@ -78,7 +81,11 @@ const dashboard = createConsoleDeps({ config, store, activity, alerts, tenant, c
 
 console.log(`  alert email: ${mailer.summary}`);
 if (KNOWN_RUNNER_BACKENDS.includes(config.runnerBackend)) console.log(`  runner: ${config.runnerBackend}`);
-else console.error(`[runner] RUNNER_BACKEND=${config.runnerBackend} is not a runner quellbot knows (${KNOWN_RUNNER_BACKENDS.join(', ')}); builds, reviews, CI triage and replies are off`);
+if (config.runnerBackend === 'docker') {
+  const report = await dockerBootReport(config);
+  for (const line of report.info) console.log(line);
+  for (const p of report.problems) console.error(p);
+} else if (!KNOWN_RUNNER_BACKENDS.includes(config.runnerBackend)) console.error(`[runner] RUNNER_BACKEND=${config.runnerBackend} is not a runner quellbot knows (${KNOWN_RUNNER_BACKENDS.join(', ')}); builds, reviews, CI triage and replies are off`);
 console.log(`  model credential: ${credential.isConfigured() ? credential.kind() : 'UNSET (runs will be refused)'}`);
 
 const rateLimited = rateGuard();

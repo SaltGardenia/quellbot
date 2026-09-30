@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# quellbot sandbox entrypoint. Runs inside an ephemeral Fly Machine.
+# quellbot sandbox entrypoint. Runs inside a throwaway sandbox: an ephemeral Fly
+# Machine, or a Docker container with the Docker runner.
 #
 # MODE selects the flow (default "fix"):
 #   fix     - clone the repo, run the agent, push a fix branch (inputs below).
@@ -7,7 +8,7 @@
 #             (TASK_URL), run the lane CLI on it, POST the result to RESULT_URL.
 #             No clone, no push. Model auth comes in via env like the fix flow.
 #
-# Fix-mode inputs (env, set at machine-create time by the control plane):
+# Fix-mode inputs (env, set at sandbox-create time by the control plane):
 #   REPO            owner/repo
 #   BASE_BRANCH     branch to clone
 #   RESULT_BRANCH   branch to push the fix to (a quarantine branch)
@@ -234,9 +235,9 @@ Output only your change to the repository and a short summary of it.
 
 When finished, summarize the root cause and your fix in two or three sentences."
 
-# Run the agent on the selected lane. This Fly machine IS the sandbox, so both
-# CLIs run with their in-CLI guards bypassed: isolation comes from the machine
-# boundary, not the CLI.
+# Run the agent on the selected lane. This machine or container IS the sandbox,
+# so both CLIs run with their in-CLI guards bypassed: isolation comes from the
+# sandbox boundary, not the CLI.
 if [ "$LANE" = "codex" ]; then
   command -v codex >/dev/null 2>&1 || fail "codex lane selected but the codex CLI is not in this sandbox image; rebuild the image or switch the repo back to the claude lane"
   : "${CODEX_AUTH_SECRET:?}"

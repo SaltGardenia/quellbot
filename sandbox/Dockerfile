@@ -1,7 +1,9 @@
-# The quellbot sandbox image. One ephemeral Fly Machine per run is created from
-# this image, clones the target repo, runs the Claude agent inside, and pushes
-# the fix to a quarantine branch. The image carries the toolchain; all
-# per-run inputs (task, tokens) arrive as environment variables at create time.
+# The quellbot sandbox image. One throwaway sandbox per run (an ephemeral Fly
+# Machine, or a Docker container with the Docker runner) is created from this
+# image, clones the target repo, runs the agent inside, and pushes the fix to a
+# quarantine branch. The image carries the toolchain; all per-run inputs (task,
+# tokens) arrive as environment variables at create time. It runs as the
+# non-root `runner` user, which the Docker runner relies on.
 #
 # The base image and both agent CLIs are pinned, so two builds of the same
 # commit run the same Node and the same agent versions. Neither CLI has npm
