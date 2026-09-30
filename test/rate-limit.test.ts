@@ -7,8 +7,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { IncomingMessage } from 'node:http';
-import { RateLimiter, clientIp, LIMITS } from '../src/server/rate-limit.ts';
-import { readCappedBody, BodyTooLarge } from '../src/server/body.ts';
+import { RateLimiter, clientIp, LIMITS } from '../src/http/rate-limit.ts';
+import { readCappedBody, BodyTooLarge } from '../src/http/body.ts';
 
 /** A limiter on a clock the test moves by hand, so no test ever sleeps. */
 function atClock() {

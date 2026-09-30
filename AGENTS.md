@@ -71,8 +71,15 @@ dependency needs a maintainer's agreement first.
 
 ## Layout
 
-- `src/server/`: the HTTP entry (`main.ts`), webhook handler, runner
-  callbacks.
+- `src/server/`: the composition root (`main.ts`: settings, stores, wiring,
+  listen), the console wiring (`console-deps.ts`), persistence, and the small
+  in-memory token stores.
+- `src/http/`: the HTTP server and its route table; `routes/` holds the
+  webhook, runner-callback, connect, health and console routes.
+- `src/webhooks/`: signature verification, the payload type, and every event
+  routing decision (`route.ts`).
+- `src/features/`: the work a webhook starts (build, review, replies, CI
+  triage, release notes, issue labels), each built from a deps object.
 - `src/console/`: the server-rendered console. `router.ts` is the route table,
   `routes/` the handlers, `views/` one file per page, `layout.ts`,
   `components.ts` and `format.ts` what the views share, `types.ts` its data
@@ -87,7 +94,8 @@ dependency needs a maintainer's agreement first.
   refresh.
 - `src/shared/`: lanes, model lists, review, CI triage and planning, cost,
   crypto, redaction.
-- `src/config/`: repository config.
+- `src/config/`: repository config, and the server settings read from the
+  environment (`server-env.ts`, the only place the server reads `process.env`).
 - `src/db/`: the migration runner and `migrations/`.
 - `prompts/`: every model prompt as a Markdown file, rendered by `src/prompts/`
   (see `prompts/README.md`). Never write a prompt inline in code.

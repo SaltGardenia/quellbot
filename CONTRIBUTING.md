@@ -154,13 +154,16 @@ more depth.
 
 | Path | What it holds |
 |---|---|
-| `src/server/` | The control plane: `main.ts` (the HTTP entry), the webhook handler, runner callbacks. |
+| `src/server/` | The composition root `main.ts` (read settings, open stores, wire everything, listen), and the console wiring. |
+| `src/http/` | The HTTP server, its route table, and `routes/` for webhooks, runner callbacks, connect, health and the console. |
+| `src/webhooks/` | Signature verification and every event routing decision, in `route.ts`. |
+| `src/features/` | The work a webhook starts: build, review, replies, CI triage, release notes, issue labels. |
 | `src/console/` | The console: a route table (`router.ts`), handlers in `routes/`, one view per page in `views/`, shared layout, components and formatting, and the stylesheet and script in `assets/`. |
 | `src/orchestrator/` | Trigger evaluation and the run lifecycle for plan, build and fix. |
 | `src/domain/` | Pure logic with no I/O: the policy gate, glob matching, slugs, budget math, the run state machine. The safest place to start. |
 | `src/shared/` | The review engine, CI triage, planning, lanes, model lists, cost, crypto and redaction. |
 | `src/adapters/` | Implementations of the interfaces in `src/ports/`: the GitHub REST client, Postgres and in-memory stores, the runners. |
-| `src/config/` | The `quellbot.yml` schema and validation, and deployment caps. |
+| `src/config/` | The `quellbot.yml` schema and validation, deployment caps, and the server settings read from the environment (`server-env.ts`). |
 | `src/tenant/` | Accounts, repository settings, stored credentials. |
 | `src/db/` | The migration runner and the schema as numbered migrations in `src/db/migrations/`. |
 | `prompts/` | Every prompt quellbot sends to a model, one Markdown file each, with shared partials in `prompts/_partials/`. |

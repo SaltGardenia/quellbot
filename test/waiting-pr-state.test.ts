@@ -13,7 +13,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { PrState } from '../src/domain/types.ts';
-import { routePrOutcome } from '../src/server/webhook.ts';
+import { routePrOutcome } from '../src/webhooks/route.ts';
 import { get, install, query, seedRun, world, type World, type WorldOptions } from './console-world.ts';
 
 /** An account with one repo and one pull request waiting on it. */

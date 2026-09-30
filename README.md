@@ -151,7 +151,11 @@ Layout:
   back the tests).
 - `src/shared/`: the review engine, lanes and model lists, cost, and
   credential verification.
-- `src/server/`: the control plane, webhook ingest and the runner callbacks.
+- `src/server/`: the composition root (`main.ts`) and the console wiring.
+- `src/http/` and `src/webhooks/`: the HTTP routes (webhook ingest, runner
+  callbacks, connect, health) and all webhook event routing.
+- `src/features/`: build, review, replies, CI triage, release notes and issue
+  labels, the work a webhook starts.
 - `src/console/`: the server-rendered console, its routes, views,
   stylesheet and script.
 - `packages/connect/` — the `quellbot-connect` CLI users run to connect

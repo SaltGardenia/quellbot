@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { verifyWebhook, routeIssueEvent } from '../src/server/webhook.ts';
+import { verifyWebhook } from '../src/webhooks/verify.ts';
+import { routeIssueEvent } from '../src/webhooks/route.ts';
 import { MemoryRunStore } from '../src/adapters/memory/store.ts';
 import { FixedClock } from './helpers.ts';
 

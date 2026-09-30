@@ -4,7 +4,7 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { DashboardDeps } from './types.ts';
-import { readCappedBody } from '../server/body.ts';
+import { readCappedBody } from '../http/body.ts';
 
 /** What every console route is handed. */
 export interface BaseCtx {

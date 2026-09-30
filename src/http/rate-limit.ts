@@ -10,7 +10,7 @@
  * an attacker gets 2x the limit by straddling it, and legitimate bursts get
  * punished arbitrarily depending on where the clock happens to be.
  */
-import type { IncomingMessage } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 
 export interface RateDecision {
   ok: boolean;
@@ -155,3 +155,21 @@ export const LIMITS = {
    *  guesses at a task token. */
   runner: { capacity: 60, refillPerSec: 1 },
 } as const;
+
+/**
+ * Spend a token for this caller, answering 429 if the bucket is empty.
+ * Returns true when the request was refused and the response is already sent.
+ */
+export type RateGuard = (req: IncomingMessage, res: ServerResponse, bucket: keyof typeof LIMITS, scope?: string) => boolean;
+
+/** A RateGuard over one limiter, shared by every route of a server. */
+export function rateGuard(limiter: RateLimiter = new RateLimiter()): RateGuard {
+  return (req, res, bucket, scope = '') => {
+    const { capacity, refillPerSec } = LIMITS[bucket];
+    const d = limiter.take(`${bucket}:${scope || clientIp(req)}`, capacity, refillPerSec);
+    if (d.ok) return false;
+    res.writeHead(429, { 'content-type': 'application/json', 'retry-after': String(d.retryAfterSec) });
+    res.end(JSON.stringify({ error: 'rate_limited', retryAfterSec: d.retryAfterSec }));
+    return true;
+  };
+}
