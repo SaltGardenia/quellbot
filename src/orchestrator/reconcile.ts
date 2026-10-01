@@ -57,11 +57,16 @@ export async function reconcileInterruptedRuns(deps: ReconcileDeps): Promise<voi
         const repo = full.slice(slash + 1);
         try {
           const { github } = await clients.forRepo(Number(r.installationId), owner, repo);
-          await github.upsertProgressComment(r.repoId, r.issueNumber, r.progressCommentId, {
-            status: 'error',
-            costCents: r.costCents,
-            failure: { reason: 'interrupted', detail: 'This run was interrupted by a restart/deploy and did not finish. Re-trigger to try again.' },
-          }).catch(() => {});
+          await github
+            .upsertProgressComment(r.repoId, r.issueNumber, r.progressCommentId, {
+              status: 'error',
+              costCents: r.costCents,
+              failure: {
+                reason: 'interrupted',
+                detail: 'This run was interrupted by a restart/deploy and did not finish. Re-trigger to try again.',
+              },
+            })
+            .catch(() => {});
         } catch (err) {
           logError(`[reconcile] comment for ${r.id} failed: ${(err as Error).message}`);
         }

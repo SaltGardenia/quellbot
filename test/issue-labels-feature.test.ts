@@ -10,7 +10,9 @@ import { FakeRepoGitHub } from './helpers.ts';
 import { featureWorld, INSTALLATION, REPO, ScriptedRunners } from './feature-world.ts';
 
 const opened: WebhookPayload = {
-  action: 'opened', repository: REPO, installation: INSTALLATION,
+  action: 'opened',
+  repository: REPO,
+  installation: INSTALLATION,
   issue: { number: 5, title: 'Crash when saving', body: 'It crashes. No steps yet.' },
 };
 

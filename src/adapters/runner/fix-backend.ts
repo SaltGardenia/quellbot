@@ -14,14 +14,19 @@ import { fixBranch } from './sandbox-runner.ts';
 export type FixRunSetup = Omit<FixTask, 'run' | 'deadline'>;
 
 export class SandboxFixBackend implements RunnerBackend {
-  constructor(
-    private readonly runner: Runner,
-    private readonly setup: FixRunSetup,
-    /** The control plane's client, to inspect the branch the sandbox pushed. */
-    private readonly github: Pick<RepoGitHub, 'branchHead' | 'compareChanges'>,
-    /** Where the run happened, for the report, e.g. "an ephemeral Fly Machine". */
-    private readonly where: string,
-  ) {}
+  private readonly runner: Runner;
+  private readonly setup: FixRunSetup;
+  /** The control plane's client, to inspect the branch the sandbox pushed. */
+  private readonly github: Pick<RepoGitHub, 'branchHead' | 'compareChanges'>;
+  /** Where the run happened, for the report, e.g. "an ephemeral Fly Machine". */
+  private readonly where: string;
+
+  constructor(runner: Runner, setup: FixRunSetup, github: Pick<RepoGitHub, 'branchHead' | 'compareChanges'>, where: string) {
+    this.runner = runner;
+    this.setup = setup;
+    this.github = github;
+    this.where = where;
+  }
 
   async execute(task: RunTask, opts?: { deadline: Date; gatewayToken: string }): Promise<RunResult> {
     const deadline = opts?.deadline ?? new Date(Date.now() + task.config.run.timeoutMinutes * 60_000);

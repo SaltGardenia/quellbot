@@ -63,7 +63,7 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
     // Actor: for a slug-on-open trigger it is the issue author; for a command
     // it is whoever performed the action (sender).
     const actorLogin =
-      source === 'slug_pattern' ? payload.issue?.user?.login ?? '' : payload.sender?.login ?? payload.issue?.user?.login ?? '';
+      source === 'slug_pattern' ? (payload.issue?.user?.login ?? '') : (payload.sender?.login ?? payload.issue?.user?.login ?? '');
     // The credential resolves repo override -> account -> deployment.
     const budget = tenant.getBudget(accountLogin, defaults);
     const resolved = resolveRunCredential(tenant, credential, accountLogin, repoFullName);
@@ -91,9 +91,12 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
       if (runLane === 'codex' && !codexCred) {
         // Key the remedy off WHICH credential is in play: a rejected subscription
         // has no API-key dashboard to rotate in, it needs reconnecting.
-        const body = renderComment({ body: codexResolved.status === 'rejected'
-          ? `OpenAI rejected this account's **ChatGPT connection**, so the Codex lane can't run. ChatGPT sessions expire and their refresh token rotates, so this one needs reconnecting: get the connect command under **Connections → Codex** in the console (${publicUrl.replace(/\/+$/, '')}/app/connections), run it, then re-trigger.`
-          : 'This repository is set to the **Codex lane**, but no Codex (OpenAI) account is connected. Connect one in the console under **Connections → Codex**, or switch the repo back to the Claude lane, then re-trigger.' });
+        const body = renderComment({
+          body:
+            codexResolved.status === 'rejected'
+              ? `OpenAI rejected this account's **ChatGPT connection**, so the Codex lane can't run. ChatGPT sessions expire and their refresh token rotates, so this one needs reconnecting: get the connect command under **Connections → Codex** in the console (${publicUrl.replace(/\/+$/, '')}/app/connections), run it, then re-trigger.`
+              : 'This repository is set to the **Codex lane**, but no Codex (OpenAI) account is connected. Connect one in the console under **Connections → Codex**, or switch the repo back to the Claude lane, then re-trigger.',
+        });
         await github.createIssueComment(issueNumber, body).catch(() => {});
         console.log(`[process] ${owner}/${repo}#${issueNumber} refused: codex ${codexResolved.status} for @${accountLogin}`);
         return;
@@ -103,22 +106,50 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
       // There is no fallback anywhere below: without a runner and a credential
       // the fix does not run, and the issue says why.
       if (!placement.ok && placement.reason === 'not_connected' && config.runnerBackend === 'docker') {
-        await github.createIssueComment(issueNumber, renderComment({ body: "This deployment's **Docker runner** is not set up, so I can't run fixes here. Whoever runs this quellbot needs to fix its `DOCKER_HOST` setting (see the server log), then re-trigger." })).catch(() => {});
+        await github
+          .createIssueComment(
+            issueNumber,
+            renderComment({
+              body: "This deployment's **Docker runner** is not set up, so I can't run fixes here. Whoever runs this quellbot needs to fix its `DOCKER_HOST` setting (see the server log), then re-trigger.",
+            }),
+          )
+          .catch(() => {});
         console.log(`[process] ${owner}/${repo}#${issueNumber} refused: the Docker runner is not set up`);
         return;
       }
       if (!placement.ok && placement.reason === 'not_connected') {
-        await github.createIssueComment(issueNumber, renderComment({ body: "There is no **Fly.io runner** for this repository, so I can't run fixes here. Fixes run in ephemeral Fly Machines: connect one in the console under **Connections → Fly.io** (API token, sandbox app, and image ref), or set the deployment's `FLY_API_TOKEN`, `FLY_SANDBOX_APP` and `SANDBOX_IMAGE_DIGEST`, then re-trigger." })).catch(() => {});
+        await github
+          .createIssueComment(
+            issueNumber,
+            renderComment({
+              body: "There is no **Fly.io runner** for this repository, so I can't run fixes here. Fixes run in ephemeral Fly Machines: connect one in the console under **Connections → Fly.io** (API token, sandbox app, and image ref), or set the deployment's `FLY_API_TOKEN`, `FLY_SANDBOX_APP` and `SANDBOX_IMAGE_DIGEST`, then re-trigger.",
+            }),
+          )
+          .catch(() => {});
         console.log(`[process] ${owner}/${repo}#${issueNumber} refused: no Fly runner for @${accountLogin}`);
         return;
       }
       if (placement.ok && !modelToken) {
-        await github.createIssueComment(issueNumber, renderComment({ body: "There is no model credential available for this run, so I can't run fixes here. Connect one in the console under **Connections**, then re-trigger." })).catch(() => {});
+        await github
+          .createIssueComment(
+            issueNumber,
+            renderComment({
+              body: "There is no model credential available for this run, so I can't run fixes here. Connect one in the console under **Connections**, then re-trigger.",
+            }),
+          )
+          .catch(() => {});
         console.log(`[process] ${owner}/${repo}#${issueNumber} refused: no model credential for @${accountLogin}`);
         return;
       }
       if (!placement.ok || !modelToken) {
-        await github.createIssueComment(issueNumber, renderComment({ body: "This deployment has no working **runner**, so I can't run fixes here. Whoever runs this quellbot needs to finish its runner setup (see the server log), then re-trigger." })).catch(() => {});
+        await github
+          .createIssueComment(
+            issueNumber,
+            renderComment({
+              body: "This deployment has no working **runner**, so I can't run fixes here. Whoever runs this quellbot needs to finish its runner setup (see the server log), then re-trigger.",
+            }),
+          )
+          .catch(() => {});
         console.log(`[process] ${owner}/${repo}#${issueNumber} refused: no runner (RUNNER_BACKEND=${config.runnerBackend})`);
         return;
       }
@@ -192,10 +223,15 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
           conventions,
         }).finally(() => planningNow.delete(planKey));
         if (!planned) {
-          await github.createIssueComment(issueNumber, renderComment({
-            body: 'I could not produce a plan for this issue. That is usually a runner or credential problem rather than the issue itself, so check **Connections** in the console, then comment `/build` to retry.',
-            footer: advisoryFooter(),
-          })).catch(() => {});
+          await github
+            .createIssueComment(
+              issueNumber,
+              renderComment({
+                body: 'I could not produce a plan for this issue. That is usually a runner or credential problem rather than the issue itself, so check **Connections** in the console, then comment `/build` to retry.',
+                footer: advisoryFooter(),
+              }),
+            )
+            .catch(() => {});
           return;
         }
         planText = planned.text;
@@ -204,12 +240,17 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
         // approval: it builds even on an account that makes slug triggers wait.
         // Only an automatic slug trigger is subject to auto-build.
         const waitForApproval = !autoBuild && source !== 'command';
-        await github.createIssueComment(issueNumber, renderPlanComment({
-          plan: planText,
-          issueNumber,
-          model: planModel || 'default',
-          awaitingApproval: waitForApproval,
-        })).catch(() => {});
+        await github
+          .createIssueComment(
+            issueNumber,
+            renderPlanComment({
+              plan: planText,
+              issueNumber,
+              model: planModel || 'default',
+              awaitingApproval: waitForApproval,
+            }),
+          )
+          .catch(() => {});
         void recordActivity(accountLogin, repoFullName, 'hotfix', String(issueNumber), {
           costUsd: planned.costUsd,
           model: planModel ?? '',
@@ -229,9 +270,7 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
 
       // Review/CI/reply spend this month counts against the monthly cap too, so a
       // fix run sees the full picture (best-effort; a query error never blocks).
-      const activitySpentCents = subsidizedRun
-        ? 0
-        : await activity.monthlySpend(accountLogin, monthKey(clock.now())).catch(() => 0);
+      const activitySpentCents = subsidizedRun ? 0 : await activity.monthlySpend(accountLogin, monthKey(clock.now())).catch(() => 0);
       const decision = await evaluateTrigger(
         {
           deliveryGuid: `wh-${owner}-${repo}-${issueNumber}-${clock.now().getTime()}`,
@@ -263,8 +302,20 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
       console.log(`[process] trigger verdict: ${decision.verdict}`);
       if (!decision.accepted) {
         if (decision.verdict === 'refused_budget') {
-          await github.createIssueComment(issueNumber, renderComment({ body: `This account has reached its **${money(budget.monthlyCapCents)} monthly cap**, so I did not start a run. Raise the cap in the console under **Usage**, then re-trigger.` })).catch(() => {});
-          await notify(accountLogin, 'budget_cap_reached', `Monthly cap of ${money(budget.monthlyCapCents)} reached; a run on ${repoFullName}#${issueNumber} was refused.`, { repo: repoFullName });
+          await github
+            .createIssueComment(
+              issueNumber,
+              renderComment({
+                body: `This account has reached its **${money(budget.monthlyCapCents)} monthly cap**, so I did not start a run. Raise the cap in the console under **Usage**, then re-trigger.`,
+              }),
+            )
+            .catch(() => {});
+          await notify(
+            accountLogin,
+            'budget_cap_reached',
+            `Monthly cap of ${money(budget.monthlyCapCents)} reached; a run on ${repoFullName}#${issueNumber} was refused.`,
+            { repo: repoFullName },
+          );
         }
         // The active-run index already stopped the duplicate. Saying nothing about
         // it is what made one run look like two racing.
@@ -280,15 +331,35 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
       // instruction from someone with write access, the plan is an earlier model
       // step's output, and the build prompt fences it as data.
       const terminal = await executeRun(
-        { runId: decision.accepted.runId, repoFullName, config: decision.accepted.config, guidance: decision.accepted.guidance, plan: planText },
+        {
+          runId: decision.accepted.runId,
+          repoFullName,
+          config: decision.accepted.config,
+          guidance: decision.accepted.guidance,
+          plan: planText,
+        },
         { store, github, runner, gatewayTokens, credential: runCredential, clock },
       );
       console.log(`[process] terminal: ${terminal.status}${terminal.prNumber ? ` (PR #${terminal.prNumber})` : ''}`);
       const abort = terminal.abortReason;
       const runId = decision.accepted.runId;
-      if (abort === 'credential_invalid') await notify(accountLogin, 'credential_invalid', `A run on ${repoFullName}#${issueNumber} was stopped: the connected Claude token is no longer valid. Reconnect it in Connections.`, { repo: repoFullName, runId });
-      else if (abort === 'rate_limited') await notify(accountLogin, 'rate_limited', `A run on ${repoFullName}#${issueNumber} hit an Anthropic rate or usage limit.`, { repo: repoFullName, runId });
-      else if (abort === 'budget_exceeded' || abort === 'runaway_stopped') await notify(accountLogin, 'run_failed', `A run on ${repoFullName}#${issueNumber} was stopped by the per-run safety limit.`, { repo: repoFullName, runId });
+      if (abort === 'credential_invalid')
+        await notify(
+          accountLogin,
+          'credential_invalid',
+          `A run on ${repoFullName}#${issueNumber} was stopped: the connected Claude token is no longer valid. Reconnect it in Connections.`,
+          { repo: repoFullName, runId },
+        );
+      else if (abort === 'rate_limited')
+        await notify(accountLogin, 'rate_limited', `A run on ${repoFullName}#${issueNumber} hit an Anthropic rate or usage limit.`, {
+          repo: repoFullName,
+          runId,
+        });
+      else if (abort === 'budget_exceeded' || abort === 'runaway_stopped')
+        await notify(accountLogin, 'run_failed', `A run on ${repoFullName}#${issueNumber} was stopped by the per-run safety limit.`, {
+          repo: repoFullName,
+          runId,
+        });
     } catch (err) {
       console.error('[process] error:', (err as Error).message);
     }

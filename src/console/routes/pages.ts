@@ -41,11 +41,13 @@ export const PAGE_ROUTES: ReadonlyArray<Route<SignedInCtx>> = [
 /** Routes under /app that work signed in or out. */
 export const OPEN_ROUTES: ReadonlyArray<Route<AppCtx>> = [
   // The sign-in page needs its stylesheet before there is a session.
-  ...ASSET_PATHS.map((path): Route<AppCtx> => ({
-    method: 'GET',
-    path,
-    handle: ({ res, url }) => serveAsset(path, url.searchParams.get('v'), res),
-  })),
+  ...ASSET_PATHS.map(
+    (path): Route<AppCtx> => ({
+      method: 'GET',
+      path,
+      handle: ({ res, url }) => serveAsset(path, url.searchParams.get('v'), res),
+    }),
+  ),
   {
     // Theme toggle works signed-in or out (the sign-in page has a toggle too).
     path: '/app/theme',

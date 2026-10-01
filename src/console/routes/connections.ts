@@ -29,7 +29,10 @@ async function testStoredChatgpt(tenant: TenantStore, login: string): Promise<{ 
     case 'refreshed':
       return { ok: true, detail: 'OpenAI accepted a refresh of this ChatGPT connection just now.' };
     case 'unavailable':
-      return { ok: false, detail: `Could not check with OpenAI: ${r.check.detail} The connection is kept and is checked again before the next run.` };
+      return {
+        ok: false,
+        detail: `Could not check with OpenAI: ${r.check.detail} The connection is kept and is checked again before the next run.`,
+      };
     default:
       return { ok: true, detail: 'This ChatGPT connection is current. It is refreshed with OpenAI when needed, before a run uses it.' };
   }
@@ -58,7 +61,8 @@ async function testClaude({ req, res, deps, login, body }: SignedInCtx): Promise
 }
 
 async function testFly({ req, res, deps, login, body }: SignedInCtx): Promise<void> {
-  let apiToken = '', app = '';
+  let apiToken = '',
+    app = '';
   if (req.method === 'POST') {
     apiToken = (body['apiToken'] ?? '').trim();
     app = (body['app'] ?? '').trim();
@@ -114,7 +118,11 @@ function credentialRoute(form: (typeof CREDENTIAL_FORMS)[number]): Route<SignedI
     path: form.path,
     handle: async ({ res, deps, login, body }) => {
       const secret = (body['secret'] ?? '').trim();
-      if (!secret) { form.clear(deps, login); redirect(res, `/app/connections?${form.flash}=cleared`); return; }
+      if (!secret) {
+        form.clear(deps, login);
+        redirect(res, `/app/connections?${form.flash}=cleared`);
+        return;
+      }
       const v = await connectCredential(deps.tenant, login, form.kindOf(body['kind']), secret);
       redirect(res, `/app/connections?${form.flash}=${v.ok ? 'ok' : 'bad'}&msg=${encodeURIComponent(v.detail)}`);
     },
@@ -140,10 +148,14 @@ async function saveFly({ res, deps, login, body }: SignedInCtx): Promise<void> {
   // Same verify-then-store path as the CLI, so the browser and the terminal
   // agree on the per-account sandbox app name (Fly app names are global).
   const v = await connectCredential(deps.tenant, login, 'fly', apiToken, {
-    app: (body['app'] ?? '').trim(), image: (body['image'] ?? '').trim(), defaultImage: deps.flyDefaults.image,
+    app: (body['app'] ?? '').trim(),
+    image: (body['image'] ?? '').trim(),
+    defaultImage: deps.flyDefaults.image,
   });
-  const detail = v.ok || !v.detail.includes('no sandbox image') ? v.detail
-    : 'This deployment is not finished: no sandbox image is configured. Set DEFAULT_SANDBOX_IMAGE on the server.';
+  const detail =
+    v.ok || !v.detail.includes('no sandbox image')
+      ? v.detail
+      : 'This deployment is not finished: no sandbox image is configured. Set DEFAULT_SANDBOX_IMAGE on the server.';
   redirect(res, withParam(back, `fly=${v.ok ? 'ok' : 'bad'}&msg=${encodeURIComponent(detail)}`));
 }
 

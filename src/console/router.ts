@@ -28,12 +28,7 @@ import { ALERT_ROUTES } from './routes/alerts.ts';
 import { OPEN_ROUTES, PAGE_ROUTES } from './routes/pages.ts';
 
 /** Every route that needs a signed-in account, in match order. */
-const SIGNED_IN_ROUTES: ReadonlyArray<Route<SignedInCtx>> = [
-  ...CONNECTION_ROUTES,
-  ...SETTINGS_ROUTES,
-  ...ALERT_ROUTES,
-  ...PAGE_ROUTES,
-];
+const SIGNED_IN_ROUTES: ReadonlyArray<Route<SignedInCtx>> = [...CONNECTION_ROUTES, ...SETTINGS_ROUTES, ...ALERT_ROUTES, ...PAGE_ROUTES];
 
 /**
  * Handle a console request. Returns false when the path is not the console's,

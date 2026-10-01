@@ -66,6 +66,10 @@ export async function openPersistence(opts: {
     alerts: new PgAlertStore(sql),
     activity: new PgActivityStore(sql),
     tenant,
-    dbPing: () => sql`select 1`.then(() => true, () => false),
+    dbPing: () =>
+      sql`select 1`.then(
+        () => true,
+        () => false,
+      ),
   };
 }

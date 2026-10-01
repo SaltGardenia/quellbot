@@ -84,7 +84,10 @@ export function parseLinkedIssues(body: string): number[] {
   const seen = new Set<number>();
   for (const m of body.matchAll(re)) {
     const n = Number(m[1]);
-    if (n > 0 && !seen.has(n)) { seen.add(n); out.push(n); }
+    if (n > 0 && !seen.has(n)) {
+      seen.add(n);
+      out.push(n);
+    }
     if (out.length >= 5) break;
   }
   return out;
@@ -143,7 +146,9 @@ export async function reviewDiff(
   run: EngineRun,
   extras: ReviewExtras = {},
 ): Promise<ReviewResult | null> {
-  const conv = pr.conventions ? `PROJECT CONVENTIONS (from the repository):\n${fence('conventions', pr.conventions.slice(0, 8000))}\n\n` : '';
+  const conv = pr.conventions
+    ? `PROJECT CONVENTIONS (from the repository):\n${fence('conventions', pr.conventions.slice(0, 8000))}\n\n`
+    : '';
   const ci = pr.ciFailures ? `CI FAILURES (checks currently failing on this PR head):\n${fence('ci_failures', pr.ciFailures)}\n\n` : '';
   const prText = prTextSections(pr.title, pr.body);
   // Base header (shared by every batch). Whole-file context is added only on the
@@ -171,7 +176,13 @@ export async function reviewDiff(
 
   const findings = results.flatMap((r) => r.findings).slice(0, MERGED_FINDINGS_CAP);
   const walkthrough = mergeWalkthrough(results.flatMap((r) => r.walkthrough ?? []));
-  const summary = await synthesizeSummary(cred, model, results.map((r) => r.summary), omitted, run);
+  const summary = await synthesizeSummary(
+    cred,
+    model,
+    results.map((r) => r.summary),
+    omitted,
+    run,
+  );
   const totals = results.reduce(
     (a, r) => ({ inputTokens: a.inputTokens + (r.usage?.inputTokens ?? 0), outputTokens: a.outputTokens + (r.usage?.outputTokens ?? 0) }),
     { inputTokens: 0, outputTokens: 0 },
@@ -278,7 +289,10 @@ export function packBatches(segments: string[], budget: number): string[] {
   const batches: string[] = [];
   let cur = '';
   for (const seg of segments) {
-    if (cur && cur.length + seg.length > budget) { batches.push(cur); cur = ''; }
+    if (cur && cur.length + seg.length > budget) {
+      batches.push(cur);
+      cur = '';
+    }
     cur += seg;
   }
   if (cur) batches.push(cur);
@@ -288,10 +302,17 @@ export function packBatches(segments: string[], budget: number): string[] {
 const SYSTEM_SYNTH = renderPrompt('review-synth');
 
 /** Fold per-batch verdicts into one summary; falls back to a deterministic join if the model call fails. */
-async function synthesizeSummary(cred: EngineCred, model: string, summaries: string[], omittedBatches: number, run: EngineRun): Promise<string> {
-  const note = omittedBatches > 0
-    ? ` Note: this PR was large, so ${omittedBatches} lower-impact file group${omittedBatches > 1 ? 's were' : ' was'} not reviewed in detail.`
-    : '';
+async function synthesizeSummary(
+  cred: EngineCred,
+  model: string,
+  summaries: string[],
+  omittedBatches: number,
+  run: EngineRun,
+): Promise<string> {
+  const note =
+    omittedBatches > 0
+      ? ` Note: this PR was large, so ${omittedBatches} lower-impact file group${omittedBatches > 1 ? 's were' : ' was'} not reviewed in detail.`
+      : '';
   if (summaries.length === 1) return summaries[0]! + note;
   // The part summaries are an earlier model step's output, and a diff can steer
   // a model, so they are fenced as data too.
@@ -306,7 +327,9 @@ async function synthesizeSummary(cred: EngineCred, model: string, summaries: str
 function extractJson(text: string): string | null {
   const start = text.indexOf('{');
   if (start < 0) return null;
-  let depth = 0, inStr = false, esc = false;
+  let depth = 0,
+    inStr = false,
+    esc = false;
   for (let i = start; i < text.length; i++) {
     const c = text[i]!;
     if (inStr) {
@@ -315,16 +338,19 @@ function extractJson(text: string): string | null {
       else if (c === '"') inStr = false;
     } else if (c === '"') inStr = true;
     else if (c === '{') depth++;
-    else if (c === '}') { depth--; if (depth === 0) return text.slice(start, i + 1); }
+    else if (c === '}') {
+      depth--;
+      if (depth === 0) return text.slice(start, i + 1);
+    }
   }
   return null;
 }
 
 export interface OpenThread {
-  id: string;        // opaque GraphQL thread id (never shown to the model)
+  id: string; // opaque GraphQL thread id (never shown to the model)
   file: string;
   line: number | null;
-  note: string;      // the comment text quellbot left
+  note: string; // the comment text quellbot left
 }
 
 const SYSTEM_RESOLVE = renderPrompt('resolve-threads');

@@ -47,8 +47,12 @@ Dependencies are deliberately near-zero. Before reaching for a library, check
 whether the standard library or an existing helper already covers it. Adding a
 dependency needs a maintainer's agreement first.
 
-- **TypeScript on Node 24, ESM**, executed natively with
-  `--experimental-transform-types`. There is no build step.
+- **TypeScript on Node 24, ESM**, run directly by Node, which strips the
+  types. There is no build step and no flag. Only erasable TypeScript is
+  allowed (`erasableSyntaxOnly`): no enums, no namespaces, no constructor
+  parameter properties.
+- **Biome** lints and formats (`biome.json`); `pnpm lint` checks both and
+  `pnpm format` rewrites the files.
 - **Runtime dependencies: `postgres` and `yaml`. That is the whole list.**
 - `node:http` for the control plane: webhook ingest, the server-rendered
   console, runner callbacks. Not Hono, not Express.
@@ -158,11 +162,11 @@ way in anything you add.
 ```bash
 pnpm test       # node --test, no external services
 pnpm check      # tsc --noEmit
+pnpm lint       # biome: lint and formatting
 ```
 
-If the local Node is not 24, run the suite as
-`npx -y node@24 --experimental-transform-types --test`. Run `pnpm docs:build`
-when you touch `docs/`; it fails on broken links.
+Any Node from 22.18 runs the code; CI uses 24 (`.nvmrc`). Run
+`pnpm docs:build` when you touch `docs/`; it fails on broken links.
 
 Tests assert **behaviour**, never internals. A bug fix comes with a test that
 fails without it. Prefer extracting a shared helper over repeating a block in
@@ -171,7 +175,7 @@ when the behaviour it checks has deliberately changed.
 
 ## Before you finish
 
-- `pnpm test` and `pnpm check` pass.
+- `pnpm test`, `pnpm check` and `pnpm lint` pass.
 - Docs match the new behaviour.
 - The diff touches only what the task needs.
 - A first-time contributor must sign the CLA (`CLA.md`) by commenting on the

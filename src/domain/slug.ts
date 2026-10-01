@@ -11,11 +11,7 @@ export interface SlugMatch {
 }
 
 /** Case-insensitive; leading whitespace on a body line is allowed. */
-export function detectSlugTrigger(
-  title: string,
-  body: string | null | undefined,
-  slugs: readonly string[],
-): SlugMatch | null {
+export function detectSlugTrigger(title: string, body: string | null | undefined, slugs: readonly string[]): SlugMatch | null {
   const normalizedSlugs = slugs.map((s) => s.toLowerCase()).filter((s) => s.length > 0);
   if (normalizedSlugs.length === 0) return null;
 

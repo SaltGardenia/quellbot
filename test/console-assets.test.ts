@@ -7,7 +7,17 @@ import assert from 'node:assert/strict';
 import { handleDashboard } from '../src/console/router.ts';
 import { fakeReq, fakeRes, linkedAsset, makeDeps, withAccount } from './dashboard-harness.ts';
 
-const PAGES = ['/app', '/app/setup', '/app/runs', '/app/repositories', '/app/connections', '/app/triggers', '/app/usage', '/app/profile', '/app/alerts'];
+const PAGES = [
+  '/app',
+  '/app/setup',
+  '/app/runs',
+  '/app/repositories',
+  '/app/connections',
+  '/app/triggers',
+  '/app/usage',
+  '/app/profile',
+  '/app/alerts',
+];
 
 async function get(path: string, login?: string, deps = makeDeps(withAccount('acme'))) {
   const res = fakeRes();
@@ -16,7 +26,7 @@ async function get(path: string, login?: string, deps = makeDeps(withAccount('ac
 }
 
 test('assets: every page, signed in or not, links a stylesheet and a script that load without a session', async () => {
-  const pages = [...await Promise.all(PAGES.map((p) => get(p, 'acme'))), await get('/app')];
+  const pages = [...(await Promise.all(PAGES.map((p) => get(p, 'acme')))), await get('/app')];
   for (const page of pages) {
     assert.equal(page.statusCode, 200);
     const css = await linkedAsset(page.body, 'css');
@@ -60,7 +70,10 @@ test('assets: a saved repository value cannot close the data block it rides in',
 });
 
 test('cookies: Secure follows the deployment URL, with no setting to forget', async () => {
-  for (const [publicUrl, secure] of [['https://q.example', true], ['http://localhost', false]] as const) {
+  for (const [publicUrl, secure] of [
+    ['https://q.example', true],
+    ['http://localhost', false],
+  ] as const) {
     const deps = makeDeps(withAccount('acme'));
     deps.publicUrl = publicUrl;
     const res = await get('/auth/logout', undefined, deps);

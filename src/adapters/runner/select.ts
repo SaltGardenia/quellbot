@@ -44,7 +44,11 @@ export interface RunnerDeps {
  */
 export function isHostLocalUrl(url: string): boolean {
   let host: string;
-  try { host = new URL(url).hostname.toLowerCase(); } catch { return false; }
+  try {
+    host = new URL(url).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
   if (!host.includes('.') && !host.includes(':')) return true; // a single-label name: a compose service, localhost
   if (host === 'host.docker.internal') return true;
   const v4 = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(host);
@@ -106,12 +110,22 @@ export function createRunners(deps: RunnerDeps): Runners {
     if (placement.backend === 'docker') {
       const d = placement.docker;
       return {
-        backend: new DockerSandbox({ engine: dockerEngine!, network: d.network, user: d.user, pidsLimit: d.pidsLimit, streamLogs: d.streamLogs, log }),
+        backend: new DockerSandbox({
+          engine: dockerEngine!,
+          network: d.network,
+          user: d.user,
+          pidsLimit: d.pidsLimit,
+          streamLogs: d.streamLogs,
+          log,
+        }),
         image: d.image,
         resources: { cpus: d.cpus, memoryMb: d.memoryMb },
       };
     }
-    return { backend: new FlyMachinesSandbox({ apiToken: placement.fly.apiToken, app: placement.fly.app, log }), image: placement.fly.image };
+    return {
+      backend: new FlyMachinesSandbox({ apiToken: placement.fly.apiToken, app: placement.fly.app, log }),
+      image: placement.fly.image,
+    };
   }
 
   /** The protocol runner for a resolved placement, and how a report names it. */
@@ -138,7 +152,9 @@ export function createRunners(deps: RunnerDeps): Runners {
       if (!r.ok) {
         if (r.reason === 'unknown_backend') return `RUNNER_BACKEND=${deps.runnerBackend} is not a runner quellbot knows`;
         if (deps.runnerBackend === 'docker') return 'the Docker runner is not set up (DOCKER_HOST is not an address quellbot can use)';
-        return deps.tenant.resolveFly(accountLogin, repoFullName) ? 'the Fly runner is missing its app or image' : 'no Fly runner connected';
+        return deps.tenant.resolveFly(accountLogin, repoFullName)
+          ? 'the Fly runner is missing its app or image'
+          : 'no Fly runner connected';
       }
       if (callbackBaseFor(r.backend, callbackUrl)) return null;
       return r.backend === 'docker'
@@ -153,7 +169,12 @@ export function createRunners(deps: RunnerDeps): Runners {
       if (!canCallBack) return null;
       return (cred, model, systemPrompt, userPrompt, opts) =>
         runner.startPrompt({
-          accountLogin, lane, cred, model, systemPrompt, userPrompt,
+          accountLogin,
+          lane,
+          cred,
+          model,
+          systemPrompt,
+          userPrompt,
           ...(opts?.effort ? { effort: opts.effort } : {}),
           ...(opts?.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
           ...(clone ? { repo: clone } : {}),
@@ -162,14 +183,19 @@ export function createRunners(deps: RunnerDeps): Runners {
 
     fixRunner(placement, input) {
       const { runner, where } = runnerFor(placement);
-      return new SandboxFixBackend(runner, {
-        accountLogin: input.accountLogin,
-        lane: input.lane,
-        effort: input.effort,
-        cred: input.cred,
-        cloneToken: input.cloneToken,
-        extraEnv: input.extraEnv,
-      }, input.github, where);
+      return new SandboxFixBackend(
+        runner,
+        {
+          accountLogin: input.accountLogin,
+          lane: input.lane,
+          effort: input.effort,
+          cred: input.cred,
+          cloneToken: input.cloneToken,
+          extraEnv: input.extraEnv,
+        },
+        input.github,
+        where,
+      );
     },
   };
 }
@@ -189,9 +215,14 @@ export async function dockerBootReport(cfg: {
   const info = [`  docker runner: image ${d.image}, network ${d.network}, ${d.cpus} CPU, ${d.memoryMb} MB, callbacks to ${callback}`];
   const problems: string[] = [];
   const unreachable = await dockerUnreachable(d.host);
-  if (unreachable) problems.push(`[runner] cannot reach Docker at ${d.host ?? 'the default socket'} (${unreachable}); runs will fail until it is reachable`);
+  if (unreachable)
+    problems.push(
+      `[runner] cannot reach Docker at ${d.host ?? 'the default socket'} (${unreachable}); runs will fail until it is reachable`,
+    );
   if (!callbackBaseFor('docker', callback)) {
-    problems.push(`[runner] ${callback} is neither https nor an address on this host, so runner containers cannot call back; set RUNNER_CALLBACK_URL (plans, builds, reviews, CI triage and replies are off until then)`);
+    problems.push(
+      `[runner] ${callback} is neither https nor an address on this host, so runner containers cannot call back; set RUNNER_CALLBACK_URL (plans, builds, reviews, CI triage and replies are off until then)`,
+    );
   }
   return { info, problems };
 }

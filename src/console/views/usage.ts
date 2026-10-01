@@ -18,22 +18,37 @@ export function viewUsage(snap: Snapshot, url: URL): string {
       <div class="card">
         <div class="kick">${snap.subsidized ? 'Usage this month' : 'Billed this month'}</div>
         <div class="row-c gap8" style="align-items:baseline;margin:12px 0 0"><span class="bignum-lg">${money(snap.subsidized ? snap.subsidizedCents : snap.spendCents)}</span><span class="dim" style="font-size:13px">${snap.subsidized ? 'subscription, not billed' : `of ${money(snap.monthlyCapCents)} cap`}</span></div>
-        ${snap.subsidized
-          ? `<div class="row-sb faint sm mt14"><span>${monthLabel()}</span><span>flat Claude subscription, no dollar cap</span></div>`
-          : `<div style="margin:18px 0 9px">${track(pct, 'fill-accent', 'lg')}</div><div class="row-sb faint sm"><span>${monthLabel()}</span><span>${pct}% used</span></div>`}
+        ${
+          snap.subsidized
+            ? `<div class="row-sb faint sm mt14"><span>${monthLabel()}</span><span>flat Claude subscription, no dollar cap</span></div>`
+            : `<div style="margin:18px 0 9px">${track(pct, 'fill-accent', 'lg')}</div><div class="row-sb faint sm"><span>${monthLabel()}</span><span>${pct}% used</span></div>`
+        }
         <div class="hair mt16 mb14"></div>
         <div class="col" style="gap:9px">
-          ${usageRow(`Model ${snap.subsidized ? '(subscription)' : '(billed)'}`, money(snap.subsidized ? snap.subsidizedCents : snap.spendCents),
-            'Everything that spends tokens counts toward the monthly cap: fixes, builds, reviews, replies and CI triage.')}
-          ${usageRow('Fly infra (est)', usd(snap.infraUsd),
-            "Estimated from machine seconds at Fly's list prices. Fly bills you directly, quellbot never marks it up.")}
+          ${usageRow(
+            `Model ${snap.subsidized ? '(subscription)' : '(billed)'}`,
+            money(snap.subsidized ? snap.subsidizedCents : snap.spendCents),
+            'Everything that spends tokens counts toward the monthly cap: fixes, builds, reviews, replies and CI triage.',
+          )}
+          ${usageRow(
+            'Fly infra (est)',
+            usd(snap.infraUsd),
+            "Estimated from machine seconds at Fly's list prices. Fly bills you directly, quellbot never marks it up.",
+          )}
         </div>
       </div>
       <div class="card">
         <div class="cardhead"><span class="cardtitle">By repository</span></div>
-        ${repos.length
-          ? repos.map((r) => `<div class="mb15"><div class="row-sb sm mb7"><span class="mono">${escapeHtml(r.repo)}</span><span class="mono b">${money(r.costCents)}</span></div>${track(Math.round((r.costCents / max) * 100))}</div>`).join('')
-          : emptyState('No spend yet', 'Costs appear here once runs complete.')}
+        ${
+          repos.length
+            ? repos
+                .map(
+                  (r) =>
+                    `<div class="mb15"><div class="row-sb sm mb7"><span class="mono">${escapeHtml(r.repo)}</span><span class="mono b">${money(r.costCents)}</span></div>${track(Math.round((r.costCents / max) * 100))}</div>`,
+                )
+                .join('')
+            : emptyState('No spend yet', 'Costs appear here once runs complete.')
+        }
       </div>
     </div>
     <div class="card">

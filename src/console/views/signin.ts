@@ -12,9 +12,11 @@ export function signinPage(deps: DashboardDeps, theme: 'dark' | 'light', next: s
   const ghHref = `/auth/github${next ? `?next=${encodeURIComponent(next)}` : ''}`;
   const left = `<h1>Sign in to quellbot</h1>
     <p class="lead">Signing in with GitHub creates your account. No password, no invitation to wait for.</p>
-    ${misconfigured
-      ? `<div class="card bad-note">This deployment hasn't finished OAuth setup yet - an operator must set the GitHub App client secret.</div>`
-      : `<a class="ghbtn" href="${ghHref}">${icon('github', 20)} Continue with GitHub</a>`}
+    ${
+      misconfigured
+        ? `<div class="card bad-note">This deployment hasn't finished OAuth setup yet - an operator must set the GitHub App client secret.</div>`
+        : `<a class="ghbtn" href="${ghHref}">${icon('github', 20)} Continue with GitHub</a>`
+    }
     <div class="hr-label"><span></span><span class="mono">What happens next</span><span></span></div>
     <div class="numsteps">
       ${numStep(1, 'Install the GitHub App', 'Pick the repositories quellbot may work on.')}

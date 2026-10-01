@@ -15,7 +15,10 @@ import { TenantStore } from '../src/tenant/store.ts';
 import type { RepoSettings } from '../src/tenant/store.ts';
 import { fakeReq, fakeRes, makeDeps } from './dashboard-harness.ts';
 
-interface Row { subtitle: string; pill: string }
+interface Row {
+  subtitle: string;
+  pill: string;
+}
 
 /** Render Repositories for an account whose one repo carries `settings`. */
 async function row(settings: Partial<RepoSettings>, lane: 'claude' | 'codex' = 'claude'): Promise<Row> {

@@ -30,28 +30,57 @@ async function engine(script?: ContainerScript): Promise<FakeDockerEngine> {
 }
 
 function sandbox(e: FakeDockerEngine, logs: string[] = [], over: { user?: string; streamLogs?: boolean } = {}): DockerSandbox {
-  return new DockerSandbox({ engine: new DockerEngine({ socketPath: e.socketPath }), network: 'quellbot-runners', pidsLimit: 256, log: (m) => logs.push(m), ...over });
+  return new DockerSandbox({
+    engine: new DockerEngine({ socketPath: e.socketPath }),
+    network: 'quellbot-runners',
+    pidsLimit: 256,
+    log: (m) => logs.push(m),
+    ...over,
+  });
 }
 
-function runner(e: FakeDockerEngine, logs: string[] = [], callbackBase: string | null = 'http://quellbot:8788', over: { user?: string; streamLogs?: boolean } = {}) {
+function runner(
+  e: FakeDockerEngine,
+  logs: string[] = [],
+  callbackBase: string | null = 'http://quellbot:8788',
+  over: { user?: string; streamLogs?: boolean } = {},
+) {
   return new SandboxRunner({
-    backend: sandbox(e, logs, over), image: IMAGE, tasks: new RunnerTaskRegistry(), codexWriteback: new CodexWritebackSlots(),
-    callbackBase, resources: { cpus: 2, memoryMb: 2048 }, pollIntervalMs: 10, log: (m) => logs.push(m),
+    backend: sandbox(e, logs, over),
+    image: IMAGE,
+    tasks: new RunnerTaskRegistry(),
+    codexWriteback: new CodexWritebackSlots(),
+    callbackBase,
+    resources: { cpus: 2, memoryMb: 2048 },
+    pollIntervalMs: 10,
+    log: (m) => logs.push(m),
   });
 }
 
 function runTask(over: Partial<RunTask> = {}): RunTask {
   return {
-    runId: 'r1', repoFullName: 'acme/app', baseBranch: 'main', baseSha: 'base-sha',
-    issue: { number: 7, title: 'fix: crash', body: 'Steps' }, guidance: null, plan: null,
-    config: DEFAULT_CONFIG, model: 'claude-sonnet-5', ...over,
+    runId: 'r1',
+    repoFullName: 'acme/app',
+    baseBranch: 'main',
+    baseSha: 'base-sha',
+    issue: { number: 7, title: 'fix: crash', body: 'Steps' },
+    guidance: null,
+    plan: null,
+    config: DEFAULT_CONFIG,
+    model: 'claude-sonnet-5',
+    ...over,
   };
 }
 
 function fix(over: Partial<FixTask> = {}): FixTask {
   return {
-    accountLogin: 'acme', lane: 'claude', cred: { kind: 'claude_oauth_token', secret: OAUTH },
-    run: runTask(), cloneToken: CLONE, deadline: new Date(Date.now() + 5_000), ...over,
+    accountLogin: 'acme',
+    lane: 'claude',
+    cred: { kind: 'claude_oauth_token', secret: OAUTH },
+    run: runTask(),
+    cloneToken: CLONE,
+    deadline: new Date(Date.now() + 5_000),
+    ...over,
   };
 }
 
@@ -73,7 +102,12 @@ test('docker: a fix container is locked down, sized, on its own network, and rem
   try {
     assert.deepEqual(await runner(e).startFix(fix()), { exited: true });
     const create = e.requests.find((r) => r.method === 'POST' && r.path.startsWith('/containers/create'))!;
-    const cfg = JSON.parse(create.body) as { Image: string; User?: string; Labels: Record<string, string>; HostConfig: Record<string, unknown> };
+    const cfg = JSON.parse(create.body) as {
+      Image: string;
+      User?: string;
+      Labels: Record<string, string>;
+      HostConfig: Record<string, unknown>;
+    };
     assert.equal(cfg.Image, IMAGE);
     assert.equal(cfg.User, undefined, "the image's own non-root user");
     assert.equal(cfg.Labels['dev.quellbot.runner'], 'true');
@@ -91,7 +125,9 @@ test('docker: a fix container is locked down, sized, on its own network, and rem
     assert.equal(h['PidsLimit'], 256);
     assert.ok(e.networks.has('quellbot-runners'), 'the network is created when missing');
     assert.equal(e.containers.size, 0, 'nothing is left behind');
-  } finally { e.close(); }
+  } finally {
+    e.close();
+  }
 });
 
 test('docker: secrets go only into the Env of the create call', async () => {
@@ -102,11 +138,16 @@ test('docker: secrets go only into the Env of the create call', async () => {
     const env = (JSON.parse(create.body) as { Env: string[] }).Env;
     assert.ok(env.includes(`CLAUDE_CODE_OAUTH_TOKEN=${OAUTH}`));
     assert.ok(env.includes(`CLONE_TOKEN=${CLONE}`));
-    const elsewhere = e.requests.filter((r) => r !== create).map((r) => `${r.path} ${r.body}`).join('\n');
+    const elsewhere = e.requests
+      .filter((r) => r !== create)
+      .map((r) => `${r.path} ${r.body}`)
+      .join('\n');
     assert.ok(!elsewhere.includes(OAUTH) && !elsewhere.includes(CLONE), 'no other request carries a secret');
     assert.ok(!create.path.includes(OAUTH) && !create.path.includes(CLONE), 'not in the container name or query');
     assert.ok(!JSON.stringify((JSON.parse(create.body) as { Labels: unknown }).Labels).includes(OAUTH));
-  } finally { e.close(); }
+  } finally {
+    e.close();
+  }
 });
 
 test('docker: DOCKER_RUNNER_USER overrides the image user, and a root image is warned about once', async () => {
@@ -121,7 +162,9 @@ test('docker: DOCKER_RUNNER_USER overrides the image user, and a root image is w
     await runner(e, [], 'http://quellbot:8788', { user: '1001:1001' }).startFix(fix());
     const last = e.requests.filter((x) => x.path.startsWith('/containers/create')).at(-1)!;
     assert.equal((JSON.parse(last.body) as { User?: string }).User, '1001:1001');
-  } finally { e.close(); }
+  } finally {
+    e.close();
+  }
 });
 
 test('docker: a missing image is pulled once; one that cannot be pulled fails the start', async () => {
@@ -137,12 +180,29 @@ test('docker: a missing image is pulled once; one that cannot be pulled fails th
     e.images.clear();
     e.pullable.clear();
     await assert.rejects(runner(e).startFix(fix()), /could not pull/);
-    assert.equal(await runner(e).startPrompt({ accountLogin: 'acme', lane: 'claude', cred: { kind: 'claude_oauth_token', secret: OAUTH }, model: 'm', systemPrompt: 's', userPrompt: 'u' }), null);
-  } finally { e.close(); }
+    assert.equal(
+      await runner(e).startPrompt({
+        accountLogin: 'acme',
+        lane: 'claude',
+        cred: { kind: 'claude_oauth_token', secret: OAUTH },
+        model: 'm',
+        systemPrompt: 's',
+        userPrompt: 'u',
+      }),
+      null,
+    );
+  } finally {
+    e.close();
+  }
 });
 
 test('docker: a container still running at its deadline is killed and removed', async () => {
-  const e = await engine(() => new Promise(() => { /* hangs forever */ }));
+  const e = await engine(
+    () =>
+      new Promise(() => {
+        /* hangs forever */
+      }),
+  );
   try {
     const logs: string[] = [];
     const exit = await runner(e, logs).startFix(fix({ deadline: new Date(Date.now() + 150) }));
@@ -150,7 +210,9 @@ test('docker: a container still running at its deadline is killed and removed', 
     await new Promise((r) => setTimeout(r, 50));
     assert.equal(e.containers.size, 0);
     assert.ok(e.requests.some((r) => r.method === 'DELETE' && r.path.includes('force=true')));
-  } finally { e.close(); }
+  } finally {
+    e.close();
+  }
 });
 
 test('docker: the wall clock holds even when nobody waits on the container', async () => {
@@ -161,7 +223,9 @@ test('docker: the wall clock holds even when nobody waits on the container', asy
     await new Promise((r) => setTimeout(r, 300));
     assert.equal(e.containers.size, 0);
     assert.ok(logs.some((l) => l.includes('reached its deadline')));
-  } finally { e.close(); }
+  } finally {
+    e.close();
+  }
 });
 
 test('docker: a container left past its deadline by an earlier process is reaped on the next start', async () => {
@@ -174,7 +238,9 @@ test('docker: a container left past its deadline by an earlier process is reaped
     assert.ok(!e.containers.has(stale));
     assert.ok(e.containers.has(live), 'a run still inside its deadline is left alone');
     assert.ok(e.containers.has(other), 'containers quellbot did not start are never touched');
-  } finally { e.close(); }
+  } finally {
+    e.close();
+  }
 });
 
 test('docker: a failed run logs its last output with every secret redacted', async () => {
@@ -191,11 +257,16 @@ test('docker: a failed run logs its last output with every secret redacted', asy
     assert.ok(out.includes('exited with 1'));
     assert.ok(!out.includes(CLONE) && !out.includes(OAUTH), out);
     assert.ok(out.includes('[REDACTED]'));
-  } finally { e.close(); }
+  } finally {
+    e.close();
+  }
 });
 
 test('docker: a clean run prints nothing of its output; DOCKER_RUNNER_LOGS=all streams it, redacted', async () => {
-  const e = await engine(async (env) => ({ exitCode: 0, output: `working with ${env['CLAUDE_CODE_OAUTH_TOKEN']}\nQUELLBOT_RESULT=fixed\n` }));
+  const e = await engine(async (env) => ({
+    exitCode: 0,
+    output: `working with ${env['CLAUDE_CODE_OAUTH_TOKEN']}\nQUELLBOT_RESULT=fixed\n`,
+  }));
   try {
     const quiet: string[] = [];
     await runner(e, quiet).startFix(fix());
@@ -207,7 +278,9 @@ test('docker: a clean run prints nothing of its output; DOCKER_RUNNER_LOGS=all s
     await new Promise((r) => setTimeout(r, 50));
     assert.ok(loud.some((l) => l.includes('QUELLBOT_RESULT=fixed')));
     assert.ok(!loud.join('\n').includes(OAUTH));
-  } finally { e.close(); }
+  } finally {
+    e.close();
+  }
 });
 
 // --- through runner selection -------------------------------------------------
@@ -219,7 +292,14 @@ function settings(e: FakeDockerEngine, over: Partial<DockerRunnerSettings> = {})
 test('docker: RUNNER_BACKEND=docker runs every account on the host, whatever Fly is connected', () => {
   const tenant = new TenantStore('k');
   tenant.setAccountFly('acme', 'fly-token', 'fly-app', 'fly-img');
-  const base = { tenant, deploymentFly: {}, publicUrl: 'https://q.example', runnerTasks: new RunnerTaskRegistry(), codexWriteback: new CodexWritebackSlots(), log: () => {} };
+  const base = {
+    tenant,
+    deploymentFly: {},
+    publicUrl: 'https://q.example',
+    runnerTasks: new RunnerTaskRegistry(),
+    codexWriteback: new CodexWritebackSlots(),
+    log: () => {},
+  };
   const docker = readDockerSettings({ DOCKER_HOST: 'unix:///var/run/docker.sock' });
   const r = createRunners({ ...base, runnerBackend: 'docker', docker });
   assert.deepEqual(r.resolve('acme', 'acme/app'), { ok: true, backend: 'docker', docker });
@@ -242,24 +322,54 @@ test('docker: a build runs end to end: plan over the callbacks, then a fix read 
   });
   try {
     const runners = createRunners({
-      tenant: new TenantStore('k'), runnerBackend: 'docker', deploymentFly: {}, docker: settings(e),
-      publicUrl: 'https://q.example', runnerCallbackUrl: cb.base, runnerTasks: cb.runnerTasks, codexWriteback: cb.codexWriteback, log: () => {},
+      tenant: new TenantStore('k'),
+      runnerBackend: 'docker',
+      deploymentFly: {},
+      docker: settings(e),
+      publicUrl: 'https://q.example',
+      runnerCallbackUrl: cb.base,
+      runnerTasks: cb.runnerTasks,
+      codexWriteback: cb.codexWriteback,
+      log: () => {},
     });
     const plan = runners.promptRun('acme', 'acme/app', 'claude', { fullName: 'acme/app', baseBranch: 'main', cloneToken: CLONE })!;
-    assert.equal((await plan({ kind: 'claude_oauth_token', secret: OAUTH }, 'claude-sonnet-5', 'sys', 'plan it'))?.text, '1. Guard the empty input.');
+    assert.equal(
+      (await plan({ kind: 'claude_oauth_token', secret: OAUTH }, 'claude-sonnet-5', 'sys', 'plan it'))?.text,
+      '1. Guard the empty input.',
+    );
 
     const placement = runners.resolve('acme', 'acme/app');
     assert.ok(placement.ok);
     const github = {
       branchHead: async () => pushedHead,
-      compareChanges: async () => [{ path: 'src/parse.ts', additions: 1, deletions: 0, addedLines: ['x'], isBinary: false, newSize: 1, isSymlink: false, isSubmodule: false }],
+      compareChanges: async () => [
+        {
+          path: 'src/parse.ts',
+          additions: 1,
+          deletions: 0,
+          addedLines: ['x'],
+          isBinary: false,
+          newSize: 1,
+          isSymlink: false,
+          isSubmodule: false,
+        },
+      ],
     } as never;
-    const backend = runners.fixRunner(placement, { accountLogin: 'acme', lane: 'claude', cred: { kind: 'claude_oauth_token', secret: OAUTH }, cloneToken: CLONE, github });
+    const backend = runners.fixRunner(placement, {
+      accountLogin: 'acme',
+      lane: 'claude',
+      cred: { kind: 'claude_oauth_token', secret: OAUTH },
+      cloneToken: CLONE,
+      github,
+    });
     const result = await backend.execute(runTask(), { deadline: new Date(Date.now() + 5_000), gatewayToken: 'g' });
     assert.equal(result.outcome, 'fixed');
     assert.match(JSON.stringify(result.report), /a throwaway Docker container/);
     assert.equal(e.containers.size, 0);
-  } finally { e.close(); cb.close(); }
+  } finally {
+    e.close();
+    cb.close();
+  }
 });
 
 test('docker: callbacks may use plain http only to an address on the same host', () => {

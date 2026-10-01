@@ -39,7 +39,10 @@ export function dur(fromIso: string, toIso: string | null): string {
   return `${Math.floor(s / 60)}m ${Math.floor(s % 60)}s`;
 }
 export function initials(s: string): string {
-  const base = s.replace(/@/g, '').split(/[^a-zA-Z0-9]/).filter(Boolean);
+  const base = s
+    .replace(/@/g, '')
+    .split(/[^a-zA-Z0-9]/)
+    .filter(Boolean);
   return ((base[0]?.[0] ?? '') + (base[1]?.[0] ?? base[0]?.[1] ?? '')).toUpperCase() || s.slice(0, 2).toUpperCase();
 }
 export function humanCount(n: number, noun: string): string {
@@ -54,7 +57,7 @@ export function monthLabel(): string {
  * one of the two is one misplaced call away from an injection.
  */
 export function escapeHtml(s: string): string {
-  return s.replace(/["'<>&]/g, (c) => ({ '"': '&quot;', "'": '&#39;', '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c] as string));
+  return s.replace(/["'<>&]/g, (c) => ({ '"': '&quot;', "'": '&#39;', '<': '&lt;', '>': '&gt;', '&': '&amp;' })[c] as string);
 }
 /** The same escape, named for where it is used: inside an attribute value. */
 export const escapeAttr = escapeHtml;

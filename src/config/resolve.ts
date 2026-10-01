@@ -5,7 +5,7 @@
  * own wallet and repos regardless of what a repo config asks for.
  */
 import { validateConfig, DEFAULT_CONFIG, type RepoConfig } from './schema.ts';
-import { ConfigError } from '../shared/errors.ts';
+import type { ConfigError } from '../shared/errors.ts';
 
 /** Immutable ceilings. Values here are the maximum a repo config may reach. */
 export const HARD_CAPS = {
@@ -42,9 +42,7 @@ export function deploymentDefaults(env: NodeJS.ProcessEnv = process.env): Deploy
   };
 }
 
-export type ResolveResult =
-  | { ok: true; config: RepoConfig }
-  | { ok: false; error: ConfigError };
+export type ResolveResult = { ok: true; config: RepoConfig } | { ok: false; error: ConfigError };
 
 /**
  * Validate a raw config document (or absent => defaults). Returns a config

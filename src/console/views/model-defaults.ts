@@ -55,12 +55,16 @@ export function modelDefaultsForm(o: {
   const laneOpt = (v: 'claude' | 'codex', label: string): string =>
     `<option value="${v}"${o.lane === v ? ' selected' : ''}${o.lanes[v] || o.lane === v ? '' : ' disabled'}>${label}${o.lanes[v] ? '' : ' - not connected'}</option>`;
   const opts = (choices: ModelInfo[], selected: string): string =>
-    choices.map((m) => `<option value="${escapeAttr(m.id)}"${selected === m.id ? ' selected' : ''}>${escapeHtml(m.name)}</option>`).join('');
+    choices
+      .map((m) => `<option value="${escapeAttr(m.id)}"${selected === m.id ? ' selected' : ''}>${escapeHtml(m.name)}</option>`)
+      .join('');
   // Each catalog keeps its own inherit option at the top: picking it means "no
   // account override", which is what a blank value has always meant.
   const claudeOpts = opts(withSaved([{ id: '', name: 'Platform default' }, ...o.claudeChoices], o.claudeModel), o.claudeModel);
   const codexOpts = opts(withSaved(o.codexChoices, o.codexModel), o.codexModel);
-  const effortOpts = laneEfforts('codex').map((e) => `<option value="${e}"${o.codexEffort === e ? ' selected' : ''}>${e}</option>`).join('');
+  const effortOpts = laneEfforts('codex')
+    .map((e) => `<option value="${e}"${o.codexEffort === e ? ' selected' : ''}>${e}</option>`)
+    .join('');
   const codex = o.lane === 'codex';
   const field = (id: string, label: string, control: string, on: boolean): string =>
     `<div class="field" id="${p}-${id}w"${on ? '' : ' hidden'}><label for="${p}-${id}">${label}</label>${control}</div>`;

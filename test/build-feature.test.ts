@@ -29,7 +29,18 @@ function fixed(): RunResult {
       verification: { attempted: true, commands: [{ command: 'npm test', exitCode: 0 }] },
       confidence: 'high',
     },
-    changes: [{ path: 'src/parser.ts', additions: 3, deletions: 1, addedLines: ['if (!s) return;'], isBinary: false, newSize: 40, isSymlink: false, isSubmodule: false }],
+    changes: [
+      {
+        path: 'src/parser.ts',
+        additions: 3,
+        deletions: 1,
+        addedLines: ['if (!s) return;'],
+        isBinary: false,
+        newSize: 40,
+        isSymlink: false,
+        isSubmodule: false,
+      },
+    ],
     bundlePath: '/tmp/run.bundle',
     usage: { inputTokens: 5000, outputTokens: 800 },
   };
@@ -124,7 +135,10 @@ test('build: someone without write access starts nothing, not even a plan', asyn
   const runners = new ScriptedRunners(() => ({ text: 'never' }), new FakeRunner(fixed()));
   const w = featureWorld({ github, runners });
 
-  await createBuildFeature(w.deps).handleTrigger('issues', 'slug_pattern', null, { ...slugPayload(), issue: { ...ISSUE, user: { login: 'drive-by' } } });
+  await createBuildFeature(w.deps).handleTrigger('issues', 'slug_pattern', null, {
+    ...slugPayload(),
+    issue: { ...ISSUE, user: { login: 'drive-by' } },
+  });
 
   assert.equal(runners.prompts.length, 0);
   assert.deepEqual(github.commentsOn(7), []);

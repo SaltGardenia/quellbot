@@ -29,7 +29,9 @@ export interface CiContext {
  * controlled as the logs), so each one is fenced.
  */
 export function ciUserPrompt(ctx: CiContext): string {
-  const conv = ctx.conventions ? `PROJECT CONVENTIONS (from the repository):\n${fence('conventions', ctx.conventions.slice(0, 5000))}\n\n` : '';
+  const conv = ctx.conventions
+    ? `PROJECT CONVENTIONS (from the repository):\n${fence('conventions', ctx.conventions.slice(0, 5000))}\n\n`
+    : '';
   const change = ctx.diff ? `\n\nThe change that triggered this run:\n${fence('diff', ctx.diff.slice(0, 60000))}` : '';
   return (
     `${conv}The CI run:\n${fence('ci_run', `Workflow: ${ctx.workflow}\nBranch: ${ctx.branch} @ ${ctx.sha.slice(0, 7)}`)}\n\n` +
@@ -57,9 +59,10 @@ export async function analyzeCiFailure(
 export function renderCiComment(analysis: string, model: string, runUrl: string, kind: 'ci' | 'cd' = 'ci'): string {
   const link = runUrl ? ` <a href="${runUrl}">View the run</a>.` : '';
   const head = kind === 'cd' ? 'quellbot · deploy failure' : 'quellbot · CI triage';
-  const note = kind === 'cd'
-    ? `\n\n_This ran on a merge commit with no open PR, so quellbot treats it as a deploy (CD) failure: here is the analysis, but it will not offer an automatic code fix._`
-    : '';
+  const note =
+    kind === 'cd'
+      ? `\n\n_This ran on a merge commit with no open PR, so quellbot treats it as a deploy (CD) failure: here is the analysis, but it will not offer an automatic code fix._`
+      : '';
   return [
     `### ${head}`,
     ``,

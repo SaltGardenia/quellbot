@@ -43,7 +43,7 @@ test('the detail page renders the review without a pipeline or policy gate', asy
   assert.doesNotMatch(html, /Policy gate/);
 });
 
-test('one account cannot open another account\'s activity', async () => {
+test("one account cannot open another account's activity", async () => {
   const w = world();
   await install(w, 'acme', 1, { 10: 'acme/api' });
   await install(w, 'other', 2, { 20: 'other/api' });

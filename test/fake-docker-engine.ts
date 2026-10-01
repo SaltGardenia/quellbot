@@ -23,6 +23,7 @@ export interface FakeContainer {
 }
 
 /** What a container does once started: print output, then exit with a code. */
+// biome-ignore lint/suspicious/noConfusingVoidType: a script that only prints may return nothing at all
 export type ContainerScript = (env: Record<string, string>, c: FakeContainer) => Promise<{ exitCode: number; output?: string } | void>;
 
 export interface RecordedRequest {
@@ -45,13 +46,18 @@ export class FakeDockerEngine {
   private readonly waiters = new Map<string, Array<(code: number | null) => void>>();
   private readonly logStreams = new Map<string, ServerResponse[]>();
 
-  constructor(public script: ContainerScript = async () => ({ exitCode: 0 })) {
+  script: ContainerScript;
+
+  constructor(script: ContainerScript = async () => ({ exitCode: 0 })) {
+    this.script = script;
     this.dir = mkdtempSync(join(tmpdir(), 'qbd-'));
     this.socketPath = join(this.dir, 'docker.sock');
   }
 
   async listen(): Promise<this> {
-    this.server = createServer((req, res) => { void this.handle(req, res); });
+    this.server = createServer((req, res) => {
+      void this.handle(req, res);
+    });
     await new Promise<void>((r) => this.server.listen(this.socketPath, r));
     return this;
   }
@@ -79,7 +85,14 @@ export class FakeDockerEngine {
     const id = `c${String(this.next++).padStart(11, '0')}`;
     const env = Object.fromEntries(config.Env.map((kv) => [kv.slice(0, kv.indexOf('=')), kv.slice(kv.indexOf('=') + 1)]));
     const c: FakeContainer = {
-      id, name, config, env, status: 'created', exitCode: null, removed: false, frames: [],
+      id,
+      name,
+      config,
+      env,
+      status: 'created',
+      exitCode: null,
+      removed: false,
+      frames: [],
       finish: (code) => {
         if (c.status === 'exited' || c.removed) return;
         c.status = 'exited';
@@ -127,10 +140,19 @@ export class FakeDockerEngine {
     const noSuch = (): void => send(404, { message: 'No such container' });
     let m: RegExpExecArray | null;
 
-    if (method === 'GET' && path === '/_ping') { res.writeHead(200); res.end('OK'); return; }
+    if (method === 'GET' && path === '/_ping') {
+      res.writeHead(200);
+      res.end('OK');
+      return;
+    }
     if (method === 'GET' && path === '/containers/json') {
       const label = (JSON.parse(url.searchParams.get('filters') ?? '{}') as { label?: string[] }).label?.[0];
-      return send(200, [...this.containers.values()].filter((c) => !label || c.config.Labels?.[label] !== undefined).map((c) => ({ Id: c.id, Labels: c.config.Labels ?? {} })));
+      return send(
+        200,
+        [...this.containers.values()]
+          .filter((c) => !label || c.config.Labels?.[label] !== undefined)
+          .map((c) => ({ Id: c.id, Labels: c.config.Labels ?? {} })),
+      );
     }
     if (method === 'GET' && (m = /^\/networks\/(.+)$/.exec(path))) {
       return this.networks.has(decodeURIComponent(m[1]!)) ? send(200, { Name: m[1] }) : send(404, { message: 'network not found' });
@@ -150,7 +172,10 @@ export class FakeDockerEngine {
       const ref = `${url.searchParams.get('fromImage')}${tag ? `:${tag}` : ''}`;
       const found = this.pullable.get(ref);
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      if (!found) { res.end(`{"status":"Pulling"}\n{"errorDetail":{"message":"not found"},"error":"manifest for ${ref} not found"}\n`); return; }
+      if (!found) {
+        res.end(`{"status":"Pulling"}\n{"errorDetail":{"message":"not found"},"error":"manifest for ${ref} not found"}\n`);
+        return;
+      }
       this.images.set(ref, found);
       res.end('{"status":"Pulling"}\n{"status":"Downloaded newer image"}\n');
       return;
@@ -170,7 +195,10 @@ export class FakeDockerEngine {
         c.status = 'running';
         send(204);
         void this.script(c.env, c).then(
-          (r) => { if (r?.output) this.output(c, r.output); c.finish(r ? r.exitCode : 0); },
+          (r) => {
+            if (r?.output) this.output(c, r.output);
+            c.finish(r ? r.exitCode : 0);
+          },
           () => c.finish(1),
         );
         return;
@@ -186,7 +214,10 @@ export class FakeDockerEngine {
         if (!c) return noSuch();
         res.writeHead(200, { 'Content-Type': 'application/vnd.docker.multiplexed-stream' });
         for (const f of c.frames) res.write(f);
-        if (c.status === 'exited') { res.end(); return; }
+        if (c.status === 'exited') {
+          res.end();
+          return;
+        }
         const list = this.logStreams.get(id) ?? [];
         list.push(res);
         this.logStreams.set(id, list);

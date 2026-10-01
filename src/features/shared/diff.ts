@@ -13,7 +13,10 @@ export function collectDiff(files: readonly CommitFile[], cap = 2_000_000): stri
   let diff = '';
   for (const f of files) {
     if (f.patch) diff += `\n--- ${f.filename} (${f.status ?? 'modified'}, +${f.additions ?? 0} -${f.deletions ?? 0}) ---\n${f.patch}\n`;
-    if (diff.length > cap) { diff += '\n… (diff truncated for review)\n'; break; }
+    if (diff.length > cap) {
+      diff += '\n… (diff truncated for review)\n';
+      break;
+    }
   }
   return diff;
 }

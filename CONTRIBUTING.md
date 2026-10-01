@@ -18,9 +18,9 @@ Everyone taking part is expected to follow the
 
 You need:
 
-- **Node 24.** The code is TypeScript run directly by Node's built-in
-  `--experimental-transform-types`. There is no build step. Node 24 is what CI
-  uses; newer Node releases may reject the flag.
+- **Node 24** (`.nvmrc`). The code is TypeScript that Node runs directly by
+  stripping the types, with no build step and no flag. Any Node from 22.18
+  works; CI uses 24.
 - **pnpm**, through Corepack. The lockfile is `pnpm-lock.yaml`.
 - **Docker**, only if you want a local Postgres for the integration test or for
   running the server.
@@ -32,9 +32,8 @@ corepack enable
 pnpm install
 ```
 
-If your system Node is not 24, run any command through it with
-`npx -y node@24`, for example
-`npx -y node@24 --experimental-transform-types --test`.
+If your system Node is older, run any command through Node 24 with
+`npx -y node@24`, for example `npx -y node@24 --test`.
 
 ### A local database (optional)
 
@@ -46,7 +45,7 @@ Postgres in `docker-compose.yml` (it listens on port 5433):
 docker compose up -d postgres
 export DATABASE_URL=postgres://quellbot:quellbot@localhost:5433/quellbot
 pnpm migrate
-node --experimental-transform-types --test test/pg.integration.test.ts
+node --test test/pg.integration.test.ts
 ```
 
 `pnpm demo` walks the whole pipeline with in-memory stores, and `pnpm dev`
@@ -66,8 +65,12 @@ These are the commands CI runs on every pull request. Run them before you push.
 ```sh
 pnpm test         # the full test suite, no external services needed
 pnpm check        # the TypeScript type check (tsc --noEmit)
+pnpm lint         # Biome: lint rules and formatting
 pnpm docs:build   # builds the docs site; fails on any broken internal link
 ```
+
+`pnpm format` fixes formatting for you; the rest of what `pnpm lint` reports
+needs a change by hand.
 
 If you touched `src/config/schema.ts` or
 `docs/schemas/quellbot-config.schema.json`, regenerate the configuration
@@ -235,7 +238,7 @@ in code.
   CI logs is untrusted input, and the prompt must say so.
 - Bump `version` in the frontmatter of every prompt whose rendered text
   changes, including through a partial it includes.
-- Run `node --experimental-transform-types --test test/prompts.test.ts`, then
+- Run `node --test test/prompts.test.ts`, then
   regenerate the snapshots with `UPDATE_PROMPT_SNAPSHOTS=1` set and commit the
   diff under `test/fixtures/prompts/`. Reviewers read that diff to see exactly
   what the model will now read.

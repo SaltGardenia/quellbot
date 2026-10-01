@@ -38,7 +38,10 @@ export function createCiTriageFeature(deps: FeatureDeps): CiTriageFeature {
 
       const jobs = await github.listWorkflowJobs(runId);
       const failedJobs = jobs.filter((j) => j.conclusion === 'failure');
-      if (!failedJobs.length) { console.log(`[ci] ${repoFullName} run ${runId} failed but no failed job found; skipping`); return; }
+      if (!failedJobs.length) {
+        console.log(`[ci] ${repoFullName} run ${runId} failed but no failed job found; skipping`);
+        return;
+      }
       const failedSummary = failedJobs
         .map((j) => {
           const steps = (j.steps ?? []).filter((s) => s.conclusion === 'failure').map((s) => s.name);
@@ -70,23 +73,36 @@ export function createCiTriageFeature(deps: FeatureDeps): CiTriageFeature {
       }
 
       const ctx = await resolveEngine(deps, github, accountLogin, repoFullName, run.head_branch);
-      if (!ctx) { console.log('[ci] no credential; skipping'); return; }
+      if (!ctx) {
+        console.log('[ci] no credential; skipping');
+        return;
+      }
       console.log(`[ci] ${repoFullName} run ${runId} triaging (${failedJobs.length} failed job(s), model ${ctx.model})`);
-      const analysis = await analyzeCiFailure(ctx.cred, ctx.model, {
-        workflow: run.name ?? 'CI',
-        failed: failedSummary,
-        logTail: logs,
-        branch: run.head_branch ?? '',
-        sha: run.head_sha ?? '',
-        ...(changeTitle ? { changeTitle } : {}),
-        ...(diff ? { diff } : {}),
-        ...(ctx.conventions ? { conventions: ctx.conventions } : {}),
-      }, ctx.run);
-      if (!analysis) { console.log('[ci] model returned no triage; skipping'); return; }
+      const analysis = await analyzeCiFailure(
+        ctx.cred,
+        ctx.model,
+        {
+          workflow: run.name ?? 'CI',
+          failed: failedSummary,
+          logTail: logs,
+          branch: run.head_branch ?? '',
+          sha: run.head_sha ?? '',
+          ...(changeTitle ? { changeTitle } : {}),
+          ...(diff ? { diff } : {}),
+          ...(ctx.conventions ? { conventions: ctx.conventions } : {}),
+        },
+        ctx.run,
+      );
+      if (!analysis) {
+        console.log('[ci] model returned no triage; skipping');
+        return;
+      }
       const body = renderCiComment(analysis.text, ctx.model, run.html_url ?? '', kind);
       if (prNum) await github.createIssueComment(prNum, body);
       else if (run.head_sha) await github.createCommitComment(run.head_sha, body);
-      console.log(`[ci] ${repoFullName} run ${runId} triaged (${kind}) -> ${prNum ? `PR #${prNum}` : `commit ${(run.head_sha ?? '').slice(0, 7)}`}`);
+      console.log(
+        `[ci] ${repoFullName} run ${runId} triaged (${kind}) -> ${prNum ? `PR #${prNum}` : `commit ${(run.head_sha ?? '').slice(0, 7)}`}`,
+      );
       await recordActivity(accountLogin, repoFullName, 'ci_triage', prNum ? String(prNum) : (run.head_sha ?? '').slice(0, 7), {
         prNumber: prNum,
         usage: analysis.usage,

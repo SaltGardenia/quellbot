@@ -38,7 +38,11 @@ function waitForOutput(cli: ChildProcess, pattern: RegExp, ms = 10_000): Promise
     const timer = setTimeout(() => reject(new Error(`never printed ${pattern}; saw: ${seen.slice(0, 300)}`)), ms);
     const onData = (d: Buffer) => {
       seen += String(d);
-      if (pattern.test(seen)) { clearTimeout(timer); cli.stdout?.off('data', onData); resolve(seen); }
+      if (pattern.test(seen)) {
+        clearTimeout(timer);
+        cli.stdout?.off('data', onData);
+        resolve(seen);
+      }
     };
     cli.stdout?.on('data', onData);
   });
@@ -54,17 +58,16 @@ function runCli(bin: string): ChildProcess {
 test('ctrl+c kills a child that ignores SIGTERM instead of orphaning it', async () => {
   // Ignoring both signals is the case the first version of this got wrong: it
   // signalled and exited in the same tick, so the child outlived the parent.
-  const bin = stubBin('#!/bin/sh\nif [ "$1" = "--version" ]; then echo 1.0.0; exit 0; fi\n' + 'trap "" INT TERM\necho "https://claude.ai/x"\nsleep 60\n');
+  const bin = stubBin(
+    '#!/bin/sh\nif [ "$1" = "--version" ]; then echo 1.0.0; exit 0; fi\n' + 'trap "" INT TERM\necho "https://claude.ai/x"\nsleep 60\n',
+  );
   try {
     const cli = runCli(bin);
     const exited = new Promise<number>((r) => cli.on('close', (c) => r(c ?? -1)));
     // Only interrupt once the stub has really started and is sleeping.
     await waitForOutput(cli, /claude\.ai\/x/);
     cli.kill('SIGINT');
-    const code = await Promise.race([
-      exited,
-      new Promise<number>((r) => setTimeout(() => r(-999), 9000)),
-    ]);
+    const code = await Promise.race([exited, new Promise<number>((r) => setTimeout(() => r(-999), 9000))]);
     assert.notEqual(code, -999, 'the CLI exits rather than hanging on a child that ignores SIGTERM');
     assert.equal(code, 130, 'SIGINT keeps its own exit status');
   } finally {
@@ -75,20 +78,25 @@ test('ctrl+c kills a child that ignores SIGTERM instead of orphaning it', async 
 test('a line split across pipe chunks prints once, whole, with no escape bytes', async () => {
   // The URL and an escape sequence are deliberately cut in half by a flush,
   // which is exactly what an arbitrary pipe boundary does.
-  const bin = stubBin('#!/bin/sh\nif [ "$1" = "--version" ]; then echo 1.0.0; exit 0; fi\n' + [
-    "printf 'Open this: https://claude'",
-    'sleep 0.3',
-    "printf '.ai/oauth?x=1\\n'",
-    "printf '\\033[1mBol'",
-    'sleep 0.3',
-    "printf 'd line\\033[0m\\n'",
-    "printf 'Token: sk-ant-oat01-STUBVALUE\\n'",
-    '',
-  ].join('\n'));
+  const bin = stubBin(
+    '#!/bin/sh\nif [ "$1" = "--version" ]; then echo 1.0.0; exit 0; fi\n' +
+      [
+        "printf 'Open this: https://claude'",
+        'sleep 0.3',
+        "printf '.ai/oauth?x=1\\n'",
+        "printf '\\033[1mBol'",
+        'sleep 0.3',
+        "printf 'd line\\033[0m\\n'",
+        "printf 'Token: sk-ant-oat01-STUBVALUE\\n'",
+        '',
+      ].join('\n'),
+  );
   try {
     const cli = runCli(bin);
     let out = '';
-    cli.stdout!.on('data', (d) => { out += String(d); });
+    cli.stdout!.on('data', (d) => {
+      out += String(d);
+    });
     await new Promise((r) => cli.on('close', r));
 
     assert.match(out, /Open this: https:\/\/claude\.ai\/oauth\?x=1/, 'the split URL is rejoined');
@@ -104,21 +112,26 @@ test('an unterminated stdout line is not spliced onto a stderr write', async () 
   // stdout opens a line and pauses; stderr writes a whole line in the gap. With
   // one shared buffer the two concatenate into a single record, corrupting the
   // URL we are about to open and the token we are about to capture.
-  const bin = stubBin('#!/bin/sh\nif [ "$1" = "--version" ]; then echo 1.0.0; exit 0; fi\n' + [
-    "printf 'Open this: https://claude.ai/oauth'",
-    "printf 'warming up\\n' >&2",
-    'sleep 0.3',
-    "printf '?code=REAL\\n'",
-    "printf 'Token: sk-ant-oat01-'",
-    "printf 'background noise\\n' >&2",
-    'sleep 0.3',
-    "printf 'REALTOKEN\\n'",
-    '',
-  ].join('\n'));
+  const bin = stubBin(
+    '#!/bin/sh\nif [ "$1" = "--version" ]; then echo 1.0.0; exit 0; fi\n' +
+      [
+        "printf 'Open this: https://claude.ai/oauth'",
+        "printf 'warming up\\n' >&2",
+        'sleep 0.3',
+        "printf '?code=REAL\\n'",
+        "printf 'Token: sk-ant-oat01-'",
+        "printf 'background noise\\n' >&2",
+        'sleep 0.3',
+        "printf 'REALTOKEN\\n'",
+        '',
+      ].join('\n'),
+  );
   try {
     const cli = runCli(bin);
     let out = '';
-    cli.stdout!.on('data', (d) => { out += String(d); });
+    cli.stdout!.on('data', (d) => {
+      out += String(d);
+    });
     await new Promise((r) => cli.on('close', r));
 
     assert.match(out, /https:\/\/claude\.ai\/oauth\?code=REAL/, 'the stdout URL survives an interleaved stderr write');
@@ -140,7 +153,9 @@ function runToEnd(args: string[], env: Record<string, string> = {}, live = { out
     env: { ...base, FLY_API_TOKEN: 'FlyV1 stub', ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  cli.stdout!.on('data', (d) => { live.out += String(d); });
+  cli.stdout!.on('data', (d) => {
+    live.out += String(d);
+  });
   return new Promise((r) => cli.on('close', (c) => r({ code: c ?? -1, out: live.out })));
 }
 
@@ -166,7 +181,9 @@ test('the credential goes only to the named host, which is printed before it is 
   let announce = '';
   const server = createServer((req, res) => {
     let body = '';
-    req.on('data', (d) => { body += String(d); });
+    req.on('data', (d) => {
+      body += String(d);
+    });
     req.on('end', async () => {
       // Withhold the response until the destination has been printed. A CLI
       // that only printed it after hearing back would never print it here, so
@@ -191,5 +208,37 @@ test('the credential goes only to the named host, which is printed before it is 
     assert.deepEqual(JSON.parse(seen[0]!.body), { kind: 'fly', secret: 'FlyV1 stub' });
   } finally {
     server.close();
+  }
+});
+
+test('a Codex login that needs device-code authorization says how to turn it on', async () => {
+  // Codex exits early when the ChatGPT account has device-code sign-in off, and
+  // only says so in passing. The CLI spots that line and explains the fix.
+  const bin = mkdtempSync(join(tmpdir(), 'qb-cli-test-'));
+  writeFileSync(join(bin, 'open'), '#!/bin/sh\nexit 0\n');
+  writeFileSync(
+    join(bin, 'codex'),
+    '#!/bin/sh\nif [ "$1" = "--version" ]; then echo 1.0.0; exit 0; fi\necho "Enable device code authorization for Codex in ChatGPT Security Settings"\nexit 1\n',
+  );
+  chmodSync(join(bin, 'open'), 0o755);
+  chmodSync(join(bin, 'codex'), 0o755);
+  const { OPENAI_API_KEY: _key, ...base } = process.env;
+  try {
+    const cli = spawn(process.execPath, [CLI, 'codex', 'TEST-CODE', '--host', 'http://127.0.0.1:9'], {
+      env: { ...base, PATH: `${bin}:${process.env['PATH']}` },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let out = '';
+    cli.stdout!.on('data', (d) => {
+      out += String(d);
+    });
+    cli.stderr!.on('data', (d) => {
+      out += String(d);
+    });
+    const code = await new Promise<number>((r) => cli.on('close', (c) => r(c ?? -1)));
+    assert.equal(code, 1, out);
+    assert.match(out, /ChatGPT needs device-code authorization enabled/);
+  } finally {
+    rmSync(bin, { recursive: true, force: true });
   }
 });

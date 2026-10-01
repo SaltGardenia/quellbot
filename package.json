@@ -6,28 +6,30 @@
   "license": "AGPL-3.0-only",
   "description": "A GitHub App that is an AI dev teammate: it plans and builds fixes as pull requests, reviews PRs, and triages CI, running on your own runner and your own model credential.",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.18"
   },
   "packageManager": "pnpm@12.3.4",
   "bin": {
     "quellbot": "./src/cli/init.ts"
   },
   "scripts": {
-    "test": "node --test --experimental-transform-types",
-    "test:watch": "node --test --watch --experimental-transform-types",
+    "test": "node --test",
+    "test:watch": "node --test --watch",
     "typecheck": "tsc --noEmit",
     "check": "tsc --noEmit",
-    "dev": "node --experimental-transform-types src/server/main.ts",
-    "demo": "node --experimental-transform-types scripts/demo.ts",
-    "dry-run": "node --experimental-transform-types scripts/dry-run.ts",
-    "verify-app": "node --experimental-transform-types scripts/verify-app.ts",
+    "lint": "biome check .",
+    "format": "biome format --write .",
+    "dev": "node src/server/main.ts",
+    "demo": "node scripts/demo.ts",
+    "verify-app": "node scripts/verify-app.ts",
     "docs:dev": "vitepress dev docs",
     "docs:build": "vitepress build docs",
     "docs:preview": "vitepress preview docs",
-    "docs:config-reference": "node --experimental-transform-types scripts/docs-config-reference.ts",
-    "migrate": "node --experimental-transform-types scripts/migrate.ts"
+    "docs:config-reference": "node scripts/docs-config-reference.ts",
+    "migrate": "node scripts/migrate.ts"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.5.14",
     "@types/node": "^22.10.0",
     "mermaid": "^11.16.1",
     "typescript": "^5.7.0",

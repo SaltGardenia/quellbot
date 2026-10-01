@@ -46,7 +46,11 @@ export const MAX_TRIAGE_LABELS = 3;
 export function parseTriageLabels(modelOutput: string): string[] {
   const out: string[] = [];
   for (const raw of modelOutput.split(/[,\n]/)) {
-    const name = raw.trim().toLowerCase().replace(/^[-*\s]+/, '').replace(/[.`"']/g, '');
+    const name = raw
+      .trim()
+      .toLowerCase()
+      .replace(/^[-*\s]+/, '')
+      .replace(/[.`"']/g, '');
     if (VALID.has(name) && !out.includes(name)) out.push(name);
     if (out.length >= MAX_TRIAGE_LABELS) break;
   }
@@ -58,16 +62,14 @@ export const TRIAGE_SYSTEM_PROMPT = renderPrompt('issue-labels', {
   maxLabels: MAX_TRIAGE_LABELS,
 });
 
-export function triageUserPrompt(opts: {
-  title: string;
-  body: string | null | undefined;
-  instructions?: string | undefined;
-}): string {
+export function triageUserPrompt(opts: { title: string; body: string | null | undefined; instructions?: string | undefined }): string {
   // The instructions come from the repository's quellbot.yml: maintainer
   // guidance, but anyone who can open a pull request can edit it, so it is
   // fenced like the issue itself.
   return [
-    opts.instructions?.trim() ? `Labelling guidance from the repository config:\n${fence('triage_instructions', opts.instructions.trim())}\n` : '',
+    opts.instructions?.trim()
+      ? `Labelling guidance from the repository config:\n${fence('triage_instructions', opts.instructions.trim())}\n`
+      : '',
     'Issue title:',
     fence('issue_title', opts.title),
     '',

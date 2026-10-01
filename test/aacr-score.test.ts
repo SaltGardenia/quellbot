@@ -2,7 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { judgeSaysMatch, linesClose, matchComments, summarize, type BenchComment } from '../scripts/bench/aacr-score.ts';
 
-const c = (path: string, from: number | null, to: number | null, note: string): BenchComment => ({ path, side: 'right', fromLine: from, toLine: to, note });
+const c = (path: string, from: number | null, to: number | null, note: string): BenchComment => ({
+  path,
+  side: 'right',
+  fromLine: from,
+  toLine: to,
+  note,
+});
 // A judge that matches when both notes share the same leading word.
 const sameWord = async (a: string, b: string): Promise<boolean> => a.split(' ')[0] === b.split(' ')[0];
 
@@ -16,7 +22,10 @@ test('linesClose: overlap or a gap of at most k lines', () => {
 
 test('matchComments: a comment in another file or far away never reaches the judge', async () => {
   let calls = 0;
-  const judge = async (): Promise<boolean> => { calls++; return true; };
+  const judge = async (): Promise<boolean> => {
+    calls++;
+    return true;
+  };
   const refs = await matchComments([c('a.ts', 10, 10, 'leak')], [c('b.ts', 10, 10, 'leak'), c('a.ts', 40, 40, 'leak')], judge);
   assert.equal(calls, 0);
   assert.equal(refs[0]!.lineMatch, false);
@@ -35,7 +44,10 @@ test('matchComments: one generated comment satisfies at most one reference', asy
     [c('a.ts', 10, 10, 'leak found')],
     sameWord,
   );
-  assert.deepEqual(refs.map((r) => r.semanticMatch), [true, false]);
+  assert.deepEqual(
+    refs.map((r) => r.semanticMatch),
+    [true, false],
+  );
 });
 
 test('matchComments: a finding without a line is compared anywhere in its file', async () => {

@@ -11,6 +11,7 @@ import { evaluateTrigger } from '../src/orchestrator/trigger.ts';
 import { executeRun } from '../src/orchestrator/run.ts';
 import { MemoryRunStore, MemoryGatewayTokenStore } from '../src/adapters/memory/store.ts';
 import { renderProgressComment, renderPrBody } from '../src/orchestrator/render.ts';
+import { credentialFromSecret } from '../src/tenant/credentials.ts';
 import type {
   Clock,
   CredentialProvider,
@@ -81,8 +82,26 @@ const runner: RunnerBackend = {
         confidence: 'high',
       },
       changes: [
-        { path: 'src/parser.ts', additions: 4, deletions: 0, addedLines: ['if (input.length === 0) return [];'], isBinary: false, newSize: 120, isSymlink: false, isSubmodule: false },
-        { path: 'test/parser.test.ts', additions: 6, deletions: 0, addedLines: ['expect(tokenize("")).toEqual([]);'], isBinary: false, newSize: 200, isSymlink: false, isSubmodule: false },
+        {
+          path: 'src/parser.ts',
+          additions: 4,
+          deletions: 0,
+          addedLines: ['if (input.length === 0) return [];'],
+          isBinary: false,
+          newSize: 120,
+          isSymlink: false,
+          isSubmodule: false,
+        },
+        {
+          path: 'test/parser.test.ts',
+          additions: 6,
+          deletions: 0,
+          addedLines: ['expect(tokenize("")).toEqual([]);'],
+          isBinary: false,
+          newSize: 200,
+          isSymlink: false,
+          isSubmodule: false,
+        },
       ],
       bundlePath: '/tmp/demo.bundle',
       usage: { inputTokens: 42000, outputTokens: 3100 },
@@ -91,7 +110,7 @@ const runner: RunnerBackend = {
   async cancel() {},
 };
 
-const credential: CredentialProvider = { isConfigured: () => true, kind: () => 'claude_oauth_token' };
+const credential: CredentialProvider = credentialFromSecret('demo-token', 'claude_oauth_token');
 
 const store = new MemoryRunStore(clock);
 const gatewayTokens = new MemoryGatewayTokenStore();

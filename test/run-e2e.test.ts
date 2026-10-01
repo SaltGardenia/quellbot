@@ -22,7 +22,17 @@ const ISSUE: IssueContext = {
 };
 
 function fileChange(path: string, over: Partial<FileChange> = {}): FileChange {
-  return { path, additions: 3, deletions: 1, addedLines: ['if (!s) return;'], isBinary: false, newSize: 40, isSymlink: false, isSubmodule: false, ...over };
+  return {
+    path,
+    additions: 3,
+    deletions: 1,
+    addedLines: ['if (!s) return;'],
+    isBinary: false,
+    newSize: 40,
+    isSymlink: false,
+    isSubmodule: false,
+    ...over,
+  };
 }
 
 function fixedResult(over: Partial<RunResult> = {}): RunResult {
@@ -165,10 +175,19 @@ test('an acknowledged run edits that comment rather than opening a second one', 
 
   const decision = await evaluateTrigger(
     {
-      deliveryGuid: 'ack-1', installationId: 1n, repoId: 100n, repoDefaultBranch: 'main',
-      installationActive: true, repoActive: true, issueNumber: 7, actorId: 9n,
-      actorLogin: 'maintainer', source: 'label', monthlyCapCents: 2000,
-      perRunCapCents: 100, maxConcurrency: 1,
+      deliveryGuid: 'ack-1',
+      installationId: 1n,
+      repoId: 100n,
+      repoDefaultBranch: 'main',
+      installationActive: true,
+      repoActive: true,
+      issueNumber: 7,
+      actorId: 9n,
+      actorLogin: 'maintainer',
+      source: 'label',
+      monthlyCapCents: 2000,
+      perRunCapCents: 100,
+      maxConcurrency: 1,
     },
     { store, github, credential, clock },
   );

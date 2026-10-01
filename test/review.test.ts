@@ -1,6 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { splitDiffByFile, packBatches, parseLinkedIssues, reviewDiff, type ReviewResult, type OpenThread, type Finding } from '../src/features/review/analyze.ts';
+import {
+  splitDiffByFile,
+  packBatches,
+  parseLinkedIssues,
+  reviewDiff,
+  type ReviewResult,
+  type OpenThread,
+  type Finding,
+} from '../src/features/review/analyze.ts';
 import { renderSummaryComment, renderReReviewDelta, inlineBody, verdictFor, verdictEvent } from '../src/features/review/render.ts';
 
 // collectDiff frames each file as "\n--- <file> (...) ---\n<patch>\n".
@@ -80,7 +88,12 @@ test('renderReReviewDelta: separates fixed, still-open, and new with a stat line
 });
 
 test('renderReReviewDelta: big still-open list is collapsed and capped, not a wall', () => {
-  const remaining: OpenThread[] = Array.from({ length: 40 }, (_, i) => ({ id: `t${i}`, file: `src/f${i}.ts`, line: i + 1, note: `issue ${i}` }));
+  const remaining: OpenThread[] = Array.from({ length: 40 }, (_, i) => ({
+    id: `t${i}`,
+    file: `src/f${i}.ts`,
+    line: i + 1,
+    note: `issue ${i}`,
+  }));
   const body = renderReReviewDelta({ fixed: [], remaining, newFindings: [], placedCount: 0, model: 'claude-sonnet-5' });
   assert.match(body, /🟠 Still open \(40\)/);
   assert.match(body, /<details><summary>🟠 Still open/); // collapsed
@@ -101,7 +114,12 @@ test('verdictFor + summary banner: blocker requests changes, warning comments, c
   assert.equal(verdictEvent(verdictFor([{ file: 'a', line: 1, severity: 'blocker', note: 'x' }])), 'REQUEST_CHANGES');
   const clean = renderSummaryComment({ summary: 'ok', findings: [] }, 'claude-sonnet-5', [], { reReview: false, placedCount: 0 });
   assert.match(clean, /## ✅ Looks good/);
-  const blocked = renderSummaryComment({ summary: 'nope', findings: [{ file: 'a', line: 1, severity: 'blocker', note: 'x' }] }, 'claude-sonnet-5', [{ file: 'a', line: 1, severity: 'blocker', note: 'x' }], { reReview: false, placedCount: 0 });
+  const blocked = renderSummaryComment(
+    { summary: 'nope', findings: [{ file: 'a', line: 1, severity: 'blocker', note: 'x' }] },
+    'claude-sonnet-5',
+    [{ file: 'a', line: 1, severity: 'blocker', note: 'x' }],
+    { reReview: false, placedCount: 0 },
+  );
   assert.match(blocked, /## 🔴 Changes requested/);
   assert.match(blocked, /<details open><summary>🔴 Blockers \(1\)<\/summary>/);
 });
@@ -152,9 +170,16 @@ test('reviewDiff: retries once for JSON when the model answers in prose', async 
   const fakeRun = async () => {
     calls++;
     if (calls === 1) return { text: 'Review complete: one off-by-one blocker on line 10.' }; // prose, no JSON
-    return { text: '{"summary":"Blocker: off-by-one.","walkthrough":[],"findings":[{"file":"a.ts","line":10,"endLine":10,"severity":"blocker","note":"off-by-one","suggestion":"const end = total;"}]}' };
+    return {
+      text: '{"summary":"Blocker: off-by-one.","walkthrough":[],"findings":[{"file":"a.ts","line":10,"endLine":10,"severity":"blocker","note":"off-by-one","suggestion":"const end = total;"}]}',
+    };
   };
-  const r = await reviewDiff({ kind: 'anthropic_api_key', secret: 'x' }, 'm', { title: 't', body: 'b', diff: '--- a.ts ---\n@@\n+bad' }, fakeRun as never);
+  const r = await reviewDiff(
+    { kind: 'anthropic_api_key', secret: 'x' },
+    'm',
+    { title: 't', body: 'b', diff: '--- a.ts ---\n@@\n+bad' },
+    fakeRun as never,
+  );
   assert.equal(calls, 2); // first prose, second strict-JSON
   assert.ok(r);
   assert.equal(r!.findings.length, 1);
@@ -163,8 +188,16 @@ test('reviewDiff: retries once for JSON when the model answers in prose', async 
 
 test('reviewDiff: gives up after one failed retry (still prose)', async () => {
   let calls = 0;
-  const fakeRun = async () => { calls++; return { text: 'still just prose, no json here' }; };
-  const r = await reviewDiff({ kind: 'anthropic_api_key', secret: 'x' }, 'm', { title: 't', body: 'b', diff: '--- a.ts ---\n@@\n+bad' }, fakeRun as never);
+  const fakeRun = async () => {
+    calls++;
+    return { text: 'still just prose, no json here' };
+  };
+  const r = await reviewDiff(
+    { kind: 'anthropic_api_key', secret: 'x' },
+    'm',
+    { title: 't', body: 'b', diff: '--- a.ts ---\n@@\n+bad' },
+    fakeRun as never,
+  );
   assert.equal(calls, 2); // original + one retry, then stop
   assert.equal(r, null);
 });

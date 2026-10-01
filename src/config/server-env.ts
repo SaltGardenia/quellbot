@@ -202,7 +202,10 @@ export function hasDeploymentRunner(cfg: Pick<ServerConfig, 'deploymentFly' | 'r
  * encrypts every stored credential and signs every session, so a missing secret
  * must be loud, never a silent fallback to a constant.
  */
-export function bootProblems(env: Source, cfg: Pick<ServerConfig, 'production' | 'secretKey' | 'webhookSecret'>): { fatal: string[]; warnings: string[] } {
+export function bootProblems(
+  env: Source,
+  cfg: Pick<ServerConfig, 'production' | 'secretKey' | 'webhookSecret'>,
+): { fatal: string[]; warnings: string[] } {
   const fatal: string[] = [];
   const warnings: string[] = [];
   if (cfg.production && (!env['SECRET_KEY'] || !env['GITHUB_WEBHOOK_SECRET'])) {

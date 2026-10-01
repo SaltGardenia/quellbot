@@ -32,14 +32,26 @@ export function createReleaseNotesFeature(deps: FeatureDeps): ReleaseNotesFeatur
       // Previous non-draft tag = the baseline for "what changed".
       const releases = await github.listReleases(10);
       const prev = releases.find((r) => !r.draft && r.tag_name !== tag)?.tag_name;
-      if (!prev) { console.log(`[release] ${repoFullName} ${tag}: no previous release; skipping notes`); return; }
+      if (!prev) {
+        console.log(`[release] ${repoFullName} ${tag}: no previous release; skipping notes`);
+        return;
+      }
       const commits = await github.listCommitsBetween(prev, tag);
-      if (!commits.length) { console.log(`[release] ${repoFullName} ${tag}: no commits since ${prev}; skipping`); return; }
+      if (!commits.length) {
+        console.log(`[release] ${repoFullName} ${tag}: no commits since ${prev}; skipping`);
+        return;
+      }
       const ctx = await resolveEngine(deps, github, accountLogin, repoFullName);
-      if (!ctx) { console.log('[release] no credential; skipping'); return; }
+      if (!ctx) {
+        console.log('[release] no credential; skipping');
+        return;
+      }
       const userContent = releaseNotesUserPrompt({ tag, name: rel.name, previousTag: prev, commits });
       const res = await ctx.run(ctx.cred, ctx.model, SYSTEM_RELEASE, userContent);
-      if (!res?.text.trim()) { console.log('[release] model returned no notes; skipping'); return; }
+      if (!res?.text.trim()) {
+        console.log('[release] model returned no notes; skipping');
+        return;
+      }
       const tagSha = (await github.getCommit(tag).catch(() => null)) ? tag : null;
       const body = renderComment({
         heading: `quellbot · release notes draft for ${tag}`,
@@ -48,7 +60,13 @@ export function createReleaseNotesFeature(deps: FeatureDeps): ReleaseNotesFeatur
       });
       if (tagSha) await github.createCommitComment(tag, body);
       console.log(`[release] ${repoFullName} ${tag}: notes drafted (${commits.length} commits since ${prev})`);
-      await recordActivity(accountLogin, repoFullName, 'review', tag, { usage: res.usage, costUsd: res.costUsd, model: ctx.model, note: `Drafted release notes for ${tag}`, url: rel.html_url });
+      await recordActivity(accountLogin, repoFullName, 'review', tag, {
+        usage: res.usage,
+        costUsd: res.costUsd,
+        model: ctx.model,
+        note: `Drafted release notes for ${tag}`,
+        url: rel.html_url,
+      });
     } catch (err) {
       console.error('[release] error:', (err as Error).message);
     }

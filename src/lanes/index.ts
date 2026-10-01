@@ -19,7 +19,11 @@ export function laneCredentialKinds(lane: LaneId): Array<{ value: string; label:
   return lane === 'codex'
     ? [
         { value: 'openai_api_key', label: 'OpenAI API key', hint: 'sk-... from platform.openai.com' },
-        { value: 'chatgpt_token', label: 'ChatGPT subscription (auth.json)', hint: 'run `codex login`, then paste the contents of ~/.codex/auth.json' },
+        {
+          value: 'chatgpt_token',
+          label: 'ChatGPT subscription (auth.json)',
+          hint: 'run `codex login`, then paste the contents of ~/.codex/auth.json',
+        },
       ]
     : [
         { value: 'claude_oauth_token', label: 'Claude subscription', hint: 'sk-ant-oat01-... from claude setup-token' },

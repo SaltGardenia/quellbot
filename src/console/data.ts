@@ -18,14 +18,7 @@
  */
 import type { Clock } from '../ports/index.ts';
 import type { PrState } from '../domain/types.ts';
-import type {
-  Activity,
-  ActivityStore,
-  CredentialProvider,
-  FeedScope,
-  RunRecord,
-  RunStore,
-} from '../ports/index.ts';
+import type { Activity, ActivityStore, CredentialProvider, FeedScope, RunRecord, RunStore } from '../ports/index.ts';
 import type { FeedCounts, FeedPage } from '../domain/feed.ts';
 import type { TenantStore } from '../tenant/store.ts';
 import type { DashboardData, RunDetail, RunRow, RunsPage, RunsQuery } from './types.ts';
@@ -113,9 +106,18 @@ export function createDashboardData(deps: ConsoleDataDeps): DashboardData {
   /** An activity row as the console renders it (a review, CI triage or reply). */
   function toActRow(a: Activity): RunRow {
     return {
-      id: a.id, repo: a.repo, issue: a.prNumber ?? 0, title: a.note, status: a.kind, model: a.model,
-      costCents: a.costCents, createdAt: a.createdAt.toISOString(), finishedAt: a.createdAt.toISOString(),
-      prNumber: null, kind: a.kind, ...(a.url ? { url: a.url } : {}),
+      id: a.id,
+      repo: a.repo,
+      issue: a.prNumber ?? 0,
+      title: a.note,
+      status: a.kind,
+      model: a.model,
+      costCents: a.costCents,
+      createdAt: a.createdAt.toISOString(),
+      finishedAt: a.createdAt.toISOString(),
+      prNumber: null,
+      kind: a.kind,
+      ...(a.url ? { url: a.url } : {}),
     };
   }
 
@@ -198,19 +200,21 @@ export function createDashboardData(deps: ConsoleDataDeps): DashboardData {
       .filter((r) => r.prStateAt === null || now.getTime() - r.prStateAt.getTime() >= PR_STATE_TTL_MS)
       .slice(0, MAX_PR_CHECKS);
     if (!stale.length) return false;
-    const changed = await Promise.all(stale.map(async (r) => {
-      const prNumber = r.prNumber as number;
-      try {
-        const state = await lookup({ installationId: r.installationId, repo: repoNames.get(String(r.repoId))!, prNumber });
-        if (!state) return false;
-        // Written even when the state is unchanged: the timestamp is what stops
-        // the next render asking about the same pull request all over again.
-        await store.setPrState({ installationId: r.installationId, repoId: r.repoId, prNumber, state, at: now });
-        return state !== r.prState;
-      } catch {
-        return false; // an outage is not an answer; the row stays as it is
-      }
-    }));
+    const changed = await Promise.all(
+      stale.map(async (r) => {
+        const prNumber = r.prNumber as number;
+        try {
+          const state = await lookup({ installationId: r.installationId, repo: repoNames.get(String(r.repoId))!, prNumber });
+          if (!state) return false;
+          // Written even when the state is unchanged: the timestamp is what stops
+          // the next render asking about the same pull request all over again.
+          await store.setPrState({ installationId: r.installationId, repoId: r.repoId, prNumber, state, at: now });
+          return state !== r.prState;
+        } catch {
+          return false; // an outage is not an answer; the row stays as it is
+        }
+      }),
+    );
     return changed.some(Boolean);
   }
 
@@ -346,7 +350,7 @@ export function createDashboardData(deps: ConsoleDataDeps): DashboardData {
         subsidized: accountSubsidized(login),
       };
     },
-  };;
+  };
 
   return data;
 }

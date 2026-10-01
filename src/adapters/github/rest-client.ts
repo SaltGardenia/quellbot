@@ -33,10 +33,12 @@ export interface RestClientOptions {
 }
 
 export class RestGitHubClient implements RepoGitHub {
+  private readonly opts: RestClientOptions;
   private readonly slug: string;
   private readonly log: (msg: string) => void;
 
-  constructor(private readonly opts: RestClientOptions) {
+  constructor(opts: RestClientOptions) {
+    this.opts = opts;
     this.slug = `${opts.owner}/${opts.repo}`;
     this.log = opts.log ?? ((m) => console.log(m));
   }
@@ -125,7 +127,13 @@ export class RestGitHubClient implements RepoGitHub {
     return created.id;
   }
 
-  async openPullRequest(input: { repoId: bigint; baseBranch: string; headBranch: string; title: string; body: string }): Promise<{ number: number; url: string }> {
+  async openPullRequest(input: {
+    repoId: bigint;
+    baseBranch: string;
+    headBranch: string;
+    title: string;
+    body: string;
+  }): Promise<{ number: number; url: string }> {
     const pr = await this.api<{ number: number; html_url: string }>(`/repos/${this.slug}/pulls`, 'POST', {
       title: input.title,
       body: input.body,
@@ -202,12 +210,7 @@ export class RestGitHubClient implements RepoGitHub {
     await this.api(`/repos/${this.slug}/labels`, 'POST', { name, color, description }).catch(() => {});
   }
   /** A review with a summary body plus inline comments anchored to diff lines. */
-  async createReviewWithComments(
-    n: number,
-    body: string,
-    comments: InlineComment[],
-    event: ReviewEvent = 'COMMENT',
-  ): Promise<void> {
+  async createReviewWithComments(n: number, body: string, comments: InlineComment[], event: ReviewEvent = 'COMMENT'): Promise<void> {
     // GitHub rejects the whole review if any comment's line does not sit on the
     // diff, so a multi-line anchor is best-effort: keep start_line only when it
     // is strictly above `line` (a valid range), otherwise fall back to single-line.
@@ -270,10 +273,16 @@ export class RestGitHubClient implements RepoGitHub {
 
   /** Files changed between base..head (compare API), same shape as listPullFiles, for delta re-reviews. */
   async compareFiles(base: string, head: string): Promise<PullFile[]> {
-    const r = await this.api<{ files?: Array<{ filename: string; additions?: number; deletions?: number; status?: string; patch?: string }> }>(
-      `/repos/${this.slug}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`,
-    );
-    return (r.files ?? []).map((f) => ({ filename: f.filename, additions: f.additions ?? 0, deletions: f.deletions ?? 0, status: f.status ?? 'modified', ...(f.patch ? { patch: f.patch } : {}) }));
+    const r = await this.api<{
+      files?: Array<{ filename: string; additions?: number; deletions?: number; status?: string; patch?: string }>;
+    }>(`/repos/${this.slug}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`);
+    return (r.files ?? []).map((f) => ({
+      filename: f.filename,
+      additions: f.additions ?? 0,
+      deletions: f.deletions ?? 0,
+      status: f.status ?? 'modified',
+      ...(f.patch ? { patch: f.patch } : {}),
+    }));
   }
   /** Commit subjects between two refs (base..head), oldest first. For release-note drafting. */
   async listCommitsBetween(base: string, head: string): Promise<Array<{ sha: string; message: string; author: string }>> {
@@ -309,11 +318,28 @@ export class RestGitHubClient implements RepoGitHub {
   /** Unresolved review threads on a PR, with each thread's first comment (author + text + anchor). */
   async listReviewThreads(n: number): Promise<ReviewThread[]> {
     const q = `query($owner:String!,$repo:String!,$pr:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$pr){reviewThreads(first:100){nodes{id isResolved isOutdated comments(first:1){nodes{author{login} body path line}}}}}}}`;
-    type Node = { id: string; isResolved: boolean; isOutdated: boolean; comments: { nodes: Array<{ author: { login: string } | null; body: string; path: string | null; line: number | null }> } };
-    const d = await this.graphql<{ repository: { pullRequest: { reviewThreads: { nodes: Node[] } } } }>(q, { owner: this.opts.owner, repo: this.opts.repo, pr: n });
+    type Node = {
+      id: string;
+      isResolved: boolean;
+      isOutdated: boolean;
+      comments: { nodes: Array<{ author: { login: string } | null; body: string; path: string | null; line: number | null }> };
+    };
+    const d = await this.graphql<{ repository: { pullRequest: { reviewThreads: { nodes: Node[] } } } }>(q, {
+      owner: this.opts.owner,
+      repo: this.opts.repo,
+      pr: n,
+    });
     return (d.repository?.pullRequest?.reviewThreads?.nodes ?? []).map((t) => {
       const c = t.comments.nodes[0];
-      return { id: t.id, isResolved: t.isResolved, isOutdated: t.isOutdated, author: c?.author?.login ?? '', body: c?.body ?? '', path: c?.path ?? null, line: c?.line ?? null };
+      return {
+        id: t.id,
+        isResolved: t.isResolved,
+        isOutdated: t.isOutdated,
+        author: c?.author?.login ?? '',
+        body: c?.body ?? '',
+        path: c?.path ?? null,
+        line: c?.line ?? null,
+      };
     });
   }
 
@@ -324,7 +350,9 @@ export class RestGitHubClient implements RepoGitHub {
   /** Read a text file from the repo (for AGENTS.md/CLAUDE.md conventions). Null if absent. */
   async getFileText(path: string, ref?: string): Promise<string | null> {
     try {
-      const r = await this.api<{ content?: string; encoding?: string }>(`/repos/${this.slug}/contents/${path}${ref ? `?ref=${encodeURIComponent(ref)}` : ''}`);
+      const r = await this.api<{ content?: string; encoding?: string }>(
+        `/repos/${this.slug}/contents/${path}${ref ? `?ref=${encodeURIComponent(ref)}` : ''}`,
+      );
       return r.content && r.encoding === 'base64' ? Buffer.from(r.content, 'base64').toString('utf8') : null;
     } catch {
       return null;

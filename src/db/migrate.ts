@@ -169,11 +169,15 @@ function checkHistory(history: readonly Record<string, unknown>[], known: Readon
     const expected = known.get(version);
     if (expected === undefined) unknown.push(name);
     else if (expected !== name) {
-      throw new Error(`schema_migrations records version ${version} as "${name}" but this build ships "${expected}"; the two releases diverged`);
+      throw new Error(
+        `schema_migrations records version ${version} as "${name}" but this build ships "${expected}"; the two releases diverged`,
+      );
     }
   }
   if (unknown.length) {
-    throw new Error(`database has migrations this build does not ship (${unknown.join(', ')}); it was upgraded by a newer release, so deploy that release or restore the backup taken before the upgrade`);
+    throw new Error(
+      `database has migrations this build does not ship (${unknown.join(', ')}); it was upgraded by a newer release, so deploy that release or restore the backup taken before the upgrade`,
+    );
   }
 }
 

@@ -11,8 +11,17 @@ import { featureWorld, INSTALLATION, REPO, ScriptedRunners } from './feature-wor
 
 const SHA = 'abc1234def5678abc1234def5678abc1234def56';
 const failedRun: WebhookPayload = {
-  action: 'completed', repository: REPO, installation: INSTALLATION,
-  workflow_run: { id: 9, name: 'CI', conclusion: 'failure', head_sha: SHA, head_branch: 'feature', html_url: 'https://github.com/acme/app/actions/runs/9' },
+  action: 'completed',
+  repository: REPO,
+  installation: INSTALLATION,
+  workflow_run: {
+    id: 9,
+    name: 'CI',
+    conclusion: 'failure',
+    head_sha: SHA,
+    head_branch: 'feature',
+    html_url: 'https://github.com/acme/app/actions/runs/9',
+  },
 };
 const JOBS = [{ id: 1, name: 'test', conclusion: 'failure', steps: [{ name: 'npm test', conclusion: 'failure' }] }];
 

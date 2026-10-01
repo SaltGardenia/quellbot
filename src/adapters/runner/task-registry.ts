@@ -50,7 +50,9 @@ export class RunnerTaskRegistry {
     const id = generateToken();
     const token = generateToken();
     let settle!: (r: RunnerTaskResult | null) => void;
-    const wait = new Promise<RunnerTaskResult | null>((resolve) => { settle = resolve; });
+    const wait = new Promise<RunnerTaskResult | null>((resolve) => {
+      settle = resolve;
+    });
     const timer = setTimeout(() => this.finish(id, null), timeoutMs);
     this.tasks.set(id, { token, payload, settle, timer });
     return { id, token, wait };

@@ -10,9 +10,7 @@ export interface WebhookHeaders {
   deliveryGuid: string | undefined;
 }
 
-export type WebhookVerification =
-  | { ok: true }
-  | { ok: false; status: 401; reason: 'bad_signature' | 'missing_delivery' };
+export type WebhookVerification = { ok: true } | { ok: false; status: 401; reason: 'bad_signature' | 'missing_delivery' };
 
 /** Verify signature and presence of a delivery id before any parsing. */
 export function verifyWebhook(secret: string, rawBody: string, headers: WebhookHeaders): WebhookVerification {

@@ -27,7 +27,10 @@ export class FlyMachinesSandbox implements SandboxBackend {
   readonly description = 'an ephemeral Fly Machine';
   private readonly log: (msg: string) => void;
 
-  constructor(private readonly cfg: FlySandboxConfig) {
+  private readonly cfg: FlySandboxConfig;
+
+  constructor(cfg: FlySandboxConfig) {
+    this.cfg = cfg;
     this.log = cfg.log ?? ((m) => console.log(m));
   }
 
@@ -49,12 +52,17 @@ export class FlyMachinesSandbox implements SandboxBackend {
 }
 
 class FlyMachine implements SandboxHandle {
-  constructor(
-    private readonly token: string,
-    private readonly app: string,
-    readonly id: string,
-    private readonly log: (msg: string) => void,
-  ) {}
+  private readonly token: string;
+  private readonly app: string;
+  readonly id: string;
+  private readonly log: (msg: string) => void;
+
+  constructor(token: string, app: string, id: string, log: (msg: string) => void) {
+    this.token = token;
+    this.app = app;
+    this.id = id;
+    this.log = log;
+  }
 
   private get path(): string {
     return `/apps/${this.app}/machines/${this.id}`;

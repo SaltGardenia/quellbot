@@ -8,7 +8,6 @@
  */
 import type { GitHubClient, CredentialProvider, RunStore, Clock } from '../ports/index.ts';
 import { validateConfig, DEFAULT_CONFIG, modelForTier, type RepoConfig } from '../config/schema.ts';
-import { detectSlugTrigger } from '../domain/slug.ts';
 import { canTrigger, type TriggerSource, type TriggerVerdict } from '../domain/types.ts';
 
 export interface TriggerInput {
@@ -69,10 +68,7 @@ export function monthKey(d: Date): string {
  * Evaluate a trigger end to end. Records a trigger_events row for every
  * outcome (audit + abuse metrics) and, on acceptance, inserts the run.
  */
-export async function evaluateTrigger(
-  input: TriggerInput,
-  deps: TriggerDeps,
-): Promise<TriggerDecision> {
+export async function evaluateTrigger(input: TriggerInput, deps: TriggerDeps): Promise<TriggerDecision> {
   const { store, github, credential, clock } = deps;
 
   const record = (
@@ -129,16 +125,13 @@ export async function evaluateTrigger(
   // allowed only when the repo opted in.
   const permission = await github.resolveActorPermission(input.repoId, input.actorLogin);
   const authorSelfTrigger = input.source === 'slug_pattern' && input.actorLogin === issue.authorLogin;
-  const permitted =
-    canTrigger(permission) || (authorSelfTrigger && config.trigger.allowAuthorTrigger);
+  const permitted = canTrigger(permission) || (authorSelfTrigger && config.trigger.allowAuthorTrigger);
   if (!permitted) {
     await record('refused_permission', { actorPermission: permission });
     await store.bumpCounter('unauthorized_triggers');
     return {
       verdict: 'refused_permission',
-      comment:
-        'Only users with write access to this repository can start an quellbot run. ' +
-        'Ask a maintainer to add the trigger label.',
+      comment: 'Only users with write access to this repository can start an quellbot run. ' + 'Ask a maintainer to add the trigger label.',
     };
   }
 
@@ -167,13 +160,9 @@ export async function evaluateTrigger(
   // Model tier: an explicit repo-config value wins; otherwise the deployment
   // default; otherwise the schema default (sonnet).
   const explicitTier =
-    rawConfig && typeof rawConfig === 'object'
-      ? (rawConfig as { run?: { modelTier?: unknown } }).run?.modelTier
-      : undefined;
+    rawConfig && typeof rawConfig === 'object' ? (rawConfig as { run?: { modelTier?: unknown } }).run?.modelTier : undefined;
   const tier: 'sonnet' | 'opus' =
-    explicitTier === 'opus' || explicitTier === 'sonnet'
-      ? explicitTier
-      : (input.defaultModelTier ?? config.run.modelTier);
+    explicitTier === 'opus' || explicitTier === 'sonnet' ? explicitTier : (input.defaultModelTier ?? config.run.modelTier);
   config.run.modelTier = tier;
 
   // Everything passed: try to claim the single active-run slot for this issue.

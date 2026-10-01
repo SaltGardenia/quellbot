@@ -17,9 +17,15 @@ import type { DashboardDeps } from '../src/console/types.ts';
 import { TenantStore } from '../src/tenant/store.ts';
 import { fakeReq, fakeRes, makeDeps } from './dashboard-harness.ts';
 
-const CLAUDE = [{ id: 'claude-opus-5', name: 'opus-5' }, { id: 'claude-sonnet-5', name: 'sonnet-5' }];
+const CLAUDE = [
+  { id: 'claude-opus-5', name: 'opus-5' },
+  { id: 'claude-sonnet-5', name: 'sonnet-5' },
+];
 
-function account(o: { lane?: 'claude' | 'codex'; lanes?: { claude: boolean; codex: boolean } } = {}): { tenant: TenantStore; deps: DashboardDeps } {
+function account(o: { lane?: 'claude' | 'codex'; lanes?: { claude: boolean; codex: boolean } } = {}): {
+  tenant: TenantStore;
+  deps: DashboardDeps;
+} {
   const tenant = new TenantStore('test-session-secret');
   tenant.ensureAccount('alice');
   if (o.lane) tenant.setDefaultLane('alice', o.lane);
@@ -105,7 +111,10 @@ test('repositories: the card and the Connections one offer the same setting', as
 test('saving the defaults writes all four fields and comes back to the page it was posted from', async () => {
   const { tenant, deps } = account({ lane: 'claude' });
 
-  const fromRepos = await save(deps, 'to=%2Fapp%2Frepositories&defaultLane=codex&model=claude-opus-5&codexModel=gpt-5.6-sol&codexEffort=high');
+  const fromRepos = await save(
+    deps,
+    'to=%2Fapp%2Frepositories&defaultLane=codex&model=claude-opus-5&codexModel=gpt-5.6-sol&codexEffort=high',
+  );
   assert.equal(fromRepos.status, 302);
   assert.equal(fromRepos.location, '/app/repositories?lane=ok', 'saving from Repositories does not bounce the user to Connections');
   assert.equal(tenant.getAccount('alice')?.defaultLane, 'codex');
@@ -113,7 +122,10 @@ test('saving the defaults writes all four fields and comes back to the page it w
   assert.equal(tenant.getAccount('alice')?.codexModel, 'gpt-5.6-sol');
   assert.equal(tenant.getAccount('alice')?.codexEffort, 'high');
 
-  const fromConn = await save(deps, 'to=%2Fapp%2Fconnections&defaultLane=claude&model=claude-sonnet-5&codexModel=gpt-5.6-sol&codexEffort=high');
+  const fromConn = await save(
+    deps,
+    'to=%2Fapp%2Fconnections&defaultLane=claude&model=claude-sonnet-5&codexModel=gpt-5.6-sol&codexEffort=high',
+  );
   assert.equal(fromConn.location, '/app/connections?lane=ok');
   assert.equal(tenant.getAccountModel('alice'), 'claude-sonnet-5');
   // Switching lane keeps the other lane's model rather than discarding it.
@@ -128,13 +140,16 @@ test('saving the defaults refuses to be redirected off the console', async () =>
 
 test('a saved model the catalog no longer lists still shows, rather than reading as another choice', async () => {
   const { tenant, deps } = account({ lane: 'claude' });
-  tenant.setAccountModel('alice', 'claude-opus-4-6');           // retired since it was chosen
+  tenant.setAccountModel('alice', 'claude-opus-4-6'); // retired since it was chosen
   tenant.setRepoSettings('alice/api', { accountLogin: 'alice', model: 'claude-haiku-4-1' });
 
   const html = await page(deps, '/app/repositories');
   const card = defaultsCard(html);
-  assert.match(card, /<option value="claude-opus-4-6" selected>claude-opus-4-6 \(saved\)</,
-    'the account default is still the selected option');
+  assert.match(
+    card,
+    /<option value="claude-opus-4-6" selected>claude-opus-4-6 \(saved\)</,
+    'the account default is still the selected option',
+  );
   // Same for the per-repo modal, which shares one catalog across every row: a
   // repo pinned to a retired model must not open on a blank select, because
   // saving that form would silently drop the override.

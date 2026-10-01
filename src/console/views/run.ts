@@ -5,11 +5,14 @@ import { hint, icon, isLive, pill, statusMeta, statusTone } from '../components.
 /** The detail page for a review, CI triage or reply: what it was, and where it lives. */
 function viewActivityDetail(r: RunDetail): string {
   const label = ({ review: 'Review', ci_triage: 'CI triage', reply: 'Reply' } as Record<string, string>)[r.kind ?? ''] ?? 'Activity';
-  const blurb = ({
-    review: 'quellbot reviewed this pull request and posted its findings on GitHub.',
-    ci_triage: 'quellbot read the failed run and posted the likely root cause on GitHub.',
-    reply: 'quellbot answered a mention on this thread.',
-  } as Record<string, string>)[r.kind ?? ''] ?? '';
+  const blurb =
+    (
+      {
+        review: 'quellbot reviewed this pull request and posted its findings on GitHub.',
+        ci_triage: 'quellbot read the failed run and posted the likely root cause on GitHub.',
+        reply: 'quellbot answered a mention on this thread.',
+      } as Record<string, string>
+    )[r.kind ?? ''] ?? '';
   const ref = r.prNumber ? `${escapeHtml(r.repo)}#${r.prNumber}` : escapeHtml(r.repo);
   const fact = (k: string, v: string) => `<div class="frow"><span class="t">${k}</span><span class="a mono">${v}</span></div>`;
   return `<a href="/app/runs" class="backlink mb16"><span class="arr">&larr;</span>All runs</a>
@@ -22,8 +25,11 @@ function viewActivityDetail(r: RunDetail): string {
     <div class="card">
       <div class="cardhead"><span class="cardtitle">What happened</span></div>
       <p class="dim sm" style="margin:0 0 12px">${blurb}</p>
-      ${r.url ? `<a class="btn btns sm" href="${escapeAttr(r.url)}" target="_blank" rel="noopener">Open on GitHub${icon('external-link', 14)}</a>`
-        : `<p class="faint sm" style="margin:0">No link was recorded for this one.</p>`}
+      ${
+        r.url
+          ? `<a class="btn btns sm" href="${escapeAttr(r.url)}" target="_blank" rel="noopener">Open on GitHub${icon('external-link', 14)}</a>`
+          : `<p class="faint sm" style="margin:0">No link was recorded for this one.</p>`
+      }
     </div>
     <div class="card">
       <div class="cardhead"><span class="cardtitle">Cost</span></div>
@@ -48,17 +54,33 @@ export function viewRunDetail(r: RunDetail): string {
   const summary = typeof report.summary === 'string' ? report.summary : '';
   const pv = (r.policyVerdict ?? {}) as { pass?: boolean; allowed?: boolean; reasons?: string[] };
   const gateOk = pv.pass ?? pv.allowed ?? (r.status === 'pr_opened' || r.status === 'publishing' ? true : undefined);
-  const gatePill = gateOk === undefined ? '<span class="pill dim">Pending</span>' : gateOk ? '<span class="pill ok">Passed</span>' : '<span class="pill bad">Blocked</span>';
-  const kind = ({ review: 'Review', ci_triage: 'CI triage', reply: 'Reply', hotfix: 'Hotfix' } as Record<string, string>)[r.kind ?? ''] ?? 'Fix';
+  const gatePill =
+    gateOk === undefined
+      ? '<span class="pill dim">Pending</span>'
+      : gateOk
+        ? '<span class="pill ok">Passed</span>'
+        : '<span class="pill bad">Blocked</span>';
+  const kind =
+    ({ review: 'Review', ci_triage: 'CI triage', reply: 'Reply', hotfix: 'Hotfix' } as Record<string, string>)[r.kind ?? ''] ?? 'Fix';
   const when = r.finishedAt ? `finished in ${dur(r.createdAt, r.finishedAt)}` : `alive ${dur(r.createdAt, null)}`;
   const logline = (t: string, kindCls: string, k: string, rest: string) =>
     `<div class="logline"><span class="faint">${t}</span>  <span class="${kindCls}">${escapeHtml(k.padEnd(14))}</span>${rest}</div>`;
-  const log = events.length ? events.map((e) => {
-    const d = e.detail as { from?: string; to?: string; message?: string };
-    const t = new Date(e.ts).toISOString().slice(11, 19);
-    if (e.kind === 'state_change' && d.to) return logline(t, d.to === 'pr_opened' ? 'ok' : statusTone(d.to) === 'bad' ? 'bad' : 'ink', statusMeta(d.to).label.toLowerCase(), d.from ? `<span class="faint">from ${escapeHtml(d.from)}</span>` : '');
-    return logline(t, 'ink', e.kind, d.message ? escapeHtml(String(d.message)) : '');
-  }).join('') : '<div class="logline faint">No events recorded yet. Agent output stays inside the sandbox; only what it writes in the PR reaches you.</div>';
+  const log = events.length
+    ? events
+        .map((e) => {
+          const d = e.detail as { from?: string; to?: string; message?: string };
+          const t = new Date(e.ts).toISOString().slice(11, 19);
+          if (e.kind === 'state_change' && d.to)
+            return logline(
+              t,
+              d.to === 'pr_opened' ? 'ok' : statusTone(d.to) === 'bad' ? 'bad' : 'ink',
+              statusMeta(d.to).label.toLowerCase(),
+              d.from ? `<span class="faint">from ${escapeHtml(d.from)}</span>` : '',
+            );
+          return logline(t, 'ink', e.kind, d.message ? escapeHtml(String(d.message)) : '');
+        })
+        .join('')
+    : '<div class="logline faint">No events recorded yet. Agent output stays inside the sandbox; only what it writes in the PR reaches you.</div>';
   // The run record does not carry what started it, so the trigger chip names
   // the issue it came from rather than guessing between slug, /build and mention.
   const issueUrl = r.issue ? `https://github.com/${r.repo}/issues/${r.issue}` : '';
@@ -103,7 +125,17 @@ export function viewRunDetail(r: RunDetail): string {
       <div class="card">
         <div class="cardhead"><span class="cardtitle">Policy gate ${hint('Deterministic checks on the diff before anything reaches your repo, not model judgement. A blocked run never reaches your remote.')}</span>${gatePill}</div>
         <p class="dim mb12" style="margin:0;font-size:13px;line-height:1.55">Deterministic checks, run before any push.</p>
-        ${(pv.reasons ?? []).length ? (pv.reasons ?? []).slice(0, 6).map((x) => checkRow(x, '', 'bad')).join('') : gateOk ? checkRow('No default-branch, workflow, or hard-denied path edits', 'passed', 'ok') + checkRow('Diff within the configured limits', 'passed', 'ok') : checkRow('Runs once the agent returns a diff', 'pending', 'dim')}
+        ${
+          (pv.reasons ?? []).length
+            ? (pv.reasons ?? [])
+                .slice(0, 6)
+                .map((x) => checkRow(x, '', 'bad'))
+                .join('')
+            : gateOk
+              ? checkRow('No default-branch, workflow, or hard-denied path edits', 'passed', 'ok') +
+                checkRow('Diff within the configured limits', 'passed', 'ok')
+              : checkRow('Runs once the agent returns a diff', 'pending', 'dim')
+        }
       </div>
       ${files.length ? `<div class="card fill"><div class="cardhead"><span class="cardtitle">Changed files</span><span class="mono xs faint">${files.length}</span></div><div class="filelist">${files.map((f) => `<span>${escapeHtml(f)}</span>`).join('')}</div></div>` : ''}
     </div>

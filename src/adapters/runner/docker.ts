@@ -52,7 +52,10 @@ export class DockerSandbox implements SandboxBackend {
   private readonly log: (msg: string) => void;
   private warnedRoot = new Set<string>();
 
-  constructor(private readonly cfg: DockerSandboxConfig) {
+  private readonly cfg: DockerSandboxConfig;
+
+  constructor(cfg: DockerSandboxConfig) {
+    this.cfg = cfg;
     this.log = cfg.log ?? ((m) => console.log(m));
   }
 
@@ -135,7 +138,11 @@ export class DockerSandbox implements SandboxBackend {
 }
 
 /** The create-container body: the whole security posture of a runner container, in one place. */
-export function containerConfig(spec: SandboxSpec, cfg: Pick<DockerSandboxConfig, 'network' | 'user' | 'pidsLimit'>, deadline: number): Record<string, unknown> {
+export function containerConfig(
+  spec: SandboxSpec,
+  cfg: Pick<DockerSandboxConfig, 'network' | 'user' | 'pidsLimit'>,
+  deadline: number,
+): Record<string, unknown> {
   const memory = Math.round(spec.resources.memoryMb * 1024 * 1024);
   return {
     Image: spec.image,
@@ -175,14 +182,28 @@ class DockerContainer implements SandboxHandle {
   /** Removed by the runner once it had what it needed, so a kill exit status is expected. */
   private removedByRunner = false;
 
+  private readonly engine: DockerEngine;
+  readonly id: string;
+  private readonly name: string;
+  private readonly redact: (s: string) => string;
+  private readonly streamLogs: boolean;
+  private readonly log: (msg: string) => void;
+
   constructor(
-    private readonly engine: DockerEngine,
-    readonly id: string,
-    private readonly name: string,
-    private readonly redact: (s: string) => string,
-    private readonly streamLogs: boolean,
-    private readonly log: (msg: string) => void,
-  ) {}
+    engine: DockerEngine,
+    id: string,
+    name: string,
+    redact: (s: string) => string,
+    streamLogs: boolean,
+    log: (msg: string) => void,
+  ) {
+    this.engine = engine;
+    this.id = id;
+    this.name = name;
+    this.redact = redact;
+    this.streamLogs = streamLogs;
+    this.log = log;
+  }
 
   /** Wait on the daemon for the container to be removed; resolves with its exit code, or null if unknown. */
   watchExit(): void {
@@ -197,7 +218,9 @@ class DockerContainer implements SandboxHandle {
         this.flushPartial();
         const failed = this.killed || (code !== 0 && !this.removedByRunner);
         if (!this.streamLogs && failed && this.tail.length) {
-          this.log(`  [docker] ${this.name} ${this.killed ? 'was stopped at its deadline' : `exited with ${code ?? 'an unknown status'}`}; last output:`);
+          this.log(
+            `  [docker] ${this.name} ${this.killed ? 'was stopped at its deadline' : `exited with ${code ?? 'an unknown status'}`}; last output:`,
+          );
           for (const line of this.tail) this.log(`  [docker ${this.name}] ${line}`);
         }
         return code;
@@ -213,16 +236,22 @@ class DockerContainer implements SandboxHandle {
     const frames = new FrameReader((text) => this.onText(text));
     this.logsDone = this.engine
       .stream('POST', `/containers/${this.id}/attach?stream=true&stdout=true&stderr=true`, (c) => frames.push(c))
-      .then(() => {}, () => {});
+      .then(
+        () => {},
+        () => {},
+      );
   }
 
   /** Kill the container at its deadline, whether or not anyone is still waiting on it. */
   killAt(deadline: number): void {
-    this.killTimer = setTimeout(() => {
-      this.killed = true;
-      this.log(`  [docker] ${this.name} reached its deadline; killing it`);
-      void this.remove();
-    }, Math.max(0, deadline - Date.now()));
+    this.killTimer = setTimeout(
+      () => {
+        this.killed = true;
+        this.log(`  [docker] ${this.name} reached its deadline; killing it`);
+        void this.remove();
+      },
+      Math.max(0, deadline - Date.now()),
+    );
     (this.killTimer as { unref?: () => void }).unref?.();
   }
 
@@ -293,7 +322,11 @@ class DockerContainer implements SandboxHandle {
  */
 class FrameReader {
   private buf = Buffer.alloc(0);
-  constructor(private readonly onText: (text: string) => void) {}
+  private readonly onText: (text: string) => void;
+
+  constructor(onText: (text: string) => void) {
+    this.onText = onText;
+  }
 
   push(chunk: Buffer): void {
     this.buf = Buffer.concat([this.buf, chunk]);
@@ -308,8 +341,19 @@ class FrameReader {
 
 /** Env vars whose values are run inputs, not secrets. Everything else is redacted from logs. */
 const NOT_SECRET = new Set([
-  'MODE', 'LANE', 'MODEL', 'EFFORT', 'REPO', 'BASE_BRANCH', 'RESULT_BRANCH',
-  'ISSUE_NUMBER', 'ISSUE_TITLE', 'ISSUE_BODY', 'GUIDANCE', 'PLAN', 'CODEX_AUTH_KIND',
+  'MODE',
+  'LANE',
+  'MODEL',
+  'EFFORT',
+  'REPO',
+  'BASE_BRANCH',
+  'RESULT_BRANCH',
+  'ISSUE_NUMBER',
+  'ISSUE_TITLE',
+  'ISSUE_BODY',
+  'GUIDANCE',
+  'PLAN',
+  'CODEX_AUTH_KIND',
 ]);
 
 /**
@@ -319,12 +363,18 @@ const NOT_SECRET = new Set([
  */
 export function secretRedactor(env: Record<string, string>): (line: string) => string {
   const secrets = new Set<string>();
-  const add = (v: string): void => { if (v.length >= 8) secrets.add(v); };
+  const add = (v: string): void => {
+    if (v.length >= 8) secrets.add(v);
+  };
   for (const [k, v] of Object.entries(env)) {
     if (NOT_SECRET.has(k)) continue;
     add(v);
     if (v.trim().startsWith('{')) {
-      try { collectStrings(JSON.parse(v), add); } catch { /* not JSON */ }
+      try {
+        collectStrings(JSON.parse(v), add);
+      } catch {
+        /* not JSON */
+      }
     }
   }
   const ordered = [...secrets].sort((a, b) => b.length - a.length);
@@ -337,8 +387,8 @@ export function secretRedactor(env: Record<string, string>): (line: string) => s
 
 function collectStrings(value: unknown, add: (s: string) => void): void {
   if (typeof value === 'string') add(value);
-  else if (Array.isArray(value)) value.forEach((v) => collectStrings(v, add));
-  else if (value && typeof value === 'object') Object.values(value).forEach((v) => collectStrings(v, add));
+  else if (Array.isArray(value)) for (const v of value) collectStrings(v, add);
+  else if (value && typeof value === 'object') for (const v of Object.values(value)) collectStrings(v, add);
 }
 
 /** An image reference as a URL path segment. References only use these characters. */
@@ -370,7 +420,9 @@ function pullError(res: { status: number; body: string }): string | null {
     try {
       const e = (JSON.parse(line) as { error?: unknown }).error;
       if (e) return String(e).slice(0, 200);
-    } catch { /* partial line */ }
+    } catch {
+      /* partial line */
+    }
   }
   return null;
 }

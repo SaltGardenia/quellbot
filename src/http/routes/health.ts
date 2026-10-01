@@ -19,8 +19,16 @@ export function healthRoute(deps: HealthDeps): Route {
     matches: (req, { url }) => req.method === 'GET' && url === '/healthz',
     handle(_req, res) {
       // A machine that cannot reach Postgres must not pass the deploy smoke check.
-      void Promise.race([deps.dbPing(), new Promise<boolean>((r) => setTimeout(() => r(false), deps.timeoutMs ?? 2000))])
-        .then((db) => json(res, db ? 200 : 503, { ok: db, service: 'quellbot', version: deps.version, db, appConfigured: deps.appConfigured, credential: deps.credentialConfigured() }));
+      void Promise.race([deps.dbPing(), new Promise<boolean>((r) => setTimeout(() => r(false), deps.timeoutMs ?? 2000))]).then((db) =>
+        json(res, db ? 200 : 503, {
+          ok: db,
+          service: 'quellbot',
+          version: deps.version,
+          db,
+          appConfigured: deps.appConfigured,
+          credential: deps.credentialConfigured(),
+        }),
+      );
     },
   };
 }

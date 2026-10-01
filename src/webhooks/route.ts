@@ -20,10 +20,7 @@ import type { WebhookPayload } from './payload.ts';
  * abandonment alike, so `merged` is the only thing separating "someone shipped
  * it" from "someone dropped it", and the console shows the difference.
  */
-export function routePrOutcome(
-  event: string,
-  payload: { action?: string; pull_request?: { merged?: boolean } },
-): PrState | null {
+export function routePrOutcome(event: string, payload: { action?: string; pull_request?: { merged?: boolean } }): PrState | null {
   if (event !== 'pull_request') return null;
   if (payload.action === 'reopened') return 'open';
   if (payload.action !== 'closed') return null;
@@ -91,7 +88,8 @@ export function mentionsBot(botHandle: string, text: string | undefined): boolea
 }
 
 /** The question `/explain` asks on a pull request's behalf. */
-export const EXPLAIN_QUESTION = 'Explain this pull request for a reviewer seeing it cold: what it changes, why, the riskiest part of the diff, and what to look at first. Be concrete and concise.';
+export const EXPLAIN_QUESTION =
+  'Explain this pull request for a reviewer seeing it cold: what it changes, why, the riskiest part of the diff, and what to look at first. Be concrete and concise.';
 
 /** One piece of work a delivery starts, with the payload it applies to. */
 export type WebhookWork =
@@ -189,7 +187,12 @@ export function routeWebhook(eventHeader: string | undefined, payload: WebhookPa
   }
 
   // A PR conversation comment that @-mentions quellbot: reply (not the /build path).
-  if (event === 'issue_comment' && action === 'created' && payload.issue?.pull_request && mentionsBot(ctx.botHandle, payload.comment?.body)) {
+  if (
+    event === 'issue_comment' &&
+    action === 'created' &&
+    payload.issue?.pull_request &&
+    mentionsBot(ctx.botHandle, payload.comment?.body)
+  ) {
     return { response: { status: 'accepted_pr_comment' }, work: [{ kind: 'pr_reply', payload }] };
   }
 
@@ -204,9 +207,7 @@ export function routeWebhook(eventHeader: string | undefined, payload: WebhookPa
   // Per-repo trigger overrides (set in the console) win over the defaults.
   const owner = payload.repository?.owner?.login;
   const name = payload.repository?.name;
-  const triggers = owner && name
-    ? ctx.triggers(owner, `${owner}/${name}`)
-    : { slugs: [...ctx.defaultSlugs], slugTriggerEnabled: true };
+  const triggers = owner && name ? ctx.triggers(owner, `${owner}/${name}`) : { slugs: [...ctx.defaultSlugs], slugTriggerEnabled: true };
 
   // Triage labels on a newly opened issue. Independent of whether the issue
   // also triggers a run: most issues are not work for quellbot, and labelling

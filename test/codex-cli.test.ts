@@ -31,9 +31,7 @@ function sources(dir: string): string[] {
  * The server files allowed to start a process, and why. Anything new that
  * starts one has to be added here on purpose, where a reviewer sees it.
  */
-const PROCESS_STARTERS: Record<string, string> = {
-  'src/adapters/github/gh-cli.ts': 'the gh and git CLIs, for `pnpm dry-run` only',
-};
+const PROCESS_STARTERS: Record<string, string> = {};
 
 test('invariant 8: the control plane never starts a model CLI, and its image does not ship one', () => {
   // Agent work happens on runners only. A model CLI started by server code, or
@@ -47,8 +45,15 @@ test('invariant 8: the control plane never starts a model CLI, and its image doe
   // fails here. Inside the allowlist the name scan below is a backstop, not a
   // proof: a command held in a variable or an aliased spawn is caught by
   // review of that short list, which is why each entry carries its reason.
-  const starters = files.filter((f) => /['"](?:node:)?child_process['"]|\bBun\.spawn|\bDeno\.Command/.test(f.text)).map((f) => f.rel).sort();
-  assert.deepEqual(starters, Object.keys(PROCESS_STARTERS).sort(), 'a new file starts processes; add it to PROCESS_STARTERS with a reason if it must');
+  const starters = files
+    .filter((f) => /['"](?:node:)?child_process['"]|\bBun\.spawn|\bDeno\.Command/.test(f.text))
+    .map((f) => f.rel)
+    .sort();
+  assert.deepEqual(
+    starters,
+    Object.keys(PROCESS_STARTERS).sort(),
+    'a new file starts processes; add it to PROCESS_STARTERS with a reason if it must',
+  );
 
   // And none of those launches a model CLI: as the command itself, by path
   // (/usr/local/bin/codex) or inside a shell string ('codex exec ...'). Other

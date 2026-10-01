@@ -64,12 +64,7 @@ function policyLimits(config: RepoConfig): PolicyLimits {
  * comment id the first time GitHub assigns one.
  */
 async function progress(deps: RunDeps, run: RunRecord, view: ProgressView): Promise<void> {
-  const commentId = await deps.github.upsertProgressComment(
-    run.repoId,
-    run.issueNumber,
-    run.progressCommentId,
-    view,
-  );
+  const commentId = await deps.github.upsertProgressComment(run.repoId, run.issueNumber, run.progressCommentId, view);
   if (commentId !== run.progressCommentId) {
     run.progressCommentId = commentId;
     await deps.store.setProgressComment(run.id, commentId);
@@ -84,12 +79,7 @@ export async function executeRun(input: ExecuteInput, deps: RunDeps): Promise<Ru
   let run = loaded;
 
   /** The single terminal exit: transition, final comment, release token. */
-  const finish = async (
-    status: RunStatus,
-    patch: Partial<RunRecord>,
-    failure?: Failure,
-    prUrl?: string,
-  ): Promise<RunRecord> => {
+  const finish = async (status: RunStatus, patch: Partial<RunRecord>, failure?: Failure, prUrl?: string): Promise<RunRecord> => {
     const terminal = await store.transitionRun(run.id, status, patch);
     run = terminal;
     await progress(deps, run, {
@@ -120,11 +110,7 @@ export async function executeRun(input: ExecuteInput, deps: RunDeps): Promise<Ru
     const baseSha = resolvedBaseSha ?? baseBranch;
     if (!run.baseSha && resolvedBaseSha) await store.setBaseSha(run.id, resolvedBaseSha);
 
-    const token = await gatewayTokens.mint(
-      run.id,
-      run.budgetCents,
-      new Date(clock.now().getTime() + run.timeoutS * 1000 + 60_000),
-    );
+    const token = await gatewayTokens.mint(run.id, run.budgetCents, new Date(clock.now().getTime() + run.timeoutS * 1000 + 60_000));
 
     // 2. running.
     run = await store.transitionRun(run.id, 'running', { subPhase: 'analyzing' });
@@ -151,25 +137,43 @@ export async function executeRun(input: ExecuteInput, deps: RunDeps): Promise<Ru
     const afterRun = await store.getRun(run.id);
     switch (afterRun?.abortReason) {
       case 'credential_invalid':
-        return finish('provider_error', { errorCode: 'credential_invalid' }, {
-          reason: 'credential_invalid',
-          detail: 'The connected Claude token is no longer valid (expired or revoked). Reconnect it in the console under Connections, then re-trigger.',
-        });
+        return finish(
+          'provider_error',
+          { errorCode: 'credential_invalid' },
+          {
+            reason: 'credential_invalid',
+            detail:
+              'The connected Claude token is no longer valid (expired or revoked). Reconnect it in the console under Connections, then re-trigger.',
+          },
+        );
       case 'rate_limited':
-        return finish('provider_error', { errorCode: 'rate_limited' }, {
-          reason: 'rate_limited',
-          detail: 'This run hit an Anthropic rate or usage limit. Try again in a little while.',
-        });
+        return finish(
+          'provider_error',
+          { errorCode: 'rate_limited' },
+          {
+            reason: 'rate_limited',
+            detail: 'This run hit an Anthropic rate or usage limit. Try again in a little while.',
+          },
+        );
       case 'budget_exceeded':
-        return finish('budget_exceeded', { errorCode: 'budget_exceeded' }, {
-          reason: 'budget_exceeded',
-          detail: 'This run was stopped by the per-run safety limit, which bounds what a single run can spend. Split the issue into smaller pieces and re-trigger, or write to support if it should have fit.',
-        });
+        return finish(
+          'budget_exceeded',
+          { errorCode: 'budget_exceeded' },
+          {
+            reason: 'budget_exceeded',
+            detail:
+              'This run was stopped by the per-run safety limit, which bounds what a single run can spend. Split the issue into smaller pieces and re-trigger, or write to support if it should have fit.',
+          },
+        );
       case 'runaway_stopped':
-        return finish('budget_exceeded', { errorCode: 'runaway_stopped' }, {
-          reason: 'runaway_stopped',
-          detail: 'The run was stopped after reaching the maximum number of model calls (runaway guard).',
-        });
+        return finish(
+          'budget_exceeded',
+          { errorCode: 'runaway_stopped' },
+          {
+            reason: 'runaway_stopped',
+            detail: 'The run was stopped after reaching the maximum number of model calls (runaway guard).',
+          },
+        );
       default:
         break;
     }
@@ -186,13 +190,21 @@ export async function executeRun(input: ExecuteInput, deps: RunDeps): Promise<Ru
     // low-confidence "fix" never becomes a PR (FR-023), and a fix with no
     // changes to push is an error, not a policy question.
     if (report.confidence === 'low') {
-      return finish('no_fix', { report: result.report }, {
-        reason: 'low_confidence',
-        detail: 'The agent was not confident enough in the fix to open a pull request.',
-      });
+      return finish(
+        'no_fix',
+        { report: result.report },
+        {
+          reason: 'low_confidence',
+          detail: 'The agent was not confident enough in the fix to open a pull request.',
+        },
+      );
     }
     if (!result.bundlePath) {
-      return finish('error', { errorCode: 'no_bundle' }, { reason: 'no_bundle', detail: 'The agent reported a fix but produced no changes to push.' });
+      return finish(
+        'error',
+        { errorCode: 'no_bundle' },
+        { reason: 'no_bundle', detail: 'The agent reported a fix but produced no changes to push.' },
+      );
     }
 
     // 3. policy_check.
@@ -205,10 +217,14 @@ export async function executeRun(input: ExecuteInput, deps: RunDeps): Promise<Ru
       if (github.deleteBranch) {
         await github.deleteBranch(run.repoId, run.branchName ?? `quellbot/issue-${run.issueNumber}`).catch(() => {});
       }
-      return finish('policy_blocked', { policyVerdict: verdict, report: result.report }, {
-        reason: 'policy_blocked',
-        detail: renderPolicyDetail(verdict.reasons.length),
-      });
+      return finish(
+        'policy_blocked',
+        { policyVerdict: verdict, report: result.report },
+        {
+          reason: 'policy_blocked',
+          detail: renderPolicyDetail(verdict.reasons.length),
+        },
+      );
     }
 
     // Refresh the metered cost the gateway accrued during the run so the PR
@@ -235,18 +251,17 @@ export async function executeRun(input: ExecuteInput, deps: RunDeps): Promise<Ru
       }),
     });
 
-    return finish(
-      'pr_opened',
-      { branchName: branch, headSha, prNumber: pr.number, report: result.report },
-      undefined,
-      pr.url,
-    );
+    return finish('pr_opened', { branchName: branch, headSha, prNumber: pr.number, report: result.report }, undefined, pr.url);
   } catch (err) {
     await store.bumpCounter('provider_errors').catch(() => {});
-    return finish('error', { errorCode: err instanceof Error ? err.message.slice(0, 200) : 'unknown' }, {
-      reason: 'error',
-      detail: 'An unexpected error stopped this run.',
-    });
+    return finish(
+      'error',
+      { errorCode: err instanceof Error ? err.message.slice(0, 200) : 'unknown' },
+      {
+        reason: 'error',
+        detail: 'An unexpected error stopped this run.',
+      },
+    );
   }
 }
 
@@ -256,7 +271,7 @@ export async function executeRun(input: ExecuteInput, deps: RunDeps): Promise<Ru
  */
 export function fallbackPrTitle(issueTitle: string, issueNumber: number): string {
   const trimmed = issueTitle.trim();
-  const base = /^(fix|bug|patch)\b\s*[:\-]/i.test(trimmed) ? trimmed : `fix: ${trimmed}`;
+  const base = /^(fix|bug|patch)\b\s*[:-]/i.test(trimmed) ? trimmed : `fix: ${trimmed}`;
   return `${base} (#${issueNumber})`;
 }
 

@@ -33,13 +33,23 @@ async function primaryVerifiedEmail(accessToken: string, publicEmail: string | n
       const hit = list.find((e) => e.primary && e.verified && e.email) ?? list.find((e) => e.verified && e.email);
       if (hit?.email) return hit.email;
     }
-  } catch { /* fall through to the public address */ }
+  } catch {
+    /* fall through to the public address */
+  }
   return publicEmail;
 }
 
 function startSignIn({ req, res, deps, url, secure }: BaseCtx): void {
   if (!deps.clientId || !deps.clientSecret) {
-    html(res, 500, minimalPage('Sign-in is unavailable', 'Sign-in is not set up on this deployment yet. This is on our side, not yours; ask whoever runs this quellbot to set up the GitHub OAuth app.', themeCookie(req)));
+    html(
+      res,
+      500,
+      minimalPage(
+        'Sign-in is unavailable',
+        'Sign-in is not set up on this deployment yet. This is on our side, not yours; ask whoever runs this quellbot to set up the GitHub OAuth app.',
+        themeCookie(req),
+      ),
+    );
     return;
   }
   const state = generateToken().slice(0, 24);
@@ -100,7 +110,15 @@ async function finishSignIn({ req, res, deps, url, secure }: BaseCtx): Promise<v
     ]);
   } catch (err) {
     deps.log?.(`[oauth] ${(err as Error).message}`);
-    html(res, 502, minimalPage('Sign-in failed', 'GitHub did not complete the sign-in. Try again; if it keeps happening, ask whoever runs this quellbot to check the server log.', themeCookie(req)));
+    html(
+      res,
+      502,
+      minimalPage(
+        'Sign-in failed',
+        'GitHub did not complete the sign-in. Try again; if it keeps happening, ask whoever runs this quellbot to check the server log.',
+        themeCookie(req),
+      ),
+    );
   }
 }
 

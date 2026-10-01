@@ -68,7 +68,12 @@ export function webhookTarget<S>(
     return null;
   }
   return {
-    owner, repo, repoFullName, repoId, installationId, accountLogin,
+    owner,
+    repo,
+    repoFullName,
+    repoId,
+    installationId,
+    accountLogin,
     subject: subject as NonNullable<S>,
     overCap: () => deps.budget.overMonthlyCap(accountLogin, installationId, repoFullName),
   };

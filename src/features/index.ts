@@ -25,14 +25,30 @@ export function createFeatures(deps: FeatureDeps): StartWork {
   const labels = createIssueLabelsFeature(deps);
   return (work) => {
     switch (work.kind) {
-      case 'pr_outcome': void recordPrOutcome(deps, work.payload); return;
-      case 'review': void review.review(work.payload, work.reReview); return;
-      case 'pr_reply': void reply.replyInConversation(work.payload, work.question); return;
-      case 'inline_reply': void reply.replyInline(work.payload); return;
-      case 'release_notes': void release.draft(work.payload); return;
-      case 'ci_triage': void ci.triage(work.payload); return;
-      case 'issue_labels': void labels.label(work.payload); return;
-      case 'build': void build.handleTrigger(work.event, work.source, work.guidance, work.payload); return;
+      case 'pr_outcome':
+        void recordPrOutcome(deps, work.payload);
+        return;
+      case 'review':
+        void review.review(work.payload, work.reReview);
+        return;
+      case 'pr_reply':
+        void reply.replyInConversation(work.payload, work.question);
+        return;
+      case 'inline_reply':
+        void reply.replyInline(work.payload);
+        return;
+      case 'release_notes':
+        void release.draft(work.payload);
+        return;
+      case 'ci_triage':
+        void ci.triage(work.payload);
+        return;
+      case 'issue_labels':
+        void labels.label(work.payload);
+        return;
+      case 'build':
+        void build.handleTrigger(work.event, work.source, work.guidance, work.payload);
+        return;
     }
   };
 }

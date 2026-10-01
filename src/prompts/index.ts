@@ -85,7 +85,8 @@ export function parsePromptFile(text: string, file: string): Template {
   const version = Number(fields.get('version'));
   const purpose = fields.get('purpose') ?? '';
   if (!name) throw new PromptError(`${file}: frontmatter needs a name`);
-  if (!Number.isInteger(version) || version < 1) throw new PromptError(`${file}: frontmatter needs a version that is a whole number from 1`);
+  if (!Number.isInteger(version) || version < 1)
+    throw new PromptError(`${file}: frontmatter needs a version that is a whole number from 1`);
   if (!purpose) throw new PromptError(`${file}: frontmatter needs a one-line purpose`);
   const body = match[2]!.replace(/^\n+/, '').trimEnd();
   // Anything that opens like a tag but did not parse as one is a typo, never
@@ -142,7 +143,8 @@ export function loadPromptLibrary(dir: string): PromptLibrary {
     for (const file of readdirSync(path).sort()) {
       if (!file.endsWith('.md') || file === 'README.md') continue;
       const t = parsePromptFile(readFileSync(join(path, file), 'utf8'), join(sub, file));
-      if (t.name !== basename(file, '.md')) throw new PromptError(`${join(sub, file)}: frontmatter name "${t.name}" does not match the file name`);
+      if (t.name !== basename(file, '.md'))
+        throw new PromptError(`${join(sub, file)}: frontmatter name "${t.name}" does not match the file name`);
       out.set(t.name, t);
     }
     return out;

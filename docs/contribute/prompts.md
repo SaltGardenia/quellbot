@@ -50,7 +50,7 @@ See [Prompt design](/understand/prompts) for the trust model the fences serve.
 ## Testing a prompt change
 
 1. Edit the file, and bump `version` in every prompt whose rendered text changes (including through a partial).
-2. Run `node --test --experimental-transform-types test/prompts.test.ts`. The snapshot test tells you which prompts changed.
+2. Run `node --test test/prompts.test.ts`. The snapshot test tells you which prompts changed.
 3. Regenerate the snapshots with `UPDATE_PROMPT_SNAPSHOTS=1` set. It refuses to overwrite a snapshot whose version did not move.
 4. Commit the snapshot diff under `test/fixtures/prompts/`. Reviewers read it to see exactly what the model will now read.
 

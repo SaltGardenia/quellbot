@@ -68,11 +68,25 @@ const codexWriteback = new CodexWritebackSlots();
 const connectTokens = new ConnectTokenStore();
 
 const startWork = createFeatures({
-  tenant, store, gatewayTokens, activity, credential, clock, repoNames, github, config,
+  tenant,
+  store,
+  gatewayTokens,
+  activity,
+  credential,
+  clock,
+  repoNames,
+  github,
+  config,
   defaults: config.defaults,
   runners: createRunners({
-    tenant, runnerBackend: config.runnerBackend, deploymentFly: config.deploymentFly, docker: config.docker,
-    publicUrl: config.publicUrl, runnerCallbackUrl: config.runnerCallbackUrl, runnerTasks, codexWriteback,
+    tenant,
+    runnerBackend: config.runnerBackend,
+    deploymentFly: config.deploymentFly,
+    docker: config.docker,
+    publicUrl: config.publicUrl,
+    runnerCallbackUrl: config.runnerCallbackUrl,
+    runnerTasks,
+    codexWriteback,
   }),
   budget: createBudgetGate({ tenant, credential, store, activity, clock, defaults: config.defaults }),
   notify: createNotifier({ alerts, mailer, tenant, clock, publicUrl: config.publicUrl }),
@@ -85,7 +99,10 @@ if (config.runnerBackend === 'docker') {
   const report = await dockerBootReport(config);
   for (const line of report.info) console.log(line);
   for (const p of report.problems) console.error(p);
-} else if (!KNOWN_RUNNER_BACKENDS.includes(config.runnerBackend)) console.error(`[runner] RUNNER_BACKEND=${config.runnerBackend} is not a runner quellbot knows (${KNOWN_RUNNER_BACKENDS.join(', ')}); builds, reviews, CI triage and replies are off`);
+} else if (!KNOWN_RUNNER_BACKENDS.includes(config.runnerBackend))
+  console.error(
+    `[runner] RUNNER_BACKEND=${config.runnerBackend} is not a runner quellbot knows (${KNOWN_RUNNER_BACKENDS.join(', ')}); builds, reviews, CI triage and replies are off`,
+  );
 console.log(`  model credential: ${credential.isConfigured() ? credential.kind() : 'UNSET (runs will be refused)'}`);
 
 const rateLimited = rateGuard();
@@ -93,7 +110,12 @@ const server = createHttpServer({
   publicUrl: config.publicUrl,
   routes: [
     consoleRoute({ dashboard, rateLimited }),
-    healthRoute({ dbPing: db.dbPing, version: config.appVersion, appConfigured: github.configured, credentialConfigured: () => credential.isConfigured() }),
+    healthRoute({
+      dbPing: db.dbPing,
+      version: config.appVersion,
+      appConfigured: github.configured,
+      credentialConfigured: () => credential.isConfigured(),
+    }),
     githubWebhookRoute({
       secret: config.webhookSecret,
       store,
@@ -117,7 +139,10 @@ function redactErr(s: string): string {
 // Background work is dispatched with `void ...`; an unhandled rejection there should
 // be logged, not silently swallowed, and must never take the whole server down.
 process.on('unhandledRejection', (reason) => {
-  console.error('[fatal] unhandledRejection:', redactErr(reason instanceof Error ? (reason.stack ?? reason.message) : String(reason)).slice(0, 500));
+  console.error(
+    '[fatal] unhandledRejection:',
+    redactErr(reason instanceof Error ? (reason.stack ?? reason.message) : String(reason)).slice(0, 500),
+  );
 });
 // An uncaught exception leaves the process in an unknown state: log it and exit so
 // the platform restarts a clean instance (Fly restarts the machine automatically).
@@ -127,6 +152,8 @@ process.on('uncaughtException', (err) => {
 });
 
 server.listen(config.port, () => {
-  console.log(`quellbot ${config.appVersion} listening on :${config.port}  (app=${config.appId ?? 'unset'}, runner=${config.runnerBackend})`);
+  console.log(
+    `quellbot ${config.appVersion} listening on :${config.port}  (app=${config.appId ?? 'unset'}, runner=${config.runnerBackend})`,
+  );
   console.log(`  POST /webhooks/github   <- point your smee tunnel here`);
 });

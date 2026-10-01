@@ -85,7 +85,11 @@ function mapRun(r: any): RunRecord {
 const ACTIVE = ['queued', 'preparing', 'running', 'policy_check', 'publishing'];
 
 export class PgRunStore implements RunStore {
-  constructor(private readonly sql: Sql) {}
+  private readonly sql: Sql;
+
+  constructor(sql: Sql) {
+    this.sql = sql;
+  }
 
   async claimDelivery(deliveryGuid: string): Promise<boolean> {
     const rows = await this.sql`
@@ -145,7 +149,12 @@ export class PgRunStore implements RunStore {
     await this.sql`update runs set base_sha = ${baseSha} where id = ${runId}`;
   }
 
-  async transitionRun(runId: string, to: RunStatus, patch: Partial<RunRecord> = {}, detail: Record<string, unknown> = {}): Promise<RunRecord> {
+  async transitionRun(
+    runId: string,
+    to: RunStatus,
+    patch: Partial<RunRecord> = {},
+    detail: Record<string, unknown> = {},
+  ): Promise<RunRecord> {
     return this.sql.begin(async (tx) => {
       const cur = await tx`select status from runs where id = ${runId} for update`;
       if (!cur[0]) throw new Error(`run ${runId} not found`);
@@ -322,7 +331,11 @@ export class PgRunStore implements RunStore {
       codex: Number(t['w_codex'] ?? 0),
       // `to_char`, not `::date`: the driver maps a date column to a JS Date at
       // LOCAL midnight, which shifts every bucket a day west of UTC.
-      daily: fillDailyBuckets(days.map((d: any) => ({ day: new Date(`${d.day}T00:00:00Z`), n: Number(d.n) })), query.days, now),
+      daily: fillDailyBuckets(
+        days.map((d: any) => ({ day: new Date(`${d.day}T00:00:00Z`), n: Number(d.n) })),
+        query.days,
+        now,
+      ),
       costCents: Number(t['w_cost'] ?? 0),
       monthCostCents: Number(month[0]?.['m_cost'] ?? 0),
       monthInfraSeconds: Number(month[0]?.['m_seconds'] ?? 0),
@@ -339,7 +352,14 @@ export class PgRunStore implements RunStore {
    */
   private runWhere(
     scope: FeedScope,
-    o: { statuses?: readonly string[] | null; prStates?: readonly PrState[]; before?: FeedCursor; repo?: string; q?: string; sinceDays?: number },
+    o: {
+      statuses?: readonly string[] | null;
+      prStates?: readonly PrState[];
+      before?: FeedCursor;
+      repo?: string;
+      q?: string;
+      sinceDays?: number;
+    },
   ) {
     let w = this.sql`r.installation_id in ${this.sql(scope.installationIds.map(String))}`;
     if (o.statuses?.length) w = this.sql`${w} and r.status in ${this.sql(o.statuses as string[])}`;
@@ -383,7 +403,11 @@ export class PgRunStore implements RunStore {
 }
 
 export class PgGatewayTokenStore implements GatewayTokenStore {
-  constructor(private readonly sql: Sql) {}
+  private readonly sql: Sql;
+
+  constructor(sql: Sql) {
+    this.sql = sql;
+  }
 
   async mint(runId: string, budgetCents: number, expiresAt: Date): Promise<{ token: string }> {
     const token = generateToken();
@@ -398,9 +422,12 @@ export class PgGatewayTokenStore implements GatewayTokenStore {
   }
 }
 
-
 export class PgAlertStore implements AlertStore {
-  constructor(private readonly sql: Sql) {}
+  private readonly sql: Sql;
+
+  constructor(sql: Sql) {
+    this.sql = sql;
+  }
 
   async raise(a: { account: string; type: AlertType; message: string; repo?: string; runId?: string }): Promise<Alert> {
     const rows = await this.sql`
@@ -421,7 +448,8 @@ export class PgAlertStore implements AlertStore {
     await this.sql`update alerts set read_at = now() where id = ${id} and account = ${account.toLowerCase()}`; // account in WHERE = isolation
   }
   async lastEmailedAt(account: string, type: AlertType): Promise<Date | null> {
-    const rows = await this.sql`select email_sent_at from alerts where account = ${account.toLowerCase()} and type = ${type} and email_sent_at is not null order by email_sent_at desc limit 1`;
+    const rows = await this
+      .sql`select email_sent_at from alerts where account = ${account.toLowerCase()} and type = ${type} and email_sent_at is not null order by email_sent_at desc limit 1`;
     return rows[0] ? new Date(rows[0]['email_sent_at'] as string) : null;
   }
   async markEmailed(id: string): Promise<void> {
@@ -430,7 +458,11 @@ export class PgAlertStore implements AlertStore {
 }
 
 export class PgActivityStore implements ActivityStore {
-  constructor(private readonly sql: Sql) {}
+  private readonly sql: Sql;
+
+  constructor(sql: Sql) {
+    this.sql = sql;
+  }
   async record(a: Omit<Activity, 'id' | 'createdAt'>): Promise<void> {
     await this.sql`insert into activity (account, repo, kind, ref, pr_number, cost_cents, model, note, url)
       values (${a.account.toLowerCase()}, ${a.repo}, ${a.kind}, ${a.ref}, ${a.prNumber ?? null}, ${a.costCents}, ${a.model}, ${a.note}, ${a.url ?? null})`;
@@ -531,7 +563,11 @@ export class PgActivityStore implements ActivityStore {
       codex: Number(t['w_codex'] ?? 0),
       // `to_char`, not `::date`: the driver maps a date column to a JS Date at
       // LOCAL midnight, which shifts every bucket a day west of UTC.
-      daily: fillDailyBuckets(days.map((d: any) => ({ day: new Date(`${d.day}T00:00:00Z`), n: Number(d.n) })), query.days, now),
+      daily: fillDailyBuckets(
+        days.map((d: any) => ({ day: new Date(`${d.day}T00:00:00Z`), n: Number(d.n) })),
+        query.days,
+        now,
+      ),
       costCents: Number(t['w_cost'] ?? 0),
       monthCostCents: Number(t['m_cost'] ?? 0),
       byRepo: repos

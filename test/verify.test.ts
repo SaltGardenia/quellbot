@@ -18,7 +18,11 @@ test('verifyCodexCredential: rejects an empty secret', async () => {
 // token: the CLI's --with-access-token wants an "agent identity JWT" and rejects
 // a session token. codex hard-requires tokens.id_token and parses it as a JWT.
 const authJson = (idToken: string): string =>
-  JSON.stringify({ OPENAI_API_KEY: null, tokens: { id_token: idToken, access_token: 'acc', refresh_token: 'r', account_id: 'acct_1' }, last_refresh: '2026-01-01T00:00:00Z' });
+  JSON.stringify({
+    OPENAI_API_KEY: null,
+    tokens: { id_token: idToken, access_token: 'acc', refresh_token: 'r', account_id: 'acct_1' },
+    last_refresh: '2026-01-01T00:00:00Z',
+  });
 
 test('verifyCodexCredential: a raw token (not auth.json) is rejected, pointing at the connect command', async () => {
   const r = await verifyCodexCredential('chatgpt_token', jwt({ exp: 4_000_000_000 }));
@@ -49,7 +53,10 @@ test('verifyCodexCredential: auth.json with a live session is accepted', async (
 });
 
 test('verifyCodexCredential: a bare tokens object with id_token is wrapped and accepted', async () => {
-  const r = await verifyCodexCredential('chatgpt_token', JSON.stringify({ id_token: jwt({ exp: 4_000_000_000 }), access_token: 'acc', refresh_token: 'r', account_id: 'a' }));
+  const r = await verifyCodexCredential(
+    'chatgpt_token',
+    JSON.stringify({ id_token: jwt({ exp: 4_000_000_000 }), access_token: 'acc', refresh_token: 'r', account_id: 'a' }),
+  );
   assert.equal(r.ok, true);
 });
 

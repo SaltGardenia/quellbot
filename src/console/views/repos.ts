@@ -44,11 +44,19 @@ function repoOverrides(s: RepoSettings, accountLane: 'claude' | 'codex'): string
   return out;
 }
 
-export function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Snapshot, inst: InstallStatus, models: ModelInfo[], liveCodexModels: ModelInfo[] = []): string {
+export function viewRepos(
+  deps: DashboardDeps,
+  login: string,
+  url: URL,
+  snap: Snapshot,
+  inst: InstallStatus,
+  models: ModelInfo[],
+  liveCodexModels: ModelInfo[] = [],
+): string {
   const overrides = deps.tenant.listRepoSettingsForAccount(login);
   const names = new Set<string>();
-  (inst.repos ?? []).forEach((n) => names.add(n));
-  overrides.forEach((o) => names.add(o.repo));
+  for (const n of inst.repos ?? []) names.add(n);
+  for (const o of overrides) names.add(o.repo);
   const list = [...names];
   const privateSet = new Set((inst.privateRepos ?? []).map((n) => n.toLowerCase()));
   const acct = deps.tenant.getAccount(login);
@@ -64,7 +72,9 @@ export function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Sn
   for (const m of liveCodexModels) if (!codexChoices.some((c) => c.id === m.id)) codexChoices.push(m);
   const optsFrom = (choices: ModelInfo[]) => (selected: string, inheritLabel: string) =>
     `<option value=""${selected ? '' : ' selected'}>${inheritLabel}</option>` +
-    choices.map((m) => `<option value="${escapeAttr(m.id)}"${selected === m.id ? ' selected' : ''}>${escapeHtml(m.name)}</option>`).join('');
+    choices
+      .map((m) => `<option value="${escapeAttr(m.id)}"${selected === m.id ? ' selected' : ''}>${escapeHtml(m.name)}</option>`)
+      .join('');
 
   // Per-repository totals the store already grouped, keyed for lookup: the row
   // stats used to be recomputed by scanning the account's whole run list once
@@ -73,37 +83,49 @@ export function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Sn
   // whose only run is older reads "no runs in the last 30 days", never "no runs
   // yet", which would be a lie.
   const repoUsage = new Map(snap.usage.byRepo.map((r) => [r.repo.toLowerCase(), r]));
-  const settingsMap: Record<string, { model: string; codexModel: string; slugs: string; autoBuild: string; env: string; lane: string; effort: string; enabled: boolean }> = {};
+  const settingsMap: Record<
+    string,
+    { model: string; codexModel: string; slugs: string; autoBuild: string; env: string; lane: string; effort: string; enabled: boolean }
+  > = {};
   const counts = { all: 0, custom: 0, default: 0, off: 0 };
   let enabledN = 0;
   let customN = 0;
-  const rows = list.map((name) => {
-    const s = deps.tenant.getRepoSettings(name);
-    const rr = repoUsage.get(name.toLowerCase()) ?? { repo: name, runs: 0, prs: 0, costCents: 0 };
-    const prs = rr.prs;
-    const spend = rr.costCents;
-    // The pill and the subtitle from one list, so they cannot contradict.
-    const tags = repoOverrides(s, accountLane);
-    const custom = tags.length > 0;
-    const enabled = s.enabled !== false;
-    settingsMap[name] = {
-      model: s.model ?? '',
-      slugs: (s.trigger?.slugs ?? []).join('\n'),
-      autoBuild: s.autoBuild === undefined ? '' : s.autoBuild ? 'on' : 'off',
-      env: s.env ? Object.entries(s.env).map(([k, v]) => `${k}=${v}`).join('\n') : '',
-      codexModel: s.codexModel ?? '',
-      lane: s.lane ?? '', effort: s.effort ?? '', enabled,
-    };
-    const subtitle = custom ? tags : ['inherits defaults'];
-    const cat = !enabled ? 'off' : custom ? 'custom' : 'default';
-    counts.all += 1;
-    counts[cat] += 1;
-    if (enabled) enabledN += 1;
-    if (custom) customN += 1;
-    const pillCls = enabled ? (custom ? 'ok' : 'dim') : 'bad';
-    const pillTxt = enabled ? (custom ? 'Custom' : 'Default') : 'Off';
-    const stat = rr.runs ? `30d: ${rr.runs} run${rr.runs === 1 ? '' : 's'} · ${prs} PR${prs === 1 ? '' : 's'} · ${money(spend)}` : 'no runs in the last 30 days';
-    return `<div class="repolistrow${enabled ? '' : ' off'}" data-name="${escapeAttr(name.toLowerCase())}" data-repo="${escapeAttr(name)}" data-custom="${custom ? '1' : '0'}" data-cat="${cat}">
+  const rows = list
+    .map((name) => {
+      const s = deps.tenant.getRepoSettings(name);
+      const rr = repoUsage.get(name.toLowerCase()) ?? { repo: name, runs: 0, prs: 0, costCents: 0 };
+      const prs = rr.prs;
+      const spend = rr.costCents;
+      // The pill and the subtitle from one list, so they cannot contradict.
+      const tags = repoOverrides(s, accountLane);
+      const custom = tags.length > 0;
+      const enabled = s.enabled !== false;
+      settingsMap[name] = {
+        model: s.model ?? '',
+        slugs: (s.trigger?.slugs ?? []).join('\n'),
+        autoBuild: s.autoBuild === undefined ? '' : s.autoBuild ? 'on' : 'off',
+        env: s.env
+          ? Object.entries(s.env)
+              .map(([k, v]) => `${k}=${v}`)
+              .join('\n')
+          : '',
+        codexModel: s.codexModel ?? '',
+        lane: s.lane ?? '',
+        effort: s.effort ?? '',
+        enabled,
+      };
+      const subtitle = custom ? tags : ['inherits defaults'];
+      const cat = !enabled ? 'off' : custom ? 'custom' : 'default';
+      counts.all += 1;
+      counts[cat] += 1;
+      if (enabled) enabledN += 1;
+      if (custom) customN += 1;
+      const pillCls = enabled ? (custom ? 'ok' : 'dim') : 'bad';
+      const pillTxt = enabled ? (custom ? 'Custom' : 'Default') : 'Off';
+      const stat = rr.runs
+        ? `30d: ${rr.runs} run${rr.runs === 1 ? '' : 's'} · ${prs} PR${prs === 1 ? '' : 's'} · ${money(spend)}`
+        : 'no runs in the last 30 days';
+      return `<div class="repolistrow${enabled ? '' : ' off'}" data-name="${escapeAttr(name.toLowerCase())}" data-repo="${escapeAttr(name)}" data-custom="${custom ? '1' : '0'}" data-cat="${cat}">
       <input type="checkbox" class="repocheck" aria-label="Select ${escapeAttr(name)}">
       <span class="repoico">${icon('book', 17)}</span>
       <div class="nmcol">
@@ -119,7 +141,8 @@ export function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Sn
         </span>
       </span>
     </div>`;
-  }).join('');
+    })
+    .join('');
 
   // One modal serves every row, so its two catalogs have to name every model
   // any row has saved. Without this a repo pinned to a model the catalog no
@@ -130,7 +153,12 @@ export function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Sn
   const modelOpts = optsFrom(withSaved(models, ...saved.map((v) => v.model)));
   // The codex lane has its own catalog, so a repo pinned to codex is offered
   // codex models and never a Claude id it would choke on.
-  const codexModelOpts = optsFrom(withSaved(codexChoices.filter((m) => m.id), ...saved.map((v) => v.codexModel)));
+  const codexModelOpts = optsFrom(
+    withSaved(
+      codexChoices.filter((m) => m.id),
+      ...saved.map((v) => v.codexModel),
+    ),
+  );
 
   const privateN = list.filter((n) => privateSet.has(n.toLowerCase())).length;
   const spend30 = snap.usage.costCents;
@@ -174,11 +202,16 @@ export function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Sn
   const modelCard = `<div class="card">
     <div class="cardhead"><span class="cardtitle">Default model ${hint('Every repository inherits this lane and its model unless it carries its own override. The Claude catalog is fetched live from Anthropic and cached, so new models show up on their own.')}</span></div>
     ${modelDefaultsForm({
-      idPrefix: 'acct', lane: accountLane, lanes: repoLanes,
-      claudeModel: curModel, claudeChoices: models,
-      codexModel: acctCodexModel, codexChoices: codexChoices,
+      idPrefix: 'acct',
+      lane: accountLane,
+      lanes: repoLanes,
+      claudeModel: curModel,
+      claudeChoices: models,
+      codexModel: acctCodexModel,
+      codexChoices: codexChoices,
       codexEffort: acctCodexEffort,
-      to: '/app/repositories', submitLabel: 'Save defaults',
+      to: '/app/repositories',
+      submitLabel: 'Save defaults',
     })}
     <p class="hint">These are your account defaults. The same settings appear on <a href="/app/connections">Connections</a>.</p>
   </div>`;
@@ -212,7 +245,11 @@ export function viewRepos(deps: DashboardDeps, login: string, url: URL, snap: Sn
         <div class="sectlabel mt18">Advanced</div>
         <div class="row2">
           <div class="field"><label for="f_env">Extra run env</label><input name="env" id="f_env" placeholder="NODE_ENV=test" class="mono"><div class="hint">KEY=value, one per line.</div></div>
-          <div class="field" id="fw_effort" hidden><label for="f_effort">Codex effort</label><select name="effort" id="f_effort"><option value="">Inherit</option>${laneEfforts('codex').map((e) => `<option value="${e}">${e}</option>`).join('')}</select></div>
+          <div class="field" id="fw_effort" hidden><label for="f_effort">Codex effort</label><select name="effort" id="f_effort"><option value="">Inherit</option>${laneEfforts(
+            'codex',
+          )
+            .map((e) => `<option value="${e}">${e}</option>`)
+            .join('')}</select></div>
         </div>
         <div class="formactions mt22"><button class="btn btnp sm" type="submit" id="modalsave">Save</button><button type="button" class="btn btng sm" id="modalcancel">Cancel</button></div>
       </form>

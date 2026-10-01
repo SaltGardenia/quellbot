@@ -92,9 +92,7 @@ export interface ConfigWarning {
   message: string;
 }
 
-export type ValidationResult =
-  | { ok: true; config: RepoConfig; warnings: ConfigWarning[] }
-  | { ok: false; error: ConfigError };
+export type ValidationResult = { ok: true; config: RepoConfig; warnings: ConfigWarning[] } | { ok: false; error: ConfigError };
 
 type Raw = Record<string, unknown>;
 
@@ -106,14 +104,7 @@ function fail(path: string, message: string): { ok: false; error: ConfigError } 
   return { ok: false, error: new ConfigError(path, message) };
 }
 
-function intInRange(
-  raw: Raw,
-  key: string,
-  path: string,
-  min: number,
-  max: number,
-  dflt: number,
-): number | ConfigError {
+function intInRange(raw: Raw, key: string, path: string, min: number, max: number, dflt: number): number | ConfigError {
   const v = raw[key];
   if (v === undefined) return dflt;
   if (typeof v !== 'number' || !Number.isInteger(v)) {
@@ -146,7 +137,9 @@ export function validateConfig(input: unknown): ValidationResult {
 
   const cfg: RepoConfig = structuredClone(DEFAULT_CONFIG);
   const warnings: ConfigWarning[] = [];
-  const warn = (path: string, message: string): void => { warnings.push({ path, message }); };
+  const warn = (path: string, message: string): void => {
+    warnings.push({ path, message });
+  };
 
   // trigger
   if (input['trigger'] !== undefined) {
@@ -158,14 +151,19 @@ export function validateConfig(input: unknown): ValidationResult {
     // down (budgets, path policy, review settings) over a key that no longer
     // does anything, on an upgrade the maintainer did not ask for.
     for (const retired of ['label', 'command', 'removeLabelOnPr'] as const) {
-      if (t[retired] !== undefined) warn(`trigger.${retired}`, 'no longer does anything and is ignored. The fix-me label and the /fix command were replaced by the slug list plus the /plan and /build commands. Remove this key: it will become an error in a future release.');
+      if (t[retired] !== undefined)
+        warn(
+          `trigger.${retired}`,
+          'no longer does anything and is ignored. The fix-me label and the /fix command were replaced by the slug list plus the /plan and /build commands. Remove this key: it will become an error in a future release.',
+        );
     }
     const slugs = stringArray(t, 'slugs', 'trigger', 10);
     if (slugs instanceof ConfigError) return { ok: false, error: slugs };
     if (t['slugs'] !== undefined) {
       // An empty list would silently disable auto-triggering while looking
       // configured; `slugTriggerEnabled: false` is how you say that on purpose.
-      if (slugs.length === 0) return fail('trigger.slugs', 'must have at least one entry; set trigger.slugTriggerEnabled: false to turn auto-triggering off');
+      if (slugs.length === 0)
+        return fail('trigger.slugs', 'must have at least one entry; set trigger.slugTriggerEnabled: false to turn auto-triggering off');
       if (slugs.some((s) => s.trim().length === 0)) return fail('trigger.slugs', 'entries must not be blank');
       cfg.trigger.slugs = slugs;
     }

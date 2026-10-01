@@ -48,7 +48,11 @@ export function runnerCallbackRoutes(deps: RunnerCallbackDeps): Route[] {
         readTextBody(req)
           .then((raw) => {
             let body: { text?: unknown; costUsd?: unknown; usage?: { inputTokens?: unknown; outputTokens?: unknown } };
-            try { body = JSON.parse(raw || '{}'); } catch { return json(res, 400, { error: 'bad_body' }); }
+            try {
+              body = JSON.parse(raw || '{}');
+            } catch {
+              return json(res, 400, { error: 'bad_body' });
+            }
             const result = {
               text: typeof body.text === 'string' ? body.text : '',
               // costUsd comes from the runner, so it is untrusted. Clamp a
@@ -56,7 +60,9 @@ export function runnerCallbackRoutes(deps: RunnerCallbackDeps): Route[] {
               // unexpectedly large report should still charge the capped cost
               // (not $0), and a negative one can't credit the account.
               // Non-finite is dropped.
-              ...(typeof body.costUsd === 'number' && Number.isFinite(body.costUsd) ? { costUsd: Math.min(100, Math.max(0, body.costUsd)) } : {}),
+              ...(typeof body.costUsd === 'number' && Number.isFinite(body.costUsd)
+                ? { costUsd: Math.min(100, Math.max(0, body.costUsd)) }
+                : {}),
               ...(body.usage && typeof body.usage.inputTokens === 'number' && typeof body.usage.outputTokens === 'number'
                 ? { usage: { inputTokens: body.usage.inputTokens, outputTokens: body.usage.outputTokens } }
                 : {}),
@@ -81,7 +87,11 @@ export function runnerCallbackRoutes(deps: RunnerCallbackDeps): Route[] {
             const slot = deps.codexWriteback.resolve(id, token);
             if (!slot) return json(res, 404, { error: 'unknown_slot' });
             let body: { codexAuth?: unknown };
-            try { body = JSON.parse(raw || '{}'); } catch { return json(res, 400, { error: 'bad_body' }); }
+            try {
+              body = JSON.parse(raw || '{}');
+            } catch {
+              return json(res, 400, { error: 'bad_body' });
+            }
             const auth = body.codexAuth;
             // Only accept a shape codex can actually load; anything else would
             // replace a working chain with a file the CLI refuses.
@@ -89,7 +99,10 @@ export function runnerCallbackRoutes(deps: RunnerCallbackDeps): Route[] {
             const next = JSON.stringify(auth);
             if (!normalizeCodexAuthJson(next)) return json(res, 400, { error: 'bad_auth' });
             const stored = deps.tenant.resolveCodexCredential(slot.account);
-            if (stored && stored.secret === next) { deps.codexWriteback.consume(id, token); return json(res, 200, { ok: true, changed: false }); }
+            if (stored && stored.secret === next) {
+              deps.codexWriteback.consume(id, token);
+              return json(res, 200, { ok: true, changed: false });
+            }
             const ok = deps.tenant.updateCodexSecretIfUnchanged(slot.account, slot.startedFrom, next);
             deps.codexWriteback.consume(id, token);
             if (ok) log(`[codex] stored a rotated OAuth chain returned by a run for @${slot.account}`);

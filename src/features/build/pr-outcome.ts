@@ -23,7 +23,11 @@ export async function recordPrOutcome(deps: { store: Pick<RunStore, 'setPrState'
   if (!state || !installationId || !repoId || !prNumber) return;
   try {
     await deps.store.setPrState({
-      installationId: BigInt(installationId), repoId: BigInt(repoId), prNumber, state, at: deps.clock.now(),
+      installationId: BigInt(installationId),
+      repoId: BigInt(repoId),
+      prNumber,
+      state,
+      at: deps.clock.now(),
     });
   } catch (e) {
     console.log(`[pr-state] #${prNumber}: ${(e as Error).message}`);

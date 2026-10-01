@@ -46,14 +46,19 @@ export function fakeRes(): TestRes {
     body: '',
     headers: {} as Record<string, unknown>,
     headersSent: false,
-    setHeader(k: string, v: unknown) { this.headers[k.toLowerCase()] = v; },
+    setHeader(k: string, v: unknown) {
+      this.headers[k.toLowerCase()] = v;
+    },
     writeHead(status: number, headers?: Record<string, unknown>) {
       this.statusCode = status;
       for (const [k, v] of Object.entries(headers ?? {})) this.headers[k.toLowerCase()] = v;
       this.headersSent = true;
       return this;
     },
-    end(chunk?: string) { if (chunk) this.body += chunk; return this; },
+    end(chunk?: string) {
+      if (chunk) this.body += chunk;
+      return this;
+    },
   };
   return res as unknown as TestRes;
 }
@@ -78,8 +83,12 @@ export function fakeSnapshot(over: Partial<Snapshot> = {}): Snapshot {
     recent: [],
     waiting: [],
     waitingTotal: 0,
-    spendCents: 0, monthlyCapCents: 0, maxCalls: 0,
-    subsidized: false, subsidizedCents: 0, infraUsd: 0,
+    spendCents: 0,
+    monthlyCapCents: 0,
+    maxCalls: 0,
+    subsidized: false,
+    subsidizedCents: 0,
+    infraUsd: 0,
     ...over,
   };
 }

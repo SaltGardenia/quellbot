@@ -30,7 +30,9 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
   let body = '';
   if (view === 'run' && ctx.runId) {
     const detail = await deps.data.run(login, ctx.runId);
-    body = detail ? viewRunDetail(detail) : `<a href="/app/runs" class="backlink mb16"><span class="arr">←</span>All runs</a><div class="card"><div class="b">Run not found</div><p class="dim sm mt6">It may belong to another account, or it was a review, CI triage, or reply, which live on GitHub rather than here.</p></div>`;
+    body = detail
+      ? viewRunDetail(detail)
+      : `<a href="/app/runs" class="backlink mb16"><span class="arr">←</span>All runs</a><div class="card"><div class="b">Run not found</div><p class="dim sm mt6">It may belong to another account, or it was a review, CI triage, or reply, which live on GitHub rather than here.</p></div>`;
   } else if (view === 'runs') {
     const query = runsQueryFrom(ctx.url);
     const [page, inst] = await Promise.all([
@@ -39,7 +41,7 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
       // list the Repositories page shows; a failed check just means no picker.
       deps.verifyInstall(login).catch((): InstallStatus => ({ installed: false, repos: [], privateRepos: [], detail: '' })),
     ]);
-    body = viewRuns(snap, page, query, inst, ctx.url);
+    body = viewRuns(page, query, inst, ctx.url);
   } else if (view === 'repos') {
     // Both catalogs: the defaults card and the per-repo modal are lane-aware,
     // so each lane needs its own list. A failed fetch is an empty catalog, not
@@ -56,11 +58,15 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
   else if (view === 'profile') body = viewProfile(deps, login, ctx.url);
   else if (view === 'alerts') body = viewAlerts(await deps.alerts.list(login).catch(() => []), ctx.url);
   else if (view === 'setup') {
-    const inst = await deps.verifyInstall(login).catch((): InstallStatus => ({ installed: false, repos: [], privateRepos: [], detail: '' }));
+    const inst = await deps
+      .verifyInstall(login)
+      .catch((): InstallStatus => ({ installed: false, repos: [], privateRepos: [], detail: '' }));
     body = viewSetup(deps, login, snap, inst, ctx.url);
   } else {
-    const inst = await deps.verifyInstall(login).catch((): InstallStatus => ({ installed: false, repos: [], privateRepos: [], detail: '' }));
-    body = viewOverview(deps, login, snap, inst, ctx.url);
+    const inst = await deps
+      .verifyInstall(login)
+      .catch((): InstallStatus => ({ installed: false, repos: [], privateRepos: [], detail: '' }));
+    body = viewOverview(deps, login, snap, inst);
   }
 
   const titles: Record<View, [string, string]> = {

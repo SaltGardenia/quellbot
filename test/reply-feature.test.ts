@@ -10,15 +10,25 @@ import { FakeRepoGitHub, StaticCredential } from './helpers.ts';
 import { featureWorld, INSTALLATION, REPO, ScriptedRunners } from './feature-world.ts';
 
 const conversation: WebhookPayload = {
-  action: 'created', repository: REPO, installation: INSTALLATION,
+  action: 'created',
+  repository: REPO,
+  installation: INSTALLATION,
   issue: { number: 3, pull_request: {} },
   comment: { body: '@quellbot why a Map here?', user: { login: 'dev', type: 'User' } },
 };
 
 const inline: WebhookPayload = {
-  action: 'created', repository: REPO, installation: INSTALLATION,
+  action: 'created',
+  repository: REPO,
+  installation: INSTALLATION,
   pull_request: { number: 3 },
-  comment: { id: 77, body: '@quellbot is this safe?', path: 'src/a.ts', diff_hunk: '@@ -1 +1 @@\n+x', user: { login: 'dev', type: 'User' } },
+  comment: {
+    id: 77,
+    body: '@quellbot is this safe?',
+    path: 'src/a.ts',
+    diff_hunk: '@@ -1 +1 @@\n+x',
+    user: { login: 'dev', type: 'User' },
+  },
 };
 
 test('reply: a mention in the conversation gets an answer with the model named, and is recorded', async () => {
@@ -71,7 +81,10 @@ test('reply: never answers a bot', async () => {
   const runners = new ScriptedRunners(() => ({ text: 'never' }));
   const w = featureWorld({ github, runners });
 
-  await createReplyFeature(w.deps).replyInConversation({ ...conversation, comment: { body: '@quellbot hi', user: { login: 'quellbot[bot]' } } });
+  await createReplyFeature(w.deps).replyInConversation({
+    ...conversation,
+    comment: { body: '@quellbot hi', user: { login: 'quellbot[bot]' } },
+  });
 
   assert.equal(runners.prompts.length, 0);
   assert.deepEqual(github.comments, []);

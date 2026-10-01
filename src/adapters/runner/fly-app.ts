@@ -19,12 +19,7 @@ export function flyRequest(token: string, path: string, method: string, body?: u
 }
 
 /** Call the Machines API, throwing with the response body on a non-2xx. */
-export async function flyApi<T>(
-  token: string,
-  path: string,
-  method: string,
-  body?: unknown,
-): Promise<T> {
+export async function flyApi<T>(token: string, path: string, method: string, body?: unknown): Promise<T> {
   const res = await flyRequest(token, path, method, body);
   const text = await res.text();
   if (!res.ok) throw new Error(`Fly ${method} ${path} -> ${res.status}: ${text.slice(0, 300)}`);
@@ -45,7 +40,9 @@ export async function ensureFlyApp(
   try {
     await flyApi(token, `/apps/${app}`, 'GET');
     return; // already there
-  } catch { /* 404 -> create below */ }
+  } catch {
+    /* 404 -> create below */
+  }
   try {
     await flyApi(token, '/apps', 'POST', { app_name: app, org_slug: opts.orgSlug ?? 'personal' });
     log(`  [fly] created sandbox app ${app}`);

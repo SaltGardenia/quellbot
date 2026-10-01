@@ -126,10 +126,10 @@ is a follow-up.
 
 1. Edit the Markdown file (or the partial), and bump `version` in every prompt
    whose rendered text changes.
-2. Run the prompt tests: `node --test --experimental-transform-types test/prompts.test.ts`.
+2. Run the prompt tests: `node --test test/prompts.test.ts`.
    The snapshot test fails and tells you the prompt changed.
 3. Regenerate the snapshots:
-   `UPDATE_PROMPT_SNAPSHOTS=1 node --test --experimental-transform-types test/prompts.test.ts`.
+   `UPDATE_PROMPT_SNAPSHOTS=1 node --test test/prompts.test.ts`.
    This refuses to overwrite a snapshot whose version did not move.
 4. Review the snapshot diff under `test/fixtures/prompts/` as part of the pull
    request: it shows exactly what the model will now read.

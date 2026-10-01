@@ -44,11 +44,7 @@ export function timingSafeEqualStr(a: string, b: string): boolean {
  * Verify a GitHub webhook signature (`X-Hub-Signature-256: sha256=<hex>`).
  * The comparison is timing-safe and tolerant of a missing/malformed header.
  */
-export function verifyWebhookSignature(
-  secret: string,
-  rawBody: string | Uint8Array,
-  signatureHeader: string | undefined | null,
-): boolean {
+export function verifyWebhookSignature(secret: string, rawBody: string | Uint8Array, signatureHeader: string | undefined | null): boolean {
   if (!signatureHeader || !signatureHeader.startsWith('sha256=')) return false;
   const expected = 'sha256=' + createHmac('sha256', secret).update(rawBody).digest('hex');
   return timingSafeEqualStr(signatureHeader, expected);

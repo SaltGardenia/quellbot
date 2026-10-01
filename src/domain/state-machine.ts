@@ -9,15 +9,7 @@ import { InvalidTransitionError } from '../shared/errors.ts';
 const TRANSITIONS: Record<RunStatus, readonly RunStatus[]> = {
   queued: ['preparing', 'refused', 'canceled', 'error'],
   preparing: ['running', 'refused', 'canceled', 'error', 'provider_error'],
-  running: [
-    'policy_check',
-    'no_fix',
-    'budget_exceeded',
-    'timeout',
-    'provider_error',
-    'canceled',
-    'error',
-  ],
+  running: ['policy_check', 'no_fix', 'budget_exceeded', 'timeout', 'provider_error', 'canceled', 'error'],
   policy_check: ['publishing', 'policy_blocked', 'error'],
   publishing: ['pr_opened', 'error', 'provider_error'],
   // terminal states have no outgoing transitions

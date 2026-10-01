@@ -25,8 +25,10 @@ export interface CommentParts {
 
 export function renderComment(parts: CommentParts): string {
   const heading = parts.heading === undefined ? 'quellbot' : parts.heading;
-  return (heading ? `### ${heading}\n\n` : '')
-    + parts.body
-    + (parts.footer ? `\n\n${parts.footer}` : '')
-    + (parts.marker ? `\n${parts.marker}` : '');
+  return (
+    (heading ? `### ${heading}\n\n` : '') +
+    parts.body +
+    (parts.footer ? `\n\n${parts.footer}` : '') +
+    (parts.marker ? `\n${parts.marker}` : '')
+  );
 }

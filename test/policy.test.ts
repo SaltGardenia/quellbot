@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { matchAny } from '../src/domain/glob.ts';
 import { runPolicyGate, HARD_DENY, type FileChange, type PolicyLimits } from '../src/domain/policy.ts';
 
 const LIMITS: PolicyLimits = {
@@ -38,7 +39,8 @@ test('policy: workflow edits are hard-denied and NOT configurable', () => {
 
 test('policy: HARD_DENY covers CODEOWNERS, FUNDING, gitmodules', () => {
   for (const p of ['CODEOWNERS', '.github/FUNDING.yml', '.gitmodules']) {
-    assert.ok(HARD_DENY.some((g) => runPolicyGate([change(p)], LIMITS).pass === false));
+    assert.ok(matchAny(HARD_DENY, p), p);
+    assert.equal(runPolicyGate([change(p)], LIMITS).pass, false, p);
   }
 });
 

@@ -37,9 +37,14 @@ export function connectRoute(deps: ConnectRouteDeps): Route {
       const code = typeof auth === 'string' && auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
       readTextBody(req)
         .then(async (raw) => {
-          if (!code) return json(res, 401, { error: 'connect_code_required', detail: 'Get your command from the console under Connections.' });
+          if (!code)
+            return json(res, 401, { error: 'connect_code_required', detail: 'Get your command from the console under Connections.' });
           let body: { kind?: unknown; secret?: unknown; app?: unknown; image?: unknown };
-          try { body = JSON.parse(raw || '{}'); } catch { return json(res, 400, { error: 'bad_body' }); }
+          try {
+            body = JSON.parse(raw || '{}');
+          } catch {
+            return json(res, 400, { error: 'bad_body' });
+          }
           const kind = body.kind;
           const secret = typeof body.secret === 'string' ? body.secret.trim() : '';
           if (!isConnectKind(kind) || !secret) return json(res, 400, { error: 'kind_and_secret_required' });
@@ -47,7 +52,11 @@ export function connectRoute(deps: ConnectRouteDeps): Route {
           // The code IS the identity: it was minted for one signed-in account and
           // is short-lived, guess-capped, and use-capped. No GitHub CLI needed.
           const login = deps.connectTokens.resolve(code);
-          if (!login) return json(res, 401, { error: 'invalid_or_expired_code', detail: 'That code is expired or wrong. Get a fresh command from the console under Connections.' });
+          if (!login)
+            return json(res, 401, {
+              error: 'invalid_or_expired_code',
+              detail: 'That code is expired or wrong. Get a fresh command from the console under Connections.',
+            });
 
           try {
             const v = await connectCredential(deps.tenant, login, kind, secret, {

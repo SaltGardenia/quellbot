@@ -20,15 +20,7 @@ import type {
 } from '../../ports/index.ts';
 import type { ActivityKind, CounterName, PrState, RunStatus } from '../../domain/types.ts';
 import { isActive } from '../../domain/types.ts';
-import type {
-  FeedCounts,
-  FeedCountQuery,
-  FeedPage,
-  FeedPageQuery,
-  FeedScope,
-  FeedUsage,
-  FeedUsageQuery,
-} from '../../ports/index.ts';
+import type { FeedCounts, FeedCountQuery, FeedPage, FeedPageQuery, FeedScope, FeedUsage, FeedUsageQuery } from '../../ports/index.ts';
 import {
   BLOCKED_STATUSES,
   LIVE_STATUSES,
@@ -81,7 +73,11 @@ export class MemoryRunStore implements RunStore {
   private readonly repoNames = new Map<string, string>();
   readonly counters = new Map<CounterName, number>();
 
-  constructor(private readonly clock: Clock) {}
+  private readonly clock: Clock;
+
+  constructor(clock: Clock) {
+    this.clock = clock;
+  }
 
   private id(prefix: string): string {
     this.seq += 1;
@@ -289,7 +285,11 @@ export class MemoryRunStore implements RunStore {
       noFix: win.filter((r) => r.status === 'no_fix').length,
       blocked: win.filter((r) => BLOCKED_STATUSES.includes(r.status)).length,
       codex: win.filter((r) => isCodexModel(r.model)).length,
-      daily: dailyBuckets(win.map((r) => r.createdAt), query.days, this.clock.now()),
+      daily: dailyBuckets(
+        win.map((r) => r.createdAt),
+        query.days,
+        this.clock.now(),
+      ),
       costCents: win.reduce((a, r) => a + r.costCents, 0),
       monthCostCents: month.reduce((a, r) => a + r.costCents, 0),
       monthInfraSeconds: month.reduce((a, r) => a + runSeconds(r), 0),
@@ -374,7 +374,11 @@ export class MemoryGatewayTokenStore implements GatewayTokenStore {
 export class MemoryAlertStore implements AlertStore {
   private seq = 0;
   private readonly rows: Alert[] = [];
-  constructor(private readonly clock: Clock) {}
+  private readonly clock: Clock;
+
+  constructor(clock: Clock) {
+    this.clock = clock;
+  }
 
   async raise(a: { account: string; type: AlertType; message: string; repo?: string; runId?: string }): Promise<Alert> {
     const alert: Alert = {
@@ -391,7 +395,10 @@ export class MemoryAlertStore implements AlertStore {
   }
   async list(account: string, limit = 100): Promise<Alert[]> {
     const key = account.toLowerCase();
-    return this.rows.filter((r) => r.account === key).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).slice(0, limit);
+    return this.rows
+      .filter((r) => r.account === key)
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+      .slice(0, limit);
   }
   async unreadCount(account: string): Promise<number> {
     const key = account.toLowerCase();
@@ -404,7 +411,9 @@ export class MemoryAlertStore implements AlertStore {
   }
   async lastEmailedAt(account: string, type: AlertType): Promise<Date | null> {
     const key = account.toLowerCase();
-    const sent = this.rows.filter((r) => r.account === key && r.type === type && r.emailSentAt).sort((a, b) => b.emailSentAt!.getTime() - a.emailSentAt!.getTime());
+    const sent = this.rows
+      .filter((r) => r.account === key && r.type === type && r.emailSentAt)
+      .sort((a, b) => b.emailSentAt!.getTime() - a.emailSentAt!.getTime());
     return sent[0]?.emailSentAt ?? null;
   }
   async markEmailed(id: string): Promise<void> {
@@ -416,13 +425,20 @@ export class MemoryAlertStore implements AlertStore {
 export class MemoryActivityStore implements ActivityStore {
   private seq = 0;
   private readonly rows: Activity[] = [];
-  constructor(private readonly clock: Clock) {}
+  private readonly clock: Clock;
+
+  constructor(clock: Clock) {
+    this.clock = clock;
+  }
   async record(a: Omit<Activity, 'id' | 'createdAt'>): Promise<void> {
     this.rows.push({ ...a, account: a.account.toLowerCase(), id: 'a' + ++this.seq, createdAt: this.clock.now() });
   }
   async list(account: string, limit = 100): Promise<Activity[]> {
     const key = account.toLowerCase();
-    return this.rows.filter((r) => r.account === key).sort((x, y) => y.createdAt.getTime() - x.createdAt.getTime()).slice(0, limit);
+    return this.rows
+      .filter((r) => r.account === key)
+      .sort((x, y) => y.createdAt.getTime() - x.createdAt.getTime())
+      .slice(0, limit);
   }
   async get(account: string, id: string): Promise<Activity | null> {
     const key = account.toLowerCase();
@@ -466,7 +482,7 @@ export class MemoryActivityStore implements ActivityStore {
     return {
       ...ZERO_COUNTS,
       all: rows.length,
-      fixes: n('hotfix'),   // a hotfix is activity the console files under Fixes
+      fixes: n('hotfix'), // a hotfix is activity the console files under Fixes
       reviews: n('review'),
       ci: n('ci_triage'),
       replies: n('reply'),
@@ -487,7 +503,11 @@ export class MemoryActivityStore implements ActivityStore {
       ...ZERO_USAGE,
       runs: win.length,
       codex: win.filter((a) => isCodexModel(a.model)).length,
-      daily: dailyBuckets(win.map((a) => a.createdAt), query.days, this.clock.now()),
+      daily: dailyBuckets(
+        win.map((a) => a.createdAt),
+        query.days,
+        this.clock.now(),
+      ),
       costCents: win.reduce((n, a) => n + a.costCents, 0),
       monthCostCents: rows.filter((a) => utcMonthKey(a.createdAt) === query.month).reduce((n, a) => n + a.costCents, 0),
       byRepo: [...byRepo.values()].sort((x, y) => y.costCents - x.costCents),

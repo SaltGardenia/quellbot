@@ -1,9 +1,9 @@
 name: CI
 
-# Validate every PR and push to main: typecheck + the test suite. Runs on
-# Node 24 (which supports --experimental-transform-types for the TS parameter
-# properties the code uses). This is a CI workflow (runs on PRs), so quellbot
-# treats its failures as CI, not CD.
+# Validate every PR and push to main: lint and format, typecheck, and the test
+# suite. Runs on Node 24, which strips the TypeScript types itself, so the code
+# runs with no build step and no flag. This is a CI workflow (runs on PRs), so
+# quellbot treats its failures as CI, not CD.
 on:
   pull_request:
   push:
@@ -54,10 +54,11 @@ jobs:
       # --ignore-scripts: typecheck (tsc) and node --test need no build step;
       # this sidesteps pnpm 11 blocking esbuild's postinstall (docs tooling only).
       - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm run -s lint
       - run: pnpm run -s typecheck
       # The store tests expect a migrated database, as the server would leave it.
       - run: pnpm run -s migrate
-      - run: node --test --experimental-transform-types
+      - run: node --test
 
   docs:
     name: docs build + links

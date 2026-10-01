@@ -21,8 +21,13 @@ export const FEED_FILTERS: readonly FeedFilter[] = ['all', 'active', 'fixes', 'r
 
 /** Human labels for the chips. */
 export const FEED_FILTER_LABELS: Readonly<Record<FeedFilter, string>> = {
-  all: 'All', active: 'Active', fixes: 'Fixes', reviews: 'Reviews',
-  ci: 'CI triage', replies: 'Replies', blocked: 'Blocked',
+  all: 'All',
+  active: 'Active',
+  fixes: 'Fixes',
+  reviews: 'Reviews',
+  ci: 'CI triage',
+  replies: 'Replies',
+  blocked: 'Blocked',
 };
 
 /** A `?filter=` value from an untrusted URL, or 'all' when it is not a bucket. */
@@ -39,9 +44,7 @@ export const LIVE_STATUSES: readonly string[] = ['queued', 'preparing', 'running
  * reach the row as statuses too, and dropping them here would quietly empty the
  * chip for the accounts that need it most.
  */
-export const BLOCKED_STATUSES: readonly string[] = [
-  'policy_blocked', 'budget_exceeded', 'crashed', 'credential_invalid', 'rate_limited',
-];
+export const BLOCKED_STATUSES: readonly string[] = ['policy_blocked', 'budget_exceeded', 'crashed', 'credential_invalid', 'rate_limited'];
 
 /**
  * Which run statuses a bucket admits. `null` means "every status" (no status
@@ -50,11 +53,16 @@ export const BLOCKED_STATUSES: readonly string[] = [
  */
 export function runStatusesFor(filter: FeedFilter): readonly string[] | null {
   switch (filter) {
-    case 'all': return null;
-    case 'fixes': return null;   // every run row IS a fix
-    case 'active': return LIVE_STATUSES;
-    case 'blocked': return BLOCKED_STATUSES;
-    default: return [];          // reviews / ci / replies live in the activity ledger
+    case 'all':
+      return null;
+    case 'fixes':
+      return null; // every run row IS a fix
+    case 'active':
+      return LIVE_STATUSES;
+    case 'blocked':
+      return BLOCKED_STATUSES;
+    default:
+      return []; // reviews / ci / replies live in the activity ledger
   }
 }
 
@@ -65,12 +73,18 @@ export function runStatusesFor(filter: FeedFilter): readonly string[] | null {
  */
 export function activityKindsFor(filter: FeedFilter): readonly ActivityKind[] | null {
   switch (filter) {
-    case 'all': return null;
-    case 'fixes': return ['hotfix'];
-    case 'reviews': return ['review'];
-    case 'ci': return ['ci_triage'];
-    case 'replies': return ['reply'];
-    default: return [];          // active / blocked are run-only states
+    case 'all':
+      return null;
+    case 'fixes':
+      return ['hotfix'];
+    case 'reviews':
+      return ['review'];
+    case 'ci':
+      return ['ci_triage'];
+    case 'replies':
+      return ['reply'];
+    default:
+      return []; // active / blocked are run-only states
   }
 }
 
@@ -120,8 +134,12 @@ export const ZERO_COUNTS: FeedCounts = { all: 0, active: 0, fixes: 0, reviews: 0
 /** Bucket-wise sum, so the two ledgers' counts become the feed's counts. */
 export function addCounts(a: FeedCounts, b: FeedCounts): FeedCounts {
   return {
-    all: a.all + b.all, active: a.active + b.active, fixes: a.fixes + b.fixes,
-    reviews: a.reviews + b.reviews, ci: a.ci + b.ci, replies: a.replies + b.replies,
+    all: a.all + b.all,
+    active: a.active + b.active,
+    fixes: a.fixes + b.fixes,
+    reviews: a.reviews + b.reviews,
+    ci: a.ci + b.ci,
+    replies: a.replies + b.replies,
     blocked: a.blocked + b.blocked,
   };
 }
@@ -166,8 +184,16 @@ export interface FeedUsage {
 }
 
 export const ZERO_USAGE: FeedUsage = {
-  runs: 0, prs: 0, noFix: 0, blocked: 0, codex: 0, daily: [], costCents: 0,
-  monthCostCents: 0, monthInfraSeconds: 0, byRepo: [],
+  runs: 0,
+  prs: 0,
+  noFix: 0,
+  blocked: 0,
+  codex: 0,
+  daily: [],
+  costCents: 0,
+  monthCostCents: 0,
+  monthInfraSeconds: 0,
+  byRepo: [],
 };
 
 /** Field-wise sum of two ledgers' usage, including a per-repository merge. */
@@ -182,12 +208,19 @@ export function addUsage(a: FeedUsage, b: FeedUsage): FeedUsage {
   const byRepo = new Map<string, RepoUsage>();
   for (const r of [...a.byRepo, ...b.byRepo]) {
     const cur = byRepo.get(r.repo);
-    if (cur) { cur.runs += r.runs; cur.prs += r.prs; cur.costCents += r.costCents; }
-    else byRepo.set(r.repo, { ...r });
+    if (cur) {
+      cur.runs += r.runs;
+      cur.prs += r.prs;
+      cur.costCents += r.costCents;
+    } else byRepo.set(r.repo, { ...r });
   }
   return {
-    runs: a.runs + b.runs, prs: a.prs + b.prs, noFix: a.noFix + b.noFix,
-    blocked: a.blocked + b.blocked, codex: a.codex + b.codex, daily,
+    runs: a.runs + b.runs,
+    prs: a.prs + b.prs,
+    noFix: a.noFix + b.noFix,
+    blocked: a.blocked + b.blocked,
+    codex: a.codex + b.codex,
+    daily,
     costCents: a.costCents + b.costCents,
     monthCostCents: a.monthCostCents + b.monthCostCents,
     monthInfraSeconds: a.monthInfraSeconds + b.monthInfraSeconds,
@@ -307,7 +340,11 @@ export function fillDailyBuckets(counts: ReadonlyArray<{ day: Date; n: number }>
 
 /** Bucket individual timestamps into the same trailing UTC calendar days. */
 export function dailyBuckets(times: readonly Date[], days: number, now: Date): number[] {
-  return fillDailyBuckets(times.map((day) => ({ day, n: 1 })), days, now);
+  return fillDailyBuckets(
+    times.map((day) => ({ day, n: 1 })),
+    days,
+    now,
+  );
 }
 
 /** Whether a model id belongs to the codex lane (anything that is not Claude). */

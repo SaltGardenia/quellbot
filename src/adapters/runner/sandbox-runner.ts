@@ -78,7 +78,10 @@ export class SandboxRunner implements Runner {
   private readonly log: (m: string) => void;
   private readonly base: string | null;
 
-  constructor(private readonly opts: SandboxRunnerOptions) {
+  private readonly opts: SandboxRunnerOptions;
+
+  constructor(opts: SandboxRunnerOptions) {
+    this.opts = opts;
     this.log = opts.log ?? ((m) => console.log(m));
     this.base = opts.callbackBase ? opts.callbackBase.replace(/\/+$/, '') : null;
   }
@@ -170,7 +173,13 @@ export class SandboxRunner implements Runner {
     };
     let sandbox: SandboxHandle;
     try {
-      sandbox = await backend.start({ image: this.opts.image, env, resources: this.resources, timeoutMs: budget, label: `prompt task ${id.slice(0, 8)}` });
+      sandbox = await backend.start({
+        image: this.opts.image,
+        env,
+        resources: this.resources,
+        timeoutMs: budget,
+        label: `prompt task ${id.slice(0, 8)}`,
+      });
     } catch (e) {
       this.log(`[runner] ${backend.name} sandbox start failed: ${(e as Error).message.slice(0, 160)}`);
       tasks.cancel(id);
@@ -207,15 +216,24 @@ export class SandboxRunner implements Runner {
     const stopAt = Date.now() + budget;
     let missing = 0;
     while (!watching.settled && Date.now() < stopAt) {
-      await new Promise((r) => { const t = setTimeout(r, pollMs); (t as { unref?: () => void }).unref?.(); });
+      await new Promise((r) => {
+        const t = setTimeout(r, pollMs);
+        (t as { unref?: () => void }).unref?.();
+      });
       if (watching.settled) return;
       const status = await sandbox.status();
       if (status === 'missing') {
-        if (++missing >= 2) { this.opts.tasks.cancel(taskId); return; }
+        if (++missing >= 2) {
+          this.opts.tasks.cancel(taskId);
+          return;
+        }
         continue;
       }
       missing = 0;
-      if (status === 'exited') { this.opts.tasks.cancel(taskId); return; }
+      if (status === 'exited') {
+        this.opts.tasks.cancel(taskId);
+        return;
+      }
       // running, or unknown this time: keep waiting for the callback
     }
   }

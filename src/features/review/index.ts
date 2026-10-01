@@ -39,12 +39,26 @@ async function findReviewComment(github: Pick<RepoGitHub, 'listIssueComments'>, 
     const cs = await github.listIssueComments(prNumber);
     const hit = cs.find((c) => (c.user?.login ?? '').endsWith('[bot]') && (c.body ?? '').includes(REVIEW_MARKER));
     return hit ? hit.id : null;
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
 
 /** Edit the comment when there is one, else post a fresh one. */
-async function editOrComment(github: Pick<RepoGitHub, 'editIssueComment' | 'postIssueComment'>, prNumber: number, id: number | null, body: string): Promise<void> {
-  if (id) { try { await github.editIssueComment(id, body); return; } catch { /* fall through to a fresh comment */ } }
+async function editOrComment(
+  github: Pick<RepoGitHub, 'editIssueComment' | 'postIssueComment'>,
+  prNumber: number,
+  id: number | null,
+  body: string,
+): Promise<void> {
+  if (id) {
+    try {
+      await github.editIssueComment(id, body);
+      return;
+    } catch {
+      /* fall through to a fresh comment */
+    }
+  }
   await github.postIssueComment(prNumber, body).catch(() => {});
 }
 
@@ -97,7 +111,9 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
           const v = validateConfig(raw);
           if (v.ok) reviewCfg = v.config.review;
         }
-      } catch { /* config is best-effort; defaults are fine */ }
+      } catch {
+        /* config is best-effort; defaults are fine */
+      }
 
       const allFiles = await github.listPullFiles(prNumber);
       // Files matching review.ignore globs (lockfiles, generated, vendored) are
@@ -106,7 +122,12 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
       const files = reviewCfg.ignore.length ? allFiles.filter((f) => !matchAny(reviewCfg.ignore, f.filename)) : allFiles;
       const diff = collectDiff(files); // full PR diff: used for the resolve check and for anchoring inline comments
       if (!diff.trim()) {
-        await editOrComment(github, prNumber, progressId, renderComment({ heading: 'quellbot review', body: 'Nothing textual to review in this diff.', marker: REVIEW_MARKER }));
+        await editOrComment(
+          github,
+          prNumber,
+          progressId,
+          renderComment({ heading: 'quellbot review', body: 'Nothing textual to review in this diff.', marker: REVIEW_MARKER }),
+        );
         console.log(`[review] ${repoFullName}#${prNumber} no textual diff; skipping`);
         return;
       }
@@ -127,7 +148,9 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
           if (deltaDiff.trim()) {
             reviewFiles = deltaFiles;
             reviewDiffText = deltaDiff;
-            console.log(`[review] ${repoFullName}#${prNumber} re-review scoped to delta (${deltaFiles.length} file(s) in ${payload.before.slice(0, 7)}..${payload.after.slice(0, 7)})`);
+            console.log(
+              `[review] ${repoFullName}#${prNumber} re-review scoped to delta (${deltaFiles.length} file(s) in ${payload.before.slice(0, 7)}..${payload.after.slice(0, 7)})`,
+            );
           }
         } catch (e) {
           console.error('[review] delta compare failed, reviewing full diff:', (e as Error).message);
@@ -160,24 +183,48 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
         }
       }
       const ctx = await resolveEngine(deps, github, accountLogin, repoFullName, prData.base?.ref);
-      if (!ctx) { console.log('[review] no credential; skipping'); return; }
+      if (!ctx) {
+        console.log('[review] no credential; skipping');
+        return;
+      }
       if (progressId) await github.editIssueComment(progressId, renderProgress('reviewing', reReview)).catch(() => {});
-      console.log(`[review] ${repoFullName}#${prNumber} reviewing (+${adds}, model ${ctx.model}${ctx.conventions ? ', +conventions' : ''}${reReview ? ', re-review' : ''})`);
+      console.log(
+        `[review] ${repoFullName}#${prNumber} reviewing (+${adds}, model ${ctx.model}${ctx.conventions ? ', +conventions' : ''}${reReview ? ', re-review' : ''})`,
+      );
       let ciFailures = '';
       try {
         const checks = await github.listCheckRuns(prData.head.sha);
         const failed = checks.filter((c) => c.conclusion === 'failure' || c.conclusion === 'timed_out');
         if (failed.length) ciFailures = failed.map((c) => `- ${c.name}`).join('\n');
-      } catch { /* CI status is best-effort context */ }
+      } catch {
+        /* CI status is best-effort context */
+      }
       const extras = await buildReviewExtras(github, prData, reviewFiles, reviewCfg, reReview);
-      const result = await reviewDiff(ctx.cred, ctx.model, { title: prData.title, body: prData.body ?? '', diff: reviewDiffText, ...(ctx.conventions ? { conventions: ctx.conventions } : {}), ...(ciFailures ? { ciFailures } : {}) }, ctx.run, extras);
+      const result = await reviewDiff(
+        ctx.cred,
+        ctx.model,
+        {
+          title: prData.title,
+          body: prData.body ?? '',
+          diff: reviewDiffText,
+          ...(ctx.conventions ? { conventions: ctx.conventions } : {}),
+          ...(ciFailures ? { ciFailures } : {}),
+        },
+        ctx.run,
+        extras,
+      );
       if (!result) {
-        await editOrComment(github, prNumber, progressId, renderComment({
-          heading: 'quellbot review',
-          body: 'I could not reach the model to review this time, so nothing was posted. I will try again on the next commit.',
-          footer: advisoryFooter(),
-          marker: REVIEW_MARKER,
-        }));
+        await editOrComment(
+          github,
+          prNumber,
+          progressId,
+          renderComment({
+            heading: 'quellbot review',
+            body: 'I could not reach the model to review this time, so nothing was posted. I will try again on the next commit.',
+            footer: advisoryFooter(),
+            marker: REVIEW_MARKER,
+          }),
+        );
         console.log('[review] model unreachable, no review produced');
         return;
       }
@@ -191,7 +238,9 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
       if (reReview && priorThreads.length) {
         try {
           const priorIds = new Set(priorThreads.map((th) => th.id));
-          const resolvedIds = (await decideResolvedThreads(ctx.cred, ctx.model, { diff, threads: priorThreads }, ctx.run)).filter((id) => priorIds.has(id));
+          const resolvedIds = (await decideResolvedThreads(ctx.cred, ctx.model, { diff, threads: priorThreads }, ctx.run)).filter((id) =>
+            priorIds.has(id),
+          );
           const resolvedSet = new Set(resolvedIds);
           for (const id of resolvedIds) await github.resolveReviewThread(id).catch(() => {});
           fixed = priorThreads.filter((th) => resolvedSet.has(th.id));
@@ -239,19 +288,39 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
           placed = [];
         }
       }
-      await editOrComment(github, prNumber, progressId, renderSummaryComment(result, ctx.model, unplaced, { reReview, placedCount: placed.length, ...(large ? { largeAdds: adds, largeThreshold: cfg.maxAdds } : {}) }));
-      console.log(`[review] ${repoFullName}#${prNumber} ${event} posted (${placed.length} inline, ${unplaced.length} summary${reReview ? `, ${fixed.length} fixed, ${remaining.length} still open` : ''})`);
+      await editOrComment(
+        github,
+        prNumber,
+        progressId,
+        renderSummaryComment(result, ctx.model, unplaced, {
+          reReview,
+          placedCount: placed.length,
+          ...(large ? { largeAdds: adds, largeThreshold: cfg.maxAdds } : {}),
+        }),
+      );
+      console.log(
+        `[review] ${repoFullName}#${prNumber} ${event} posted (${placed.length} inline, ${unplaced.length} summary${reReview ? `, ${fixed.length} fixed, ${remaining.length} still open` : ''})`,
+      );
 
       // On a re-review, post a fresh delta comment (so the author gets a
       // notification) listing what was fixed, what remains, and what these commits
       // newly introduced.
       if (reReview) {
         const newFindings = result.findings.filter((f) => f.severity !== 'praise' && !priorKeys.has(`${f.file}:${f.line ?? ''}`));
-        await github.postIssueComment(prNumber, renderReReviewDelta({ fixed, remaining, newFindings, placedCount: placed.length, model: ctx.model })).catch((e) => {
-          console.error('[review] re-review delta failed:', (e as Error).message);
-        });
+        await github
+          .postIssueComment(prNumber, renderReReviewDelta({ fixed, remaining, newFindings, placedCount: placed.length, model: ctx.model }))
+          .catch((e) => {
+            console.error('[review] re-review delta failed:', (e as Error).message);
+          });
       }
-      await recordActivity(accountLogin, repoFullName, 'review', String(prNumber), { prNumber, usage: result.usage, costUsd: result.costUsd, model: ctx.model, note: `Reviewed PR #${prNumber}`, url: `https://github.com/${repoFullName}/pull/${prNumber}` });
+      await recordActivity(accountLogin, repoFullName, 'review', String(prNumber), {
+        prNumber,
+        usage: result.usage,
+        costUsd: result.costUsd,
+        model: ctx.model,
+        note: `Reviewed PR #${prNumber}`,
+        url: `https://github.com/${repoFullName}/pull/${prNumber}`,
+      });
     } catch (err) {
       console.error('[review] error:', (err as Error).message);
     }

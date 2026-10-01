@@ -57,17 +57,27 @@ export class ScriptedSandboxBackend implements SandboxBackend {
   readonly description = 'a scripted test sandbox';
   specs: SandboxSpec[] = [];
   destroyed: string[] = [];
+  private readonly script: SandboxScript;
+  private readonly opts: { failStart?: boolean; exitStatus?: SandboxStatus; neverExits?: boolean };
+
   constructor(
-    private readonly script: SandboxScript = async () => {},
-    private readonly opts: { failStart?: boolean; exitStatus?: SandboxStatus; neverExits?: boolean } = {},
-  ) {}
+    script: SandboxScript = async () => {},
+    opts: { failStart?: boolean; exitStatus?: SandboxStatus; neverExits?: boolean } = {},
+  ) {
+    this.script = script;
+    this.opts = opts;
+  }
 
   async start(spec: SandboxSpec): Promise<SandboxHandle> {
     if (this.opts.failStart) throw new Error('image not found');
     this.specs.push(spec);
     const id = `sandbox-${this.specs.length}`;
     let done = false;
-    const run = this.script(spec).catch(() => {}).finally(() => { done = true; });
+    const run = this.script(spec)
+      .catch(() => {})
+      .finally(() => {
+        done = true;
+      });
     const backend = this;
     return {
       id,
@@ -79,7 +89,7 @@ export class ScriptedSandboxBackend implements SandboxBackend {
         await run;
       },
       async status(): Promise<SandboxStatus | null> {
-        return done ? backend.opts.exitStatus ?? 'missing' : 'running';
+        return done ? (backend.opts.exitStatus ?? 'missing') : 'running';
       },
       async destroy(): Promise<void> {
         backend.destroyed.push(id);

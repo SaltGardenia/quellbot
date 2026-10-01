@@ -74,7 +74,11 @@ function inline(payload: WebhookPayload): ReplyPlace {
     post: (github, prNumber, body) => github.replyToReviewComment(prNumber, rootId, body),
     footer: () => advisoryFooter(),
     note: (n) => `Replied inline on PR #${n}`,
-    log: { capped: 'inline reply skipped (budget cap) on', replied: 'replied to review-comment mention on', error: 'review-comment reply error:' },
+    log: {
+      capped: 'inline reply skipped (budget cap) on',
+      replied: 'replied to review-comment mention on',
+      error: 'review-comment reply error:',
+    },
   };
 }
 
@@ -100,11 +104,17 @@ export function createReplyFeature(deps: FeatureDeps): ReplyFeature {
       // Budget first: resolving the context refreshes a rotating codex chain, and a
       // run we are about to refuse should not spend a rotation.
       if (await t.overCap()) {
-        await place.post(github, prNumber, renderComment({
-          heading: null,
-          body: "I've reached this account's monthly budget cap, so I'm holding off until it resets or the cap is raised in the console.",
-          footer: advisoryFooter(),
-        })).catch(() => {});
+        await place
+          .post(
+            github,
+            prNumber,
+            renderComment({
+              heading: null,
+              body: "I've reached this account's monthly budget cap, so I'm holding off until it resets or the cap is raised in the console.",
+              footer: advisoryFooter(),
+            }),
+          )
+          .catch(() => {});
         console.log(`[review] ${place.log.capped} ${repoFullName}#${prNumber}`);
         return;
       }
@@ -115,19 +125,33 @@ export function createReplyFeature(deps: FeatureDeps): ReplyFeature {
       let thread = '';
       try {
         thread = await place.thread(github, prNumber);
-      } catch { /* thread context is best-effort */ }
-      const answer = await answerComment(ctx.cred, ctx.model, {
-        title: prData.title,
-        body: prData.body ?? '',
-        diff: collectDiff(files, place.diffCap),
-        ...(ctx.conventions ? { conventions: ctx.conventions } : {}),
-        ...(thread ? { thread } : {}),
-        question: place.question,
-      }, ctx.run);
+      } catch {
+        /* thread context is best-effort */
+      }
+      const answer = await answerComment(
+        ctx.cred,
+        ctx.model,
+        {
+          title: prData.title,
+          body: prData.body ?? '',
+          diff: collectDiff(files, place.diffCap),
+          ...(ctx.conventions ? { conventions: ctx.conventions } : {}),
+          ...(thread ? { thread } : {}),
+          question: place.question,
+        },
+        ctx.run,
+      );
       if (!answer) return;
       await place.post(github, prNumber, renderComment({ heading: null, body: answer.text, footer: place.footer(ctx.model) }));
       console.log(`[review] ${place.log.replied} ${repoFullName}#${prNumber}`);
-      await recordActivity(accountLogin, repoFullName, 'reply', String(prNumber), { prNumber, usage: answer.usage, costUsd: answer.costUsd, model: ctx.model, note: place.note(prNumber), url: `https://github.com/${repoFullName}/pull/${prNumber}` });
+      await recordActivity(accountLogin, repoFullName, 'reply', String(prNumber), {
+        prNumber,
+        usage: answer.usage,
+        costUsd: answer.costUsd,
+        model: ctx.model,
+        note: place.note(prNumber),
+        url: `https://github.com/${repoFullName}/pull/${prNumber}`,
+      });
     } catch (err) {
       console.error(`[review] ${place.log.error}`, (err as Error).message);
     }

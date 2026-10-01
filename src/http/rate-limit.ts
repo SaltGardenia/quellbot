@@ -32,8 +32,11 @@ export class RateLimiter {
   // "still drained" without every caller passing its policy in again.
   private lastCapacity = 1;
   private lastRefillPerSec = 1;
+  private readonly now: () => number;
 
-  constructor(private readonly now: () => number = () => Date.now()) {}
+  constructor(now: () => number = () => Date.now()) {
+    this.now = now;
+  }
 
   /**
    * Spend one token from `key`'s bucket.

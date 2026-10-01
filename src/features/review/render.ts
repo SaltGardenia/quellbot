@@ -17,11 +17,14 @@ export const REVIEW_MARKER = '<!-- quellbot-review -->';
 const SEV_LABEL: Record<Finding['severity'], string> = { blocker: 'blocker', warning: 'warning', nit: 'nit', praise: 'praise' };
 
 function badgeFor(findings: Finding[]): string {
-  const counts = findings.reduce<Record<string, number>>((a, f) => ((a[f.severity] = (a[f.severity] ?? 0) + 1), a), {});
-  return (['blocker', 'warning', 'nit', 'praise'] as const)
-    .filter((sev) => counts[sev])
-    .map((sev) => `${SEV_ICON[sev]} ${counts[sev]} ${sev}${counts[sev]! > 1 ? 's' : ''}`)
-    .join(' · ') || 'no findings';
+  const counts: Record<string, number> = {};
+  for (const f of findings) counts[f.severity] = (counts[f.severity] ?? 0) + 1;
+  return (
+    (['blocker', 'warning', 'nit', 'praise'] as const)
+      .filter((sev) => counts[sev])
+      .map((sev) => `${SEV_ICON[sev]} ${counts[sev]} ${sev}${counts[sev]! > 1 ? 's' : ''}`)
+      .join(' · ') || 'no findings'
+  );
 }
 
 /** The live progress comment, edited in place as the review proceeds. */
@@ -29,9 +32,7 @@ export function renderProgress(stage: 'start' | 'reading' | 'reviewing', reRevie
   const order: Array<'start' | 'reading' | 'reviewing'> = ['start', 'reading', 'reviewing'];
   const at = order.indexOf(stage);
   const steps = ['Reading the diff', 'Checking it against your conventions', 'Writing the review'];
-  const list = steps
-    .map((label, i) => `- ${i < at ? '✅' : i === at ? '⏳' : '⬜'} ${label}`)
-    .join('\n');
+  const list = steps.map((label, i) => `- ${i < at ? '✅' : i === at ? '⏳' : '⬜'} ${label}`).join('\n');
   return [
     `### quellbot review`,
     ``,
@@ -98,7 +99,9 @@ function findingsAccordion(findings: Finding[], perSectionCap = 10): string {
     const shown = items.slice(0, perSectionCap).map(findingBullet);
     if (items.length > perSectionCap) shown.push(`- …and ${items.length - perSectionCap} more.`);
     const open = sev === 'blocker' ? ' open' : '';
-    sections.push(`<details${open}><summary>${SEV_ICON[sev]} ${SEV_PLURAL[sev]} (${items.length})</summary>\n\n${shown.join('\n')}\n</details>`);
+    sections.push(
+      `<details${open}><summary>${SEV_ICON[sev]} ${SEV_PLURAL[sev]} (${items.length})</summary>\n\n${shown.join('\n')}\n</details>`,
+    );
   }
   return sections.join('\n');
 }
@@ -124,7 +127,10 @@ export function renderSummaryComment(
   const stats = statLine(r.findings, opts.placedCount);
   if (stats) parts.push(stats, ``);
   if (opts.largeAdds && opts.largeThreshold && opts.largeAdds > opts.largeThreshold) {
-    parts.push(`> This PR adds ${opts.largeAdds.toLocaleString()} lines, over your ${opts.largeThreshold.toLocaleString()}-line threshold. Large PRs are harder to review well, so consider splitting future changes. I reviewed it anyway.`, ``);
+    parts.push(
+      `> This PR adds ${opts.largeAdds.toLocaleString()} lines, over your ${opts.largeThreshold.toLocaleString()}-line threshold. Large PRs are harder to review well, so consider splitting future changes. I reviewed it anyway.`,
+      ``,
+    );
   }
   const walk = renderWalkthrough(r.walkthrough);
   if (walk) parts.push(walk, ``);
@@ -156,15 +162,19 @@ export function renderReReviewDelta(opts: {
   const threadLine = (t: OpenThread): string => `- \`${t.file}${t.line ? `:${t.line}` : ''}\` - ${escapeMd(t.note)}`;
   // Verdict for the update: new blockers request changes; anything still open is
   // at most a comment; a fully clean slate approves.
-  const verdict: ReviewVerdict =
-    opts.newFindings.some((f) => f.severity === 'blocker') ? 'request_changes'
-    : (opts.remaining.length || opts.newFindings.length) ? 'comment'
-    : 'approve';
-  const stat = [
-    opts.fixed.length ? `✅ ${opts.fixed.length} fixed` : '',
-    opts.remaining.length ? `🟠 ${opts.remaining.length} still open` : '',
-    opts.newFindings.length ? `🆕 ${opts.newFindings.length} new` : '',
-  ].filter(Boolean).join(' · ') || 'No change since the last review.';
+  const verdict: ReviewVerdict = opts.newFindings.some((f) => f.severity === 'blocker')
+    ? 'request_changes'
+    : opts.remaining.length || opts.newFindings.length
+      ? 'comment'
+      : 'approve';
+  const stat =
+    [
+      opts.fixed.length ? `✅ ${opts.fixed.length} fixed` : '',
+      opts.remaining.length ? `🟠 ${opts.remaining.length} still open` : '',
+      opts.newFindings.length ? `🆕 ${opts.newFindings.length} new` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ') || 'No change since the last review.';
 
   const parts: string[] = [`## 🔁 quellbot re-review`, ``, stat, ``];
 
@@ -185,7 +195,9 @@ export function renderReReviewDelta(opts: {
   if (!opts.fixed.length && !opts.remaining.length && !opts.newFindings.length) {
     parts.push(`Nothing changed in my findings: the previous review still stands and these commits introduced no new issues.`, ``);
   }
-  parts.push(`<sub>${verdict === 'approve' ? '✅ Approving. ' : verdict === 'request_changes' ? '🔴 Requesting changes. ' : ''}quellbot re-review · model \`${opts.model}\` · advisory only, a human still decides.</sub>`);
+  parts.push(
+    `<sub>${verdict === 'approve' ? '✅ Approving. ' : verdict === 'request_changes' ? '🔴 Requesting changes. ' : ''}quellbot re-review · model \`${opts.model}\` · advisory only, a human still decides.</sub>`,
+  );
   return parts.join('\n');
 }
 

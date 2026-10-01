@@ -24,7 +24,7 @@
  * Zero dependencies. Nothing is written outside a temp dir that is removed.
  */
 import { readFileSync, existsSync, mkdtempSync, writeFileSync, rmSync, realpathSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { createInterface } from 'node:readline/promises';
@@ -38,7 +38,6 @@ const C = process.stdout.isTTY
   : { dim: '', b: '', g: '', r: '', y: '', x: '' };
 
 const say = (m = '') => console.log(m);
-const note = (m) => say(`${C.dim}${m}${C.x}`);
 
 /**
  * A framed step log, so a run reads as a sequence of things that happened
@@ -46,14 +45,21 @@ const note = (m) => say(`${C.dim}${m}${C.x}`);
  *   head -> step/active/cont -> foot
  */
 const bar = () => say(`${C.dim}│${C.x}`);
-const head = (m) => { say(`${C.dim}┌${C.x}  ${C.b}${m}${C.x}`); bar(); };
-const step = (m) => { say(`${C.g}◇${C.x}  ${m}`); bar(); };
+const head = (m) => {
+  say(`${C.dim}┌${C.x}  ${C.b}${m}${C.x}`);
+  bar();
+};
+const step = (m) => {
+  say(`${C.g}◇${C.x}  ${m}`);
+  bar();
+};
 const active = (m) => say(`${C.b}●${C.x}  ${m}`);
 /** A continuation line inside the frame (vendor output, notes, echoed commands). */
 const cont = (m = '') => say(m === '' ? `${C.dim}│${C.x}` : `${C.dim}│${C.x}  ${m}`);
 const foot = (m) => say(`${C.dim}└${C.x}  ${m}`);
-const bad = (m) => { say(`${C.r}▲${C.x}  ${m}`); };
-const ok = (m) => say(`${C.g}✓${C.x} ${m}`);
+const bad = (m) => {
+  say(`${C.r}▲${C.x}  ${m}`);
+};
 
 function usage(code = 0) {
   say(`${C.b}quellbot connect${C.x} - attach a credential to your quellbot account
@@ -74,7 +80,9 @@ function hasTool(bin) {
   try {
     execFileSync(bin, ['--version'], { stdio: 'ignore' });
     return true;
-  } catch { return false; }
+  } catch {
+    return false;
+  }
 }
 
 async function post(host, connectCode, payload) {
@@ -84,13 +92,21 @@ async function post(host, connectCode, payload) {
     body: JSON.stringify(payload),
   });
   let body = {};
-  try { body = await res.json(); } catch { /* non-JSON error page */ }
+  try {
+    body = await res.json();
+  } catch {
+    /* non-JSON error page */
+  }
   return { status: res.status, body };
 }
 
 function openBrowser(url) {
   const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'start' : 'xdg-open';
-  try { execFileSync(cmd, [url], { stdio: 'ignore' }); } catch { /* the URL is printed anyway */ }
+  try {
+    execFileSync(cmd, [url], { stdio: 'ignore' });
+  } catch {
+    /* the URL is printed anyway */
+  }
 }
 
 /**
@@ -101,6 +117,7 @@ function openBrowser(url) {
  * chain to disk instead of the OS keyring where we could not read it.
  */
 /** Vendor CLIs colourise and redraw; match and print on the plain text. */
+// biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI escape sequences start with the ESC control character.
 const stripAnsi = (s) => s.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').replace(/\u001b[()][AB012]/g, '');
 
 /**
@@ -125,7 +142,7 @@ function vendorEcho(onLine) {
     if (onLine) onLine(l);
     // Progress lines animate by trailing dots or a spinner glyph, so key on
     // the line without them: "Waiting..." is the same line as "Waiting.".
-    const key = l.replace(/[.\u2026\s|/\\\-]+$/, '');
+    const key = l.replace(/[.\u2026\s|/\\-]+$/, '');
     if (seen.has(key)) return;
     seen.add(key);
     cont(l);
@@ -144,7 +161,11 @@ function vendorEcho(onLine) {
       buf = parts.pop() ?? '';
       for (const part of parts) emit(part);
     };
-    push.flush = () => { const rest = buf; buf = ''; if (rest) emit(rest); };
+    push.flush = () => {
+      const rest = buf;
+      buf = '';
+      if (rest) emit(rest);
+    };
     return push;
   };
 }
@@ -171,8 +192,20 @@ function interruptible(child) {
     // same tick leaves the orphan this exists to prevent whenever the child
     // traps SIGTERM, cleans up slowly, or ignores it outright.
     child.once('close', finish);
-    try { child.kill('SIGTERM'); } catch { finish(); return; }
-    const t = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* gone */ } finish(); }, 2000);
+    try {
+      child.kill('SIGTERM');
+    } catch {
+      finish();
+      return;
+    }
+    const t = setTimeout(() => {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        /* gone */
+      }
+      finish();
+    }, 2000);
     if (t.unref) t.unref();
   };
   const onInt = stop('cancelled.', 130);
@@ -189,10 +222,7 @@ async function mintCodex() {
   if (!hasTool('codex')) {
     return {
       error: 'the `codex` CLI is not installed, so there is nothing to authorize.',
-      hint: [
-        'install it:   npm i -g @openai/codex',
-        'or skip it:   set OPENAI_API_KEY=sk-... and run the same command again',
-      ].join('\n'),
+      hint: ['install it:   npm i -g @openai/codex', 'or skip it:   set OPENAI_API_KEY=sk-... and run the same command again'].join('\n'),
     };
   }
   const dir = mkdtempSync(join(tmpdir(), 'quellbot-codex-'));
@@ -210,6 +240,8 @@ async function mintCodex() {
     cont();
     cont(`${C.dim}$ codex login --device-auth${C.x}`);
     cont();
+    // Set while codex runs, read after it exits to explain an early exit.
+    let needsSetting = false;
     const code = await new Promise((resolve) => {
       let child;
       try {
@@ -217,10 +249,12 @@ async function mintCodex() {
           env: { ...process.env, CODEX_HOME: dir },
           stdio: ['ignore', 'pipe', 'pipe'],
         });
-      } catch { resolve(127); return; }
+      } catch {
+        resolve(127);
+        return;
+      }
       const release = interruptible(child);
       let opened = false;
-      let needsSetting = false;
       // Indent vendor output into the frame so the run reads as one flow, each
       // distinct line once rather than once per redraw, and match on the whole
       // line the echo assembled.
@@ -237,16 +271,21 @@ async function mintCodex() {
       const err = scan();
       child.stdout.on('data', out);
       child.stderr.on('data', err);
-      child.on('error', () => { release(); resolve(127); });
-      child.on('close', (c) => { out.flush(); err.flush(); release(); resolve(c ?? 1); });
+      child.on('error', () => {
+        release();
+        resolve(127);
+      });
+      child.on('close', (c) => {
+        out.flush();
+        err.flush();
+        release();
+        resolve(c ?? 1);
+      });
     });
     if (code === 127) {
       return {
         error: 'the `codex` CLI is not installed, so there is nothing to authorize.',
-        hint: [
-          'install it:   npm i -g @openai/codex',
-          'or skip it:   set OPENAI_API_KEY=sk-... and run the same command again',
-        ].join('\n'),
+        hint: ['install it:   npm i -g @openai/codex', 'or skip it:   set OPENAI_API_KEY=sk-... and run the same command again'].join('\n'),
       };
     }
     if (code !== 0) {
@@ -297,8 +336,11 @@ async function mintCodex() {
  */
 async function mintClaude() {
   if (!hasTool('claude')) {
-    return { error: 'the `claude` CLI is not installed, so I cannot mint a token for you.', manual: true,
-      hint: 'install it with `npm i -g @anthropic-ai/claude-code` to skip the paste next time.' };
+    return {
+      error: 'the `claude` CLI is not installed, so I cannot mint a token for you.',
+      manual: true,
+      hint: 'install it with `npm i -g @anthropic-ai/claude-code` to skip the paste next time.',
+    };
   }
   active('creating a Claude subscription token. approve in your browser when');
   cont('Claude Code opens it.');
@@ -310,7 +352,10 @@ async function mintClaude() {
     let child;
     try {
       child = spawn('claude', ['setup-token'], { stdio: ['inherit', 'pipe', 'pipe'] });
-    } catch { resolve(127); return; }
+    } catch {
+      resolve(127);
+      return;
+    }
     const release = interruptible(child);
     let opened = false;
     const scan = vendorEcho((line) => {
@@ -327,16 +372,30 @@ async function mintClaude() {
     const err = scan();
     child.stdout.on('data', out);
     child.stderr.on('data', err);
-    child.on('error', () => { release(); resolve(127); });
-    child.on('close', (c) => { out.flush(); err.flush(); release(); resolve(c ?? 1); });
+    child.on('error', () => {
+      release();
+      resolve(127);
+    });
+    child.on('close', (c) => {
+      out.flush();
+      err.flush();
+      release();
+      resolve(c ?? 1);
+    });
   });
   if (code === 127) {
-    return { error: 'the `claude` CLI is not installed, so I cannot mint a token for you.', manual: true,
-      hint: 'install it with `npm i -g @anthropic-ai/claude-code` to skip the paste next time.' };
+    return {
+      error: 'the `claude` CLI is not installed, so I cannot mint a token for you.',
+      manual: true,
+      hint: 'install it with `npm i -g @anthropic-ai/claude-code` to skip the paste next time.',
+    };
   }
   if (!token) {
-    return { error: '`claude setup-token` did not produce a token.', manual: true,
-      hint: 'a Claude subscription is required for a setup token; an API key works too.' };
+    return {
+      error: '`claude setup-token` did not produce a token.',
+      manual: true,
+      hint: 'a Claude subscription is required for a setup token; an API key works too.',
+    };
   }
   return { kind: 'claude_oauth', secret: token, label: 'authorized' };
 }
@@ -357,13 +416,13 @@ function flyOrgSlug(bin) {
     const parsed = JSON.parse(out);
     // `fly orgs list --json` is {slug: "Display Name"}, so the SLUG is the key.
     // Older/array shapes carry it as a field instead.
-    const slugs = Array.isArray(parsed)
-      ? parsed.map((o) => o.Slug ?? o.slug).filter(Boolean)
-      : Object.keys(parsed);
+    const slugs = Array.isArray(parsed) ? parsed.map((o) => o.Slug ?? o.slug).filter(Boolean) : Object.keys(parsed);
     const personal = slugs.find((sName) => sName === 'personal');
     if (personal) return personal;
     if (slugs.length) return String(slugs[0]);
-  } catch { /* fall back below */ }
+  } catch {
+    /* fall back below */
+  }
   return 'personal';
 }
 
@@ -415,11 +474,14 @@ async function gather(what) {
     const org = flyOrgSlug(bin);
     try {
       const out = execFileSync(bin, ['tokens', 'create', 'org', org, '--name', 'quellbot-runner', '--expiry', '8760h'], {
-        encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
       });
       const tok = (/FlyV1 [A-Za-z0-9_,=/+-]+/.exec(out) ?? [])[0];
       if (tok) return { kind: 'fly', secret: tok.trim(), label: `minted a year-long Fly token for org ${org}` };
-    } catch { /* fall through to the session token below */ }
+    } catch {
+      /* fall through to the session token below */
+    }
     // Older flyctl without `tokens create org`: use the session token and say
     // plainly that it will need reconnecting, rather than failing later.
     try {
@@ -429,7 +491,9 @@ async function gather(what) {
         cont(`${C.dim}  it expires, so reconnect if Fly starts refusing runs.${C.x}`);
         return { kind: 'fly', secret: t, label: `read the session token from \`${bin} auth token\`` };
       }
-    } catch { /* nothing usable */ }
+    } catch {
+      /* nothing usable */
+    }
     return {
       error: 'could not get a Fly token from this machine.',
       hint: ['sign in first:  fly auth login', 'or pass one in:  set FLY_API_TOKEN=... and run the same command again'].join('\n'),
@@ -459,18 +523,23 @@ export function checkHost(raw) {
     };
   }
   let url;
-  try { url = new URL(raw); } catch {
+  try {
+    url = new URL(raw);
+  } catch {
     return { error: `"${raw}" is not a URL.`, hint: 'pass your instance address, for example --host https://quellbot.example.com' };
   }
   const local = LOCAL_HOSTS.has(url.hostname) || url.hostname.endsWith('.localhost');
   if (url.protocol !== 'https:' && !(url.protocol === 'http:' && local)) {
     return {
       error: `refusing to send a credential to ${url.protocol}//${url.host}: it is not https.`,
-      hint: 'use your instance\'s https address. plain http is only allowed for localhost.',
+      hint: "use your instance's https address. plain http is only allowed for localhost.",
     };
   }
   if (url.username || url.password || url.search || url.hash) {
-    return { error: 'the host must be a plain address, without credentials, a query or a fragment.', hint: 'for example --host https://quellbot.example.com' };
+    return {
+      error: 'the host must be a plain address, without credentials, a query or a fragment.',
+      hint: 'for example --host https://quellbot.example.com',
+    };
   }
   return { base: `${url.origin}${url.pathname}`.replace(/\/+$/, '') };
 }
@@ -478,14 +547,21 @@ export function checkHost(raw) {
 async function main() {
   const argv = process.argv.slice(2);
   if (argv.includes('-h') || argv.includes('--help')) usage(0);
-  const valueOf = (n) => { const i = argv.indexOf(`--${n}`); return i >= 0 ? argv[i + 1] : undefined; };
-  const rawHost = valueOf('host') || process.env.QUELLBOT_HOST || '';
-  const positional = argv.filter((a) => !a.startsWith('--') && a !== valueOf('host'));
+  const flagValue = (n) => {
+    const i = argv.indexOf(`--${n}`);
+    return i >= 0 ? argv[i + 1] : undefined;
+  };
+  const rawHost = flagValue('host') || process.env.QUELLBOT_HOST || '';
+  const positional = argv.filter((a) => !a.startsWith('--') && a !== flagValue('host'));
   const what = positional[0];
-  const connectCode = positional[1] || valueOf('code') || process.env.QUELLBOT_CODE;
+  const connectCode = positional[1] || flagValue('code') || process.env.QUELLBOT_CODE;
 
   if (!what || !LANES[what]) {
-    if (what) { say(''); bad(`Unknown target "${what}".`); say(''); }
+    if (what) {
+      say('');
+      bad(`Unknown target "${what}".`);
+      say('');
+    }
     usage(what ? 1 : 0);
   }
 
@@ -516,7 +592,10 @@ async function main() {
   const cred = await gather(what);
   if (cred.error) {
     bad(cred.error);
-    if (cred.hint) { cont(); for (const l of String(cred.hint).split('\n')) cont(`${C.dim}${l}${C.x}`); }
+    if (cred.hint) {
+      cont();
+      for (const l of String(cred.hint).split('\n')) cont(`${C.dim}${l}${C.x}`);
+    }
     foot('nothing was connected.');
     say('');
     process.exit(1);
@@ -535,7 +614,10 @@ async function main() {
       return;
     }
     bad(body.detail || body.error || `the server returned ${status}.`);
-    if (status === 401) { cont(); cont(`${C.dim}codes last 10 minutes. get a fresh command from the console.${C.x}`); }
+    if (status === 401) {
+      cont();
+      cont(`${C.dim}codes last 10 minutes. get a fresh command from the console.${C.x}`);
+    }
     foot('nothing was connected.');
     say('');
     process.exit(1);
@@ -550,5 +632,8 @@ async function main() {
 // Run only as a command, so a test can import checkHost without starting a run.
 const invoked = process.argv[1] ? realpathSync(process.argv[1]) : '';
 if (invoked === fileURLToPath(import.meta.url)) {
-  main().catch((e) => { bad(e.message); process.exit(1); });
+  main().catch((e) => {
+    bad(e.message);
+    process.exit(1);
+  });
 }

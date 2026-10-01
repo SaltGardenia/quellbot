@@ -13,7 +13,12 @@ import { FixedClock } from './helpers.ts';
 
 function poster() {
   const comments: string[] = [];
-  return { comments, async createIssueComment(_n: number, body: string) { comments.push(body); } };
+  return {
+    comments,
+    async createIssueComment(_n: number, body: string) {
+      comments.push(body);
+    },
+  };
 }
 
 test('an accepted trigger is acknowledged as queued, and the comment id is kept', async () => {
@@ -25,7 +30,11 @@ test('an accepted trigger is acknowledged as queued, and the comment id is kept'
     },
   };
   const saved: Array<{ runId: string; commentId: number }> = [];
-  const store = { async setProgressComment(runId: string, commentId: number) { saved.push({ runId, commentId }); } };
+  const store = {
+    async setProgressComment(runId: string, commentId: number) {
+      saved.push({ runId, commentId });
+    },
+  };
 
   assert.equal(await acknowledgeRun(github, store, 100n, 7, 'run-1'), true);
   // Queued is what the author sees before anything has been built.
@@ -35,7 +44,11 @@ test('an accepted trigger is acknowledged as queued, and the comment id is kept'
 });
 
 test('an issue we cannot comment on does not stop the run', async () => {
-  const github = { async upsertProgressComment(): Promise<number> { throw new Error('403 locked conversation'); } };
+  const github = {
+    async upsertProgressComment(): Promise<number> {
+      throw new Error('403 locked conversation');
+    },
+  };
   const store = new MemoryRunStore(new FixedClock(new Date('2026-09-06T00:00:00Z')));
   // Reported, not thrown: refusing the work because a comment failed would be
   // a far worse outcome than a run nobody was told about.
@@ -52,6 +65,10 @@ test('a coalesced trigger gets exactly one explanation, naming the console', asy
 });
 
 test('failing to explain a coalesce does not throw either', async () => {
-  const github = { async createIssueComment(): Promise<void> { throw new Error('502'); } };
+  const github = {
+    async createIssueComment(): Promise<void> {
+      throw new Error('502');
+    },
+  };
   assert.equal(await replyAlreadyRunning(github, 7, 'https://console.quellbot.dev'), false);
 });

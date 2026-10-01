@@ -25,11 +25,21 @@ async function acmeWithOnePr(o: WorldOptions = {}): Promise<{ w: World; runId: s
 }
 
 /** What the `pull_request` webhook does, minus the HTTP and the signature. */
-async function deliverPrEvent(w: World, o: { installationId: number; repoId: number; prNumber: number; action: string; merged?: boolean }): Promise<void> {
-  const state = routePrOutcome('pull_request', { action: o.action, pull_request: { ...(o.merged === undefined ? {} : { merged: o.merged }) } });
+async function deliverPrEvent(
+  w: World,
+  o: { installationId: number; repoId: number; prNumber: number; action: string; merged?: boolean },
+): Promise<void> {
+  const state = routePrOutcome('pull_request', {
+    action: o.action,
+    pull_request: { ...(o.merged === undefined ? {} : { merged: o.merged }) },
+  });
   if (!state) return;
   await w.store.setPrState({
-    installationId: BigInt(o.installationId), repoId: BigInt(o.repoId), prNumber: o.prNumber, state, at: w.clock.now(),
+    installationId: BigInt(o.installationId),
+    repoId: BigInt(o.repoId),
+    prNumber: o.prNumber,
+    state,
+    at: w.clock.now(),
   });
 }
 
@@ -48,7 +58,11 @@ test('waiting: a merged pull request leaves the card and the tile, and stays in 
 
   // It is still history: the run happened, cost money, and opened a PR.
   const feed = await w.data.runs('acme', query());
-  assert.deepEqual(feed.rows.map((r) => r.id), [runId], 'the run stays in the runs feed');
+  assert.deepEqual(
+    feed.rows.map((r) => r.id),
+    [runId],
+    'the run stays in the runs feed',
+  );
   assert.equal(feed.counts.all, 1, 'and still counts as a run');
   const detail = await w.data.run('acme', runId);
   assert.equal(detail?.prState, 'merged', 'the run detail knows what became of it');
@@ -77,7 +91,7 @@ test('waiting: reopening a pull request brings it back', async () => {
   assert.equal(snap.waiting[0]?.prNumber, 1);
 });
 
-test('waiting: an event for one tenant never rewrites another tenant\'s row', async () => {
+test("waiting: an event for one tenant never rewrites another tenant's row", async () => {
   const w = world();
   await install(w, 'acme', 7, { 100: 'acme/api' });
   await install(w, 'globex', 8, { 100: 'globex/api' });
@@ -88,8 +102,8 @@ test('waiting: an event for one tenant never rewrites another tenant\'s row', as
 
   await deliverPrEvent(w, { installationId: 7, repoId: 100, prNumber: 9, action: 'closed', merged: true });
 
-  assert.equal((await w.data.snapshot('acme')).waitingTotal, 0, 'acme\'s pull request was merged');
-  assert.equal((await w.data.snapshot('globex')).waitingTotal, 1, 'globex\'s was not touched');
+  assert.equal((await w.data.snapshot('acme')).waitingTotal, 0, "acme's pull request was merged");
+  assert.equal((await w.data.snapshot('globex')).waitingTotal, 1, "globex's was not touched");
   assert.equal((await w.data.snapshot('globex')).waiting[0]?.title, 'globex work');
 });
 
@@ -107,7 +121,12 @@ test('waiting: only the actions that say something change the state', () => {
 
 test('waiting: the card only re-checks rows nobody has asked about recently', async () => {
   const asked: number[] = [];
-  const { w } = await acmeWithOnePr({ prLookup: async (pr) => { asked.push(pr.prNumber); return 'open'; } });
+  const { w } = await acmeWithOnePr({
+    prLookup: async (pr) => {
+      asked.push(pr.prNumber);
+      return 'open';
+    },
+  });
 
   await w.data.snapshot('acme');
   assert.deepEqual(asked, [1], 'a row nothing has ever told us about is verified once');
@@ -125,7 +144,12 @@ test('waiting: the re-check finds what the webhook missed, and persists it', asy
   // Nothing ever delivered the merge (the App was installed after it, or the
   // delivery was dropped): the row still reads as open until someone looks.
   let asked = 0;
-  const { w, runId } = await acmeWithOnePr({ prLookup: async (): Promise<PrState> => { asked += 1; return 'merged'; } });
+  const { w, runId } = await acmeWithOnePr({
+    prLookup: async (): Promise<PrState> => {
+      asked += 1;
+      return 'merged';
+    },
+  });
 
   const snap = await w.data.snapshot('acme');
   assert.equal(asked, 1);
@@ -135,7 +159,11 @@ test('waiting: the re-check finds what the webhook missed, and persists it', asy
 });
 
 test('waiting: a GitHub failure leaves the pull request on the card', async () => {
-  const { w } = await acmeWithOnePr({ prLookup: async () => { throw new Error('502 Bad Gateway'); } });
+  const { w } = await acmeWithOnePr({
+    prLookup: async () => {
+      throw new Error('502 Bad Gateway');
+    },
+  });
 
   const snap = await w.data.snapshot('acme');
   assert.equal(snap.waitingTotal, 1, 'an outage is not evidence that a pull request was merged');
@@ -175,8 +203,7 @@ test('waiting: the card holds one scroller, renders every row it was given, and 
   // The card is capped in height and the rows scroll inside it. That is only
   // honest while every row handed over is rendered: trimming rows to make the
   // card fit would drop pull requests the snapshot already paid to fetch.
-  assert.equal((card.match(/class="waitrow"/g) ?? []).length, snap.waiting.length,
-    'every row the snapshot carries is in the page');
+  assert.equal((card.match(/class="waitrow"/g) ?? []).length, snap.waiting.length, 'every row the snapshot carries is in the page');
   assert.equal((card.match(/<div class="waitlist">/g) ?? []).length, 1, 'the rows share one scroller');
 
   // The header reports the aggregate, so it reads as how many are waiting

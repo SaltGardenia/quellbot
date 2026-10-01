@@ -10,7 +10,7 @@ import { hasRunner } from '../account.ts';
  * number is derived from the snapshot and the tenant record, never stored, so
  * the page cannot drift from what the account actually is.
  */
-export function viewOverview(deps: DashboardDeps, login: string, snap: Snapshot, inst: InstallStatus, url: URL): string {
+export function viewOverview(deps: DashboardDeps, login: string, snap: Snapshot, inst: InstallStatus): string {
   const claudeCred = deps.tenant.accountCredentialInfo(login);
   const codexCred = deps.tenant.accountCodexCredentialInfo(login);
   const missing: string[] = [];
@@ -25,7 +25,8 @@ export function viewOverview(deps: DashboardDeps, login: string, snap: Snapshot,
         <div class="setup-ico">${icon('circle-check', 19)}</div>
         <div class="grow"><div class="setup-t">Finish setting up quellbot</div><div class="dim sm">${missing.length} step${missing.length === 1 ? '' : 's'} left: ${missingText}.</div></div>
         <a class="btn btnp" href="/app/setup">Open setup</a>
-      </div>` : '';
+      </div>`
+    : '';
 
   // "Waiting on you" is every fix run whose pull request is STILL OPEN, not
   // every run that once opened one: a PR the owner merged or closed is history,
@@ -49,25 +50,34 @@ export function viewOverview(deps: DashboardDeps, login: string, snap: Snapshot,
 
   const tiles = [
     statCard({
-      kicker: 'Waiting on you', value: String(snap.waitingTotal),
-      delta: snap.counts.active ? `${snap.counts.active} in flight` : '', deltaTone: 'accent',
+      kicker: 'Waiting on you',
+      value: String(snap.waitingTotal),
+      delta: snap.counts.active ? `${snap.counts.active} in flight` : '',
+      deltaTone: 'accent',
       note: 'pull requests to review',
     }),
     statCard({
-      kicker: 'Runs &middot; 30d', value: String(usage.runs),
+      kicker: 'Runs &middot; 30d',
+      value: String(usage.runs),
       note: `${usage.prs} PR${usage.prs === 1 ? '' : 's'} &middot; ${usage.noFix} no-fix &middot; ${usage.blocked} blocked`,
       child: sparkline(usage.daily),
     }),
     statCard({
-      kicker: 'Spend &middot; 30d', value: money(spendCents),
+      kicker: 'Spend &middot; 30d',
+      value: money(spendCents),
       note: snap.subsidized ? 'subscription &middot; not billed' : `of ${money(snap.monthlyCapCents)} monthly cap`,
       child: snap.subsidized ? '' : track(spendPct),
     }),
     statCard({
-      kicker: 'Connections', value: unhealthy ? `${unhealthy} need attention` : 'All verified',
+      kicker: 'Connections',
+      value: unhealthy ? `${unhealthy} need attention` : 'All verified',
       note: `${humanCount(lanes.length, 'lane')} &middot; ${humanCount(services.length, 'service')}`,
-      child: `<div class="conntile">${[...services, ...lanes].map((x) =>
-        `<span class="svc" title="${escapeAttr(x.name)}" style="color:${x.ok ? 'var(--dim)' : 'var(--warn)'}">${icon(x.icon, 15)}<span class="dot" style="background:${x.ok ? 'var(--ok)' : 'var(--warn)'}"></span></span>`).join('')}<a href="/app/connections">Manage &rarr;</a></div>`,
+      child: `<div class="conntile">${[...services, ...lanes]
+        .map(
+          (x) =>
+            `<span class="svc" title="${escapeAttr(x.name)}" style="color:${x.ok ? 'var(--dim)' : 'var(--warn)'}">${icon(x.icon, 15)}<span class="dot" style="background:${x.ok ? 'var(--ok)' : 'var(--warn)'}"></span></span>`,
+        )
+        .join('')}<a href="/app/connections">Manage &rarr;</a></div>`,
     }),
   ].join('');
 
@@ -75,12 +85,23 @@ export function viewOverview(deps: DashboardDeps, login: string, snap: Snapshot,
   // card holds a ceiling of its own, so a second copy of the number would only
   // be somewhere for the two to disagree.
   const waitingBody = waiting.length
-    ? waiting.map((r) => `<a class="waitrow" href="https://github.com/${escapeAttr(r.repo)}/pull/${r.prNumber}" target="_blank" rel="noopener">${icon('git-pull-request', 16)}<span class="grow min0"><span class="t block">${escapeHtml(r.title || 'Run ' + r.id.slice(0, 8))}</span><span class="m block">${escapeHtml(r.repo)} #${r.prNumber}</span></span><span class="age">${rel(r.createdAt)}</span><span class="go">Review &rarr;</span></a>`).join('')
-    : emptyState('Nothing waiting on you', 'When quellbot opens a pull request it lands here until you review it. It never merges anything itself.');
+    ? waiting
+        .map(
+          (r) =>
+            `<a class="waitrow" href="https://github.com/${escapeAttr(r.repo)}/pull/${r.prNumber}" target="_blank" rel="noopener">${icon('git-pull-request', 16)}<span class="grow min0"><span class="t block">${escapeHtml(r.title || 'Run ' + r.id.slice(0, 8))}</span><span class="m block">${escapeHtml(r.repo)} #${r.prNumber}</span></span><span class="age">${rel(r.createdAt)}</span><span class="go">Review &rarr;</span></a>`,
+        )
+        .join('')
+    : emptyState(
+        'Nothing waiting on you',
+        'When quellbot opens a pull request it lands here until you review it. It never merges anything itself.',
+      );
 
   const activity = snap.recent.length
     ? snap.recent.map((r) => activityRow(r)).join('')
-    : emptyState('Nothing yet', 'Trigger an issue in an installed repository, or mention quellbot on a pull request. Every run lands here as it happens.');
+    : emptyState(
+        'Nothing yet',
+        'Trigger an issue in an installed repository, or mention quellbot on a pull request. Every run lands here as it happens.',
+      );
 
   return `${setup}
   <div class="stats">${tiles}</div>
@@ -124,14 +145,26 @@ function spendByRepo(byRepo: readonly RepoUsage[]): string {
   if (!rows.length) return emptyState('No spend yet', 'Costs appear here once runs complete.');
   const max = rows[0]!.costCents || 1;
   const total = rows.reduce((n, r) => n + r.costCents, 0);
-  return `<div class="spendlist">${rows.map((r, i) =>
-    `<div><div class="hd"><span class="nm">${escapeHtml(r.repo)}</span><span class="amt">${money(r.costCents)}</span></div><span class="bar${i === 0 ? ' top' : ''}" style="width:${Math.max(3, Math.round((r.costCents / max) * 100))}%"></span></div>`).join('')}
+  return `<div class="spendlist">${rows
+    .map(
+      (r, i) =>
+        `<div><div class="hd"><span class="nm">${escapeHtml(r.repo)}</span><span class="amt">${money(r.costCents)}</span></div><span class="bar${i === 0 ? ' top' : ''}" style="width:${Math.max(3, Math.round((r.costCents / max) * 100))}%"></span></div>`,
+    )
+    .join('')}
     <div class="ft"><span class="k">30 days</span><span class="v">${money(total)}</span></div>
   </div>`;
 }
 
 /** A model lane as the console describes it: credential, health, and run share. */
-interface LaneInfo { id: 'claude' | 'codex'; name: string; icon: string; value: string; ok: boolean; isDefault: boolean; share: number | null }
+interface LaneInfo {
+  id: 'claude' | 'codex';
+  name: string;
+  icon: string;
+  value: string;
+  ok: boolean;
+  isDefault: boolean;
+  share: number | null;
+}
 
 /**
  * The lanes worth showing: every lane with a credential, plus the account
@@ -146,16 +179,26 @@ function accountLanes(deps: DashboardDeps, login: string, snap: Snapshot): LaneI
   const onCodex = snap.usage.codex;
   const share = (n: number) => (total ? Math.round((n / total) * 100) : null);
   const out: LaneInfo[] = [];
-  if (claude || def === 'claude') out.push({
-    id: 'claude', name: 'Claude', icon: 'anthropic', ok: Boolean(claude), isDefault: def === 'claude',
-    value: claude ? `${credLabel(claude.kind)} &middot; ${escapeHtml(claude.lastFour)}` : 'no credential connected',
-    share: claude ? share(total - onCodex) : null,
-  });
-  if (codex || def === 'codex') out.push({
-    id: 'codex', name: 'Codex', icon: 'terminal', ok: Boolean(codex), isDefault: def === 'codex',
-    value: codex ? `${credLabel(codex.kind)} &middot; ${escapeHtml(codex.lastFour)}` : 'no credential connected',
-    share: codex ? share(onCodex) : null,
-  });
+  if (claude || def === 'claude')
+    out.push({
+      id: 'claude',
+      name: 'Claude',
+      icon: 'anthropic',
+      ok: Boolean(claude),
+      isDefault: def === 'claude',
+      value: claude ? `${credLabel(claude.kind)} &middot; ${escapeHtml(claude.lastFour)}` : 'no credential connected',
+      share: claude ? share(total - onCodex) : null,
+    });
+  if (codex || def === 'codex')
+    out.push({
+      id: 'codex',
+      name: 'Codex',
+      icon: 'terminal',
+      ok: Boolean(codex),
+      isDefault: def === 'codex',
+      value: codex ? `${credLabel(codex.kind)} &middot; ${escapeHtml(codex.lastFour)}` : 'no credential connected',
+      share: codex ? share(onCodex) : null,
+    });
   return out;
 }
 

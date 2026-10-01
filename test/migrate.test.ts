@@ -14,7 +14,11 @@ import {
 } from '../src/db/migrate.ts';
 
 const BASELINE = '-- legacy baseline body';
-const M = (version: number, name: string): Migration => ({ version, name: `${String(version).padStart(4, '0')}_${name}`, sql: `-- body of ${name}` });
+const M = (version: number, name: string): Migration => ({
+  version,
+  name: `${String(version).padStart(4, '0')}_${name}`,
+  sql: `-- body of ${name}`,
+});
 const THREE = [M(1, 'initial'), M(2, 'add_x'), M(3, 'add_y')];
 
 /**
@@ -94,18 +98,25 @@ test('parseMigrations: orders by version and skips files that are not SQL', () =
     { file: '0002_second.sql', sql: 'b' },
     { file: '0001_initial.sql', sql: 'a' },
   ]);
-  assert.deepEqual(out.map((m) => [m.version, m.name, m.sql]), [
-    [1, '0001_initial', 'a'],
-    [2, '0002_second', 'b'],
-    [10, '0010_later', 'c'],
-  ]);
+  assert.deepEqual(
+    out.map((m) => [m.version, m.name, m.sql]),
+    [
+      [1, '0001_initial', 'a'],
+      [2, '0002_second', 'b'],
+      [10, '0010_later', 'c'],
+    ],
+  );
 });
 
 test('parseMigrations: a misnamed file, a shared version or version 0000 is refused', () => {
   assert.throws(() => parseMigrations([{ file: '1_initial.sql', sql: '' }]), /NNNN_name\.sql/);
   assert.throws(() => parseMigrations([{ file: '0001_Initial.sql', sql: '' }]), /NNNN_name\.sql/);
   assert.throws(
-    () => parseMigrations([{ file: '0002_a.sql', sql: '' }, { file: '0002_b.sql', sql: '' }]),
+    () =>
+      parseMigrations([
+        { file: '0002_a.sql', sql: '' },
+        { file: '0002_b.sql', sql: '' },
+      ]),
     /share version 0002/,
   );
   assert.throws(() => parseMigrations([{ file: '0000_x.sql', sql: '' }]), /reserved/);
@@ -114,7 +125,10 @@ test('parseMigrations: a misnamed file, a shared version or version 0000 is refu
 test('the shipped migrations start at 0001_initial and leave no gaps', () => {
   const shipped = loadMigrations();
   assert.equal(shipped[0]?.name, '0001_initial');
-  assert.deepEqual(shipped.map((m) => m.version), shipped.map((_, i) => i + 1));
+  assert.deepEqual(
+    shipped.map((m) => m.version),
+    shipped.map((_, i) => i + 1),
+  );
   assert.match(loadLegacyBaseline(), /drop table if exists invites/);
 });
 
@@ -129,7 +143,19 @@ test('the shipped migrations remove soft-deleted accounts before dropping the ho
   for (const col of ['deleted_at', 'terms_accepted_at', 'terms_version']) {
     assert.match(drop.sql, new RegExp(`alter table accounts drop column if exists ${col};`));
   }
-  for (const table of ['installations_map', 'account_credentials', 'account_codex_credentials', 'account_fly', 'account_triggers', 'repo_settings', 'alerts', 'activity', 'runs', 'gateway_tokens', 'accounts']) {
+  for (const table of [
+    'installations_map',
+    'account_credentials',
+    'account_codex_credentials',
+    'account_fly',
+    'account_triggers',
+    'repo_settings',
+    'alerts',
+    'activity',
+    'runs',
+    'gateway_tokens',
+    'accounts',
+  ]) {
     assert.match(drop.sql, new RegExp(`delete from ${table}\\s`), `${table} is purged of the deleted accounts' rows`);
   }
 });
@@ -160,7 +186,14 @@ test('runMigrations: a fresh database gets every migration once, in order, and a
   const first = await runMigrations(db.client(), THREE, BASELINE);
   assert.deepEqual(first, { applied: ['0001_initial', '0002_add_x', '0003_add_y'], fromLegacy: false });
   assert.deepEqual(db.ran, ['-- body of initial', '-- body of add_x', '-- body of add_y']);
-  assert.deepEqual([...db.recorded], [[1, '0001_initial'], [2, '0002_add_x'], [3, '0003_add_y']]);
+  assert.deepEqual(
+    [...db.recorded],
+    [
+      [1, '0001_initial'],
+      [2, '0002_add_x'],
+      [3, '0003_add_y'],
+    ],
+  );
 
   const again = await runMigrations(db.client(), THREE, BASELINE);
   assert.deepEqual(again, { applied: [], fromLegacy: false });
@@ -212,10 +245,7 @@ test('runMigrations: a failing baseline leaves a legacy database untouched', asy
 test('runMigrations: two instances booting at once apply each migration exactly once', async () => {
   const db = new FakeDb();
   db.legacyTables = true;
-  const [a, b] = await Promise.all([
-    runMigrations(db.client(), THREE, BASELINE),
-    runMigrations(db.client(), THREE, BASELINE),
-  ]);
+  const [a, b] = await Promise.all([runMigrations(db.client(), THREE, BASELINE), runMigrations(db.client(), THREE, BASELINE)]);
   assert.equal(db.maxLockHolders, 1);
   assert.deepEqual(db.ran, [BASELINE, '-- body of initial', '-- body of add_x', '-- body of add_y']);
   assert.deepEqual([...a.applied, ...b.applied].sort(), [LEGACY_BASELINE_NAME, '0001_initial', '0002_add_x', '0003_add_y'].sort());

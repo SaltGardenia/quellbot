@@ -38,10 +38,10 @@ test('webhook: replayed delivery GUID yields exactly one claim (INV-7, AC-001-3)
 const CFG = { slugs: ['quell:', 'fix:'] };
 
 test('route: a new issue opened with a configured slug is the one automatic trigger', () => {
-  assert.deepEqual(
-    routeIssueEvent('issues', { action: 'opened', issue: { title: 'fix: crash', body: null } }, CFG),
-    { source: 'slug_pattern', guidance: null },
-  );
+  assert.deepEqual(routeIssueEvent('issues', { action: 'opened', issue: { title: 'fix: crash', body: null } }, CFG), {
+    source: 'slug_pattern',
+    guidance: null,
+  });
   assert.equal(routeIssueEvent('issues', { action: 'opened', issue: { title: 'just a question' } }, CFG), null);
 });
 
@@ -49,15 +49,18 @@ test('route: the fix-me LABEL and the /fix command are both gone', () => {
   // A label fires on an action maintainers use for their own triage, so it
   // started runs nobody asked for. /fix was a third spelling of one behaviour.
   assert.equal(routeIssueEvent('issues', { action: 'labeled', label: { name: 'fix-me' }, issue: { title: 't' } }, CFG), null);
-  assert.equal(routeIssueEvent('issue_comment', { action: 'created', comment: { body: '/fix the parser' }, issue: { title: 't' } }, CFG), null);
+  assert.equal(
+    routeIssueEvent('issue_comment', { action: 'created', comment: { body: '/fix the parser' }, issue: { title: 't' } }, CFG),
+    null,
+  );
   assert.equal(routeIssueEvent('issue_comment', { action: 'created', comment: { body: '/plan' }, issue: { title: 't' } }, CFG), null);
 });
 
 test('route: /build is the only command, and it carries trailing guidance', () => {
-  assert.deepEqual(
-    routeIssueEvent('issue_comment', { action: 'created', comment: { body: '/build' }, issue: { title: 't' } }, CFG),
-    { source: 'command', guidance: null },
-  );
+  assert.deepEqual(routeIssueEvent('issue_comment', { action: 'created', comment: { body: '/build' }, issue: { title: 't' } }, CFG), {
+    source: 'command',
+    guidance: null,
+  });
   assert.deepEqual(
     routeIssueEvent('issue_comment', { action: 'created', comment: { body: '/build focus on the parser' }, issue: { title: 't' } }, CFG),
     { source: 'command', guidance: 'focus on the parser' },
@@ -66,20 +69,29 @@ test('route: /build is the only command, and it carries trailing guidance', () =
 
 test('route: a command must BE the comment, not a word inside prose', () => {
   // Starting a run from a sentence is exactly the surprise this design removes.
-  assert.equal(routeIssueEvent('issue_comment', { action: 'created', comment: { body: '/buildings are nice' }, issue: { title: 't' } }, CFG), null);
-  assert.equal(routeIssueEvent('issue_comment', { action: 'created', comment: { body: 'we should /build this' }, issue: { title: 't' } }, CFG), null);
+  assert.equal(
+    routeIssueEvent('issue_comment', { action: 'created', comment: { body: '/buildings are nice' }, issue: { title: 't' } }, CFG),
+    null,
+  );
+  assert.equal(
+    routeIssueEvent('issue_comment', { action: 'created', comment: { body: 'we should /build this' }, issue: { title: 't' } }, CFG),
+    null,
+  );
 });
 
 test('route: a pull request is never an issue trigger (PRs are issues in the GH model)', () => {
   assert.equal(routeIssueEvent('issues', { action: 'opened', issue: { title: 'fix: x', pull_request: {} } }, CFG), null);
-  assert.equal(routeIssueEvent('issue_comment', { action: 'created', comment: { body: '/build' }, issue: { title: 't', pull_request: {} } }, CFG), null);
+  assert.equal(
+    routeIssueEvent('issue_comment', { action: 'created', comment: { body: '/build' }, issue: { title: 't', pull_request: {} } }, CFG),
+    null,
+  );
 });
 
 test('route: turning slug triggering off removes the automatic start but keeps /build', () => {
   const off = { slugs: ['fix:'], slugTriggerEnabled: false };
   assert.equal(routeIssueEvent('issues', { action: 'opened', issue: { title: 'fix: crash' } }, off), null);
-  assert.deepEqual(
-    routeIssueEvent('issue_comment', { action: 'created', comment: { body: '/build' }, issue: { title: 't' } }, off),
-    { source: 'command', guidance: null },
-  );
+  assert.deepEqual(routeIssueEvent('issue_comment', { action: 'created', comment: { body: '/build' }, issue: { title: 't' } }, off), {
+    source: 'command',
+    guidance: null,
+  });
 });

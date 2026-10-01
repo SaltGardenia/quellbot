@@ -4,7 +4,7 @@ quellbot is plain TypeScript on Node, run directly with no build step, with two 
 
 ## What you need
 
-- **Node 24.** The code runs through Node's built-in TypeScript support (`--experimental-transform-types`), which Node 24 has. CI uses Node 24 too.
+- **Node 24.** Node runs the TypeScript directly by stripping the types, with no build step and no flag. Any Node from 22.18 works; CI uses 24, and `.nvmrc` names it.
 - **pnpm.** The repository has a `pnpm-lock.yaml`; `corepack enable` gives you the right pnpm.
 - **git**, and a GitHub account to open pull requests from a fork.
 
@@ -26,6 +26,7 @@ These are the same commands CI runs on every pull request.
 ```sh
 pnpm test         # the whole test suite, no services needed
 pnpm check        # the TypeScript type check
+pnpm lint         # Biome: lint rules and formatting
 pnpm docs:build   # builds this site and fails on any broken link
 ```
 
@@ -33,7 +34,7 @@ The Postgres integration test is skipped unless `DATABASE_URL` points at a datab
 
 ```sh
 DATABASE_URL=postgres://quellbot:quellbot@localhost:5433/quellbot pnpm migrate
-DATABASE_URL=postgres://quellbot:quellbot@localhost:5433/quellbot node --experimental-transform-types --test test/pg.integration.test.ts
+DATABASE_URL=postgres://quellbot:quellbot@localhost:5433/quellbot node --test test/pg.integration.test.ts
 ```
 
 ## Work on the docs
@@ -66,11 +67,13 @@ Install the App on the repository, then reload the page.
 In a troubleshooting box, start each paragraph with the symptom in bold, then say how to fix it. They render like this:
 
 ::: check
-`pnpm test`, `pnpm check` and `pnpm docs:build` all finish without an error.
+`pnpm test`, `pnpm check`, `pnpm lint` and `pnpm docs:build` all finish without an error.
 :::
 
 ::: trouble
-**`--experimental-transform-types` is not a valid option.** Your Node is too old or too new. Switch to Node 24, for example with `npx -y node@24`, and run the command again.
+**`Unknown file extension ".ts"`.** Your Node is too old to run TypeScript on its own. Switch to Node 24, for example with `npx -y node@24`, and run the command again.
+
+**`pnpm lint` reports formatting.** Run `pnpm format` to rewrite the files, then look at whatever lint findings remain.
 
 **`pnpm docs:build` reports a dead link.** A link points at a page that does not exist. The build names the page with the broken link; fix the link or create the page.
 

@@ -47,7 +47,10 @@ function normalizePath(path: string): string {
 
 /** Upstream strips collapsed "thinking" blocks before comparing notes. */
 function stripThinking(text: string): string {
-  return (text || '').replace(/<details>[\s\S]*?<\/details>/g, '').replace(/\n{3,}/g, '\n\n').trim();
+  return (text || '')
+    .replace(/<details>[\s\S]*?<\/details>/g, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
 
 /**

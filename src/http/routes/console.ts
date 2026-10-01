@@ -15,8 +15,7 @@ export function consoleRoute(deps: { dashboard: DashboardDeps; rateLimited: Rate
       // Sign-in is the expensive unauthenticated path (the callback makes two
       // GitHub API calls per hit) and the one an abuser reaches first, so it is
       // held far tighter than ordinary console traffic.
-      const bucket = path.startsWith('/auth') ? 'auth'
-        : path.startsWith('/app/api/test/') ? 'verify' : 'app';
+      const bucket = path.startsWith('/auth') ? 'auth' : path.startsWith('/app/api/test/') ? 'verify' : 'app';
       if (deps.rateLimited(req, res, bucket)) return;
       handleDashboard(req, res, deps.dashboard)
         .then((handled) => {

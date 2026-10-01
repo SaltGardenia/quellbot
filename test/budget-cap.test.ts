@@ -67,11 +67,20 @@ test('a repository cannot be given a per-run budget', async () => {
 });
 
 test('a run still shows what it cost, with no cap beside it', async () => {
-  const rows: RunRow[] = [{
-    id: 'run_x', repo: 'octocat/api', issue: 4, title: 'Fix the parser', status: 'pr_opened',
-    model: 'claude-opus-4-6', costCents: 38, createdAt: new Date().toISOString(),
-    finishedAt: new Date().toISOString(), prNumber: 7,
-  }];
+  const rows: RunRow[] = [
+    {
+      id: 'run_x',
+      repo: 'octocat/api',
+      issue: 4,
+      title: 'Fix the parser',
+      status: 'pr_opened',
+      model: 'claude-opus-4-6',
+      costCents: 38,
+      createdAt: new Date().toISOString(),
+      finishedAt: new Date().toISOString(),
+      prNumber: 7,
+    },
+  ];
   const detail: RunDetail = { ...rows[0]!, events: [], policyVerdict: {}, report: null, baseBranch: 'main', branchName: 'b' };
   const { deps } = account();
   deps.data = { ...fakeData(rows), run: async () => detail };

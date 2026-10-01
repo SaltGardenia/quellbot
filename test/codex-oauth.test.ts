@@ -6,8 +6,7 @@ import { TenantStore } from '../src/tenant/store.ts';
 import { handleDashboard } from '../src/console/router.ts';
 import { fakeReq, fakeRes, makeDeps, withAccount } from './dashboard-harness.ts';
 
-const jwt = (payload: Record<string, unknown>): string =>
-  `x.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.y`;
+const jwt = (payload: Record<string, unknown>): string => `x.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.y`;
 
 const NOW = 1_800_000_000_000; // fixed wall clock for expiry math
 const authWith = (expSec: number | null, refresh: string | null = 'r1'): string =>
@@ -93,7 +92,9 @@ test('codex-oauth: invalid_grant is permanent, 5xx and timeouts are not', async 
   const r2 = await refreshCodexAuth(auth, { now: NOW, fetchImpl: down.impl });
   assert.equal(r2.status, 'unavailable'); // must NOT burn the stored chain
 
-  const hang = (async () => { throw Object.assign(new Error('aborted'), { name: 'AbortError' }); }) as unknown as typeof fetch;
+  const hang = (async () => {
+    throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+  }) as unknown as typeof fetch;
   const r3 = await refreshCodexAuth(auth, { now: NOW, fetchImpl: hang });
   assert.equal(r3.status, 'unavailable');
 });
@@ -118,7 +119,10 @@ test('codex-refresh: an API key passes straight through (never rotates)', async 
 test('codex-refresh: a refreshed chain is persisted for the NEXT run (the core bug)', async () => {
   _resetInFlight();
   const t = storeWith(authWith(Math.floor(NOW / 1000) + 60));
-  const { impl } = stubFetch(() => ({ status: 200, body: JSON.stringify({ access_token: jwt({ exp: Math.floor(NOW / 1000) + 3600 }), refresh_token: 'r2' }) }));
+  const { impl } = stubFetch(() => ({
+    status: 200,
+    body: JSON.stringify({ access_token: jwt({ exp: Math.floor(NOW / 1000) + 3600 }), refresh_token: 'r2' }),
+  }));
   const r = await resolveFreshCodexCredential(t, 'acme', { fetchImpl: impl, now: () => NOW, log: () => {} });
   assert.equal(r.status, 'ok');
   // The rotated chain must be in the STORE, not just handed to this run.
@@ -233,15 +237,19 @@ async function testConnection(tenant: TenantStore, reply: { status: number; body
 }
 
 const nowSec = (): number => Math.floor(Date.now() / 1000);
-const chain = (accessExp: number): string => JSON.stringify({
-  OPENAI_API_KEY: null,
-  tokens: { id_token: jwt({ exp: 1_000_000 }), access_token: jwt({ exp: accessExp }), refresh_token: 'r1', account_id: 'acct_1' },
-});
+const chain = (accessExp: number): string =>
+  JSON.stringify({
+    OPENAI_API_KEY: null,
+    tokens: { id_token: jwt({ exp: 1_000_000 }), access_token: jwt({ exp: accessExp }), refresh_token: 'r1', account_id: 'acct_1' },
+  });
 
 test('test connection: a chain due for refresh is refreshed with OpenAI and the rotation is stored', async () => {
   const t = withAccount('acme');
   t.setCodexCredential('acme', 'chatgpt_token', chain(nowSec() - 60));
-  const { result, calls } = await testConnection(t, { status: 200, body: JSON.stringify({ access_token: jwt({ exp: nowSec() + 3600 }), refresh_token: 'r2' }) });
+  const { result, calls } = await testConnection(t, {
+    status: 200,
+    body: JSON.stringify({ access_token: jwt({ exp: nowSec() + 3600 }), refresh_token: 'r2' }),
+  });
   assert.equal(calls.length, 1, 'OpenAI was actually asked');
   assert.equal(result.ok, true);
   assert.match(result.detail, /accepted a refresh/);

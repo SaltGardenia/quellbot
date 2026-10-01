@@ -86,9 +86,7 @@ export interface NewRun {
   timeoutS: number;
 }
 
-export type InsertRunResult =
-  | { kind: 'created'; run: RunRecord }
-  | { kind: 'coalesced'; activeRunId: string };
+export type InsertRunResult = { kind: 'created'; run: RunRecord } | { kind: 'coalesced'; activeRunId: string };
 
 /**
  * The account whose rows a console query may read, resolved to the key each
@@ -179,12 +177,7 @@ export interface RunStore {
   /** Record the base SHA pinned at clone time. */
   setBaseSha(runId: string, baseSha: string): Promise<void>;
   /** Transition guarded by the state machine; appends a run_event atomically. */
-  transitionRun(
-    runId: string,
-    to: RunStatus,
-    patch?: Partial<RunRecord>,
-    detail?: Record<string, unknown>,
-  ): Promise<RunRecord>;
+  transitionRun(runId: string, to: RunStatus, patch?: Partial<RunRecord>, detail?: Record<string, unknown>): Promise<RunRecord>;
   /** Total spend for an installation in a calendar month 'YYYY-MM' (UTC). */
   monthlySpend(installationId: bigint, month: string): Promise<number>;
   appendEvent(runId: string, kind: string, detail: Record<string, unknown>): Promise<void>;
@@ -253,12 +246,12 @@ export interface Activity {
   account: string; // owning account login (lowercased) - the isolation key
   repo: string;
   kind: ActivityKind;
-  ref: string;         // PR number, commit sha, or comment ref (for display)
-  prNumber?: number;   // present when it relates to a PR (for linking)
+  ref: string; // PR number, commit sha, or comment ref (for display)
+  prNumber?: number; // present when it relates to a PR (for linking)
   costCents: number;
   model: string;
-  note: string;        // short human summary for the activity feed
-  url?: string;        // GitHub link (PR/commit) for the row
+  note: string; // short human summary for the activity feed
+  url?: string; // GitHub link (PR/commit) for the row
   createdAt: Date;
 }
 
@@ -319,12 +312,7 @@ export interface GitHubClient {
   fetchConfig(repoId: bigint, ref: string): Promise<unknown | null>;
   react(repoId: bigint, target: { issueNumber: number } | { commentId: number }): Promise<void>;
   /** Create on first call, edit thereafter; returns the owned comment id. */
-  upsertProgressComment(
-    repoId: bigint,
-    issueNumber: number,
-    commentId: number | null,
-    view: ProgressView,
-  ): Promise<number>;
+  upsertProgressComment(repoId: bigint, issueNumber: number, commentId: number | null, view: ProgressView): Promise<number>;
   openPullRequest(input: {
     repoId: bigint;
     baseBranch: string;

@@ -18,7 +18,17 @@ import { CONSOLE_CSS, CONSOLE_JS } from './assets.ts';
  */
 export const HEAD = `<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M6 32H15L22 15 30 49 36 25 40 32H46' fill='none' stroke='%23C6F232' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/%3E%3Crect x='50' y='25.5' width='7.5' height='13' rx='1.5' fill='%23C6F232'/%3E%3C/svg%3E"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Geist:wght@300..800&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet"><link rel="stylesheet" href="${CONSOLE_CSS.href}"><script src="${CONSOLE_JS.href}" defer></script>`;
 
-export function shell(o: { view: View; title: string; sub: string; ctx: Ctx; activeCount: number; snap: Snapshot; body: string; unread: number; alerts: Alert[] }): string {
+export function shell(o: {
+  view: View;
+  title: string;
+  sub: string;
+  ctx: Ctx;
+  activeCount: number;
+  snap: Snapshot;
+  body: string;
+  unread: number;
+  alerts: Alert[];
+}): string {
   const { ctx, snap } = o;
   const { login, theme } = ctx;
   // "Get started" leads the nav until the account can actually run something:
@@ -26,7 +36,8 @@ export function shell(o: { view: View; title: string; sub: string; ctx: Ctx; act
   // GitHub install check stays on the setup page itself.
   const setupOpen =
     (!ctx.deps.tenant.accountCredentialInfo(login) && !ctx.deps.tenant.accountCodexCredentialInfo(login)) ||
-    !hasRunner(ctx.deps, login) || snap.counts.all === 0;
+    !hasRunner(ctx.deps, login) ||
+    snap.counts.all === 0;
   const spendPct = o.snap.monthlyCapCents > 0 ? Math.min(100, Math.round((o.snap.spendCents / o.snap.monthlyCapCents) * 100)) : 0;
   const nav = (v: View | 'run', href: string, label: string, icon: string, extra = '') => {
     // A detail page keeps its list's entry lit: /app/run/:id belongs to Runs.
@@ -51,9 +62,11 @@ export function shell(o: { view: View; title: string; sub: string; ctx: Ctx; act
     <div class="side-foot">
       <div class="spendcard">
         <div class="spendtop"><span class="dim">This month</span><span>${money(snap.subsidized ? snap.subsidizedCents : snap.spendCents)}</span></div>
-        ${snap.subsidized
-          ? `<div class="spendfoot mt4">subscription &middot; not billed</div>`
-          : `<div class="track"><span style="width:${spendPct}%" class="fill-accent"></span></div><div class="spendfoot">${spendPct}% of ${money(snap.monthlyCapCents)} monthly cap</div>`}
+        ${
+          snap.subsidized
+            ? `<div class="spendfoot mt4">subscription &middot; not billed</div>`
+            : `<div class="track"><span style="width:${spendPct}%" class="fill-accent"></span></div><div class="spendfoot">${spendPct}% of ${money(snap.monthlyCapCents)} monthly cap</div>`
+        }
       </div>
       <div class="acct">
         <a class="acct-link" href="/app/profile">
@@ -75,12 +88,21 @@ export function shell(o: { view: View; title: string; sub: string; ctx: Ctx; act
       <a class="topdoc" href="https://quellbot.dev" target="_blank" rel="noopener">Docs${icon('external-link', 13)}</a>
     </header>
     <div class="popover" id="notifpop" hidden>
-      <div class="popover-head"><span>Alerts</span>${o.unread
-        ? `<form method="POST" action="/app/api/alerts/dismiss-all"><input type="hidden" name="next" value="${escapeAttr(ctx.url.pathname)}"><button class="linkbtn" type="submit">Mark all read</button></form>`
-        : `<a href="/app/alerts" class="faint">All alerts</a>`}</div>
-      ${o.alerts.length
-        ? o.alerts.map((a) => `<a href="/app/alerts" class="popoverrow">${icon('circle-alert')}<span class="min0"><span class="t block">${escapeHtml(a.message)}</span><span class="m block mono">${a.repo ? escapeHtml(a.repo) + ' &middot; ' : ''}${rel(a.createdAt.toISOString())}</span></span></a>`).join('')
-        : `<div class="popoverrow faint sm">Nothing needs your attention.</div>`}
+      <div class="popover-head"><span>Alerts</span>${
+        o.unread
+          ? `<form method="POST" action="/app/api/alerts/dismiss-all"><input type="hidden" name="next" value="${escapeAttr(ctx.url.pathname)}"><button class="linkbtn" type="submit">Mark all read</button></form>`
+          : `<a href="/app/alerts" class="faint">All alerts</a>`
+      }</div>
+      ${
+        o.alerts.length
+          ? o.alerts
+              .map(
+                (a) =>
+                  `<a href="/app/alerts" class="popoverrow">${icon('circle-alert')}<span class="min0"><span class="t block">${escapeHtml(a.message)}</span><span class="m block mono">${a.repo ? escapeHtml(a.repo) + ' &middot; ' : ''}${rel(a.createdAt.toISOString())}</span></span></a>`,
+              )
+              .join('')
+          : `<div class="popoverrow faint sm">Nothing needs your attention.</div>`
+      }
     </div>
     <main>${o.body}</main>
   </div>

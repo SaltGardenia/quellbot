@@ -14,7 +14,11 @@ export function viewProfile(deps: DashboardDeps, login: string, url: URL): strin
   // once the store has one to show.
   const since = acct && acct.createdAt.getTime() > 0 ? acct.createdAt.toISOString().slice(0, 10) : '';
   let host = deps.publicUrl;
-  try { host = new URL(deps.publicUrl).host; } catch { /* a malformed public URL is not worth a 500 */ }
+  try {
+    host = new URL(deps.publicUrl).host;
+  } catch {
+    /* a malformed public URL is not worth a 500 */
+  }
 
   const kv = (k: string, v: string) => `<div class="kv"><span>${k}</span><span>${v}</span></div>`;
 

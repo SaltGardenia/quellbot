@@ -82,7 +82,13 @@ test('reviewDiff: a large multi-file diff chunks, merges findings, and sums usag
   const { run, calls } = stubRun((system) => {
     if (system.includes('merging several partial reviews')) return { text: 'Merged verdict across parts.' };
     return {
-      text: JSON.stringify({ summary: 'part ok', findings: [{ file: 'x.ts', line: 1, severity: 'nit', note: 'n' }, { file: 'y.ts', line: 2, severity: 'warning', note: 'm' }] }),
+      text: JSON.stringify({
+        summary: 'part ok',
+        findings: [
+          { file: 'x.ts', line: 1, severity: 'nit', note: 'n' },
+          { file: 'y.ts', line: 2, severity: 'warning', note: 'm' },
+        ],
+      }),
       usage: { inputTokens: 10, outputTokens: 5 },
       costUsd: 0.25,
     };

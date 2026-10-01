@@ -118,12 +118,12 @@ You need Node 22 to 24, the `claude` CLI signed in, and read access to GitHub (`
 
 ```bash
 # the Opus 4.6 run
-node --experimental-transform-types scripts/bench/aacr.ts \
+node scripts/bench/aacr.ts \
   --sample 20 --seed 1 --model claude-opus-4-6 --judge-model claude-sonnet-5 \
   --concurrency 3 --out ./aacr-opus-4-6
 
 # the default model (Sonnet 5), same sample
-node --experimental-transform-types scripts/bench/aacr.ts --sample 20 --seed 1 --out ./aacr-sonnet-5
+node scripts/bench/aacr.ts --sample 20 --seed 1 --out ./aacr-sonnet-5
 ```
 
 The dataset is downloaded from Hugging Face on first use (or pass `--data dataset.json`). The results directory holds one JSON file per PR (findings, tokens, cost, time) and `summary.json` with every ground-truth comment and what it matched. Runs resume: a PR that already has a result file is not reviewed again, so if the CLI hits a usage limit the harness stops cleanly and a rerun picks up where it left off. `--score-only` rescores existing results, and the judge's answers are cached, so rescoring is free. `--prs <url>,<url>` reviews specific PRs, and `--sample 200` runs the whole benchmark.

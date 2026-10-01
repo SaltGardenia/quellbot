@@ -24,13 +24,7 @@ export type RunStatus =
   | 'error';
 
 /** Statuses in which a run is still doing work (holds resources). */
-export const ACTIVE_STATUSES: readonly RunStatus[] = [
-  'queued',
-  'preparing',
-  'running',
-  'policy_check',
-  'publishing',
-] as const;
+export const ACTIVE_STATUSES: readonly RunStatus[] = ['queued', 'preparing', 'running', 'policy_check', 'publishing'] as const;
 
 /** Statuses from which no further transition is allowed. */
 export const TERMINAL_STATUSES: readonly RunStatus[] = [

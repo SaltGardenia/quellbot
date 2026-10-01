@@ -9,13 +9,19 @@ function ctx(lanes: { claude: boolean; codex: boolean }, urlStr = 'http://x/app/
   const tenant = new TenantStore('k');
   tenant.ensureAccount('acme');
   return {
-    login: 'acme', theme: 'dark' as const,
+    login: 'acme',
+    theme: 'dark' as const,
     url: new URL(urlStr),
     deps: {
-      tenant, sessionSecret: 's', publicUrl: 'http://x', installUrl: 'http://i',
-      clientId: '', clientSecret: '',
+      tenant,
+      sessionSecret: 's',
+      publicUrl: 'http://x',
+      installUrl: 'http://i',
+      clientId: '',
+      clientSecret: '',
       verifyInstall: async () => ({ installed: true, repos: [] }) as never,
-      listModels: async () => [], listCodexModels: async () => [],
+      listModels: async () => [],
+      listCodexModels: async () => [],
       createConnectCode: () => ({ code: 'ABCD-2345', expiresInSec: 600 }),
       laneStatus: () => lanes,
       flyDefaults: { app: '', image: '' },
@@ -83,11 +89,16 @@ test('render: the connections cards read in one order, with nothing stranded in 
   // The page is two column stacks rather than rows of cards, so a short card is
   // followed straight away by the next one. Collapsed to a single column that
   // has to stay the order the settings are worked through.
-  const order = ['Model credential', 'Save lane defaults', 'Manage installation', 'Fly API token']
-    .map((mark) => [mark, html.indexOf(mark)] as const);
+  const order = ['Model credential', 'Save lane defaults', 'Manage installation', 'Fly API token'].map(
+    (mark) => [mark, html.indexOf(mark)] as const,
+  );
   for (const [mark, at] of order) assert.ok(at >= 0, `${mark} is on the page`);
   const seen = order.map(([, at]) => at);
-  assert.deepEqual(seen, [...seen].sort((a, b) => a - b), `read in order: ${order.map(([m]) => m).join(', ')}`);
+  assert.deepEqual(
+    seen,
+    [...seen].sort((a, b) => a - b),
+    `read in order: ${order.map(([m]) => m).join(', ')}`,
+  );
 });
 
 /**

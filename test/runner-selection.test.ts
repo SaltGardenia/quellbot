@@ -27,19 +27,34 @@ function deps(over: Partial<RunnerDeps> = {}): RunnerDeps & { tenant: TenantStor
 
 test('runner: the deployment runner serves an account that connected none', () => {
   const r = createRunners(deps({ deploymentFly: { apiToken: 'dep', app: 'dep-app', image: 'dep-img' } }));
-  assert.deepEqual(r.resolve('acme', 'acme/app'), { ok: true, backend: 'fly-machines', fly: { apiToken: 'dep', app: 'dep-app', image: 'dep-img' } });
+  assert.deepEqual(r.resolve('acme', 'acme/app'), {
+    ok: true,
+    backend: 'fly-machines',
+    fly: { apiToken: 'dep', app: 'dep-app', image: 'dep-img' },
+  });
 });
 
 test('runner: an account connection wins over the deployment, and a repo override over both', () => {
   const d = deps({ deploymentFly: { apiToken: 'dep', app: 'dep-app', image: 'dep-img' } });
   d.tenant.setAccountFly('acme', 'acct-token', 'acct-app', 'acct-img');
   const r = createRunners(d);
-  assert.deepEqual(r.resolve('acme', 'acme/app'), { ok: true, backend: 'fly-machines', fly: { apiToken: 'acct-token', app: 'acct-app', image: 'acct-img' } });
-  assert.deepEqual(r.resolve('other', 'other/app'), { ok: true, backend: 'fly-machines', fly: { apiToken: 'dep', app: 'dep-app', image: 'dep-img' } });
+  assert.deepEqual(r.resolve('acme', 'acme/app'), {
+    ok: true,
+    backend: 'fly-machines',
+    fly: { apiToken: 'acct-token', app: 'acct-app', image: 'acct-img' },
+  });
+  assert.deepEqual(r.resolve('other', 'other/app'), {
+    ok: true,
+    backend: 'fly-machines',
+    fly: { apiToken: 'dep', app: 'dep-app', image: 'dep-img' },
+  });
 });
 
 test('runner: an incomplete runner, or an unknown backend, resolves to nothing', () => {
-  assert.deepEqual(createRunners(deps({ deploymentFly: { apiToken: 't', app: 'a' } })).resolve('acme', 'acme/app'), { ok: false, reason: 'not_connected' });
+  assert.deepEqual(createRunners(deps({ deploymentFly: { apiToken: 't', app: 'a' } })).resolve('acme', 'acme/app'), {
+    ok: false,
+    reason: 'not_connected',
+  });
   const unknown = createRunners(deps({ runnerBackend: 'local-docker', deploymentFly: { apiToken: 't', app: 'a', image: 'i' } }));
   assert.deepEqual(unknown.resolve('acme', 'acme/app'), { ok: false, reason: 'unknown_backend' });
   assert.equal(unknown.promptRun('acme', 'acme/app', 'claude'), null);
@@ -47,7 +62,10 @@ test('runner: an incomplete runner, or an unknown backend, resolves to nothing',
 
 test('runner: a prompt run needs an https public URL, since the machine calls back over it', () => {
   const complete = { apiToken: 't', app: 'a', image: 'i' };
-  assert.equal(createRunners(deps({ deploymentFly: complete, publicUrl: 'http://localhost:8788' })).promptRun('acme', 'acme/app', 'claude'), null);
+  assert.equal(
+    createRunners(deps({ deploymentFly: complete, publicUrl: 'http://localhost:8788' })).promptRun('acme', 'acme/app', 'claude'),
+    null,
+  );
   assert.equal(typeof createRunners(deps({ deploymentFly: complete })).promptRun('acme', 'acme/app', 'claude'), 'function');
 });
 
@@ -55,7 +73,10 @@ test('runner: when prompt runs are off, the reason names what to fix', () => {
   const complete = { apiToken: 't', app: 'a', image: 'i' };
   assert.equal(createRunners(deps({ deploymentFly: complete })).offReason('acme', 'acme/app'), null);
   assert.match(createRunners(deps()).offReason('acme', 'acme/app')!, /no Fly runner connected/);
-  assert.match(createRunners(deps({ deploymentFly: complete, publicUrl: 'http://localhost:8788' })).offReason('acme', 'acme/app')!, /must be https/);
+  assert.match(
+    createRunners(deps({ deploymentFly: complete, publicUrl: 'http://localhost:8788' })).offReason('acme', 'acme/app')!,
+    /must be https/,
+  );
   assert.match(createRunners(deps({ runnerBackend: 'kubernetes' })).offReason('acme', 'acme/app')!, /RUNNER_BACKEND=kubernetes/);
 
   const docker = { ...readDockerSettings({}) };

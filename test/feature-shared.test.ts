@@ -14,8 +14,14 @@ import { featureWorld, INSTALLATION, REPO } from './feature-world.ts';
 test('comment chrome: heading, body, footer and marker in the one layout', () => {
   assert.equal(renderComment({ body: 'Hello.' }), '### quellbot\n\nHello.');
   assert.equal(renderComment({ body: 'Hello.', footer: advisoryFooter() }), '### quellbot\n\nHello.\n\n<sub>quellbot · advisory.</sub>');
-  assert.equal(renderComment({ heading: 'quellbot review', body: 'Nothing.', marker: '<!-- m -->' }), '### quellbot review\n\nNothing.\n<!-- m -->');
-  assert.equal(renderComment({ heading: null, body: 'An answer.', footer: advisoryFooter('m1') }), 'An answer.\n\n<sub>quellbot · advisory · model `m1`.</sub>');
+  assert.equal(
+    renderComment({ heading: 'quellbot review', body: 'Nothing.', marker: '<!-- m -->' }),
+    '### quellbot review\n\nNothing.\n<!-- m -->',
+  );
+  assert.equal(
+    renderComment({ heading: null, body: 'An answer.', footer: advisoryFooter('m1') }),
+    'An answer.\n\n<sub>quellbot · advisory · model `m1`.</sub>',
+  );
 });
 
 test('activity cost: the CLI cost wins, rounds up, and never over-counts a float', () => {

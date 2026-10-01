@@ -13,7 +13,12 @@ import { readCappedBody, BodyTooLarge } from '../src/http/body.ts';
 /** A limiter on a clock the test moves by hand, so no test ever sleeps. */
 function atClock() {
   let now = 1_000_000;
-  return { limiter: new RateLimiter(() => now), advance: (ms: number) => { now += ms; } };
+  return {
+    limiter: new RateLimiter(() => now),
+    advance: (ms: number) => {
+      now += ms;
+    },
+  };
 }
 
 test('rate limit: a burst up to the capacity passes, the next request is refused', () => {
@@ -123,8 +128,12 @@ function bodyReq(chunks: string[]): IncomingMessage {
   let destroyed = false;
   const req = {
     headers: {},
-    destroy() { destroyed = true; },
-    get destroyed() { return destroyed; },
+    destroy() {
+      destroyed = true;
+    },
+    get destroyed() {
+      return destroyed;
+    },
     async *[Symbol.asyncIterator]() {
       for (const c of chunks) {
         if (destroyed) return;
@@ -144,12 +153,15 @@ test('body cap: an oversized body is refused mid-stream, not after buffering it 
   // Ten 1KB chunks against a 2KB cap: the reader must give up around the third,
   // not allocate all 10KB and only then complain.
   const req = bodyReq(Array.from({ length: 10 }, () => 'x'.repeat(1024)));
-  await assert.rejects(() => readCappedBody(req, 2048), (e: Error) => e instanceof BodyTooLarge);
+  await assert.rejects(
+    () => readCappedBody(req, 2048),
+    (e: Error) => e instanceof BodyTooLarge,
+  );
   assert.equal((req as unknown as { destroyed: boolean }).destroyed, true, 'the socket is torn down, not left to keep receiving');
 });
 
 test('clientIp: CF-Connecting-IP is a client-supplied string and never counts', () => {
-  const req = (h: Record<string, string>) => ({ headers: h, socket: { remoteAddress: '10.0.0.1' } } as unknown as IncomingMessage);
+  const req = (h: Record<string, string>) => ({ headers: h, socket: { remoteAddress: '10.0.0.1' } }) as unknown as IncomingMessage;
   assert.equal(clientIp(req({ 'fly-client-ip': '172.64.0.9', 'cf-connecting-ip': '203.0.113.7' }), true), '172.64.0.9');
   assert.equal(clientIp(req({ 'cf-connecting-ip': '203.0.113.7' }), true), '10.0.0.1');
   assert.equal(clientIp(req({ 'cf-connecting-ip': '203.0.113.7' }), false), '10.0.0.1');

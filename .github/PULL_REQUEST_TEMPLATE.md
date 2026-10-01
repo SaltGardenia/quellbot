@@ -8,7 +8,7 @@
 
 ## Checklist
 
-- [ ] `pnpm test` and `pnpm check` pass.
+- [ ] `pnpm test`, `pnpm check` and `pnpm lint` pass.
 - [ ] New or changed behaviour has a test.
 - [ ] Docs, the README or `.env.example` are updated if users see or configure this change.
 - [ ] One concern only; no unrelated changes.

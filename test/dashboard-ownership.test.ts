@@ -51,8 +51,16 @@ function fakeRes(): ServerResponse & { statusCode: number; ended: boolean; body:
     ended: false,
     body: '',
     headersSent: false,
-    writeHead(status: number) { this.statusCode = status; this.headersSent = true; return this; },
-    end(chunk?: string) { if (chunk) this.body += chunk; this.ended = true; return this; },
+    writeHead(status: number) {
+      this.statusCode = status;
+      this.headersSent = true;
+      return this;
+    },
+    end(chunk?: string) {
+      if (chunk) this.body += chunk;
+      this.ended = true;
+      return this;
+    },
   };
   return res as unknown as ServerResponse & { statusCode: number; ended: boolean; body: string };
 }
@@ -131,5 +139,8 @@ test('GET /app/repositories: the repo list stays scrollable past the .card.p0 ov
   const repolistSelector = repolist[1] ?? '';
   const hasId = repolistSelector.includes('#repolist');
   const classCount = (repolistSelector.match(/\./g) || []).length;
-  assert.ok(hasId || classCount >= 2, `repo list scroll rule "${repolistSelector}" must be at least as specific as ".card.p0" or it gets overridden`);
+  assert.ok(
+    hasId || classCount >= 2,
+    `repo list scroll rule "${repolistSelector}" must be at least as specific as ".card.p0" or it gets overridden`,
+  );
 });

@@ -61,7 +61,8 @@ export interface CodexModelCredential {
 // list never goes stale as OpenAI ships new models. A ChatGPT subscription token
 // cannot list the platform catalog at all (that needs a platform API key), so
 // those accounts just use "Codex default" and codex picks the current model.
-const CODEX_EXCLUDE = /embedding|whisper|tts|dall-?e|moderation|audio|image|realtime|transcribe|davinci|babbage|ada|curie|-instruct|guardrail|omni-moderation|text-|computer-use/i;
+const CODEX_EXCLUDE =
+  /embedding|whisper|tts|dall-?e|moderation|audio|image|realtime|transcribe|davinci|babbage|ada|curie|-instruct|guardrail|omni-moderation|text-|computer-use/i;
 
 /**
  * The live OpenAI model list for the codex dropdown (empty for ChatGPT tokens

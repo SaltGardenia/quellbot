@@ -1,6 +1,6 @@
 # quellbot control plane. Runs the node:http server (console, webhooks, runner
-# callbacks) directly from TypeScript via Node's native transform, no build
-# step. All secrets come from the environment (Fly secrets), never the image.
+# callbacks) directly from TypeScript, which Node runs by stripping the types:
+# no build step. All secrets come from the environment (Fly secrets), never the image.
 #
 # This image never runs a model or an agent CLI: that happens on runners, from
 # the separate image in sandbox/. So it ships neither the Claude Code CLI nor
@@ -31,4 +31,4 @@ EXPOSE 8080
 # stays owned by root, so a compromised process cannot rewrite its own code.
 USER node
 
-CMD ["node", "--experimental-transform-types", "src/server/main.ts"]
+CMD ["node", "src/server/main.ts"]

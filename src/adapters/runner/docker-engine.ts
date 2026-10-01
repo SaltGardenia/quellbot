@@ -27,8 +27,11 @@ export function dockerEndpoint(dockerHost: string | undefined): DockerEndpoint {
 
 /** A non-2xx answer from the daemon. `status` lets callers treat 404 or 409 as expected. */
 export class DockerApiError extends Error {
-  constructor(readonly status: number, message: string) {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
     super(message);
+    this.status = status;
   }
 }
 
@@ -38,21 +41,28 @@ export interface DockerResponse {
 }
 
 export class DockerEngine {
-  constructor(private readonly endpoint: DockerEndpoint) {}
+  private readonly endpoint: DockerEndpoint;
+
+  constructor(endpoint: DockerEndpoint) {
+    this.endpoint = endpoint;
+  }
 
   /** Open a request and hand back the response as it starts arriving. */
   private open(method: string, path: string, body?: unknown, timeoutMs?: number): Promise<IncomingMessage> {
     const payload = body === undefined ? undefined : JSON.stringify(body);
     return new Promise((resolve, reject) => {
-      const req = request({
-        ...this.endpoint,
-        method,
-        path,
-        headers: {
-          Host: 'docker',
-          ...(payload !== undefined ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {}),
+      const req = request(
+        {
+          ...this.endpoint,
+          method,
+          path,
+          headers: {
+            Host: 'docker',
+            ...(payload !== undefined ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {}),
+          },
         },
-      }, resolve);
+        resolve,
+      );
       req.on('error', reject);
       if (timeoutMs !== undefined) {
         const timer = setTimeout(() => req.destroy(new Error(`docker ${method} ${path.split('?')[0]} timed out`)), timeoutMs);
@@ -76,7 +86,11 @@ export class DockerEngine {
     const res = await this.call(method, path, body, timeoutMs);
     if (res.status < 200 || res.status >= 300) {
       let message = res.body.slice(0, 300);
-      try { message = String((JSON.parse(res.body) as { message?: unknown }).message ?? message); } catch { /* not JSON */ }
+      try {
+        message = String((JSON.parse(res.body) as { message?: unknown }).message ?? message);
+      } catch {
+        /* not JSON */
+      }
       throw new DockerApiError(res.status, `docker ${method} ${path.split('?')[0]} -> ${res.status}: ${message.slice(0, 300)}`);
     }
     return (res.body ? JSON.parse(res.body) : {}) as T;

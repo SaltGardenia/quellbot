@@ -50,8 +50,10 @@ export class GrantStore<T> {
   private readonly grants: Grant<T>[] = [];
   private readonly maxUses: number;
   private readonly now: () => number;
+  private readonly opts: GrantOptions;
 
-  constructor(private readonly opts: GrantOptions) {
+  constructor(opts: GrantOptions) {
+    this.opts = opts;
     this.maxUses = opts.maxUses ?? 1;
     this.now = opts.now ?? (() => Date.now());
   }

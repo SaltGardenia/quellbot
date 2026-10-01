@@ -40,23 +40,30 @@ async function checkInstall(deps: InstallStatusDeps, login: string): Promise<Ins
   try {
     const installs = await listInstallations(github.appJwt());
     const mine = installs.find((i) => i.account.login.toLowerCase() === login.toLowerCase());
-    if (!mine) return { installed: false, detail: `The App isn't installed on @${login} yet. Click Install above. Note: quellbot currently binds to the account you sign in as; team/org installs are not yet reflected here.` };
+    if (!mine)
+      return {
+        installed: false,
+        detail: `The App isn't installed on @${login} yet. Click Install above. Note: quellbot currently binds to the account you sign in as; team/org installs are not yet reflected here.`,
+      };
     tenant.linkInstallation(mine.id, login);
     const token = await github.installationToken(mine.id);
     const repos = await listInstallationRepos(token).catch(() => ({ repositories: [] }));
     // Order like GitHub: most recently pushed first, name as a stable tiebreak.
     const ordered = repos.repositories
       .slice()
-      .sort((a, b) => (Date.parse(b.pushed_at ?? '') || 0) - (Date.parse(a.pushed_at ?? '') || 0) || a.full_name.localeCompare(b.full_name));
+      .sort(
+        (a, b) => (Date.parse(b.pushed_at ?? '') || 0) - (Date.parse(a.pushed_at ?? '') || 0) || a.full_name.localeCompare(b.full_name),
+      );
     const names = ordered.map((r) => r.full_name);
     return {
       installed: true,
       repoCount: names.length,
       repos: names,
       privateRepos: ordered.filter((r) => r.private).map((r) => r.full_name.toLowerCase()),
-      detail: mine.repository_selection === 'all'
-        ? `Installed on @${login} with access to all repositories.`
-        : `Installed on @${login} · ${names.length} repo${names.length === 1 ? '' : 's'}: ${names.slice(0, 6).join(', ')}${names.length > 6 ? '…' : ''}`,
+      detail:
+        mine.repository_selection === 'all'
+          ? `Installed on @${login} with access to all repositories.`
+          : `Installed on @${login} · ${names.length} repo${names.length === 1 ? '' : 's'}: ${names.slice(0, 6).join(', ')}${names.length > 6 ? '…' : ''}`,
     };
   } catch (err) {
     return { installed: false, detail: `Could not check installation: ${(err as Error).message.slice(0, 120)}` };
@@ -71,7 +78,9 @@ async function checkInstall(deps: InstallStatusDeps, login: string): Promise<Ins
  * limit) means "we did not find out", which leaves the stored state alone: a
  * pull request genuinely waiting on someone is never hidden by a failed lookup.
  */
-export function createPrStateLookup(clients: InstallationClients): (pr: { installationId: bigint; repo: string; prNumber: number }) => Promise<PrState | null> {
+export function createPrStateLookup(
+  clients: InstallationClients,
+): (pr: { installationId: bigint; repo: string; prNumber: number }) => Promise<PrState | null> {
   return async (pr) => {
     if (!clients.configured) return null;
     const [owner, repo] = pr.repo.split('/');

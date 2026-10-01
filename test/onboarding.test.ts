@@ -10,7 +10,11 @@ import { ZERO_COUNTS } from '../src/domain/feed.ts';
 
 test('setup: a fresh account sees the guided steps, install first, later steps gated', async () => {
   const res = fakeRes();
-  await handleDashboard(fakeReq('GET', '/app/setup', { login: 'newbie' }), res, makeDeps(withAccount('newbie'), { install: { installed: false, repos: [], detail: '' } }));
+  await handleDashboard(
+    fakeReq('GET', '/app/setup', { login: 'newbie' }),
+    res,
+    makeDeps(withAccount('newbie'), { install: { installed: false, repos: [], detail: '' } }),
+  );
   assert.equal(res.statusCode, 200);
   assert.ok(res.body.includes('Get started'));
   assert.ok(res.body.includes('Install on GitHub')); // step 1 is the active one
@@ -21,7 +25,11 @@ test('setup: steps read done from live state, and the Fly step offers both lanes
   const tenant = withAccount('mid');
   tenant.setAccountCredential('mid', 'anthropic_api_key', 'sk-ant-test');
   const res = fakeRes();
-  await handleDashboard(fakeReq('GET', '/app/setup', { login: 'mid' }), res, makeDeps(tenant, { install: { installed: true, repos: ['a/b', 'a/c'], detail: '' } }));
+  await handleDashboard(
+    fakeReq('GET', '/app/setup', { login: 'mid' }),
+    res,
+    makeDeps(tenant, { install: { installed: true, repos: ['a/b', 'a/c'], detail: '' } }),
+  );
   assert.ok(res.body.includes('2 repositories connected'));
   assert.ok(res.body.includes('Claude connected'));
   // The now-active Fly step carries the browser path and the CLI path.
@@ -58,7 +66,11 @@ test('setup: an account on the deployment runner is not asked to connect its own
 test('setup: a Docker deployment names its runner and asks nobody to connect Fly', async () => {
   const tenant = withAccount('solo');
   tenant.setAccountCredential('solo', 'anthropic_api_key', 'sk-ant-test');
-  const deps = { ...makeDeps(tenant, { install: { installed: true, repos: ['a/b'], detail: '' } }), deploymentRunner: true, runnerBackend: 'docker' };
+  const deps = {
+    ...makeDeps(tenant, { install: { installed: true, repos: ['a/b'], detail: '' } }),
+    deploymentRunner: true,
+    runnerBackend: 'docker',
+  };
 
   const setup = fakeRes();
   await handleDashboard(fakeReq('GET', '/app/setup', { login: 'solo' }), setup, deps);

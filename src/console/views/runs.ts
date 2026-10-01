@@ -1,4 +1,4 @@
-import type { InstallStatus, RunRow, RunsPage, RunsQuery, Snapshot } from '../types.ts';
+import type { InstallStatus, RunRow, RunsPage, RunsQuery } from '../types.ts';
 import { FEED_FILTERS, FEED_FILTER_LABELS, asFeedFilter } from '../../domain/feed.ts';
 import { dur, escapeAttr, escapeHtml, humanCount, money, rel, utcDay } from '../format.ts';
 import { isLive, pill, rowHref, statusMeta, statusTone } from '../components.ts';
@@ -47,7 +47,7 @@ function runsHref(query: RunsQuery, stack: string[], before: string | null): str
  * bounded page at a time. The chip counts come from the same narrowing as the
  * rows, so what a chip promises is what clicking it shows.
  */
-export function viewRuns(snap: Snapshot, page: RunsPage, query: RunsQuery, inst: InstallStatus, url: URL): string {
+export function viewRuns(page: RunsPage, query: RunsQuery, inst: InstallStatus, url: URL): string {
   const chips = FEED_FILTERS.map((id) => {
     const n = page.counts[id];
     // A bucket with nothing in it is noise, unless it is "All" or the one the
@@ -74,23 +74,27 @@ export function viewRuns(snap: Snapshot, page: RunsPage, query: RunsQuery, inst:
     : '';
 
   const body = page.rows.length
-    ? dayGroups(page.rows).map(([day, list]) => `<div class="dayk kick">${day}</div>${list.map((r) => streamCard(r, snap)).join('')}`).join('')
+    ? dayGroups(page.rows)
+        .map(([day, list]) => `<div class="dayk kick">${day}</div>${list.map((r) => streamCard(r)).join('')}`)
+        .join('')
     : `<div class="card"><div class="empty">${emptyBody(page, query)}</div></div>`;
 
   // Both bounds matter: the stack comes straight off the URL, and it is written
   // back into every link on the page.
-  const stack = url.searchParams.getAll('p').filter((c) => c.length <= 200).slice(-CURSOR_STACK_MAX);
+  const stack = url.searchParams
+    .getAll('p')
+    .filter((c) => c.length <= 200)
+    .slice(-CURSOR_STACK_MAX);
   const newerTo = query.before ? runsHref(query, stack.slice(0, -1), stack[stack.length - 1] ?? null) : null;
-  const olderTo = page.next
-    ? runsHref(query, query.before ? [...stack, query.before].slice(-CURSOR_STACK_MAX) : stack, page.next)
-    : null;
-  const pager = newerTo || olderTo
-    ? `<div class="streampager">
+  const olderTo = page.next ? runsHref(query, query.before ? [...stack, query.before].slice(-CURSOR_STACK_MAX) : stack, page.next) : null;
+  const pager =
+    newerTo || olderTo
+      ? `<div class="streampager">
         <a class="btn btns sm${newerTo ? '' : ' off'}" href="${escapeAttr(newerTo ?? '/app/runs')}"${newerTo ? '' : ' aria-hidden="true" tabindex="-1"'}>&larr; Newer</a>
         <span class="pgnote dim sm">${page.rows.length ? `Page ${stack.length + (query.before ? 1 : 0) + 1} &middot; ${humanCount(page.counts[query.filter], 'run')}` : ''}</span>
         <a class="btn btns sm${olderTo ? '' : ' off'}" href="${escapeAttr(olderTo ?? '/app/runs')}"${olderTo ? '' : ' aria-hidden="true" tabindex="-1"'}>Older &rarr;</a>
       </div>`
-    : '';
+      : '';
 
   return `${searchNote(query)}<div class="streamtools"><div class="chips">${chips}</div>${picker}</div><div class="stream">${body}</div>${pager}`;
 }
@@ -134,15 +138,17 @@ function dayGroups(rows: readonly RunRow[]): Array<[string, RunRow[]]> {
   for (const r of rows) {
     const k = dayKey(r.createdAt);
     const g = groups[groups.length - 1];
-    if (g && g[0] === k) g[1].push(r); else groups.push([k, [r]]);
+    if (g && g[0] === k) g[1].push(r);
+    else groups.push([k, [r]]);
   }
   return groups;
 }
 
-function streamCard(r: RunRow, snap: Snapshot): string {
+function streamCard(r: RunRow): string {
   const fix = !r.kind || r.kind === 'hotfix';
   const href = rowHref(r);
-  const kind = ({ review: 'Review', ci_triage: 'CI triage', reply: 'Reply', hotfix: 'Hotfix' } as Record<string, string>)[r.kind ?? ''] ?? 'Fix';
+  const kind =
+    ({ review: 'Review', ci_triage: 'CI triage', reply: 'Reply', hotfix: 'Hotfix' } as Record<string, string>)[r.kind ?? ''] ?? 'Fix';
   const ref = r.issue ? `${escapeHtml(r.repo)}#${r.issue}` : escapeHtml(r.repo);
   const title = escapeHtml(r.title || 'Run ' + r.id.slice(0, 8));
   const live = isLive(r.status);
@@ -152,11 +158,21 @@ function streamCard(r: RunRow, snap: Snapshot): string {
     mid = stageStrip(r.status);
     const tail = r.prNumber
       ? `<span class="acc">Pull request #${r.prNumber} ↗</span>`
-      : live ? `<span class="faint">${r.subPhase ? escapeHtml(r.subPhase) : 'alive'} ${dur(r.createdAt, null)}</span>`
-      : statusTone(r.status) === 'bad' ? `<span class="bad">${escapeHtml(statusMeta(r.status).label)}</span>` : '';
+      : live
+        ? `<span class="faint">${r.subPhase ? escapeHtml(r.subPhase) : 'alive'} ${dur(r.createdAt, null)}</span>`
+        : statusTone(r.status) === 'bad'
+          ? `<span class="bad">${escapeHtml(statusMeta(r.status).label)}</span>`
+          : '';
     foot = `<span class="dim">${escapeHtml(r.model.replace('claude-', ''))}</span><span class="dim">${money(r.costCents)}</span>${r.finishedAt ? `<span class="dim">${dur(r.createdAt, r.finishedAt)}</span>` : ''}<span class="grow"></span>${tail}`;
   } else {
-    const where = r.kind === 'review' ? 'posted as a PR review · advisory' : r.kind === 'ci_triage' ? 'comment on the failing check' : r.kind === 'reply' ? 'reply on the thread' : '';
+    const where =
+      r.kind === 'review'
+        ? 'posted as a PR review · advisory'
+        : r.kind === 'ci_triage'
+          ? 'comment on the failing check'
+          : r.kind === 'reply'
+            ? 'reply on the thread'
+            : '';
     foot = `<span class="dim">${where}</span>${r.costCents ? `<span class="dim">${money(r.costCents)}</span>` : ''}<span class="grow"></span>${r.url ? '<span class="acc">Open on GitHub ↗</span>' : ''}`;
   }
   return `<a href="${href}" class="card scard${live ? ' live' : ''}">
@@ -175,11 +191,25 @@ function stageStrip(status: string): string {
   const tone = statusTone(status);
   let stage = STAGE[status];
   if (stage === undefined) stage = status === 'policy_blocked' ? 2 : 1; // terminal failures stop mid-pipeline
-  return `<div class="stages">${names.map((n, i) => {
-    let cls = '', glyph = '';
-    if (i < stage) { cls = 'done'; glyph = '✓'; }
-    else if (i === stage) { if (live) cls = 'now'; else if (tone === 'bad') { cls = 'stop'; glyph = '!'; } else if (status === 'no_fix') { cls = 'done'; glyph = '✓'; } }
-    const sep = i < names.length - 1 ? `<span class="stg-sep${i < stage ? ' done' : ''}"></span>` : '';
-    return `<span class="stg ${cls}"><i>${glyph}</i>${n}</span>${sep}`;
-  }).join('')}</div>`;
+  return `<div class="stages">${names
+    .map((n, i) => {
+      let cls = '',
+        glyph = '';
+      if (i < stage) {
+        cls = 'done';
+        glyph = '✓';
+      } else if (i === stage) {
+        if (live) cls = 'now';
+        else if (tone === 'bad') {
+          cls = 'stop';
+          glyph = '!';
+        } else if (status === 'no_fix') {
+          cls = 'done';
+          glyph = '✓';
+        }
+      }
+      const sep = i < names.length - 1 ? `<span class="stg-sep${i < stage ? ' done' : ''}"></span>` : '';
+      return `<span class="stg ${cls}"><i>${glyph}</i>${n}</span>${sep}`;
+    })
+    .join('')}</div>`;
 }

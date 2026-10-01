@@ -1,13 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import {
-  PAGE_PATH,
-  defaultAt,
-  readSchema,
-  renderConfigReference,
-  schemaLeaves,
-} from '../scripts/docs-config-reference.ts';
+import { PAGE_PATH, defaultAt, readSchema, renderConfigReference, schemaLeaves } from '../scripts/docs-config-reference.ts';
 import { DEFAULT_CONFIG } from '../src/config/schema.ts';
 
 test('docs: the quellbot.yml reference page matches its sources', () => {
@@ -27,9 +21,14 @@ function configLeaves(value: unknown, prefix = ''): string[] {
 
 test('docs: the JSON Schema documents every setting the server has, and no more', () => {
   const schema = readSchema();
-  const current = schemaLeaves(schema).filter(([, n]) => !n.deprecated).map(([p]) => p).sort();
+  const current = schemaLeaves(schema)
+    .filter(([, n]) => !n.deprecated)
+    .map(([p]) => p)
+    .sort();
   // run.budgetCents is still parsed for old files, but the schema marks it retired.
-  const server = configLeaves(DEFAULT_CONFIG).filter((p) => p !== 'run.budgetCents').sort();
+  const server = configLeaves(DEFAULT_CONFIG)
+    .filter((p) => p !== 'run.budgetCents')
+    .sort();
   assert.deepEqual(current, server);
 });
 

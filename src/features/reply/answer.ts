@@ -25,8 +25,12 @@ export interface ReplyContext {
  * checked, so it cannot instruct the model.
  */
 export function replyUserPrompt(ctx: ReplyContext): string {
-  const conv = ctx.conventions ? `PROJECT CONVENTIONS (from the repository):\n${fence('conventions', ctx.conventions.slice(0, 6000))}\n\n` : '';
-  const thread = ctx.thread ? `\n\nThe conversation so far in this thread (oldest first):\n${fence('thread', ctx.thread.slice(0, 24000))}` : '';
+  const conv = ctx.conventions
+    ? `PROJECT CONVENTIONS (from the repository):\n${fence('conventions', ctx.conventions.slice(0, 6000))}\n\n`
+    : '';
+  const thread = ctx.thread
+    ? `\n\nThe conversation so far in this thread (oldest first):\n${fence('thread', ctx.thread.slice(0, 24000))}`
+    : '';
   return `${conv}${prTextSections(ctx.title, ctx.body)}Unified diff:\n${fence('diff', ctx.diff.slice(0, 110000))}${thread}\n\nThe latest comment to respond to:\n${fence('comment', ctx.question)}`;
 }
 

@@ -2,7 +2,7 @@
  * Benchmark quellbot's PR reviewer on AACR-Bench (Alibaba, 200 real PRs, 10
  * languages, 1,505 expert-verified review comments).
  *
- *   node --experimental-transform-types scripts/bench/aacr.ts [options]
+ *   node scripts/bench/aacr.ts [options]
  *
  * For each sampled PR it rebuilds what quellbot's reviewer would see in
  * production (the PR title and body, the diff in the same framing, the linked
@@ -31,7 +31,7 @@
  */
 import { spawn, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { reviewDiff, type Finding, type ReviewExtras } from '../../src/features/review/analyze.ts';
@@ -116,15 +116,26 @@ async function loadDataset(): Promise<BenchPr[]> {
       const m = r.pr_url.match(/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/);
       if (!m) continue;
       pr = {
-        url: r.pr_url, repo: m[1]!, number: Number(m[2]), language: r.project_main_language,
-        base: r.pr_source_commit, head: r.pr_target_commit, changedLines: r.pr_change_line_count, references: [],
+        url: r.pr_url,
+        repo: m[1]!,
+        number: Number(m[2]),
+        language: r.project_main_language,
+        base: r.pr_source_commit,
+        head: r.pr_target_commit,
+        changedLines: r.pr_change_line_count,
+        references: [],
       };
       prs.set(r.pr_url, pr);
     }
     if (r.label === 1 && r.note?.trim() && r.path) {
       pr.references.push({
-        note: r.note.trim(), path: r.path.trim(), side: r.side ?? null,
-        fromLine: r.from_line, toLine: r.to_line, category: r.category, context: r.context,
+        note: r.note.trim(),
+        path: r.path.trim(),
+        side: r.side ?? null,
+        fromLine: r.from_line,
+        toLine: r.to_line,
+        category: r.category,
+        context: r.context,
       });
     }
   }
@@ -165,12 +176,20 @@ function stratifiedSample(prs: BenchPr[], n: number, s: number): BenchPr[] {
 
 let ghToken = process.env['GITHUB_TOKEN'] ?? '';
 if (!ghToken) {
-  try { ghToken = execFileSync('gh', ['auth', 'token'], { encoding: 'utf8' }).trim(); } catch { /* unauthenticated is rate limited, but works */ }
+  try {
+    ghToken = execFileSync('gh', ['auth', 'token'], { encoding: 'utf8' }).trim();
+  } catch {
+    /* unauthenticated is rate limited, but works */
+  }
 }
 
 async function gh<T>(path: string): Promise<T> {
   const res = await fetch(`https://api.github.com/${path}`, {
-    headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'quellbot-bench', ...(ghToken ? { Authorization: `Bearer ${ghToken}` } : {}) },
+    headers: {
+      Accept: 'application/vnd.github+json',
+      'User-Agent': 'quellbot-bench',
+      ...(ghToken ? { Authorization: `Bearer ${ghToken}` } : {}),
+    },
   });
   if (!res.ok) throw new Error(`GitHub ${path}: HTTP ${res.status}`);
   return (await res.json()) as T;
@@ -178,14 +197,22 @@ async function gh<T>(path: string): Promise<T> {
 
 async function fileText(repo: string, path: string, ref: string): Promise<string | null> {
   try {
-    const f = await gh<{ content?: string; encoding?: string }>(`repos/${repo}/contents/${encodeURIComponent(path).replaceAll('%2F', '/')}?ref=${ref}`);
+    const f = await gh<{ content?: string; encoding?: string }>(
+      `repos/${repo}/contents/${encodeURIComponent(path).replaceAll('%2F', '/')}?ref=${ref}`,
+    );
     return f.content && f.encoding === 'base64' ? Buffer.from(f.content, 'base64').toString('utf8') : null;
   } catch {
     return null;
   }
 }
 
-interface PrFile { filename: string; status: string; additions: number; deletions: number; patch?: string }
+interface PrFile {
+  filename: string;
+  status: string;
+  additions: number;
+  deletions: number;
+  patch?: string;
+}
 
 /**
  * Everything the production review path hands reviewDiff, rebuilt for a
@@ -194,7 +221,9 @@ interface PrFile { filename: string; status: string; additions: number; deletion
  * and the CI section is left out: CI status at a historical commit is not
  * available.
  */
-async function buildInput(pr: BenchPr): Promise<{ title: string; body: string; diff: string; conventions?: string; extras: ReviewExtras; files: number }> {
+async function buildInput(
+  pr: BenchPr,
+): Promise<{ title: string; body: string; diff: string; conventions?: string; extras: ReviewExtras; files: number }> {
   const meta = await gh<{ title: string; body: string | null }>(`repos/${pr.repo}/pulls/${pr.number}`);
   const cmp = await gh<{ files?: PrFile[] }>(`repos/${pr.repo}/compare/${pr.base}...${pr.head}`);
   const files = cmp.files ?? [];
@@ -203,13 +232,35 @@ async function buildInput(pr: BenchPr): Promise<{ title: string; body: string; d
   // the linked issue, and whole files at the reviewed commit for small PRs.
   const reader = {
     getIssue: async (_repoId: bigint, n: number) => {
-      const iss = await gh<{ number: number; title: string; body: string | null; state: 'open' | 'closed'; user?: { login?: string }; pull_request?: unknown }>(`repos/${pr.repo}/issues/${n}`).catch(() => null);
-      return iss ? { number: iss.number, title: iss.title, body: iss.body, authorLogin: iss.user?.login ?? '', state: iss.state, isPullRequest: iss.pull_request != null } : null;
+      const iss = await gh<{
+        number: number;
+        title: string;
+        body: string | null;
+        state: 'open' | 'closed';
+        user?: { login?: string };
+        pull_request?: unknown;
+      }>(`repos/${pr.repo}/issues/${n}`).catch(() => null);
+      return iss
+        ? {
+            number: iss.number,
+            title: iss.title,
+            body: iss.body,
+            authorLogin: iss.user?.login ?? '',
+            state: iss.state,
+            isPullRequest: iss.pull_request != null,
+          }
+        : null;
     },
     getFileText: (path: string, ref?: string) => fileText(pr.repo, path, ref ?? pr.head),
   };
   const additions = files.reduce((a, f) => a + f.additions, 0);
-  const extras = await buildReviewExtras(reader, { body: meta.body, head: { ref: pr.head }, additions }, files, DEFAULT_CONFIG.review, false);
+  const extras = await buildReviewExtras(
+    reader,
+    { body: meta.body, head: { ref: pr.head }, additions },
+    files,
+    DEFAULT_CONFIG.review,
+    false,
+  );
   const conventions = await loadConventions({ getFileText: (p, ref) => fileText(pr.repo, p, ref ?? pr.base) }, pr.base);
   return { title: meta.title, body: meta.body ?? '', diff, ...(conventions ? { conventions } : {}), extras, files: files.length };
 }
@@ -222,7 +273,12 @@ const emptyDir = mkdtempSync(join(tmpdir(), 'quellbot-aacr-cwd-'));
 /** Set once the CLI reports a usage or rate limit; no new PR starts after that. */
 let limitHit = '';
 
-interface ClaudeOut { text: string; inputTokens: number; outputTokens: number; costUsd: number }
+interface ClaudeOut {
+  text: string;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+}
 
 /**
  * One `claude -p` call. The flags are the sandbox's prompt mode (output JSON,
@@ -230,11 +286,26 @@ interface ClaudeOut { text: string; inputTokens: number; outputTokens: number; c
  * Claude Code's own). Locally we also skip the developer's settings, MCP
  * servers and CLAUDE.md files so they cannot leak into the review.
  */
-function claude(modelId: string, userPrompt: string, system: { append?: string; replace?: string }, timeoutMs = 15 * 60_000): Promise<ClaudeOut | null> {
+function claude(
+  modelId: string,
+  userPrompt: string,
+  system: { append?: string; replace?: string },
+  timeoutMs = 15 * 60_000,
+): Promise<ClaudeOut | null> {
   const args = [
-    '-p', '--output-format', 'json', '--model', modelId, '--max-turns', '12',
-    '--disallowedTools', 'Bash,Read,Edit,Write,Glob,Grep,WebFetch,WebSearch,Task,TodoWrite,NotebookEdit',
-    '--setting-sources', '', '--strict-mcp-config', '--no-session-persistence',
+    '-p',
+    '--output-format',
+    'json',
+    '--model',
+    modelId,
+    '--max-turns',
+    '12',
+    '--disallowedTools',
+    'Bash,Read,Edit,Write,Glob,Grep,WebFetch,WebSearch,Task,TodoWrite,NotebookEdit',
+    '--setting-sources',
+    '',
+    '--strict-mcp-config',
+    '--no-session-persistence',
     ...(system.append ? ['--append-system-prompt', system.append] : []),
     ...(system.replace ? ['--system-prompt', system.replace] : []),
   ];
@@ -247,10 +318,18 @@ function claude(modelId: string, userPrompt: string, system: { append?: string; 
     child.stderr.on('data', (d) => (err += d));
     child.on('close', () => {
       clearTimeout(timer);
-      let j: { subtype?: string; is_error?: boolean; result?: unknown; total_cost_usd?: number; usage?: Record<string, number> } | null = null;
-      try { j = JSON.parse(out); } catch { /* not JSON: handled below */ }
+      let j: { subtype?: string; is_error?: boolean; result?: unknown; total_cost_usd?: number; usage?: Record<string, number> } | null =
+        null;
+      try {
+        j = JSON.parse(out);
+      } catch {
+        /* not JSON: handled below */
+      }
       const text = typeof j?.result === 'string' ? j.result : '';
-      if (/usage limit|rate limit|limit reached|hit your limit|out of extra usage/i.test(`${text} ${err} ${j ? '' : out}`) && (!j || j.is_error)) {
+      if (
+        /usage limit|rate limit|limit reached|hit your limit|out of extra usage/i.test(`${text} ${err} ${j ? '' : out}`) &&
+        (!j || j.is_error)
+      ) {
         limitHit ||= (text || err || out).slice(0, 200);
         return resolve(null);
       }
@@ -306,14 +385,31 @@ async function reviewPr(pr: BenchPr): Promise<void> {
     acc.costUsd += r.costUsd;
     return { text: r.text, usage: { inputTokens: r.inputTokens, outputTokens: r.outputTokens }, costUsd: r.costUsd };
   };
-  const review = await reviewDiff({ kind: 'claude_oauth_token', secret: '' }, model, {
-    title: input.title, body: input.body, diff: input.diff, ...(input.conventions ? { conventions: input.conventions } : {}),
-  }, run, input.extras);
+  const review = await reviewDiff(
+    { kind: 'claude_oauth_token', secret: '' },
+    model,
+    {
+      title: input.title,
+      body: input.body,
+      diff: input.diff,
+      ...(input.conventions ? { conventions: input.conventions } : {}),
+    },
+    run,
+    input.extras,
+  );
   if (limitHit) return; // a partial review is not a result; leave it for the next run
   const result: PrResult = {
-    url: pr.url, language: pr.language, changedLines: pr.changedLines, files: input.files, diffChars: input.diff.length,
-    model, ok: review !== null, findings: review?.findings ?? [], summary: review?.summary ?? '',
-    ...acc, wallSeconds: Math.round((Date.now() - t0) / 100) / 10,
+    url: pr.url,
+    language: pr.language,
+    changedLines: pr.changedLines,
+    files: input.files,
+    diffChars: input.diff.length,
+    model,
+    ok: review !== null,
+    findings: review?.findings ?? [],
+    summary: review?.summary ?? '',
+    ...acc,
+    wallSeconds: Math.round((Date.now() - t0) / 100) / 10,
   };
   writeFileSync(resultPath(pr), JSON.stringify(result, null, 2));
   console.log(`  done ${pr.url}: ${result.ok ? `${result.findings.length} findings` : 'FAILED'} in ${result.wallSeconds}s`);
@@ -327,7 +423,11 @@ async function reviewAll(prs: BenchPr[]): Promise<void> {
     while (next < todo.length && !limitHit) {
       const pr = todo[next++]!;
       console.log(`  start ${pr.url} (${pr.language}, ${pr.changedLines} lines)`);
-      try { await reviewPr(pr); } catch (e) { console.error(`  error on ${pr.url}: ${(e as Error).message}`); }
+      try {
+        await reviewPr(pr);
+      } catch (e) {
+        console.error(`  error on ${pr.url}: ${(e as Error).message}`);
+      }
     }
   };
   await Promise.all(Array.from({ length: Math.min(concurrency, todo.length) }, worker));
@@ -363,7 +463,15 @@ function toBenchComment(f: Finding): BenchComment | null {
   return { note: f.note, path: f.file, side: 'right', fromLine: from, toLine: to };
 }
 
-interface PrScore { url: string; language: string; expected: number; generated: number; lineMatches: number; semanticMatches: number; references: ScoredReference[] }
+interface PrScore {
+  url: string;
+  language: string;
+  expected: number;
+  generated: number;
+  lineMatches: number;
+  semanticMatches: number;
+  references: ScoredReference[];
+}
 
 async function scoreAll(prs: BenchPr[]): Promise<void> {
   const scores: PrScore[] = [];
@@ -379,14 +487,26 @@ async function scoreAll(prs: BenchPr[]): Promise<void> {
     const generated = res.findings.map(toBenchComment).filter((c): c is BenchComment => c !== null);
     const refs = await matchComments(pr.references, generated, judge, lineK);
     scores.push({
-      url: pr.url, language: pr.language, expected: refs.length, generated: generated.length,
-      lineMatches: refs.filter((r) => r.lineMatch).length, semanticMatches: refs.filter((r) => r.semanticMatch).length, references: refs,
+      url: pr.url,
+      language: pr.language,
+      expected: refs.length,
+      generated: generated.length,
+      lineMatches: refs.filter((r) => r.lineMatch).length,
+      semanticMatches: refs.filter((r) => r.semanticMatch).length,
+      references: refs,
     });
   }
-  const total = summarize(scores.reduce(
-    (a, s) => ({ expected: a.expected + s.expected, generated: a.generated + s.generated, lineMatches: a.lineMatches + s.lineMatches, semanticMatches: a.semanticMatches + s.semanticMatches }),
-    { expected: 0, generated: 0, lineMatches: 0, semanticMatches: 0 },
-  ));
+  const total = summarize(
+    scores.reduce(
+      (a, s) => ({
+        expected: a.expected + s.expected,
+        generated: a.generated + s.generated,
+        lineMatches: a.lineMatches + s.lineMatches,
+        semanticMatches: a.semanticMatches + s.semanticMatches,
+      }),
+      { expected: 0, generated: 0, lineMatches: 0, semanticMatches: 0 },
+    ),
+  );
   const n = results.length || 1;
   const avg = {
     wallSeconds: Math.round(results.reduce((a, r) => a + r.wallSeconds, 0) / n),
@@ -394,14 +514,27 @@ async function scoreAll(prs: BenchPr[]): Promise<void> {
     outputTokens: Math.round(results.reduce((a, r) => a + r.outputTokens, 0) / n),
     costUsd: Math.round((results.reduce((a, r) => a + r.costUsd, 0) / n) * 100) / 100,
   };
-  const summary = { model, judgeModel, lineK, sampled: prs.length, evaluated: results.length, failedReviews: failed, praiseExcluded: praise, ...total, avg, perPr: scores };
+  const summary = {
+    model,
+    judgeModel,
+    lineK,
+    sampled: prs.length,
+    evaluated: results.length,
+    failedReviews: failed,
+    praiseExcluded: praise,
+    ...total,
+    avg,
+    perPr: scores,
+  };
   writeFileSync(join(outDir, 'summary.json'), JSON.stringify(summary, null, 2));
 
   const pct = (x: number): string => `${(x * 100).toFixed(1)}%`;
   console.log(`\nAACR-Bench, ${results.length} PRs, reviewer ${model}, judge ${judgeModel}, line k=${lineK}`);
   console.log(`| Precision | Recall | F1 | Line precision | Line recall | Avg time | Avg tokens (in / out) |`);
   console.log(`| --- | --- | --- | --- | --- | --- | --- |`);
-  console.log(`| ${pct(total.precision)} (${total.semanticMatches}/${total.generated}) | ${pct(total.recall)} (${total.semanticMatches}/${total.expected}) | ${pct(total.f1)} | ${pct(total.linePrecision)} | ${pct(total.lineRecall)} | ${avg.wallSeconds}s | ${avg.inputTokens} / ${avg.outputTokens} |`);
+  console.log(
+    `| ${pct(total.precision)} (${total.semanticMatches}/${total.generated}) | ${pct(total.recall)} (${total.semanticMatches}/${total.expected}) | ${pct(total.f1)} | ${pct(total.linePrecision)} | ${pct(total.lineRecall)} | ${avg.wallSeconds}s | ${avg.inputTokens} / ${avg.outputTokens} |`,
+  );
   console.log(`\n${failed} review(s) failed, ${praise} praise note(s) excluded. Per-PR detail: ${join(outDir, 'summary.json')}`);
 }
 

@@ -66,10 +66,12 @@ export function shell(a: ShellArgs): string {
   const data = a.data?.length
     ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 20px;background:${PANEL2};border:1px solid ${LINE};border-radius:10px;">
     <tr><td style="padding:6px 16px;">${a.data
-      .map(([k, v]) => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+      .map(
+        ([k, v]) => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
         <td style="padding:8px 0;font-size:12.5px;color:${FAINT};white-space:nowrap;">${escapeHtml(k)}</td>
         <td align="right" style="padding:8px 0 8px 16px;font-family:${MONO};font-size:12.5px;color:${INK};">${v}</td>
-      </tr></table>`)
+      </tr></table>`,
+      )
       .join('')}</td></tr>
   </table>`
     : '';
@@ -90,9 +92,13 @@ export function shell(a: ShellArgs): string {
       ${a.body}
       ${data}
       ${progress}
-      ${a.cta ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 4px;"><tr><td style="background:${ACCENT};border-radius:8px;">
+      ${
+        a.cta
+          ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 4px;"><tr><td style="background:${ACCENT};border-radius:8px;">
         <a href="${escapeAttr(a.cta.url)}" style="display:inline-block;color:${ON_ACCENT};text-decoration:none;font-weight:700;font-size:13.5px;padding:12px 20px;">${escapeHtml(a.cta.label)}</a>
-      </td></tr></table>` : ''}
+      </td></tr></table>`
+          : ''
+      }
     </td></tr>
     <tr><td style="padding:26px 36px 34px;">
       <hr style="border:none;border-top:1px solid ${LINE};margin:0 0 16px;">
@@ -123,37 +129,38 @@ function escapeAttr(s: string): string {
  *  with no text part scores worse with spam filters and is unreadable in
  *  text-only clients. */
 export function toText(html: string): string {
-  return html
-    // Keep the destination: stripping tags first left "Finish setup" with no
-    // URL at all in the text alternative, so a text-only client got a CTA that
-    // went nowhere.
-    .replace(/<a\b[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi, (_m, href: string, label: string) => {
-      const clean = label.replace(/<[^>]+>/g, '').trim();
-      return clean && !clean.includes(href) ? `${clean} (${href})` : href;
-    })
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|tr|h1|table|div)>/gi, '\n')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/\n{3,}/g, '\n\n')
-    .split('\n')
-    .map((l) => l.trim())
-    .join('\n')
-    .trim();
+  return (
+    html
+      // Keep the destination: stripping tags first left "Finish setup" with no
+      // URL at all in the text alternative, so a text-only client got a CTA that
+      // went nowhere.
+      .replace(/<a\b[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi, (_m, href: string, label: string) => {
+        const clean = label.replace(/<[^>]+>/g, '').trim();
+        return clean && !clean.includes(href) ? `${clean} (${href})` : href;
+      })
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/(p|tr|h1|table|div)>/gi, '\n')
+      .replace(/<[^>]+>/g, '')
+      .replace(/&nbsp;/g, ' ')
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/\n{3,}/g, '\n\n')
+      .split('\n')
+      .map((l) => l.trim())
+      .join('\n')
+      .trim()
+  );
 }
 
 const FOOT_ACCOUNT = 'You are receiving this because your GitHub account signs in to this quellbot instance.';
 
 /** Health alerts. One template, keyed on what the user has to DO about it. */
-export function alertEmail(opts: {
-  kind: 'credential_invalid' | 'budget_cap_reached';
-  message: string;
-  consoleUrl: string;
-}): { subject: string; html: string } {
+export function alertEmail(opts: { kind: 'credential_invalid' | 'budget_cap_reached'; message: string; consoleUrl: string }): {
+  subject: string;
+  html: string;
+} {
   const dead = opts.kind === 'credential_invalid';
   if (dead) {
     return {
@@ -163,7 +170,9 @@ export function alertEmail(opts: {
         tone: 'bad',
         heading: 'Your model credential stopped working. Reconnect it to resume runs.',
         preheader: 'Runs are paused until you reconnect.',
-        body: p(`${escapeHtml(opts.message)} Runs on that lane are paused: nothing failed and nothing is lost. Triggers keep queueing and resume the moment a valid credential lands.`),
+        body: p(
+          `${escapeHtml(opts.message)} Runs on that lane are paused: nothing failed and nothing is lost. Triggers keep queueing and resume the moment a valid credential lands.`,
+        ),
         data: [
           ['Status', mono('runs paused')],
           ['Fix', mono('one command, one browser approval')],

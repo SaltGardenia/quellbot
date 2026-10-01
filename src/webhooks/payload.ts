@@ -8,7 +8,14 @@ export interface WebhookPayload {
   action?: string;
   label?: { name?: string };
   issue?: { number?: number; title?: string; body?: string | null; state?: string; user?: { login?: string }; pull_request?: unknown };
-  comment?: { body?: string; user?: { login?: string; type?: string }; id?: number; in_reply_to_id?: number; path?: string; diff_hunk?: string };
+  comment?: {
+    body?: string;
+    user?: { login?: string; type?: string };
+    id?: number;
+    in_reply_to_id?: number;
+    path?: string;
+    diff_hunk?: string;
+  };
   sender?: { login?: string };
   repository?: { name?: string; owner?: { login?: string; type?: string }; id?: number; private?: boolean };
   installation?: { id?: number };

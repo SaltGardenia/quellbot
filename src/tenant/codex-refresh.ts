@@ -118,8 +118,7 @@ async function doResolve(tenant: TenantStore, login: string, deps: RefreshDeps):
       return { status: 'ok', cred, check: { status: 'unavailable', detail: outcome.detail } };
     case 'not_needed':
       return { status: 'ok', cred, check: { status: 'current' } };
-    case 'not_refreshable':
-    default:
+    default: // not_refreshable: an API key or a chain with no refresh token
       return { status: 'ok', cred };
   }
 }

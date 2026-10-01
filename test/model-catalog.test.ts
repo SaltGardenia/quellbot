@@ -1,13 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  defaultEffort,
-  defaultModel,
-  defaultTier,
-  effortLevels,
-  knownModels,
-  modelForTier,
-} from '../src/lanes/model-catalog.ts';
+import { defaultEffort, defaultModel, defaultTier, effortLevels, knownModels, modelForTier } from '../src/lanes/model-catalog.ts';
 import { TenantStore } from '../src/tenant/store.ts';
 
 /** Run `fn` with some env vars set (or unset), then put them back. */
@@ -27,7 +20,12 @@ function withEnv(vars: Record<string, string | undefined>, fn: () => void): void
   }
 }
 
-const NO_OVERRIDES = { DEFAULT_MODEL: undefined, DEFAULT_MODEL_TIER: undefined, DEFAULT_MODEL_CODEX: undefined, DEFAULT_EFFORT_CODEX: undefined };
+const NO_OVERRIDES = {
+  DEFAULT_MODEL: undefined,
+  DEFAULT_MODEL_TIER: undefined,
+  DEFAULT_MODEL_CODEX: undefined,
+  DEFAULT_EFFORT_CODEX: undefined,
+};
 
 test('catalog: with no overrides, Claude runs the sonnet tier and Codex picks its own model', () => {
   assert.equal(defaultTier({}), 'sonnet');

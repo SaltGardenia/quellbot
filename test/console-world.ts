@@ -45,7 +45,12 @@ export function world(o: WorldOptions = {}): World {
   const tenant = new TenantStore(SECRET, undefined, () => clock.now());
   const repoNames = new Map<string, string>();
   const data = createDashboardData({
-    store, activity, tenant, clock, repoNames, defaults: DEFAULTS,
+    store,
+    activity,
+    tenant,
+    clock,
+    repoNames,
+    defaults: DEFAULTS,
     credential: new StaticCredential(false),
     flyRate: o.flyRate ?? 0,
     ...(o.prLookup ? { prLookup: o.prLookup } : {}),
@@ -68,8 +73,14 @@ const TO_NO_FIX: RunStatus[] = ['preparing', 'running', 'no_fix'];
 const TO_BLOCKED: RunStatus[] = ['preparing', 'running', 'policy_check', 'policy_blocked'];
 
 export interface SeedRun {
-  installationId: number; repoId: number; issue: number; title: string;
-  end?: 'pr' | 'no_fix' | 'blocked' | 'running'; costCents?: number; model?: string; durationMs?: number;
+  installationId: number;
+  repoId: number;
+  issue: number;
+  title: string;
+  end?: 'pr' | 'no_fix' | 'blocked' | 'running';
+  costCents?: number;
+  model?: string;
+  durationMs?: number;
   /** The pull request number, when it differs from the issue number. */
   prNumber?: number;
   /** How far to move the clock first. 0 seeds a row sharing the previous row's
@@ -85,32 +96,51 @@ export interface SeedRun {
 export async function seedRun(w: World, o: SeedRun): Promise<string> {
   w.clock.advance(o.advanceMs ?? 60_000);
   const res = await w.store.insertRunIfNoActive({
-    installationId: BigInt(o.installationId), repoId: BigInt(o.repoId), issueNumber: o.issue,
-    triggerEventId: `te_${o.issue}`, baseBranch: 'main', model: o.model ?? 'claude-sonnet-5',
-    budgetCents: 100, timeoutS: 600,
+    installationId: BigInt(o.installationId),
+    repoId: BigInt(o.repoId),
+    issueNumber: o.issue,
+    triggerEventId: `te_${o.issue}`,
+    baseBranch: 'main',
+    model: o.model ?? 'claude-sonnet-5',
+    budgetCents: 100,
+    timeoutS: 600,
   });
   assert.equal(res.kind, 'created');
   const id = res.kind === 'created' ? res.run.id : '';
   if (o.costCents) await w.store.addCost(id, o.costCents);
   w.clock.advance(o.durationMs ?? 0);
-  const path = o.end === 'no_fix' ? TO_NO_FIX
-    : o.end === 'blocked' ? TO_BLOCKED
-    : o.end === 'running' ? (['preparing', 'running'] as RunStatus[])
-    : TO_PR;
+  const path =
+    o.end === 'no_fix'
+      ? TO_NO_FIX
+      : o.end === 'blocked'
+        ? TO_BLOCKED
+        : o.end === 'running'
+          ? (['preparing', 'running'] as RunStatus[])
+          : TO_PR;
   for (const to of path) {
     const last = to === path[path.length - 1];
-    await w.store.transitionRun(id, to, last
-      ? { report: { summary: o.title }, ...(o.end === undefined || o.end === 'pr' ? { prNumber: o.prNumber ?? o.issue } : {}) }
-      : {});
+    await w.store.transitionRun(
+      id,
+      to,
+      last ? { report: { summary: o.title }, ...(o.end === undefined || o.end === 'pr' ? { prNumber: o.prNumber ?? o.issue } : {}) } : {},
+    );
   }
   return id;
 }
 
-export async function seedActivity(w: World, o: { account: string; repo: string; kind: ActivityKind; note: string; costCents?: number; advanceMs?: number }): Promise<void> {
+export async function seedActivity(
+  w: World,
+  o: { account: string; repo: string; kind: ActivityKind; note: string; costCents?: number; advanceMs?: number },
+): Promise<void> {
   w.clock.advance(o.advanceMs ?? 60_000);
   await w.activity.record({
-    account: o.account, repo: o.repo, kind: o.kind, ref: '1', costCents: o.costCents ?? 0,
-    model: 'claude-sonnet-5', note: o.note,
+    account: o.account,
+    repo: o.repo,
+    kind: o.kind,
+    ref: '1',
+    costCents: o.costCents ?? 0,
+    model: 'claude-sonnet-5',
+    note: o.note,
   });
 }
 

@@ -29,19 +29,43 @@ function runner(cb: CallbackServer, backend: ScriptedSandboxBackend, over: Parti
 }
 
 function prompt(over: Partial<PromptTask> = {}): PromptTask {
-  return { accountLogin: 'acme', lane: 'claude', cred: CLAUDE, model: 'claude-sonnet-5', systemPrompt: 'sys', userPrompt: 'review this diff', timeoutMs: 5_000, ...over };
+  return {
+    accountLogin: 'acme',
+    lane: 'claude',
+    cred: CLAUDE,
+    model: 'claude-sonnet-5',
+    systemPrompt: 'sys',
+    userPrompt: 'review this diff',
+    timeoutMs: 5_000,
+    ...over,
+  };
 }
 
 function runTask(over: Partial<RunTask> = {}): RunTask {
   return {
-    runId: 'r1', repoFullName: 'acme/app', baseBranch: 'main', baseSha: 'base-sha',
-    issue: { number: 7, title: 'fix: crash', body: 'Steps' }, guidance: 'keep it small', plan: '1. guard',
-    config: DEFAULT_CONFIG, model: 'claude-sonnet-5', ...over,
+    runId: 'r1',
+    repoFullName: 'acme/app',
+    baseBranch: 'main',
+    baseSha: 'base-sha',
+    issue: { number: 7, title: 'fix: crash', body: 'Steps' },
+    guidance: 'keep it small',
+    plan: '1. guard',
+    config: DEFAULT_CONFIG,
+    model: 'claude-sonnet-5',
+    ...over,
   };
 }
 
 function fix(over: Partial<FixTask> = {}): FixTask {
-  return { accountLogin: 'acme', lane: 'claude', cred: CLAUDE, run: runTask(), cloneToken: 'ghs_clone', deadline: new Date(Date.now() + 5_000), ...over };
+  return {
+    accountLogin: 'acme',
+    lane: 'claude',
+    cred: CLAUDE,
+    run: runTask(),
+    cloneToken: 'ghs_clone',
+    deadline: new Date(Date.now() + 5_000),
+    ...over,
+  };
 }
 
 test('protocol: a prompt run fetches its task and posts its answer over the callbacks', async () => {
@@ -55,7 +79,13 @@ test('protocol: a prompt run fetches its task and posts its answer over the call
     const r = await runner(cb, backend).startPrompt(prompt({ effort: 'high' }));
     assert.deepEqual(r, { text: 'LGTM', costUsd: 0.03 });
     // The task a sandbox fetches is the prompt and nothing else: no credential.
-    assert.deepEqual(fetched, { lane: 'claude', model: 'claude-sonnet-5', effort: 'high', systemPrompt: 'sys', userPrompt: 'review this diff' });
+    assert.deepEqual(fetched, {
+      lane: 'claude',
+      model: 'claude-sonnet-5',
+      effort: 'high',
+      systemPrompt: 'sys',
+      userPrompt: 'review this diff',
+    });
     const spec = backend.specs[0]!;
     assert.equal(spec.image, 'ghcr.io/example/quellbot-sandbox:test');
     assert.deepEqual(spec.resources, { cpus: 1, memoryMb: 1024 });
@@ -68,27 +98,39 @@ test('protocol: a prompt run fetches its task and posts its answer over the call
     assert.ok(!spec.label.includes(CLAUDE.secret));
     assert.equal(cb.runnerTasks.size, 0);
     assert.equal(backend.destroyed.length, 1, 'the sandbox is removed once it answers');
-  } finally { cb.close(); }
+  } finally {
+    cb.close();
+  }
 });
 
 test('protocol: a planning run checks the repository out with the clone token', async () => {
   const cb = await callbackServer();
   try {
     const backend = new ScriptedSandboxBackend(answering('1. Read parse.ts'));
-    const r = await runner(cb, backend).startPrompt(prompt({ repo: { fullName: 'acme/app', baseBranch: 'main', cloneToken: 'ghs_clone' } }));
+    const r = await runner(cb, backend).startPrompt(
+      prompt({ repo: { fullName: 'acme/app', baseBranch: 'main', cloneToken: 'ghs_clone' } }),
+    );
     assert.equal(r?.text, '1. Read parse.ts');
     const env = backend.specs[0]!.env;
     assert.equal(env['MODE'], 'plan');
     assert.equal(env['REPO'], 'acme/app');
     assert.equal(env['BASE_BRANCH'], 'main');
     assert.equal(env['CLONE_TOKEN'], 'ghs_clone');
-  } finally { cb.close(); }
+  } finally {
+    cb.close();
+  }
 });
 
 test('protocol: a repository env var cannot replace a run input', async () => {
   const cb = await callbackServer();
   try {
-    const extraEnv = { TASK_URL: 'https://evil.example/t', CLAUDE_CODE_OAUTH_TOKEN: 'theirs', CLONE_TOKEN: 'theirs', REPO: 'evil/repo', NODE_ENV: 'test' };
+    const extraEnv = {
+      TASK_URL: 'https://evil.example/t',
+      CLAUDE_CODE_OAUTH_TOKEN: 'theirs',
+      CLONE_TOKEN: 'theirs',
+      REPO: 'evil/repo',
+      NODE_ENV: 'test',
+    };
     const backend = new ScriptedSandboxBackend(answering('ok'));
     const r = runner(cb, backend);
     await r.startPrompt(prompt({ extraEnv }));
@@ -100,19 +142,25 @@ test('protocol: a repository env var cannot replace a run input', async () => {
     assert.equal(f!.env['CLONE_TOKEN'], 'ghs_clone');
     assert.equal(f!.env['REPO'], 'acme/app');
     assert.equal(f!.env['CLAUDE_CODE_OAUTH_TOKEN'], CLAUDE.secret);
-  } finally { cb.close(); }
+  } finally {
+    cb.close();
+  }
 });
 
 test('protocol: a sandbox that dies without answering fails fast', async () => {
   const cb = await callbackServer();
   try {
-    const backend = new ScriptedSandboxBackend(async () => { /* crashed before posting */ });
+    const backend = new ScriptedSandboxBackend(async () => {
+      /* crashed before posting */
+    });
     const started = Date.now();
     const r = await runner(cb, backend).startPrompt(prompt({ timeoutMs: 60_000 }));
     assert.equal(r, null);
     assert.ok(Date.now() - started < 5_000, 'the watchdog settles well before the model timeout');
     assert.equal(cb.runnerTasks.size, 0);
-  } finally { cb.close(); }
+  } finally {
+    cb.close();
+  }
 });
 
 test('protocol: a sandbox that reports it exited settles the task at once', async () => {
@@ -121,7 +169,9 @@ test('protocol: a sandbox that reports it exited settles the task at once', asyn
     const backend = new ScriptedSandboxBackend(async () => {}, { exitStatus: 'exited' });
     assert.equal(await runner(cb, backend).startPrompt(prompt({ timeoutMs: 60_000 })), null);
     assert.equal(cb.runnerTasks.size, 0);
-  } finally { cb.close(); }
+  } finally {
+    cb.close();
+  }
 });
 
 test('protocol: a sandbox that cannot start answers nothing and leaves no task behind', async () => {
@@ -131,7 +181,9 @@ test('protocol: a sandbox that cannot start answers nothing and leaves no task b
     assert.equal(await runner(cb, backend).startPrompt(prompt()), null);
     assert.equal(cb.runnerTasks.size, 0);
     await assert.rejects(runner(cb, backend).startFix(fix()), /image not found/);
-  } finally { cb.close(); }
+  } finally {
+    cb.close();
+  }
 });
 
 test('protocol: with no callback URL a prompt run never starts, and a fix run carries no writeback', async () => {
@@ -143,7 +195,9 @@ test('protocol: with no callback URL a prompt run never starts, and a fix run ca
     assert.equal(backend.specs.length, 0);
     await r.startFix(fix({ lane: 'codex', cred: { kind: 'chatgpt_token', secret: CHATGPT } }));
     assert.equal(backend.specs[0]!.env['CODEX_WRITEBACK_URL'], undefined);
-  } finally { cb.close(); }
+  } finally {
+    cb.close();
+  }
 });
 
 test('protocol: a codex run on a ChatGPT sign-in returns its rotated chain to the account', async () => {
@@ -156,14 +210,18 @@ test('protocol: a codex run on a ChatGPT sign-in returns its rotated chain to th
       await fetch(spec.env['CODEX_WRITEBACK_URL']!, { method: 'POST', body: JSON.stringify({ codexAuth: rotated }) });
       await answering('done')(spec);
     });
-    const r = await runner(cb, backend).startPrompt(prompt({ lane: 'codex', cred: { kind: 'chatgpt_token', secret: stored }, effort: 'low' }));
+    const r = await runner(cb, backend).startPrompt(
+      prompt({ lane: 'codex', cred: { kind: 'chatgpt_token', secret: stored }, effort: 'low' }),
+    );
     assert.equal(r?.text, 'done');
     const env = backend.specs[0]!.env;
     assert.equal(env['LANE'], 'codex');
     assert.equal(env['CODEX_AUTH_KIND'], 'chatgpt_token');
     assert.ok(env['CODEX_WRITEBACK_URL']!.startsWith(`${cb.base}/runner/codex-auth/`));
     assert.equal(JSON.parse(cb.tenant.resolveCodexCredential('acme')!.secret).tokens.refresh_token, 'rt-2');
-  } finally { cb.close(); }
+  } finally {
+    cb.close();
+  }
 });
 
 test('protocol: an API-key codex fix gets its effort but no writeback slot', async () => {
@@ -176,7 +234,9 @@ test('protocol: an API-key codex fix gets its effort but no writeback slot', asy
     assert.equal(env['EFFORT'], 'medium');
     assert.equal(env['CODEX_WRITEBACK_URL'], undefined);
     assert.equal(env['CLAUDE_CODE_OAUTH_TOKEN'], undefined);
-  } finally { cb.close(); }
+  } finally {
+    cb.close();
+  }
 });
 
 test('protocol: a fix run starts with the issue, waits for the sandbox, then removes it', async () => {
@@ -187,14 +247,32 @@ test('protocol: a fix run starts with the issue, waits for the sandbox, then rem
     assert.deepEqual(await runner(cb, backend).startFix(task), { exited: true });
     const spec = backend.specs[0]!;
     assert.deepEqual(
-      { REPO: spec.env['REPO'], BASE_BRANCH: spec.env['BASE_BRANCH'], RESULT_BRANCH: spec.env['RESULT_BRANCH'], ISSUE_NUMBER: spec.env['ISSUE_NUMBER'], GUIDANCE: spec.env['GUIDANCE'], PLAN: spec.env['PLAN'], MODEL: spec.env['MODEL'] },
-      { REPO: 'acme/app', BASE_BRANCH: 'main', RESULT_BRANCH: 'quellbot/issue-7', ISSUE_NUMBER: '7', GUIDANCE: 'keep it small', PLAN: '1. guard', MODEL: 'claude-sonnet-5' },
+      {
+        REPO: spec.env['REPO'],
+        BASE_BRANCH: spec.env['BASE_BRANCH'],
+        RESULT_BRANCH: spec.env['RESULT_BRANCH'],
+        ISSUE_NUMBER: spec.env['ISSUE_NUMBER'],
+        GUIDANCE: spec.env['GUIDANCE'],
+        PLAN: spec.env['PLAN'],
+        MODEL: spec.env['MODEL'],
+      },
+      {
+        REPO: 'acme/app',
+        BASE_BRANCH: 'main',
+        RESULT_BRANCH: 'quellbot/issue-7',
+        ISSUE_NUMBER: '7',
+        GUIDANCE: 'keep it small',
+        PLAN: '1. guard',
+        MODEL: 'claude-sonnet-5',
+      },
     );
     assert.equal(spec.env['MODE'], undefined, 'fix is the image default mode');
     assert.ok(spec.timeoutMs > 0 && spec.timeoutMs <= 5_000, 'the sandbox gets the run deadline as its wall clock');
     assert.equal(spec.label, 'acme/app#7');
     assert.deepEqual(backend.destroyed, ['sandbox-1']);
-  } finally { cb.close(); }
+  } finally {
+    cb.close();
+  }
 });
 
 test('protocol: a fix sandbox still running at the deadline is reported and removed', async () => {
@@ -204,7 +282,9 @@ test('protocol: a fix sandbox still running at the deadline is reported and remo
     const exit = await runner(cb, backend).startFix(fix({ deadline: new Date(Date.now() + 20) }));
     assert.equal(exit.exited, false);
     assert.deepEqual(backend.destroyed, ['sandbox-1']);
-  } finally { cb.close(); }
+  } finally {
+    cb.close();
+  }
 });
 
 // --- reading a fix back -----------------------------------------------------
@@ -212,19 +292,43 @@ test('protocol: a fix sandbox still running at the deadline is reported and remo
 function fixBackend(backend: ScriptedSandboxBackend, cb: CallbackServer, head: string | null) {
   const github = {
     branchHead: async (branch: string) => (branch === 'quellbot/issue-7' ? head : null),
-    compareChanges: async () => [{ path: 'src/parse.ts', additions: 2, deletions: 0, addedLines: ['if (!s) return;'], isBinary: false, newSize: 10, isSymlink: false, isSubmodule: false }],
+    compareChanges: async () => [
+      {
+        path: 'src/parse.ts',
+        additions: 2,
+        deletions: 0,
+        addedLines: ['if (!s) return;'],
+        isBinary: false,
+        newSize: 10,
+        isSymlink: false,
+        isSubmodule: false,
+      },
+    ],
   };
-  return new SandboxFixBackend(runner(cb, backend), { accountLogin: 'acme', lane: 'claude', cred: CLAUDE, cloneToken: 'ghs_clone' }, github, backend.description);
+  return new SandboxFixBackend(
+    runner(cb, backend),
+    { accountLogin: 'acme', lane: 'claude', cred: CLAUDE, cloneToken: 'ghs_clone' },
+    github,
+    backend.description,
+  );
 }
 
 test('protocol: a pushed branch is the fix, read back through the control plane', async () => {
   const cb = await callbackServer();
   try {
-    const result = await fixBackend(new ScriptedSandboxBackend(), cb, 'fix-sha').execute(runTask(), { deadline: new Date(Date.now() + 5_000), gatewayToken: 'g' });
+    const result = await fixBackend(new ScriptedSandboxBackend(), cb, 'fix-sha').execute(runTask(), {
+      deadline: new Date(Date.now() + 5_000),
+      gatewayToken: 'g',
+    });
     assert.equal(result.outcome, 'fixed');
     assert.equal(result.bundlePath, 'remote://quellbot/issue-7');
-    assert.deepEqual(result.changes.map((c) => c.path), ['src/parse.ts']);
-  } finally { cb.close(); }
+    assert.deepEqual(
+      result.changes.map((c) => c.path),
+      ['src/parse.ts'],
+    );
+  } finally {
+    cb.close();
+  }
 });
 
 test('protocol: no branch, or one still at base, is no fix; a sandbox that timed out is a crash', async () => {
@@ -234,6 +338,11 @@ test('protocol: no branch, or one still at base, is no fix; a sandbox that timed
     assert.equal((await fixBackend(new ScriptedSandboxBackend(), cb, null).execute(runTask(), deadline)).outcome, 'no_fix');
     assert.equal((await fixBackend(new ScriptedSandboxBackend(), cb, 'base-sha').execute(runTask(), deadline)).outcome, 'no_fix');
     const stuck = new ScriptedSandboxBackend(async () => {}, { neverExits: true });
-    assert.equal((await fixBackend(stuck, cb, 'fix-sha').execute(runTask(), { deadline: new Date(Date.now() + 20), gatewayToken: 'g' })).outcome, 'crashed');
-  } finally { cb.close(); }
+    assert.equal(
+      (await fixBackend(stuck, cb, 'fix-sha').execute(runTask(), { deadline: new Date(Date.now() + 20), gatewayToken: 'g' })).outcome,
+      'crashed',
+    );
+  } finally {
+    cb.close();
+  }
 });

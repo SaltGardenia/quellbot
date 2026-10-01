@@ -10,14 +10,22 @@ import { FakeRepoGitHub } from './helpers.ts';
 import { featureWorld, INSTALLATION, REPO, ScriptedRunners } from './feature-world.ts';
 
 const published: WebhookPayload = {
-  action: 'published', repository: REPO, installation: INSTALLATION,
+  action: 'published',
+  repository: REPO,
+  installation: INSTALLATION,
   release: { tag_name: 'v1.1.0', name: 'Autumn', html_url: 'https://github.com/acme/app/releases/tag/v1.1.0' },
 };
 
 test('release notes: drafts notes on the tag from the commits since the last release', async () => {
   const github = new FakeRepoGitHub({
-    releases: [{ tag_name: 'v1.1.0', draft: false, prerelease: false }, { tag_name: 'v1.0.0', draft: false, prerelease: false }],
-    commits: [{ sha: '1', message: 'fix: parser crash', author: 'dev' }, { sha: '2', message: 'feat: dark mode', author: 'dev' }],
+    releases: [
+      { tag_name: 'v1.1.0', draft: false, prerelease: false },
+      { tag_name: 'v1.0.0', draft: false, prerelease: false },
+    ],
+    commits: [
+      { sha: '1', message: 'fix: parser crash', author: 'dev' },
+      { sha: '2', message: 'feat: dark mode', author: 'dev' },
+    ],
   });
   const runners = new ScriptedRunners(() => ({ text: '## Fixes\n- parser crash\n## Features\n- dark mode' }));
   const w = featureWorld({ github, runners });

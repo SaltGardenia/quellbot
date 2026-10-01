@@ -39,7 +39,13 @@ async function world(publicUrl = 'http://localhost') {
         start: (w) => started.push(w),
         routing: { botHandle: 'quellbot', defaultSlugs: ['fix:'], triggers: () => ({ slugs: ['fix:'], slugTriggerEnabled: true }) },
       }),
-      ...runnerCallbackRoutes({ runnerTasks, codexWriteback: new CodexWritebackSlots(), tenant: new TenantStore('k'), rateLimited, log: () => {} }),
+      ...runnerCallbackRoutes({
+        runnerTasks,
+        codexWriteback: new CodexWritebackSlots(),
+        tenant: new TenantStore('k'),
+        rateLimited,
+        log: () => {},
+      }),
     ],
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -54,7 +60,11 @@ function deliver(base: string, body: string, headers: Record<string, string>) {
 test('http: a forged webhook is refused before anything is started or claimed', async () => {
   const w = await world();
   try {
-    const res = await deliver(w.base, '{"action":"opened"}', { 'x-hub-signature-256': 'sha256=bad', 'x-github-event': 'issues', 'x-github-delivery': 'd1' });
+    const res = await deliver(w.base, '{"action":"opened"}', {
+      'x-hub-signature-256': 'sha256=bad',
+      'x-github-event': 'issues',
+      'x-github-delivery': 'd1',
+    });
     assert.equal(res.status, 401);
     assert.deepEqual(await res.json(), { error: 'bad_signature' });
     assert.equal(w.started.length, 0);
@@ -69,12 +79,19 @@ test('http: a forged webhook is refused before anything is started or claimed', 
 test('http: a signed delivery is answered 202 and its work started exactly once', async () => {
   const w = await world();
   try {
-    const body = JSON.stringify({ action: 'opened', repository: { name: 'app', owner: { login: 'acme' }, id: 1 }, issue: { number: 4, title: 'fix: crash' } });
+    const body = JSON.stringify({
+      action: 'opened',
+      repository: { name: 'app', owner: { login: 'acme' }, id: 1 },
+      issue: { number: 4, title: 'fix: crash' },
+    });
     const headers = { 'x-hub-signature-256': sign(body), 'x-github-event': 'issues', 'x-github-delivery': 'd2' };
     const first = await deliver(w.base, body, headers);
     assert.equal(first.status, 202);
     assert.deepEqual(await first.json(), { status: 'accepted_for_processing', source: 'slug_pattern' });
-    assert.deepEqual(w.started.map((s) => s.kind), ['issue_labels', 'build']);
+    assert.deepEqual(
+      w.started.map((s) => s.kind),
+      ['issue_labels', 'build'],
+    );
 
     const replay = await deliver(w.base, body, headers);
     assert.deepEqual(await replay.json(), { status: 'duplicate_delivery' });
@@ -93,7 +110,10 @@ test('http: a runner fetches its prompt and posts a clamped result with the task
     assert.equal(task.status, 200);
     assert.equal(((await task.json()) as { userPrompt: string }).userPrompt, 'u');
 
-    const posted = await fetch(`${w.base}/runner/result/${id}?token=${token}`, { method: 'POST', body: JSON.stringify({ text: 'done', costUsd: 1e9 }) });
+    const posted = await fetch(`${w.base}/runner/result/${id}?token=${token}`, {
+      method: 'POST',
+      body: JSON.stringify({ text: 'done', costUsd: 1e9 }),
+    });
     assert.deepEqual(await posted.json(), { ok: true });
     assert.deepEqual(await wait, { text: 'done', costUsd: 100 });
   } finally {

@@ -29,7 +29,11 @@ import type {
 import type { CredentialKind } from '../src/domain/types.ts';
 
 export class FixedClock implements Clock {
-  constructor(private t: Date) {}
+  private t: Date;
+
+  constructor(t: Date) {
+    this.t = t;
+  }
   now(): Date {
     return new Date(this.t.getTime());
   }
@@ -39,10 +43,13 @@ export class FixedClock implements Clock {
 }
 
 export class StaticCredential implements CredentialProvider {
-  constructor(
-    private readonly configured: boolean,
-    private readonly credKind: CredentialKind = 'claude_oauth_token',
-  ) {}
+  private readonly configured: boolean;
+  private readonly credKind: CredentialKind;
+
+  constructor(configured: boolean, credKind: CredentialKind = 'claude_oauth_token') {
+    this.configured = configured;
+    this.credKind = credKind;
+  }
   isConfigured(): boolean {
     return this.configured;
   }
@@ -76,7 +83,11 @@ export class FakeGitHub implements GitHubClient {
    *  existing progress comment never increments it. */
   commentsCreated = 1000;
 
-  constructor(private readonly opts: FakeGitHubOptions = {}) {}
+  private readonly opts: FakeGitHubOptions;
+
+  constructor(opts: FakeGitHubOptions = {}) {
+    this.opts = opts;
+  }
 
   async resolveActorPermission(_repoId: bigint, userLogin: string): Promise<RepoPermission> {
     return this.opts.permissions?.[userLogin] ?? 'none';
@@ -93,16 +104,16 @@ export class FakeGitHub implements GitHubClient {
   async react(): Promise<void> {
     this.reactions += 1;
   }
-  async upsertProgressComment(
-    _repoId: bigint,
-    _issueNumber: number,
-    commentId: number | null,
-    view: ProgressView,
-  ): Promise<number> {
+  async upsertProgressComment(_repoId: bigint, _issueNumber: number, commentId: number | null, view: ProgressView): Promise<number> {
     this.progressViews.push(view);
     return commentId ?? ++this.commentsCreated;
   }
-  async openPullRequest(input: { baseBranch: string; headBranch: string; title: string; body: string }): Promise<{ number: number; url: string }> {
+  async openPullRequest(input: {
+    baseBranch: string;
+    headBranch: string;
+    title: string;
+    body: string;
+  }): Promise<{ number: number; url: string }> {
     this.prs.push({ title: input.title, body: input.body, headBranch: input.headBranch });
     return { number: 42, url: 'https://github.com/acme/repo/pull/42' };
   }
@@ -153,8 +164,11 @@ export class FakeRepoGitHub extends FakeGitHub implements RepoGitHub {
   resolvedThreads: string[] = [];
   private nextId = 5000;
 
-  constructor(private readonly data: FakeRepoData = {}) {
+  private readonly data: FakeRepoData;
+
+  constructor(data: FakeRepoData = {}) {
     super(data);
+    this.data = data;
   }
 
   /** The bodies of every comment posted on one issue or PR. */
@@ -176,17 +190,27 @@ export class FakeRepoGitHub extends FakeGitHub implements RepoGitHub {
     c.body = body;
   }
   async listIssueComments(issue: number): Promise<IssueComment[]> {
-    const posted = this.comments.filter((c) => c.issue === issue).map((c) => ({ id: c.id, body: c.body, user: { login: 'quellbot[bot]' } }));
+    const posted = this.comments
+      .filter((c) => c.issue === issue)
+      .map((c) => ({ id: c.id, body: c.body, user: { login: 'quellbot[bot]' } }));
     return [...(this.data.existingComments?.[issue] ?? []), ...posted];
   }
   async getFileText(path: string): Promise<string | null> {
     return this.data.fileText?.[path] ?? null;
   }
   async getPullRequest(n: number): Promise<PullRequestInfo> {
-    return this.data.pr ?? {
-      additions: 1, deletions: 0, changed_files: 1, title: `PR ${n}`, body: null,
-      head: { ref: 'feature', sha: 'h'.repeat(40) }, base: { ref: 'main' }, user: { login: 'dev', type: 'User' },
-    };
+    return (
+      this.data.pr ?? {
+        additions: 1,
+        deletions: 0,
+        changed_files: 1,
+        title: `PR ${n}`,
+        body: null,
+        head: { ref: 'feature', sha: 'h'.repeat(40) },
+        base: { ref: 'main' },
+        user: { login: 'dev', type: 'User' },
+      }
+    );
   }
   async listPullFiles(): Promise<PullFile[]> {
     return this.data.files ?? [];
@@ -253,7 +277,11 @@ export class FakeRepoGitHub extends FakeGitHub implements RepoGitHub {
 export class FakeRunner implements RunnerBackend {
   lastTask: RunTask | null = null;
   canceled = false;
-  constructor(private readonly result: RunResult) {}
+  private readonly result: RunResult;
+
+  constructor(result: RunResult) {
+    this.result = result;
+  }
   async execute(task: RunTask): Promise<RunResult> {
     this.lastTask = task;
     return this.result;

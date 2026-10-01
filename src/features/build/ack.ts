@@ -53,7 +53,9 @@ export async function replyAlreadyRunning(
   try {
     await github.createIssueComment(
       issueNumber,
-      renderComment({ body: `I am already working on this issue, so I did not start a second run. Watch this thread, or follow it in the [console](${consoleUrl}/app/runs).` }),
+      renderComment({
+        body: `I am already working on this issue, so I did not start a second run. Watch this thread, or follow it in the [console](${consoleUrl}/app/runs).`,
+      }),
     );
     return true;
   } catch (e) {

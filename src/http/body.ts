@@ -9,8 +9,11 @@
 import type { IncomingMessage } from 'node:http';
 
 export class BodyTooLarge extends Error {
-  constructor(readonly limit: number) {
+  readonly limit: number;
+
+  constructor(limit: number) {
     super('body_too_large');
+    this.limit = limit;
   }
 }
 

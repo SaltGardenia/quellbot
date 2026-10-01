@@ -33,8 +33,8 @@ export interface RunRow {
    *  opened one. */
   prState?: PrState;
   subPhase?: string | null;
-  kind?: string;   // review | ci_triage | reply | hotfix; absent = a fix run
-  url?: string;    // external link (GitHub PR/commit) for non-fix activity
+  kind?: string; // review | ci_triage | reply | hotfix; absent = a fix run
+  url?: string; // external link (GitHub PR/commit) for non-fix activity
 }
 
 export interface RunDetail extends RunRow {
@@ -43,8 +43,8 @@ export interface RunDetail extends RunRow {
   report: unknown;
   baseBranch: string;
   branchName: string | null;
-  infraUsd?: number;      // estimated Fly infra cost for this run
-  subsidized?: boolean;   // model cost was covered by a flat subscription
+  infraUsd?: number; // estimated Fly infra cost for this run
+  subsidized?: boolean; // model cost was covered by a flat subscription
 }
 
 /**
@@ -68,12 +68,12 @@ export interface Snapshot {
   /** How many there are in total, which is what the tile reports: `waiting` is
    *  capped, so counting it would under-report a busy account. */
   waitingTotal: number;
-  spendCents: number;        // billed model spend this month (the capped figure)
+  spendCents: number; // billed model spend this month (the capped figure)
   monthlyCapCents: number;
   maxCalls: number;
-  subsidized: boolean;       // account pays a flat Claude subscription (OAuth), not metered API
-  subsidizedCents: number;   // model cost this month when subsidized: shown for visibility, never capped
-  infraUsd: number;          // estimated Fly infra cost this month (est, not billed by quellbot)
+  subsidized: boolean; // account pays a flat Claude subscription (OAuth), not metered API
+  subsidizedCents: number; // model cost this month when subsidized: shown for visibility, never capped
+  infraUsd: number; // estimated Fly infra cost this month (est, not billed by quellbot)
 }
 
 /** What `/app/runs` asks for: one page of the feed, narrowed by the chips. */

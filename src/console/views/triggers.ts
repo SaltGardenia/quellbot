@@ -23,16 +23,22 @@ export function viewTriggers(deps: DashboardDeps, login: string, url: URL): stri
         <div class="cardhead"><span class="cardtitle">What starts a run</span></div>
         <form method="POST" action="/app/api/triggers">
           ${toggleRow({
-            name: 'slugOn', on: t.slugOn, label: 'Slug triggers on new issues',
+            name: 'slugOn',
+            on: t.slugOn,
+            label: 'Slug triggers on new issues',
             desc: 'A new issue whose title or body starts with one of your slugs below starts work. Off: nothing auto-starts, but <code>/build</code> still works.',
             field: `<div class="field"><label for="trig-slugs">Trigger slugs</label><textarea id="trig-slugs" name="slugs" rows="3" class="mono" placeholder="quell:">${escapeHtml(t.slugs.join('\n'))}</textarea><div class="hint">One per line. Anyone with write access can also comment <code>/build</code> on any issue.</div></div>`,
           })}
           ${toggleRow({
-            name: 'autoBuild', on: t.autoBuild, label: 'Auto-build after planning',
+            name: 'autoBuild',
+            on: t.autoBuild,
+            label: 'Auto-build after planning',
             desc: 'Off: quellbot posts the plan and waits for a <code>/build</code> reply from someone with write access.',
           })}
           ${toggleRow({
-            name: 'labelingOn', on: t.labelingOn, label: 'Triage labels on new issues',
+            name: 'labelingOn',
+            on: t.labelingOn,
+            label: 'Triage labels on new issues',
             desc: 'Adds up to three labels from a fixed set (bug, enhancement, documentation, question, security, performance, needs-info). It only ever adds, and never closes an issue.',
           })}
           <div class="formactions mt20"><button class="btn btnp sm" type="submit">Save defaults</button></div>
@@ -43,7 +49,9 @@ export function viewTriggers(deps: DashboardDeps, login: string, url: URL): stri
           <div class="cardhead"><span class="cardtitle">Pull request review</span></div>
           <form method="POST" action="/app/api/prreview">
             ${toggleRow({
-              name: 'on', on: pr.on, label: 'Review every new pull request',
+              name: 'on',
+              on: pr.on,
+              label: 'Review every new pull request',
               desc: 'An advisory review comment, never an approval or a block. Off: quellbot only reviews its own PRs. Draft PRs stay quiet either way.',
               field: `<div class="field"><label for="pr-maxadds">Skip &amp; ask to split above</label><input id="pr-maxadds" class="mono" name="maxAdds" type="number" min="100" value="${escapeAttr(String(pr.maxAdds))}"><div class="hint">If additions exceed this, post a "break it apart" comment instead of reviewing.</div></div>`,
             })}
@@ -54,7 +62,9 @@ export function viewTriggers(deps: DashboardDeps, login: string, url: URL): stri
           <div class="cardhead"><span class="cardtitle">CI failure triage</span></div>
           <form method="POST" action="/app/api/ci">
             ${toggleRow({
-              name: 'on', on: ci.on, label: 'Explain failed CI runs',
+              name: 'on',
+              on: ci.on,
+              label: 'Explain failed CI runs',
               desc: 'Reads the failed jobs and log tail and posts the likely cause and a fix to try, on the pull request or the commit. Advisory only, and successful runs are ignored.',
             })}
             <div class="formactions mt20"><button class="btn btnp sm" type="submit">Save</button></div>

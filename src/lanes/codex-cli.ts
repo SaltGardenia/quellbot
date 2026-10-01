@@ -32,16 +32,29 @@
  */
 export const CODEX_DISABLED_FEATURES = [
   // asks a human something; nobody is listening in exec mode
-  'auth_elicitation', 'tool_call_mcp_elicitation', 'guardian_approval',
+  'auth_elicitation',
+  'tool_call_mcp_elicitation',
+  'guardian_approval',
   // browser / desktop control
-  'browser_use', 'browser_use_external', 'browser_use_full_cdp_access',
-  'computer_use', 'in_app_browser',
+  'browser_use',
+  'browser_use_external',
+  'browser_use_full_cdp_access',
+  'computer_use',
+  'in_app_browser',
   // third-party code in the agent process
-  'plugins', 'remote_plugin', 'plugin_sharing', 'skill_mcp_dependency_install',
+  'plugins',
+  'remote_plugin',
+  'plugin_sharing',
+  'skill_mcp_dependency_install',
   // repo-sourced lifecycle commands, connectors, ungated fan-out
-  'hooks', 'apps', 'multi_agent', 'multi_agent_v2',
+  'hooks',
+  'apps',
+  'multi_agent',
+  'multi_agent_v2',
   // tool surfaces: a self-contained prompt needs none of them
-  'shell_tool', 'unified_exec', 'shell_snapshot',
+  'shell_tool',
+  'unified_exec',
+  'shell_snapshot',
 ] as const;
 
 /**
@@ -56,9 +69,12 @@ export const CODEX_DISABLED_FEATURES = [
  */
 export function codexTimeoutMs(effort?: string): number {
   switch (effort) {
-    case 'low': return 3 * 60_000;
-    case 'medium': return 10 * 60_000;
-    default: return CODEX_MAX_TIMEOUT_MS; // high | xhigh | max | ultra
+    case 'low':
+      return 3 * 60_000;
+    case 'medium':
+      return 10 * 60_000;
+    default:
+      return CODEX_MAX_TIMEOUT_MS; // high | xhigh | max | ultra
   }
 }
 
@@ -82,7 +98,11 @@ export function normalizeCodexAuthJson(secret: string): string | null {
   const raw = secret.trim();
   if (!raw.startsWith('{')) return null; // a bare token string is not enough
   let parsed: Record<string, unknown>;
-  try { parsed = JSON.parse(raw) as Record<string, unknown>; } catch { return null; }
+  try {
+    parsed = JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
   const isTokens = (v: unknown): v is Record<string, unknown> =>
     !!v && typeof v === 'object' && CODEX_TOKEN_FIELDS.every((f) => typeof (v as Record<string, unknown>)[f] === 'string');
   if (isTokens(parsed['tokens'])) return JSON.stringify({ OPENAI_API_KEY: null, last_refresh: new Date().toISOString(), ...parsed });

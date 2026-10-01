@@ -25,8 +25,27 @@ import { sendSmtp, buildMessage, envelopeAddress, type SmtpMessage } from '../sr
 function makeCert(): { key: string; cert: string } | null {
   const dir = mkdtempSync(join(tmpdir(), 'qb-smtp-'));
   try {
-    execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', join(dir, 'k.pem'), '-out', join(dir, 'c.pem'),
-      '-days', '1', '-subj', '/CN=localhost', '-addext', 'subjectAltName=IP:127.0.0.1,DNS:localhost'], { stdio: 'ignore' });
+    execFileSync(
+      'openssl',
+      [
+        'req',
+        '-x509',
+        '-newkey',
+        'rsa:2048',
+        '-nodes',
+        '-keyout',
+        join(dir, 'k.pem'),
+        '-out',
+        join(dir, 'c.pem'),
+        '-days',
+        '1',
+        '-subj',
+        '/CN=localhost',
+        '-addext',
+        'subjectAltName=IP:127.0.0.1,DNS:localhost',
+      ],
+      { stdio: 'ignore' },
+    );
     return { key: readFileSync(join(dir, 'k.pem'), 'utf8'), cert: readFileSync(join(dir, 'c.pem'), 'utf8') };
   } catch (error) {
     // Skip only when openssl is not installed; any other failure is a real one.
@@ -78,15 +97,31 @@ async function fakeSmtp(o: FakeOptions): Promise<{ port: number; session: Sessio
         const line = buf.slice(0, i);
         buf = buf.slice(i + 2);
         if (inData) {
-          if (line === '.') { inData = false; say('250 queued'); } else session.data += `${line}\r\n`;
+          if (line === '.') {
+            inData = false;
+            say('250 queued');
+          } else session.data += `${line}\r\n`;
           continue;
         }
-        if (loginStep === 'user') { loginUser = Buffer.from(line, 'base64').toString(); loginStep = 'pass'; say('334 UGFzc3dvcmQ6'); continue; }
-        if (loginStep === 'pass') { session.auth = { user: loginUser, password: Buffer.from(line, 'base64').toString() }; loginStep = null; say('235 ok'); continue; }
+        if (loginStep === 'user') {
+          loginUser = Buffer.from(line, 'base64').toString();
+          loginStep = 'pass';
+          say('334 UGFzc3dvcmQ6');
+          continue;
+        }
+        if (loginStep === 'pass') {
+          session.auth = { user: loginUser, password: Buffer.from(line, 'base64').toString() };
+          loginStep = null;
+          say('235 ok');
+          continue;
+        }
         session.commands.push(line);
         const verb = line.split(' ')[0]!.toUpperCase();
         session.secureAt.set(verb, secure);
-        if (verb !== 'EHLO' && verb !== 'QUIT' && !greeted) { say('503 send EHLO first'); continue; }
+        if (verb !== 'EHLO' && verb !== 'QUIT' && !greeted) {
+          say('503 send EHLO first');
+          continue;
+        }
         if (verb === 'EHLO') {
           greeted = true;
           say('250-fake.example');
@@ -103,7 +138,9 @@ async function fakeSmtp(o: FakeOptions): Promise<{ port: number; session: Sessio
         } else if (verb === 'AUTH') {
           const [, mech, arg] = line.split(' ');
           if (mech === 'PLAIN') {
-            const [, user, password] = Buffer.from(arg ?? '', 'base64').toString().split('\0');
+            const [, user, password] = Buffer.from(arg ?? '', 'base64')
+              .toString()
+              .split('\0');
             session.auth = { user: user ?? '', password: password ?? '' };
             say('235 ok');
           } else if (mech === 'LOGIN') {
@@ -112,9 +149,13 @@ async function fakeSmtp(o: FakeOptions): Promise<{ port: number; session: Sessio
           } else say('504 unsupported');
         } else if (verb === 'MAIL') say('250 ok');
         else if (verb === 'RCPT') say(o.rejectRcpt ? '550 no such user here' : '250 ok');
-        else if (verb === 'DATA') { inData = true; say('354 end with .'); }
-        else if (verb === 'QUIT') { say('221 bye'); sock.end(); }
-        else say('502 not implemented');
+        else if (verb === 'DATA') {
+          inData = true;
+          say('354 end with .');
+        } else if (verb === 'QUIT') {
+          say('221 bye');
+          sock.end();
+        } else say('502 not implemented');
       }
     };
     sock.on('data', onData);
@@ -133,7 +174,11 @@ async function fakeSmtp(o: FakeOptions): Promise<{ port: number; session: Sessio
   return {
     port: (server.address() as AddressInfo).port,
     session,
-    close: () => new Promise<void>((r) => { for (const s of sockets) s.destroy(); server.close(() => r()); }),
+    close: () =>
+      new Promise<void>((r) => {
+        for (const s of sockets) s.destroy();
+        server.close(() => r());
+      }),
   };
 }
 
@@ -148,7 +193,9 @@ const MSG: SmtpMessage = {
 /** Decode the base64 parts of a received message, by content type. */
 function parts(data: string): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const m of data.matchAll(/Content-Type: (text\/\w+); charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n([A-Za-z0-9+/=\r\n]+?)\r\n--/g)) {
+  for (const m of data.matchAll(
+    /Content-Type: (text\/\w+); charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n([A-Za-z0-9+/=\r\n]+?)\r\n--/g,
+  )) {
     out[m[1]!] = Buffer.from(m[2]!.replace(/\r\n/g, ''), 'base64').toString('utf8');
   }
   return out;
@@ -175,7 +222,10 @@ test('smtp: a password is never sent to a server that offers no TLS', async () =
   const srv = await fakeSmtp({ auth: 'PLAIN LOGIN' });
   try {
     await assert.rejects(sendSmtp({ host: '127.0.0.1', port: srv.port, user: 'bot', password: 'hunter2' }, MSG), /no TLS/);
-    assert.ok(!srv.session.commands.some((c) => c.startsWith('AUTH') || c.startsWith('MAIL')), 'it stopped before AUTH and before the message');
+    assert.ok(
+      !srv.session.commands.some((c) => c.startsWith('AUTH') || c.startsWith('MAIL')),
+      'it stopped before AUTH and before the message',
+    );
     assert.ok(!srv.session.commands.join('\n').includes(Buffer.from('hunter2').toString('base64')));
   } finally {
     await srv.close();
@@ -234,7 +284,12 @@ test('smtp: passing rejectUnauthorized: false cannot turn certificate checks off
   for (const implicit of [false, true]) {
     const srv = await fakeSmtp({ starttls: !implicit, implicit, auth: 'PLAIN' });
     try {
-      await assert.rejects(sendSmtp({ host: '127.0.0.1', port: srv.port, secure: implicit, user: 'bot', password: 'pw', tls: { rejectUnauthorized: false } }, MSG));
+      await assert.rejects(
+        sendSmtp(
+          { host: '127.0.0.1', port: srv.port, secure: implicit, user: 'bot', password: 'pw', tls: { rejectUnauthorized: false } },
+          MSG,
+        ),
+      );
       assert.equal(srv.session.auth, null, `no credential reached the server (${implicit ? 'implicit TLS' : 'STARTTLS'})`);
     } finally {
       await srv.close();

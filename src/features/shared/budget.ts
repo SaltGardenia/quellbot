@@ -51,10 +51,11 @@ export function createBudgetGate(deps: BudgetDeps): BudgetGate {
   const { tenant, credential, store, activity, clock, defaults } = deps;
   const gate: BudgetGate = {
     runMetered(accountLogin, repoFullName) {
-      const kind = tenant.getLane(accountLogin, repoFullName) === 'codex'
-        ? tenant.resolveCodexCredential(accountLogin)?.kind
-        : (resolveRunCredential(tenant, credential, accountLogin, repoFullName)?.provider.kind()
-            ?? (credential.isConfigured() ? credential.kind() : undefined));
+      const kind =
+        tenant.getLane(accountLogin, repoFullName) === 'codex'
+          ? tenant.resolveCodexCredential(accountLogin)?.kind
+          : (resolveRunCredential(tenant, credential, accountLogin, repoFullName)?.provider.kind() ??
+            (credential.isConfigured() ? credential.kind() : undefined));
       return isMeteredKind(kind);
     },
     async monthSpendCents(accountLogin, installationId) {

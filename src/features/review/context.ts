@@ -67,11 +67,18 @@ export function commentableLines(files: ReadonlyArray<{ filename: string; patch?
     const set = new Set<number>();
     let newLine = 0;
     for (const raw of f.patch.split('\n')) {
-      if (raw.startsWith('@@')) { const m = /\+(\d+)/.exec(raw); newLine = m ? parseInt(m[1]!, 10) : newLine; continue; }
+      if (raw.startsWith('@@')) {
+        const m = /\+(\d+)/.exec(raw);
+        newLine = m ? parseInt(m[1]!, 10) : newLine;
+        continue;
+      }
       const c = raw[0];
-      if (c === '\\') continue;       // "\ No newline at end of file"
-      if (c === '-') continue;        // removed line, no new-side number
-      if (c === '+' || c === ' ' || raw === '') { set.add(newLine); newLine++; }
+      if (c === '\\') continue; // "\ No newline at end of file"
+      if (c === '-') continue; // removed line, no new-side number
+      if (c === '+' || c === ' ' || raw === '') {
+        set.add(newLine);
+        newLine++;
+      }
     }
     map.set(f.filename, set);
   }
@@ -85,5 +92,9 @@ export function isOwnComment(appSlug: string, author: string, body: string): boo
 
 /** Strip the severity prefix and the advisory footer from an inline comment, leaving the note for the model. */
 export function stripInlineChrome(body: string): string {
-  return body.replace(/\n*<sub>[\s\S]*$/, '').replace(/^\S+\s+\*\*(?:blocker|warning|nit|praise)\*\*\s*/i, '').trim().slice(0, 500);
+  return body
+    .replace(/\n*<sub>[\s\S]*$/, '')
+    .replace(/^\S+\s+\*\*(?:blocker|warning|nit|praise)\*\*\s*/i, '')
+    .trim()
+    .slice(0, 500);
 }

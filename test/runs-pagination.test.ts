@@ -11,15 +11,14 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { handleDashboard } from '../src/console/router.ts';
 import type { DashboardData, RunsQuery } from '../src/console/types.ts';
 import { flyRunCostUsd } from '../src/shared/cost.ts';
 import { decodeFeedPosition, encodeFeedPosition } from '../src/domain/feed.ts';
 import { createDashboardData } from '../src/console/data.ts';
 import { TenantStore } from '../src/tenant/store.ts';
 import { StaticCredential } from './helpers.ts';
-import { fakeReq, fakeRes, makeDeps, SECRET } from './dashboard-harness.ts';
-import { DEFAULTS, get, install, query, seedActivity, seedRun, world, type World } from './console-world.ts';
+import { SECRET } from './dashboard-harness.ts';
+import { DEFAULTS, get, install, query, seedActivity, seedRun, world } from './console-world.ts';
 
 /** Walk every page of the feed, collecting ids in the order they were shown. */
 async function walkPages(data: DashboardData, login: string, q: Partial<RunsQuery> = {}): Promise<{ ids: string[]; pages: number }> {
@@ -56,7 +55,7 @@ test('runs page: walks 60 runs in bounded pages with no duplicates and no gaps',
   assert.ok(first.next, 'more pages are offered');
 });
 
-test('runs page: one account never sees another account\'s runs, at any page', async () => {
+test("runs page: one account never sees another account's runs, at any page", async () => {
   const w = world();
   await install(w, 'acme', 7, { 100: 'acme/api' });
   await install(w, 'globex', 8, { 200: 'globex/core' });
@@ -69,7 +68,11 @@ test('runs page: one account never sees another account\'s runs, at any page', a
 
   const mine = await walkPages(w.data, 'acme');
   assert.deepEqual([...mine.ids].sort(), [...acme].sort(), 'acme sees exactly its own runs');
-  assert.equal(mine.ids.some((id) => globex.includes(id)), false, 'and none of globex\'s');
+  assert.equal(
+    mine.ids.some((id) => globex.includes(id)),
+    false,
+    "and none of globex's",
+  );
 
   const theirs = await walkPages(w.data, 'globex');
   assert.deepEqual([...theirs.ids].sort(), [...globex].sort());
@@ -90,7 +93,11 @@ test('runs page: a cursor from one account is worthless to another', async () =>
   const acmePage = await w.data.runs('acme', query());
   assert.ok(acmePage.next);
   const stolen = await w.data.runs('globex', query({ before: acmePage.next! }));
-  assert.equal(stolen.rows.every((r) => r.repo === 'globex/core'), true, 'a borrowed cursor still only reads globex rows');
+  assert.equal(
+    stolen.rows.every((r) => r.repo === 'globex/core'),
+    true,
+    'a borrowed cursor still only reads globex rows',
+  );
 });
 
 test('runs page: filters narrow the rows and the counts together', async () => {
@@ -109,13 +116,22 @@ test('runs page: filters narrow the rows and the counts together', async () => {
   assert.deepEqual(all.counts, { all: 7, active: 1, fixes: 5, reviews: 1, ci: 1, replies: 0, blocked: 1 });
 
   const active = await w.data.runs('acme', query({ filter: 'active' }));
-  assert.deepEqual(active.rows.map((r) => r.title), ['still going']);
+  assert.deepEqual(
+    active.rows.map((r) => r.title),
+    ['still going'],
+  );
 
   const blocked = await w.data.runs('acme', query({ filter: 'blocked' }));
-  assert.deepEqual(blocked.rows.map((r) => r.title), ['gate said no']);
+  assert.deepEqual(
+    blocked.rows.map((r) => r.title),
+    ['gate said no'],
+  );
 
   const reviews = await w.data.runs('acme', query({ filter: 'reviews' }));
-  assert.deepEqual(reviews.rows.map((r) => r.title), ['reviewed the pr']);
+  assert.deepEqual(
+    reviews.rows.map((r) => r.title),
+    ['reviewed the pr'],
+  );
 
   // "Fixes" is every run plus the hotfix activity the console files with them.
   const fixes = await w.data.runs('acme', query({ filter: 'fixes' }));
@@ -211,17 +227,27 @@ test('snapshot: aggregates are computed by the store, not from a page of rows', 
   // Only finished runs have machine seconds: 2s + 4s + 6s, never the live one.
   assert.equal(snap.infraUsd, flyRunCostUsd(12, RATE));
   assert.equal(snap.usage.daily.length, 30, 'thirty sparkline buckets');
-  assert.equal(snap.usage.daily.reduce((a, b) => a + b, 0), 6, 'which total the window');
+  assert.equal(
+    snap.usage.daily.reduce((a, b) => a + b, 0),
+    6,
+    'which total the window',
+  );
   assert.equal(snap.usage.daily[29], 6, 'all of them landing today');
 
-  assert.deepEqual(snap.waiting.map((r) => r.title), ['b', 'a'], 'open pull requests, newest first');
+  assert.deepEqual(
+    snap.waiting.map((r) => r.title),
+    ['b', 'a'],
+    'open pull requests, newest first',
+  );
   assert.equal(snap.recent.length, 6);
   assert.equal(snap.recent[0]!.title, 'c', 'ci triage is the newest thing that happened');
-  assert.equal(snap.recent.some((r) => r.title === 'theirs'), false, 'never another tenant\'s row');
+  assert.equal(
+    snap.recent.some((r) => r.title === 'theirs'),
+    false,
+    "never another tenant's row",
+  );
 
-  assert.deepEqual((await w.data.snapshot('globex')).usage.byRepo, [
-    { repo: 'globex/core', runs: 2, prs: 1, costCents: 999 + 777 },
-  ]);
+  assert.deepEqual((await w.data.snapshot('globex')).usage.byRepo, [{ repo: 'globex/core', runs: 2, prs: 1, costCents: 999 + 777 }]);
 });
 
 test('snapshot: the Overview lists stay bounded however busy the account is', async () => {
@@ -297,7 +323,7 @@ test('GET /app/runs: deep links keep working, and carry through the pager', asyn
   assert.ok(paged?.includes('repo=acme%2Fapi'), 'the Older link keeps the repository filter');
 });
 
-test('GET /app/runs: the toolbar offers the account\'s repositories and the search box', async () => {
+test("GET /app/runs: the toolbar offers the account's repositories and the search box", async () => {
   const w = world();
   await install(w, 'acme', 7, { 100: 'acme/api' });
   await seedRun(w, { installationId: 7, repoId: 100, issue: 1, title: 'only run' });
@@ -443,9 +469,19 @@ test('run detail: a storage failure is an error, not a missing run', async () =>
   // A database that is down must not be reported to the user as "no such run":
   // that hides an outage behind a page that looks merely empty.
   const broken = createDashboardData({
-    store: { ...w.store, getRun: async () => { throw new Error('connection terminated unexpectedly'); } } as never,
-    activity: w.activity, tenant: w.tenant, clock: w.clock, repoNames: w.repoNames,
-    defaults: DEFAULTS, credential: new StaticCredential(false), flyRate: 0,
+    store: {
+      ...w.store,
+      getRun: async () => {
+        throw new Error('connection terminated unexpectedly');
+      },
+    } as never,
+    activity: w.activity,
+    tenant: w.tenant,
+    clock: w.clock,
+    repoNames: w.repoNames,
+    defaults: DEFAULTS,
+    credential: new StaticCredential(false),
+    flyRate: 0,
   });
   await assert.rejects(() => broken.run('acme', id), /connection terminated/);
 });
@@ -515,8 +551,7 @@ test('Overview: the activity card holds its whole feed in one list, under a head
   // The card is sized by the column beside it now, and the list scrolls inside
   // it. That only stays honest while the whole feed is rendered: trimming rows
   // to make the card fit would lose runs the snapshot already paid to fetch.
-  assert.equal((html.match(/class="actrow"/g) ?? []).length, snap.recent.length,
-    'every row the snapshot carries is in the page');
+  assert.equal((html.match(/class="actrow"/g) ?? []).length, snap.recent.length, 'every row the snapshot carries is in the page');
   const list = html.indexOf('<div class="actlist">');
   assert.equal(html.indexOf('<div class="actlist">', list + 1), -1, 'the rows share one scroller');
   // The way out to the full feed sits in the header, above the scrolling rows,

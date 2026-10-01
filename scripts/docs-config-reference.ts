@@ -172,7 +172,12 @@ export function renderConfigReference(schema: SchemaNode = readSchema()): string
     const ordered = [...leaves.filter(([, n]) => !n.deprecated), ...leaves.filter(([, n]) => n.deprecated)];
     for (const [path, leaf] of ordered) out.push(renderKey(path, leaf));
   }
-  return out.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd() + '\n';
+  return (
+    out
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trimEnd() + '\n'
+  );
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

@@ -40,11 +40,19 @@ export class ScriptedRunners implements Runners {
   prompts: PromptCall[] = [];
   /** Fix-run backends prepared, one per build that got past its checks. */
   fixRuns: FixRunInput[] = [];
+  resolution: RunnerResolution;
+  private readonly answer: (call: PromptCall) => EngineResult | null;
+  private readonly fix: RunnerBackend | null;
+
   constructor(
-    private readonly answer: (call: PromptCall) => EngineResult | null,
-    private readonly fix: RunnerBackend | null = null,
-    public resolution: RunnerResolution = { ok: true, backend: 'fly-machines', fly: { apiToken: 't', app: 'sandbox', image: 'img' } },
-  ) {}
+    answer: (call: PromptCall) => EngineResult | null,
+    fix: RunnerBackend | null = null,
+    resolution: RunnerResolution = { ok: true, backend: 'fly-machines', fly: { apiToken: 't', app: 'sandbox', image: 'img' } },
+  ) {
+    this.answer = answer;
+    this.fix = fix;
+    this.resolution = resolution;
+  }
   resolve(): RunnerResolution {
     return this.resolution;
   }
@@ -62,10 +70,14 @@ export class ScriptedRunners implements Runners {
   fixRunner(_runner: ResolvedRunner, input: FixRunInput): RunnerBackend {
     // The backend is prepared before planning; only executing it is a run.
     this.fixRuns.push(input);
-    return this.fix ?? {
-      execute: async () => { throw new Error('this test did not expect a fix run'); },
-      cancel: async () => {},
-    };
+    return (
+      this.fix ?? {
+        execute: async () => {
+          throw new Error('this test did not expect a fix run');
+        },
+        cancel: async () => {},
+      }
+    );
   }
 }
 
@@ -97,13 +109,31 @@ export function featureWorld(opts: WorldOptions = {}) {
   const runners = opts.runners ?? new ScriptedRunners(() => null);
   const defaults = deploymentDefaults({});
   const deps: FeatureDeps = {
-    tenant, store, gatewayTokens, activity, credential, clock, defaults,
+    tenant,
+    store,
+    gatewayTokens,
+    activity,
+    credential,
+    clock,
+    defaults,
     repoNames: new Map(),
     budget: createBudgetGate({ tenant, credential, store, activity, clock, defaults }),
-    notify: createNotifier({ alerts, mailer: { configured: false, sendAlertEmail: async () => ({ ok: false }) }, tenant, clock, publicUrl: 'https://quellbot.example.com' }),
+    notify: createNotifier({
+      alerts,
+      mailer: { configured: false, sendAlertEmail: async () => ({ ok: false }) },
+      tenant,
+      clock,
+      publicUrl: 'https://quellbot.example.com',
+    }),
     github: fakeInstallations(github),
     runners,
-    config: { publicUrl: 'https://quellbot.example.com', runnerBackend: 'fly-machines', botHandle: 'quellbot', appSlug: 'quellbot', defaultModelTier: 'sonnet' },
+    config: {
+      publicUrl: 'https://quellbot.example.com',
+      runnerBackend: 'fly-machines',
+      botHandle: 'quellbot',
+      appSlug: 'quellbot',
+      defaultModelTier: 'sonnet',
+    },
   };
   return { deps, clock, store, activity, alerts, tenant, github, runners };
 }

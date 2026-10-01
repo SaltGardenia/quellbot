@@ -130,11 +130,17 @@ export class TenantStore {
   private readonly accounts = new Map<string, Account>();
   private readonly accountCred = new Map<string, StoredCredential>();
   // Codex-lane credential, stored separately so the existing claude-lane table is untouched.
-  private readonly accountCodexCred = new Map<string, { kind: string; ciphertext: string; lastFour: string; refreshedAt?: Date; rejectedAt?: Date }>();
+  private readonly accountCodexCred = new Map<
+    string,
+    { kind: string; ciphertext: string; lastFour: string; refreshedAt?: Date; rejectedAt?: Date }
+  >();
   private readonly accountFly = new Map<string, FlyConfig>();
   private readonly accountTriggers = new Map<string, AccountTriggers>();
   private readonly repoSettings = new Map<string, RepoSettings>(); // key: owner/repo
   private readonly installations = new Map<number, string>(); // installationId -> accountLogin
+  private readonly encKey: string;
+  private readonly sql: Sql | undefined;
+  private readonly now: () => Date;
 
   /**
    * `sql` (optional) makes the store durable: reads stay in-memory (hydrated by
@@ -146,11 +152,11 @@ export class TenantStore {
    * mint accounts at the host's wall time and place them outside its own
    * reporting windows.
    */
-  constructor(
-    private readonly encKey: string,
-    private readonly sql?: Sql,
-    private readonly now: () => Date = () => new Date(),
-  ) {}
+  constructor(encKey: string, sql?: Sql, now: () => Date = () => new Date()) {
+    this.encKey = encKey;
+    this.sql = sql;
+    this.now = now;
+  }
 
   /** Fire-and-forget write-through; logs on failure, never blocks the caller. */
   private p(run: (sql: Sql) => Promise<unknown>): void {
@@ -180,7 +186,12 @@ export class TenantStore {
     for (const r of await sql`select installation_id, account_login from installations_map`)
       this.installations.set(Number(r['installation_id']), String(r['account_login']).toLowerCase());
     for (const r of await sql`select * from account_credentials`)
-      this.accountCred.set(String(r['account_login']).toLowerCase(), { kind: r['kind'] as CredentialKind, ciphertext: r['ciphertext'] as string, lastFour: r['last_four'] as string, updatedAt: new Date(r['updated_at'] as string) });
+      this.accountCred.set(String(r['account_login']).toLowerCase(), {
+        kind: r['kind'] as CredentialKind,
+        ciphertext: r['ciphertext'] as string,
+        lastFour: r['last_four'] as string,
+        updatedAt: new Date(r['updated_at'] as string),
+      });
     for (const r of await sql`select * from account_codex_credentials`)
       this.accountCodexCred.set(String(r['account_login']).toLowerCase(), {
         kind: r['kind'] as string,
@@ -190,7 +201,12 @@ export class TenantStore {
         ...(r['rejected_at'] ? { rejectedAt: new Date(r['rejected_at'] as string) } : {}),
       });
     for (const r of await sql`select * from account_fly`)
-      this.accountFly.set(String(r['account_login']).toLowerCase(), { apiTokenCiphertext: r['api_token_ciphertext'] as string, app: r['app'] as string, image: r['image'] as string, lastFour: r['last_four'] as string });
+      this.accountFly.set(String(r['account_login']).toLowerCase(), {
+        apiTokenCiphertext: r['api_token_ciphertext'] as string,
+        app: r['app'] as string,
+        image: r['image'] as string,
+        lastFour: r['last_four'] as string,
+      });
     for (const r of await sql`select * from account_triggers`)
       this.accountTriggers.set(String(r['account_login']).toLowerCase(), {
         slugOn: (r['slug_on'] as boolean) ?? true,
@@ -201,8 +217,20 @@ export class TenantStore {
     for (const r of await sql`select * from repo_settings`) {
       const s: RepoSettings = {};
       if (r['model_tier']) s.modelTier = r['model_tier'] as 'sonnet' | 'opus';
-      if (r['cred_ciphertext']) s.credential = { kind: r['cred_kind'] as CredentialKind, ciphertext: r['cred_ciphertext'] as string, lastFour: r['cred_last_four'] as string, updatedAt: new Date(0) };
-      if (r['fly_api_token_ciphertext']) s.fly = { apiTokenCiphertext: r['fly_api_token_ciphertext'] as string, app: r['fly_app'] as string, image: r['fly_image'] as string, lastFour: r['fly_last_four'] as string };
+      if (r['cred_ciphertext'])
+        s.credential = {
+          kind: r['cred_kind'] as CredentialKind,
+          ciphertext: r['cred_ciphertext'] as string,
+          lastFour: r['cred_last_four'] as string,
+          updatedAt: new Date(0),
+        };
+      if (r['fly_api_token_ciphertext'])
+        s.fly = {
+          apiTokenCiphertext: r['fly_api_token_ciphertext'] as string,
+          app: r['fly_app'] as string,
+          image: r['fly_image'] as string,
+          lastFour: r['fly_last_four'] as string,
+        };
       if (r['env']) s.env = r['env'] as Record<string, string>;
       const repoSlugs = parseSlugs(r['trigger_slugs'] as string | null);
       if (repoSlugs) s.trigger = { slugs: repoSlugs };
@@ -236,7 +264,10 @@ export class TenantStore {
     // signup at all.
     const acct: Account = { login, createdAt: this.now(), ...(opts.email ? { email: opts.email } : {}) };
     this.accounts.set(key, acct);
-    this.p((sql) => sql`insert into accounts (login, email) values (${key}, ${opts.email ?? null}) on conflict (login) do update set email = coalesce(excluded.email, accounts.email)`);
+    this.p(
+      (sql) =>
+        sql`insert into accounts (login, email) values (${key}, ${opts.email ?? null}) on conflict (login) do update set email = coalesce(excluded.email, accounts.email)`,
+    );
     return acct;
   }
   getAccount(login: string): Account | undefined {
@@ -246,7 +277,10 @@ export class TenantStore {
   // --- installation ownership ---
   linkInstallation(installationId: number, accountLogin: string): void {
     this.installations.set(installationId, accountLogin.toLowerCase());
-    this.p((sql) => sql`insert into installations_map (installation_id, account_login) values (${installationId}, ${accountLogin.toLowerCase()}) on conflict (installation_id) do update set account_login = excluded.account_login`);
+    this.p(
+      (sql) =>
+        sql`insert into installations_map (installation_id, account_login) values (${installationId}, ${accountLogin.toLowerCase()}) on conflict (installation_id) do update set account_login = excluded.account_login`,
+    );
   }
   accountForInstallation(installationId: number): string | undefined {
     return this.installations.get(installationId);
@@ -272,7 +306,10 @@ export class TenantStore {
   setAccountCredential(login: string, kind: CredentialKind, plaintext: string): void {
     const c = this.wrap(kind, plaintext);
     this.accountCred.set(login.toLowerCase(), c);
-    this.p((sql) => sql`insert into account_credentials (account_login, kind, ciphertext, last_four) values (${login.toLowerCase()}, ${c.kind}, ${c.ciphertext}, ${c.lastFour}) on conflict (account_login) do update set kind = excluded.kind, ciphertext = excluded.ciphertext, last_four = excluded.last_four, updated_at = now()`);
+    this.p(
+      (sql) =>
+        sql`insert into account_credentials (account_login, kind, ciphertext, last_four) values (${login.toLowerCase()}, ${c.kind}, ${c.ciphertext}, ${c.lastFour}) on conflict (account_login) do update set kind = excluded.kind, ciphertext = excluded.ciphertext, last_four = excluded.last_four, updated_at = now()`,
+    );
   }
   clearAccountCredential(login: string): void {
     this.accountCred.delete(login.toLowerCase());
@@ -289,7 +326,10 @@ export class TenantStore {
     // chain, so past invalid_grant results say nothing about it.
     const c = { kind, ciphertext: encryptSecret(plaintext, this.encKey), lastFour: '…' + plaintext.slice(-4) };
     this.accountCodexCred.set(login.toLowerCase(), c);
-    this.p((sql) => sql`insert into account_codex_credentials (account_login, kind, ciphertext, last_four, refreshed_at, rejected_at) values (${login.toLowerCase()}, ${c.kind}, ${c.ciphertext}, ${c.lastFour}, null, null) on conflict (account_login) do update set kind = excluded.kind, ciphertext = excluded.ciphertext, last_four = excluded.last_four, refreshed_at = null, rejected_at = null, updated_at = now()`);
+    this.p(
+      (sql) =>
+        sql`insert into account_codex_credentials (account_login, kind, ciphertext, last_four, refreshed_at, rejected_at) values (${login.toLowerCase()}, ${c.kind}, ${c.ciphertext}, ${c.lastFour}, null, null) on conflict (account_login) do update set kind = excluded.kind, ciphertext = excluded.ciphertext, last_four = excluded.last_four, refreshed_at = null, rejected_at = null, updated_at = now()`,
+    );
   }
   clearCodexCredential(login: string): void {
     this.accountCodexCred.delete(login.toLowerCase());
@@ -324,7 +364,10 @@ export class TenantStore {
     c.lastFour = '…' + nextSecret.slice(-4);
     c.refreshedAt = new Date();
     delete c.rejectedAt; // a successful refresh clears any stale latch
-    this.p((sql) => sql`update account_codex_credentials set ciphertext = ${c.ciphertext}, last_four = ${c.lastFour}, refreshed_at = now(), rejected_at = null, updated_at = now() where account_login = ${key}`);
+    this.p(
+      (sql) =>
+        sql`update account_codex_credentials set ciphertext = ${c.ciphertext}, last_four = ${c.lastFour}, refreshed_at = now(), rejected_at = null, updated_at = now() where account_login = ${key}`,
+    );
     return true;
   }
 
@@ -356,15 +399,18 @@ export class TenantStore {
   }
   setDefaultLane(login: string, lane: 'claude' | 'codex'): void {
     const key = login.toLowerCase();
-    const a = this.accounts.get(key); if (a) a.defaultLane = lane;
+    const a = this.accounts.get(key);
+    if (a) a.defaultLane = lane;
     this.p((sql) => sql`update accounts set default_lane = ${lane} where login = ${key}`);
   }
   setCodexDefaults(login: string, model: string | null, effort: string | null): void {
     const key = login.toLowerCase();
     const a = this.accounts.get(key);
     if (a) {
-      if (model) a.codexModel = model; else delete a.codexModel;
-      if (effort) a.codexEffort = effort; else delete a.codexEffort;
+      if (model) a.codexModel = model;
+      else delete a.codexModel;
+      if (effort) a.codexEffort = effort;
+      else delete a.codexEffort;
     }
     this.p((sql) => sql`update accounts set codex_model = ${model || null}, codex_effort = ${effort || null} where login = ${key}`);
   }
@@ -378,7 +424,12 @@ export class TenantStore {
    * ("model unreachable"). Codex therefore resolves from the account's codex
    * default; a per-repo codex model is a separate field (follow-up).
    */
-  resolveLaneModel(login: string | undefined, repoFullName: string, lane: 'claude' | 'codex', platformDefault = defaultModel('claude')): string {
+  resolveLaneModel(
+    login: string | undefined,
+    repoFullName: string,
+    lane: 'claude' | 'codex',
+    platformDefault = defaultModel('claude'),
+  ): string {
     const a = login ? this.accounts.get(login.toLowerCase()) : undefined;
     const repo = this.repoSettings.get(repoFullName.toLowerCase());
     // Each lane reads only ITS OWN saved model, at both levels. A model chosen
@@ -398,7 +449,10 @@ export class TenantStore {
   setAccountFly(login: string, apiToken: string, app: string, image: string): void {
     const f: FlyConfig = { apiTokenCiphertext: encryptSecret(apiToken, this.encKey), app, image, lastFour: '…' + apiToken.slice(-4) };
     this.accountFly.set(login.toLowerCase(), f);
-    this.p((sql) => sql`insert into account_fly (account_login, api_token_ciphertext, app, image, last_four) values (${login.toLowerCase()}, ${f.apiTokenCiphertext}, ${f.app}, ${f.image}, ${f.lastFour}) on conflict (account_login) do update set api_token_ciphertext = excluded.api_token_ciphertext, app = excluded.app, image = excluded.image, last_four = excluded.last_four, updated_at = now()`);
+    this.p(
+      (sql) =>
+        sql`insert into account_fly (account_login, api_token_ciphertext, app, image, last_four) values (${login.toLowerCase()}, ${f.apiTokenCiphertext}, ${f.app}, ${f.image}, ${f.lastFour}) on conflict (account_login) do update set api_token_ciphertext = excluded.api_token_ciphertext, app = excluded.app, image = excluded.image, last_four = excluded.last_four, updated_at = now()`,
+    );
   }
   clearAccountFly(login: string): void {
     this.accountFly.delete(login.toLowerCase());
@@ -410,10 +464,7 @@ export class TenantStore {
   }
 
   /** Resolve the Fly config for a run: repo override -> account -> null. */
-  resolveFly(
-    accountLogin: string | undefined,
-    repoFullName: string,
-  ): { apiToken: string; app: string; image: string } | null {
+  resolveFly(accountLogin: string | undefined, repoFullName: string): { apiToken: string; app: string; image: string } | null {
     const repo = this.repoSettings.get(repoFullName.toLowerCase())?.fly;
     const acct = accountLogin ? this.accountFly.get(accountLogin.toLowerCase()) : undefined;
     const f = repo ?? acct;
@@ -441,7 +492,8 @@ export class TenantStore {
     const cur = this.repoSettings.get(repoFullName.toLowerCase()) ?? {};
     const next = { ...cur, ...patch };
     this.repoSettings.set(repoFullName.toLowerCase(), next);
-    this.p((sql) => sql`
+    this.p(
+      (sql) => sql`
       insert into repo_settings (repo_full_name, model_tier, cred_kind, cred_ciphertext, cred_last_four, fly_api_token_ciphertext, fly_app, fly_image, fly_last_four, env, trigger_slugs, auto_build, account_login, model, codex_model, lane, effort, enabled)
       values (${repoFullName.toLowerCase()}, ${next.modelTier ?? null},
         ${next.credential?.kind ?? null}, ${next.credential?.ciphertext ?? null}, ${next.credential?.lastFour ?? null},
@@ -455,7 +507,8 @@ export class TenantStore {
         env = excluded.env,
         trigger_slugs = excluded.trigger_slugs, auto_build = excluded.auto_build,
         account_login = coalesce(excluded.account_login, repo_settings.account_login),
-        model = excluded.model, codex_model = excluded.codex_model, lane = excluded.lane, effort = excluded.effort, enabled = excluded.enabled`);
+        model = excluded.model, codex_model = excluded.codex_model, lane = excluded.lane, effort = excluded.effort, enabled = excluded.enabled`,
+    );
   }
 
   // --- account-level trigger defaults (with on/off switches) ---
@@ -465,13 +518,15 @@ export class TenantStore {
   setAccountTriggers(login: string, t: AccountTriggers): void {
     const key = login.toLowerCase();
     this.accountTriggers.set(key, t);
-    this.p((sql) => sql`
+    this.p(
+      (sql) => sql`
       insert into account_triggers (account_login, slug_on, slugs, auto_build, labeling_on)
       values (${key}, ${t.slugOn}, ${JSON.stringify(t.slugs)}, ${t.autoBuild}, ${t.labelingOn})
       on conflict (account_login) do update set
         slug_on = excluded.slug_on, slugs = excluded.slugs,
         auto_build = excluded.auto_build,
-        labeling_on = excluded.labeling_on, updated_at = now()`);
+        labeling_on = excluded.labeling_on, updated_at = now()`,
+    );
   }
 
   /**
@@ -521,7 +576,8 @@ export class TenantStore {
   setAccountModel(login: string, model: string | null): void {
     const key = login.toLowerCase();
     const acct = this.ensureAccount(login);
-    if (model) acct.defaultModel = model; else delete acct.defaultModel;
+    if (model) acct.defaultModel = model;
+    else delete acct.defaultModel;
     this.p((sql) => sql`update accounts set default_model = ${model || null} where login = ${key}`);
   }
   // --- PR review settings ---
@@ -551,7 +607,10 @@ export class TenantStore {
    * currently a deployment-level ceiling (the gateway enforces a single global
    * per-run call cap), so a per-account value is not yet enforced; the column is
    * reserved for a future gateway-token change. */
-  getBudget(login: string, defaults: { monthlyCapCents: number; maxModelCallsPerRun: number }): { monthlyCapCents: number; maxCalls: number } {
+  getBudget(
+    login: string,
+    defaults: { monthlyCapCents: number; maxModelCallsPerRun: number },
+  ): { monthlyCapCents: number; maxCalls: number } {
     const a = this.accounts.get(login.toLowerCase());
     return {
       monthlyCapCents: a?.monthlyCapCents ?? defaults.monthlyCapCents,
@@ -562,7 +621,10 @@ export class TenantStore {
   setBudget(login: string, b: { monthlyCapCents?: number | null }): void {
     const key = login.toLowerCase();
     const acct = this.ensureAccount(login);
-    if (b.monthlyCapCents !== undefined) { if (b.monthlyCapCents === null) delete acct.monthlyCapCents; else acct.monthlyCapCents = b.monthlyCapCents; }
+    if (b.monthlyCapCents !== undefined) {
+      if (b.monthlyCapCents === null) delete acct.monthlyCapCents;
+      else acct.monthlyCapCents = b.monthlyCapCents;
+    }
     this.p((sql) => sql`update accounts set monthly_cap_cents = ${acct.monthlyCapCents ?? null} where login = ${key}`);
   }
 

@@ -35,9 +35,7 @@ export function renderPrBody(input: {
   subscriptionCovered: boolean;
 }): string {
   const { issueNumber, report, costCents, model, baseSha, subscriptionCovered } = input;
-  const cost = subscriptionCovered
-    ? `≈${dollars(costCents)} (subscription-covered)`
-    : dollars(costCents);
+  const cost = subscriptionCovered ? `≈${dollars(costCents)} (subscription-covered)` : dollars(costCents);
   const lines: string[] = [];
   lines.push(`Fixes #${issueNumber}`, '');
   lines.push(`## Summary`, report.summary, '');
@@ -59,10 +57,7 @@ export function renderPrBody(input: {
   }
   lines.push('');
   lines.push(`## Cost & model`, `- Model: \`${model}\``, `- Cost: ${cost}`, `- Base: \`${baseSha.slice(0, 12)}\``, '');
-  lines.push(
-    '---',
-    '_Opened automatically by [quellbot](https://quellbot.dev). Review before merging._',
-  );
+  lines.push('---', '_Opened automatically by [quellbot](https://quellbot.dev). Review before merging._');
   return lines.join('\n');
 }
 

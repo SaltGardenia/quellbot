@@ -13,7 +13,17 @@ import { DEFAULT_REPO_URL, issuesUrl, repoUrlFrom } from '../src/config/project.
 import { fakeReq, fakeRes, makeDeps, withAccount } from './dashboard-harness.ts';
 
 const LOGIN = 'octocat';
-const PAGES = ['/app', '/app/setup', '/app/runs', '/app/repositories', '/app/usage', '/app/connections', '/app/triggers', '/app/alerts', '/app/profile'];
+const PAGES = [
+  '/app',
+  '/app/setup',
+  '/app/runs',
+  '/app/repositories',
+  '/app/usage',
+  '/app/connections',
+  '/app/triggers',
+  '/app/alerts',
+  '/app/profile',
+];
 
 async function page(deps: DashboardDeps, path: string): Promise<string> {
   const res = fakeRes();

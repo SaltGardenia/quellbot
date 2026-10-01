@@ -42,7 +42,8 @@ export async function viewConnections(deps: DashboardDeps, login: string, url: U
   for (const m of liveCodex) if (!codexChoices.some((c) => c.id === m.id)) codexChoices.push(m);
   const claudeChoices = await deps.listModels().catch((): ModelInfo[] => []);
   const lanes = deps.laneStatus(login);
-  const mint = (label: string) => `<div class="formactions mt14"><form method="POST" action="/app/api/connect-code"><button class="btn btnp sm" type="submit">${label}</button></form></div>`;
+  const mint = (label: string) =>
+    `<div class="formactions mt14"><form method="POST" action="/app/api/connect-code"><button class="btn btnp sm" type="submit">${label}</button></form></div>`;
   const copycmd = (id: string, cmd: string) =>
     `<div class="copycmd mt10"><code id="${id}">${cmd}</code><button class="btn btns sm" type="button" onclick="qbCopy('${id}',this)">${icon('copy', 14)}Copy</button></div>`;
 
@@ -51,9 +52,11 @@ export async function viewConnections(deps: DashboardDeps, login: string, url: U
   const claudePane = `<div class="lanepane" id="pane-claude">
     ${cred ? `<div class="credchip mb18"><span class="mono sm ok">${escapeHtml(cred.kind)}</span><span class="mono sm dim">&bull;&bull;&bull;&bull;${escapeHtml(cred.lastFour.replace(/^…/, ''))}</span><span class="ml-a dim sm">${cred.kind === 'claude_oauth_token' ? 'Subscription · flat rate' : 'API key · metered'}</span></div>` : ''}
     <p class="sm">Run one command on the machine where you use Claude Code. It runs <code>claude setup-token</code> for you, you approve in the browser, and the token is connected automatically.</p>
-    ${connectCode
-      ? `${copycmd('cl-cmd', connectCommand(deps.publicUrl, 'claude', connectCode))}<p class="faint sm mt6">Valid for 10 minutes.</p>`
-      : mint(cred ? 'Reconnect Claude' : 'Connect Claude')}
+    ${
+      connectCode
+        ? `${copycmd('cl-cmd', connectCommand(deps.publicUrl, 'claude', connectCode))}<p class="faint sm mt6">Valid for 10 minutes.</p>`
+        : mint(cred ? 'Reconnect Claude' : 'Connect Claude')
+    }
     <p class="testline mt10" id="claude-line"></p>
     <details class="mt18"><summary>Paste a token or API key instead</summary>
       <p class="faint sm mt10">Run <code>claude setup-token</code> and paste the <code>sk-ant-oat01-…</code> value, or paste an Anthropic API key. Stored encrypted; handed only to the ephemeral machine in your own Fly account, for the length of a run.</p>
@@ -75,11 +78,13 @@ export async function viewConnections(deps: DashboardDeps, login: string, url: U
     ${codex ? `<div class="credchip mb18"><span class="mono sm ok">${escapeHtml(codex.kind)}</span><span class="mono sm dim">&bull;&bull;&bull;&bull;${escapeHtml(codex.lastFour.replace(/^…/, ''))}</span></div>` : ''}
     ${codexRejectedAt ? `<div class="banner bad"><div class="ico">${icon('circle-alert', 16)}</div><div class="msg">OpenAI rejected this ChatGPT connection on ${escapeHtml(codexRejectedAt.toISOString().slice(0, 10))}, so Codex runs are paused. ChatGPT sessions rotate and expire, so reconnect below to resume.</div></div>` : ''}
     <p class="sm">Run one command on the machine where you use Codex. It approves in your browser and connects this account. Nothing to paste back, and your own <code>codex</code> login is untouched.</p>
-    ${connectCode
-      ? `${copycmd('cc-cmd', connectCommand(deps.publicUrl, 'codex', connectCode))}
+    ${
+      connectCode
+        ? `${copycmd('cc-cmd', connectCommand(deps.publicUrl, 'codex', connectCode))}
          <p class="faint sm mt6">Valid for 10 minutes. Swap <code>codex</code> for <code>claude</code> or <code>fly</code> to connect those with the same code.</p>
          <p class="faint sm mt6">On a ChatGPT subscription this uses device-code sign-in, which ChatGPT requires you to enable once under <a href="https://chatgpt.com/#settings/Security" target="_blank" rel="noopener">Settings &rarr; Security</a>. To skip it, set <code>OPENAI_API_KEY</code> before the command and it connects an API key instead.</p>`
-      : mint(codex ? 'Reconnect Codex' : 'Connect Codex')}
+        : mint(codex ? 'Reconnect Codex' : 'Connect Codex')
+    }
     <p class="testline mt10" id="codex-line"></p>
     <details class="mt18"><summary>Use an OpenAI API key instead</summary>
       <p class="faint sm mt10">An API key is a plain secret with no session to expire, so pasting one here is fine. A <b>ChatGPT subscription</b> should use the command above: its credential rotates on every use, so a pasted copy goes stale.</p>
@@ -121,9 +126,11 @@ export async function viewConnections(deps: DashboardDeps, login: string, url: U
     <div class="cardpad bt">
       <div class="callout wide mb16"><b>Why an org token?</b><span>quellbot creates the sandbox app in your org and destroys each machine after about a minute. Your compute, your isolation.</span></div>
       <p class="sm">Run one command on a machine signed in to flyctl. It reads your token and connects this account.</p>
-      ${connectCode
-        ? `${copycmd('fly-cmd', connectCommand(deps.publicUrl, 'fly', connectCode))}<p class="faint sm mt6">Valid for 10 minutes.</p>`
-        : mint(fly ? 'Reconnect Fly.io' : 'Connect Fly.io')}
+      ${
+        connectCode
+          ? `${copycmd('fly-cmd', connectCommand(deps.publicUrl, 'fly', connectCode))}<p class="faint sm mt6">Valid for 10 minutes.</p>`
+          : mint(fly ? 'Reconnect Fly.io' : 'Connect Fly.io')
+      }
       <details class="mt18"><summary>Paste a token instead</summary>
       <form method="POST" action="/app/api/fly" class="mt10">
         <div class="field"><label for="fly-token">Fly API token</label><input name="apiToken" id="fly-token" type="password" placeholder="FlyV1 …" autocomplete="off" class="mono"></div>
@@ -148,11 +155,16 @@ export async function viewConnections(deps: DashboardDeps, login: string, url: U
     <div class="cardhead"><span class="cardtitle">Model lane ${hint('Which engine quellbot runs by default, and the model it uses on that engine. Any repository can override both under Repositories, Configure.')}</span></div>
     <p class="dim sm mb14 mw62">Codex also takes a reasoning effort: <b>low</b> is quick (3 min), <b>medium</b> is the default (10 min), and <b>high</b> and above are left to think for as long as they need.</p>
     ${modelDefaultsForm({
-      idPrefix: 'lane', lane: defaultLane, lanes,
-      claudeModel, claudeChoices,
-      codexModel, codexChoices,
+      idPrefix: 'lane',
+      lane: defaultLane,
+      lanes,
+      claudeModel,
+      claudeChoices,
+      codexModel,
+      codexChoices,
       codexEffort,
-      to: '/app/connections', submitLabel: 'Save lane defaults',
+      to: '/app/connections',
+      submitLabel: 'Save lane defaults',
     })}
     ${defaultLane === 'codex' && !codex ? '<p class="testline mt10 warn">Codex is your default lane but no Codex account is connected. Connect one above, or switch the default back to Claude.</p>' : ''}
   </div>`;

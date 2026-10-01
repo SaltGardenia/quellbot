@@ -39,7 +39,13 @@ export function isHttps(url: string): boolean {
 export function createHttpServer(opts: HttpServerOptions): Server {
   const https = isHttps(opts.publicUrl);
   /** The host the console answers as. Every other hostname redirects to it. */
-  const canonicalHost = (() => { try { return new URL(opts.publicUrl).host; } catch { return ''; } })();
+  const canonicalHost = (() => {
+    try {
+      return new URL(opts.publicUrl).host;
+    } catch {
+      return '';
+    }
+  })();
   const base = opts.publicUrl.replace(/\/+$/, '');
 
   const server = createServer((req, res) => {
@@ -53,8 +59,16 @@ export function createHttpServer(opts: HttpServerOptions): Server {
     // GET and HEAD redirect, and webhooks, runner callbacks and the health check
     // are exempt so nothing configured against another hostname breaks.
     const host = req.headers.host ?? '';
-    if (https && canonicalHost && host && host !== canonicalHost && (req.method === 'GET' || req.method === 'HEAD')
-        && path !== '/healthz' && !path.startsWith('/webhooks') && !path.startsWith('/runner')) {
+    if (
+      https &&
+      canonicalHost &&
+      host &&
+      host !== canonicalHost &&
+      (req.method === 'GET' || req.method === 'HEAD') &&
+      path !== '/healthz' &&
+      !path.startsWith('/webhooks') &&
+      !path.startsWith('/runner')
+    ) {
       redirect(res, `${base}${url}`);
       return;
     }

@@ -77,7 +77,7 @@ test('triage: only labels from the fixed taxonomy are ever applied', () => {
   assert.deepEqual(parseTriageLabels('nothing recognisable here'), []);
 });
 
-test('triage: the model\'s formatting slop is tolerated, its vocabulary is not', () => {
+test("triage: the model's formatting slop is tolerated, its vocabulary is not", () => {
   assert.deepEqual(parseTriageLabels('- Bug\n- Security\n'), ['bug', 'security']);
   assert.deepEqual(parseTriageLabels('`bug`, "question"'), ['bug', 'question']);
   assert.deepEqual(parseTriageLabels('bug, bug, bug'), ['bug'], 'duplicates collapse');

@@ -42,7 +42,7 @@ function saveModelDefaults({ res, deps, login, body }: SignedInCtx): void {
     // carry is written back as it is, never as a blank.
     const acct = deps.tenant.getAccount(login);
     const field = (key: string, current: string | undefined): string | null =>
-      body[key] === undefined ? current ?? null : body[key]!.trim() || null;
+      body[key] === undefined ? (current ?? null) : body[key]!.trim() || null;
     deps.tenant.setCodexDefaults(login, field('codexModel', acct?.codexModel), field('codexEffort', acct?.codexEffort));
   }
   redirect(res, withParam(back, 'lane=ok'));
@@ -58,7 +58,12 @@ async function saveRepo({ req, res, deps, login, body }: SignedInCtx): Promise<v
   // Only ever write settings for a repo this account owns (App installed on it).
   if (!(await ownedRepos(deps, login)).has(repo.toLowerCase())) {
     if (isXhr(req)) empty(res, 403);
-    else redirect(res, '/app/repositories?repo=bad&msg=' + encodeURIComponent('You can only configure repositories the quellbot App is installed on for your account.'));
+    else
+      redirect(
+        res,
+        '/app/repositories?repo=bad&msg=' +
+          encodeURIComponent('You can only configure repositories the quellbot App is installed on for your account.'),
+      );
     return;
   }
   const patch: Record<string, unknown> = { accountLogin: login };
@@ -74,7 +79,11 @@ async function saveRepo({ req, res, deps, login, body }: SignedInCtx): Promise<v
   patch['effort'] = effort || undefined;
   // Blank means "inherit the account default", so an empty box clears the
   // override rather than configuring the repo with no triggers at all.
-  const slugs = (body['triggerSlugs'] ?? '').split('\n').map((s) => s.trim()).filter(Boolean).slice(0, 10);
+  const slugs = (body['triggerSlugs'] ?? '')
+    .split('\n')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(0, 10);
   patch['trigger'] = slugs.length ? { slugs } : undefined;
   const ab = (body['autoBuild'] ?? '').trim();
   patch['autoBuild'] = ab === 'on' ? true : ab === 'off' ? false : undefined;
@@ -116,7 +125,10 @@ async function setRepoEnabled({ req, res, deps, login, body }: SignedInCtx): Pro
 
 async function setReposEnabled({ req, res, deps, login, body }: SignedInCtx): Promise<void> {
   const enabled = body['enabled'] === 'true';
-  const repos = (body['repos'] ?? '').split(',').map((s) => s.trim()).filter((r) => r.includes('/'));
+  const repos = (body['repos'] ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter((r) => r.includes('/'));
   // Only ever toggle repos this account owns (App installed on them).
   const owned = await ownedRepos(deps, login);
   for (const r of repos) if (owned.has(r.toLowerCase())) deps.tenant.setRepoSettings(r, { enabled, accountLogin: login });
@@ -148,7 +160,8 @@ function saveBudget({ res, deps, login, body }: SignedInCtx): void {
     return n >= 0 && Number.isSafeInteger(cents) ? cents : undefined; // invalid = leave unchanged
   };
   const patch: { monthlyCapCents?: number | null } = {};
-  const m = toCents(body['monthlyCap']); if (m !== undefined) patch.monthlyCapCents = m;
+  const m = toCents(body['monthlyCap']);
+  if (m !== undefined) patch.monthlyCapCents = m;
   deps.tenant.setBudget(login, patch);
   redirect(res, '/app/usage?saved=1');
 }
@@ -157,7 +170,11 @@ function saveTriggers({ res, deps, login, body }: SignedInCtx): void {
   // The slug box is one-per-line. An empty list would silently disable
   // auto-triggering while the toggle still said "on", so it falls back to
   // the defaults; turning it off is what the toggle is for.
-  const slugs = (body['slugs'] ?? '').split('\n').map((s) => s.trim()).filter(Boolean).slice(0, 10);
+  const slugs = (body['slugs'] ?? '')
+    .split('\n')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(0, 10);
   deps.tenant.setAccountTriggers(login, {
     slugOn: body['slugOn'] === 'on',
     slugs: slugs.length ? slugs : [...DEFAULT_ACCOUNT_TRIGGERS.slugs],

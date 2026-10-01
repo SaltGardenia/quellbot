@@ -11,6 +11,9 @@ export function releaseNotesUserPrompt(opts: {
   commits: ReadonlyArray<{ message: string; author?: string | null | undefined }>;
 }): string {
   const release = `Release: ${opts.tag}${opts.name ? ` (${opts.name})` : ''}\nPrevious release: ${opts.previousTag}`;
-  const list = opts.commits.slice(0, 200).map((c) => `- ${c.message}${c.author ? ` (@${c.author})` : ''}`).join('\n');
+  const list = opts.commits
+    .slice(0, 200)
+    .map((c) => `- ${c.message}${c.author ? ` (@${c.author})` : ''}`)
+    .join('\n');
   return `The release:\n${fence('release', release)}\n\nCommit subjects since the previous release (oldest first):\n${fence('commit_subjects', list)}`;
 }

@@ -42,9 +42,11 @@ export function mailerOptionsFromEnv(env: Record<string, string | undefined>): M
   if (host) {
     const rawPort = env['SMTP_PORT']?.trim() || '587';
     const port = Number(rawPort);
-    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`SMTP_PORT must be a port number, got ${JSON.stringify(rawPort)}`);
+    if (!Number.isInteger(port) || port < 1 || port > 65535)
+      throw new Error(`SMTP_PORT must be a port number, got ${JSON.stringify(rawPort)}`);
     const secureRaw = env['SMTP_SECURE']?.trim().toLowerCase();
-    if (secureRaw && !['true', 'false', '1', '0'].includes(secureRaw)) throw new Error(`SMTP_SECURE must be true or false, got ${JSON.stringify(secureRaw)}`);
+    if (secureRaw && !['true', 'false', '1', '0'].includes(secureRaw))
+      throw new Error(`SMTP_SECURE must be true or false, got ${JSON.stringify(secureRaw)}`);
     const smtp: SmtpConfig = {
       host,
       port,
@@ -86,7 +88,14 @@ export function createMailer(opts: MailerOptions): Mailer {
       summary = `on, SMTP via ${smtp.host}:${smtp.port}, from ${from}`;
       deliver = async (a) => {
         try {
-          await doSmtp(smtp, { from, to: a.to, subject: a.subject, html: a.html, text: a.text ?? toText(a.html), ...(a.replyTo || replyTo ? { replyTo: a.replyTo ?? replyTo } : {}) });
+          await doSmtp(smtp, {
+            from,
+            to: a.to,
+            subject: a.subject,
+            html: a.html,
+            text: a.text ?? toText(a.html),
+            ...(a.replyTo || replyTo ? { replyTo: a.replyTo ?? replyTo } : {}),
+          });
           return { ok: true };
         } catch (err) {
           return { ok: false, error: (err as Error).message };

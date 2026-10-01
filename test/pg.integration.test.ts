@@ -29,14 +29,38 @@ test('postgres: run lifecycle + run token + tenant persistence', opts, async () 
     assert.equal(await store.claimDelivery(guid), false);
 
     await store.recordTriggerEvent({
-      deliveryGuid: guid, repoId, issueNumber: 1, source: 'label', actorId: 9n, actorLogin: 'u', verdict: 'accepted',
+      deliveryGuid: guid,
+      repoId,
+      issueNumber: 1,
+      source: 'label',
+      actorId: 9n,
+      actorLogin: 'u',
+      verdict: 'accepted',
     });
 
     // active-run uniqueness
-    const created = await store.insertRunIfNoActive({ installationId: 1n, repoId, issueNumber: 1, triggerEventId: '', baseBranch: 'main', model: 'claude-sonnet-5', budgetCents: 100, timeoutS: 900 });
+    const created = await store.insertRunIfNoActive({
+      installationId: 1n,
+      repoId,
+      issueNumber: 1,
+      triggerEventId: '',
+      baseBranch: 'main',
+      model: 'claude-sonnet-5',
+      budgetCents: 100,
+      timeoutS: 900,
+    });
     assert.equal(created.kind, 'created');
     const runId = created.kind === 'created' ? created.run.id : '';
-    const dup = await store.insertRunIfNoActive({ installationId: 1n, repoId, issueNumber: 1, triggerEventId: '', baseBranch: 'main', model: 'claude-sonnet-5', budgetCents: 100, timeoutS: 900 });
+    const dup = await store.insertRunIfNoActive({
+      installationId: 1n,
+      repoId,
+      issueNumber: 1,
+      triggerEventId: '',
+      baseBranch: 'main',
+      model: 'claude-sonnet-5',
+      budgetCents: 100,
+      timeoutS: 900,
+    });
     assert.equal(dup.kind, 'coalesced');
 
     // state machine guard + patch + cost
@@ -54,10 +78,16 @@ test('postgres: run lifecycle + run token + tenant persistence', opts, async () 
     const gw = new PgGatewayTokenStore(sql);
     await gw.mint(runId, 50, new Date(Date.now() + 60_000));
     const revokedBefore = await sql`select revoked from gateway_tokens where run_id = ${runId}`;
-    assert.deepEqual(revokedBefore.map((r) => r['revoked']), [false]);
+    assert.deepEqual(
+      revokedBefore.map((r) => r['revoked']),
+      [false],
+    );
     await gw.revoke(runId);
     const revokedAfter = await sql`select revoked from gateway_tokens where run_id = ${runId}`;
-    assert.deepEqual(revokedAfter.map((r) => r['revoked']), [true]);
+    assert.deepEqual(
+      revokedAfter.map((r) => r['revoked']),
+      [true],
+    );
 
     // listRuns + counters
     await store.bumpCounter('policy_blocks');
@@ -111,7 +141,16 @@ test('postgres: account-scoped feed pages, counts and aggregates', opts, async (
 
     // 12 runs on api, all opening a pull request; 1 blocked run on web.
     for (let i = 1; i <= 12; i += 1) {
-      const c = await store.insertRunIfNoActive({ installationId: mine, repoId: repoA, issueNumber: i, triggerEventId: '', baseBranch: 'main', model: 'claude-sonnet-5', budgetCents: 100, timeoutS: 900 });
+      const c = await store.insertRunIfNoActive({
+        installationId: mine,
+        repoId: repoA,
+        issueNumber: i,
+        triggerEventId: '',
+        baseBranch: 'main',
+        model: 'claude-sonnet-5',
+        budgetCents: 100,
+        timeoutS: 900,
+      });
       const id = c.kind === 'created' ? c.run.id : '';
       await store.addCost(id, i);
       await store.transitionRun(id, 'preparing');
@@ -120,20 +159,62 @@ test('postgres: account-scoped feed pages, counts and aggregates', opts, async (
       await store.transitionRun(id, 'publishing');
       await store.transitionRun(id, 'pr_opened', { prNumber: i, report: { summary: `fix number ${i}` } });
     }
-    const blocked = await store.insertRunIfNoActive({ installationId: mine, repoId: repoB, issueNumber: 99, triggerEventId: '', baseBranch: 'main', model: 'gpt-5-codex', budgetCents: 100, timeoutS: 900 });
+    const blocked = await store.insertRunIfNoActive({
+      installationId: mine,
+      repoId: repoB,
+      issueNumber: 99,
+      triggerEventId: '',
+      baseBranch: 'main',
+      model: 'gpt-5-codex',
+      budgetCents: 100,
+      timeoutS: 900,
+    });
     const blockedId = blocked.kind === 'created' ? blocked.run.id : '';
     await store.transitionRun(blockedId, 'preparing');
     await store.transitionRun(blockedId, 'running');
     await store.transitionRun(blockedId, 'policy_check');
     await store.transitionRun(blockedId, 'policy_blocked', { report: { summary: 'gate said no' } });
     // Another tenant's run, which must never appear in any of the answers below.
-    const alien = await store.insertRunIfNoActive({ installationId: theirs, repoId: repoA, issueNumber: 500, triggerEventId: '', baseBranch: 'main', model: 'claude-sonnet-5', budgetCents: 100, timeoutS: 900 });
+    const alien = await store.insertRunIfNoActive({
+      installationId: theirs,
+      repoId: repoA,
+      issueNumber: 500,
+      triggerEventId: '',
+      baseBranch: 'main',
+      model: 'claude-sonnet-5',
+      budgetCents: 100,
+      timeoutS: 900,
+    });
     const alienId = alien.kind === 'created' ? alien.run.id : '';
     await store.addCost(alienId, 9999);
 
-    await activity.record({ account, repo: `${account}/api`, kind: 'review', ref: '1', costCents: 3, model: 'claude-sonnet-5', note: 'reviewed the fix' });
-    await activity.record({ account, repo: `${account}/web`, kind: 'ci_triage', ref: '2', costCents: 4, model: 'claude-sonnet-5', note: 'triaged the build' });
-    await activity.record({ account: other, repo: 'other/repo', kind: 'review', ref: '3', costCents: 500, model: 'claude-sonnet-5', note: 'not yours' });
+    await activity.record({
+      account,
+      repo: `${account}/api`,
+      kind: 'review',
+      ref: '1',
+      costCents: 3,
+      model: 'claude-sonnet-5',
+      note: 'reviewed the fix',
+    });
+    await activity.record({
+      account,
+      repo: `${account}/web`,
+      kind: 'ci_triage',
+      ref: '2',
+      costCents: 4,
+      model: 'claude-sonnet-5',
+      note: 'triaged the build',
+    });
+    await activity.record({
+      account: other,
+      repo: 'other/repo',
+      kind: 'review',
+      ref: '3',
+      costCents: 500,
+      model: 'claude-sonnet-5',
+      note: 'not yours',
+    });
 
     // Keyset paging: every row exactly once, newest first, no OFFSET.
     const seen: string[] = [];
@@ -146,7 +227,7 @@ test('postgres: account-scoped feed pages, counts and aggregates', opts, async (
     }
     assert.equal(seen.length, 13);
     assert.equal(new Set(seen).size, 13, 'no row is paged twice');
-    assert.equal(seen.includes(alienId), false, 'and never another installation\'s row');
+    assert.equal(seen.includes(alienId), false, "and never another installation's row");
 
     // An empty scope owns nothing rather than everything.
     assert.deepEqual((await store.listRunsPage({ account, installationIds: [] }, { limit: 5 })).rows, []);
@@ -160,8 +241,16 @@ test('postgres: account-scoped feed pages, counts and aggregates', opts, async (
 
     // Narrowing: repository, then free text over the title and the repo name.
     assert.equal((await store.countRuns(scope, { repo: `${account}/web` })).all, 1);
-    assert.equal((await store.listRunsPage(scope, { limit: 50, repo: `${ACCOUNT_UPPER(account)}/API` })).rows.length, 12, 'repo match is case-insensitive');
-    assert.equal((await store.listRunsPage(scope, { limit: 50, q: 'NUMBER 7' })).rows.length, 1, 'search is case-insensitive over the title');
+    assert.equal(
+      (await store.listRunsPage(scope, { limit: 50, repo: `${ACCOUNT_UPPER(account)}/API` })).rows.length,
+      12,
+      'repo match is case-insensitive',
+    );
+    assert.equal(
+      (await store.listRunsPage(scope, { limit: 50, q: 'NUMBER 7' })).rows.length,
+      1,
+      'search is case-insensitive over the title',
+    );
     assert.equal((await store.listRunsPage(scope, { limit: 50, q: '/web' })).rows.length, 1, 'search reaches the repository name');
     assert.equal((await store.listRunsPage(scope, { limit: 50, q: '%' })).rows.length, 0, 'a wildcard is a literal, not "everything"');
     assert.equal((await activity.listActivityPage(scope, { limit: 50, q: 'triaged' })).rows.length, 1);
@@ -169,7 +258,10 @@ test('postgres: account-scoped feed pages, counts and aggregates', opts, async (
     // The Overview's "waiting on you" list: an explicit status, runs only.
     const waiting = await store.listRunsPage(scope, { limit: 5, filter: 'all', statuses: ['pr_opened'] });
     assert.equal(waiting.rows.length, 5);
-    assert.equal(waiting.rows.every((r) => r.status === 'pr_opened'), true);
+    assert.equal(
+      waiting.rows.every((r) => r.status === 'pr_opened'),
+      true,
+    );
     assert.deepEqual((await activity.listActivityPage(scope, { limit: 5, statuses: ['pr_opened'] })).rows, []);
 
     // Aggregates: 1+2+...+12 = 78 cents of runs, one codex run, two repos.
@@ -180,13 +272,19 @@ test('postgres: account-scoped feed pages, counts and aggregates', opts, async (
     assert.equal(usage.blocked, 1);
     assert.equal(usage.codex, 1, 'the non-claude model counts as the codex lane');
     assert.equal(usage.costCents, 78);
-    assert.equal(usage.monthCostCents, 78, 'un-truncated, and never the other tenant\'s 9999');
+    assert.equal(usage.monthCostCents, 78, "un-truncated, and never the other tenant's 9999");
     assert.equal(usage.daily.length, 30);
-    assert.equal(usage.daily.reduce((a, b) => a + b, 0), 13);
-    assert.deepEqual(usage.byRepo.map((r) => [r.repo, r.runs, r.prs, r.costCents]), [
-      [`${account}/api`, 12, 12, 78],
-      [`${account}/web`, 1, 0, 0],
-    ]);
+    assert.equal(
+      usage.daily.reduce((a, b) => a + b, 0),
+      13,
+    );
+    assert.deepEqual(
+      usage.byRepo.map((r) => [r.repo, r.runs, r.prs, r.costCents]),
+      [
+        [`${account}/api`, 12, 12, 78],
+        [`${account}/web`, 1, 0, 0],
+      ],
+    );
     const actUsage = await activity.activityUsage(scope, { month, days: 30 });
     assert.equal(actUsage.costCents, 7);
     assert.equal(actUsage.monthCostCents, 7);
@@ -221,7 +319,16 @@ test('postgres: keyset ties, foreign cursors, and month spend at a boundary', op
 
     const ids: string[] = [];
     for (let i = 1; i <= 12; i += 1) {
-      const c = await store.insertRunIfNoActive({ installationId: mine, repoId: repo, issueNumber: i, triggerEventId: '', baseBranch: 'main', model: 'claude-sonnet-5', budgetCents: 100, timeoutS: 900 });
+      const c = await store.insertRunIfNoActive({
+        installationId: mine,
+        repoId: repo,
+        issueNumber: i,
+        triggerEventId: '',
+        baseBranch: 'main',
+        model: 'claude-sonnet-5',
+        budgetCents: 100,
+        timeoutS: 900,
+      });
       const id = c.kind === 'created' ? c.run.id : '';
       ids.push(id);
       await store.transitionRun(id, 'preparing');
@@ -246,11 +353,23 @@ test('postgres: keyset ties, foreign cursors, and month spend at a boundary', op
     }
     assert.equal(seen.length, 12, 'rows sharing an instant are all reachable');
     assert.equal(new Set(seen).size, 12, 'and each exactly once');
-    assert.deepEqual(seen, [...ids].sort((a, b) => (a < b ? 1 : a > b ? -1 : 0)), 'in id-descending order');
+    assert.deepEqual(
+      seen,
+      [...ids].sort((a, b) => (a < b ? 1 : a > b ? -1 : 0)),
+      'in id-descending order',
+    );
 
     // A cursor from the other ledger names no position here, so it matches no
     // rows rather than degrading into "newest page" and repeating itself.
-    await activity.record({ account, repo: `${account}/api`, kind: 'review', ref: '1', costCents: 5, model: 'claude-sonnet-5', note: 'a review' });
+    await activity.record({
+      account,
+      repo: `${account}/api`,
+      kind: 'review',
+      ref: '1',
+      costCents: 5,
+      model: 'claude-sonnet-5',
+      note: 'a review',
+    });
     const actRow = (await activity.listActivityPage(scope, { limit: 5 })).rows[0]!;
     assert.deepEqual((await store.listRunsPage(scope, { limit: 5, before: { createdAt: actRow.createdAt, id: actRow.id } })).rows, []);
     assert.deepEqual((await activity.listActivityPage(scope, { limit: 5, before: { createdAt: new Date(), id: ids[0]! } })).rows, []);
@@ -294,7 +413,16 @@ test('postgres: pull-request state narrows the waiting list, per tenant', opts, 
 
     /** A run walked all the way to a pull request. */
     const openPr = async (installationId: bigint, issue: number, prNumber: number): Promise<string> => {
-      const c = await store.insertRunIfNoActive({ installationId, repoId: repo, issueNumber: issue, triggerEventId: '', baseBranch: 'main', model: 'claude-sonnet-5', budgetCents: 100, timeoutS: 900 });
+      const c = await store.insertRunIfNoActive({
+        installationId,
+        repoId: repo,
+        issueNumber: issue,
+        triggerEventId: '',
+        baseBranch: 'main',
+        model: 'claude-sonnet-5',
+        budgetCents: 100,
+        timeoutS: 900,
+      });
       const id = c.kind === 'created' ? c.run.id : '';
       for (const to of ['preparing', 'running', 'policy_check', 'publishing'] as const) await store.transitionRun(id, to);
       await store.transitionRun(id, 'pr_opened', { prNumber, report: { summary: `fix ${issue}` } });
@@ -318,7 +446,11 @@ test('postgres: pull-request state narrows the waiting list, per tenant', opts, 
     assert.equal((await store.getRun(merged))?.prState, 'merged');
     assert.equal((await store.getRun(merged))?.prStateAt?.getTime(), at.getTime());
     const page = await store.listRunsPage(scope, { limit: 5, filter: 'all', ...waiting });
-    assert.deepEqual(page.rows.map((r) => r.id), [kept], 'only the still-open pull request is waiting');
+    assert.deepEqual(
+      page.rows.map((r) => r.id),
+      [kept],
+      'only the still-open pull request is waiting',
+    );
     assert.equal((await store.countRuns(scope, waiting)).all, 1, 'and the count agrees with the page');
     // The merged run is still history: it just is not a review request.
     assert.equal((await store.countRuns(scope, { statuses: ['pr_opened'] })).all, 2);
@@ -358,7 +490,13 @@ async function inScratchSchema(tag: string, fn: (sql: Sql, schema: string) => Pr
 async function oldBoot(sql: Sql): Promise<void> {
   const { readFileSync } = await import('node:fs');
   const text = readFileSync(new globalThis.URL('./fixtures/legacy-schema.sql', import.meta.url), 'utf8');
-  const stmts = text.split('\n').filter((l) => !l.trim().startsWith('--')).join('\n').split(';').map((c) => c.trim()).filter(Boolean);
+  const stmts = text
+    .split('\n')
+    .filter((l) => !l.trim().startsWith('--'))
+    .join('\n')
+    .split(';')
+    .map((c) => c.trim())
+    .filter(Boolean);
   for (const stmt of stmts) await sql.unsafe(stmt).catch(() => {});
 }
 
@@ -371,7 +509,9 @@ async function shape(sql: Sql, schema: string): Promise<string[]> {
   const cons = await sql`select c.conrelid::regclass::text as tbl, c.conname, pg_get_constraintdef(c.oid) as def
     from pg_constraint c join pg_namespace n on n.oid = c.connamespace where n.nspname = ${schema}`;
   return [
-    ...cols.map((r) => `col ${r['table_name']}.${r['column_name']} ${r['data_type']} null=${r['is_nullable']} default=${strip(r['column_default'])}`),
+    ...cols.map(
+      (r) => `col ${r['table_name']}.${r['column_name']} ${r['data_type']} null=${r['is_nullable']} default=${strip(r['column_default'])}`,
+    ),
     ...idx.map((r) => `idx ${r['indexname']} ${strip(r['indexdef'])}`),
     ...cons.map((r) => `con ${strip(r['tbl'])}.${r['conname']} ${strip(r['def'])}`),
   ].sort();
@@ -389,7 +529,10 @@ test('postgres migrations: a fresh database gets the whole schema in one boot', 
   const { migrate } = await import('../src/db/migrate.ts');
   const { TenantStore } = await import('../src/tenant/store.ts');
   await inScratchSchema('fresh', async (sql, schema) => {
-    assert.deepEqual(await migrate(sql), { applied: ['0001_initial', '0002_drop_hosted_account_state', '0003_drop_lifecycle_email_columns'], fromLegacy: false });
+    assert.deepEqual(await migrate(sql), {
+      applied: ['0001_initial', '0002_drop_hosted_account_state', '0003_drop_lifecycle_email_columns'],
+      fromLegacy: false,
+    });
     assert.deepEqual(await recorded(sql), [1, 2, 3]);
 
     const s = await shape(sql, schema);
@@ -400,10 +543,18 @@ test('postgres migrations: a fresh database gets the whole schema in one boot', 
     assert.ok(s.some((l) => l.startsWith('col runs.pr_state ')));
     assert.ok(!s.some((l) => /^col (invites|email_invites)\./.test(l)));
     assert.ok(!s.some((l) => l.startsWith('col repo_settings.budget_cents ')));
-    assert.ok(!s.some((l) => /^col accounts\.(role|invited_by|plan_id|dodo_customer_id|deleted_at|terms_version|terms_accepted_at) /.test(l)));
+    assert.ok(
+      !s.some((l) => /^col accounts\.(role|invited_by|plan_id|dodo_customer_id|deleted_at|terms_version|terms_accepted_at) /.test(l)),
+    );
     assert.ok(!s.some((l) => /^col accounts\.(welcome_email_at|first_result_email_at) /.test(l)), 'the lifecycle email stamps are dropped');
-    assert.ok(s.some((l) => l.startsWith('col accounts.email ')), 'the alert address stays');
-    assert.ok(s.some((l) => l.startsWith('col alerts.email_sent_at ')), 'and so does the alert mail throttle');
+    assert.ok(
+      s.some((l) => l.startsWith('col accounts.email ')),
+      'the alert address stays',
+    );
+    assert.ok(
+      s.some((l) => l.startsWith('col alerts.email_sent_at ')),
+      'and so does the alert mail throttle',
+    );
 
     // The app's stores work against it straight away.
     const t = new TenantStore('enc-key', sql);
@@ -422,7 +573,11 @@ test('postgres migrations: two instances booting at once apply each migration ex
   const { migrate } = await import('../src/db/migrate.ts');
   await inScratchSchema('race', async (sql) => {
     const [a, b] = await Promise.all([migrate(sql), migrate(sql)]);
-    assert.deepEqual([...a.applied, ...b.applied].sort(), ['0001_initial', '0002_drop_hosted_account_state', '0003_drop_lifecycle_email_columns']);
+    assert.deepEqual([...a.applied, ...b.applied].sort(), [
+      '0001_initial',
+      '0002_drop_hosted_account_state',
+      '0003_drop_lifecycle_email_columns',
+    ]);
     assert.deepEqual(await recorded(sql), [1, 2, 3]);
   });
 });
@@ -444,7 +599,11 @@ test('postgres migrations: an instance already at 0002 drops the lifecycle email
     const [alice] = await sql`select * from accounts where login = 'alice'`;
     assert.equal(alice!['email'], 'a@example.com', 'the alert address is kept');
     assert.equal(alice!['monthly_cap_cents'], 4000);
-    assert.equal((await sql`select count(*)::int as n from alerts where account = 'alice' and email_sent_at is not null`)[0]!['n'], 1, 'the alert mail throttle keeps its history');
+    assert.equal(
+      (await sql`select count(*)::int as n from alerts where account = 'alice' and email_sent_at is not null`)[0]!['n'],
+      1,
+      'the alert mail throttle keeps its history',
+    );
 
     const t = new TenantStore('enc-key', sql);
     await t.load();
@@ -490,12 +649,16 @@ test('postgres migrations: a database from the old schema.sql converges to the f
       await sql`insert into repo_settings (repo_full_name, account_login) values ('dora/one', 'dora')`;
       await sql`insert into alerts (account, type, message) values ('alice', 'credential_invalid', 'm'), ('dora', 'credential_invalid', 'm')`;
       await sql`insert into activity (account, repo, kind, ref, model, note) values ('alice', 'alice/one', 'review', 'r', 'm', 'n'), ('dora', 'dora/one', 'review', 'r', 'm', 'n')`;
-      const [doraRun] = await sql`insert into runs (installation_id, repo_id, issue_number, base_branch, model, budget_cents, timeout_s, status)
+      const [doraRun] =
+        await sql`insert into runs (installation_id, repo_id, issue_number, base_branch, model, budget_cents, timeout_s, status)
                 values (77, 9, 1, 'main', 'claude-sonnet-5', 100, 600, 'no_fix') returning id`;
       await sql`insert into run_events (run_id, kind) values (${doraRun!['id']}, 'state_change')`;
       await sql`insert into gateway_tokens (token_hash, run_id, budget_cents, expires_at) values ('\\x01', ${doraRun!['id']}, 10, now())`;
 
-      assert.deepEqual(await migrate(sql), { applied: ['legacy-baseline', '0001_initial', '0002_drop_hosted_account_state', '0003_drop_lifecycle_email_columns'], fromLegacy: true });
+      assert.deepEqual(await migrate(sql), {
+        applied: ['legacy-baseline', '0001_initial', '0002_drop_hosted_account_state', '0003_drop_lifecycle_email_columns'],
+        fromLegacy: true,
+      });
       assert.deepEqual(await recorded(sql), [0, 1, 2, 3]);
       assert.deepEqual(await shape(sql, schema), fresh);
 
@@ -504,7 +667,10 @@ test('postgres migrations: a database from the old schema.sql converges to the f
       assert.ok(!('role' in alice!) && !('invited_by' in alice!), 'the admin role and invited_by are dropped');
       assert.equal(alice!['email'], 'a@example.com');
       assert.equal(alice!['monthly_cap_cents'], 5000);
-      assert.ok(!('terms_version' in alice!) && !('terms_accepted_at' in alice!) && !('deleted_at' in alice!), 'the consent and deletion columns are dropped');
+      assert.ok(
+        !('terms_version' in alice!) && !('terms_accepted_at' in alice!) && !('deleted_at' in alice!),
+        'the consent and deletion columns are dropped',
+      );
       assert.ok(!('welcome_email_at' in alice!) && !('first_result_email_at' in alice!), 'the lifecycle email stamps are dropped');
       assert.equal((await sql`select count(*)::int as n from account_credentials where account_login = 'alice'`)[0]!['n'], 1);
       assert.equal((await sql`select count(*)::int as n from installations_map where account_login = 'alice'`)[0]!['n'], 1);
@@ -526,7 +692,11 @@ test('postgres migrations: a database from the old schema.sql converges to the f
         ['run_events', `run_id = '${doraRun!['id']}'`],
         ['gateway_tokens', `run_id = '${doraRun!['id']}'`],
       ] as const) {
-        assert.equal((await sql.unsafe(`select count(*)::int as n from ${table} where ${where}`))[0]!['n'], 0, `${table} holds nothing of dora's`);
+        assert.equal(
+          (await sql.unsafe(`select count(*)::int as n from ${table} where ${where}`))[0]!['n'],
+          0,
+          `${table} holds nothing of dora's`,
+        );
       }
       assert.equal((await sql`select count(*)::int as n from run_events where run_id = ${run!['id']}`)[0]!['n'], 1);
       assert.equal((await sql`select pr_state from runs where id = ${run!['id']}`)[0]!['pr_state'], 'open');

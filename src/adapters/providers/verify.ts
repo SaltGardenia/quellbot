@@ -28,10 +28,7 @@ export interface VerifyResult {
  *  - claude_oauth_token: a 1-token /v1/messages ping with the oauth beta header
  *    and the Claude Code system line (subscription tokens require it).
  */
-export async function verifyClaudeCredential(
-  kind: 'claude_oauth_token' | 'anthropic_api_key',
-  secret: string,
-): Promise<VerifyResult> {
+export async function verifyClaudeCredential(kind: 'claude_oauth_token' | 'anthropic_api_key', secret: string): Promise<VerifyResult> {
   if (!secret) return { ok: false, detail: 'No token provided.' };
   try {
     if (kind === 'anthropic_api_key') {
@@ -79,17 +76,15 @@ export async function verifyClaudeCredential(
  *    alive, and the chain is refreshed before every run that uses it (see
  *    tenant/codex-refresh.ts), which is where OpenAI actually decides.
  */
-export async function verifyCodexCredential(
-  kind: 'openai_api_key' | 'chatgpt_token',
-  secret: string,
-): Promise<VerifyResult> {
+export async function verifyCodexCredential(kind: 'openai_api_key' | 'chatgpt_token', secret: string): Promise<VerifyResult> {
   if (!secret) return { ok: false, detail: 'No key or token provided.' };
   if (kind === 'chatgpt_token') {
     if (!normalizeCodexAuthJson(secret)) {
       return {
         ok: false,
-        detail: 'This is not a usable ChatGPT credential (a codex auth.json with id_token, access_token and refresh_token). '
-          + 'Connect a ChatGPT subscription by running the connect command the console shows under Connections, Codex, or use an OpenAI API key instead.',
+        detail:
+          'This is not a usable ChatGPT credential (a codex auth.json with id_token, access_token and refresh_token). ' +
+          'Connect a ChatGPT subscription by running the connect command the console shows under Connections, Codex, or use an OpenAI API key instead.',
       };
     }
     return { ok: true, detail: 'ChatGPT connection accepted. It is refreshed with OpenAI when needed, before a run uses it.' };
@@ -128,9 +123,14 @@ export async function verifyFly(apiToken: string, app?: string): Promise<VerifyR
         headers: { Authorization: `Bearer ${apiToken}` },
         signal: AbortSignal.timeout(10_000),
       });
-      if (res.status === 401 || res.status === 403) return { ok: false, detail: `Fly rejected this token for app "${app}" (${res.status}).` };
+      if (res.status === 401 || res.status === 403)
+        return { ok: false, detail: `Fly rejected this token for app "${app}" (${res.status}).` };
       if (res.status === 404) {
-        return { ok: true, detail: `Token valid${email ? ` (${email})` : ''}, the sandbox app "${app}" will be created on your first run.`, meta: { appExists: false } };
+        return {
+          ok: true,
+          detail: `Token valid${email ? ` (${email})` : ''}, the sandbox app "${app}" will be created on your first run.`,
+          meta: { appExists: false },
+        };
       }
       if (res.ok) return { ok: true, detail: `Connected to Fly app "${app}"${email ? ` (${email})` : ''}.`, meta: { appExists: true } };
       return { ok: true, detail: `Token valid; app check returned ${res.status}.`, meta: { appExists: false } };

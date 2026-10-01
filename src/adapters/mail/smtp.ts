@@ -102,7 +102,9 @@ class Connection {
         if (line[3] !== '-') return { code: Number(line.slice(0, 3)), lines };
       }
       if (this.failure) throw this.failure;
-      await new Promise<void>((resolve) => { this.wake = resolve; });
+      await new Promise<void>((resolve) => {
+        this.wake = resolve;
+      });
     }
   }
 
@@ -117,7 +119,10 @@ class Connection {
     raw.on('error', () => {});
     const secure = await new Promise<Socket>((resolve, reject) => {
       const s = tlsConnect({ ...extra, socket: raw, ...(isIP(host) ? {} : { servername: host }), rejectUnauthorized: true });
-      s.once('secureConnect', () => { s.removeListener('error', reject); resolve(s); });
+      s.once('secureConnect', () => {
+        s.removeListener('error', reject);
+        resolve(s);
+      });
       s.once('error', reject);
       s.once('close', () => reject(new Error('the SMTP server closed the connection during STARTTLS')));
     });
@@ -156,8 +161,9 @@ const b64 = (s: string): string => Buffer.from(s, 'utf8').toString('base64');
  */
 export function envelopeAddress(addr: string): string {
   const m = /<([^<>]*)>\s*$/.exec(addr);
-  const bare = (m ? m[1] as string : addr).trim();
-  if (!/^[\x21-\x7e]+$/.test(bare) || !/^[^<>@]+@[^<>@]+$/.test(bare)) throw new Error(`not a usable email address: ${JSON.stringify(addr.slice(0, 80))}`);
+  const bare = (m ? (m[1] as string) : addr).trim();
+  if (!/^[\x21-\x7e]+$/.test(bare) || !/^[^<>@]+@[^<>@]+$/.test(bare))
+    throw new Error(`not a usable email address: ${JSON.stringify(addr.slice(0, 80))}`);
   return bare;
 }
 
@@ -209,7 +215,13 @@ export async function sendSmtp(cfg: SmtpConfig, msg: SmtpMessage): Promise<void>
   const to = envelopeAddress(msg.to);
   const implicitTls = cfg.secure ?? cfg.port === 465;
   const socket = implicitTls
-    ? tlsConnect({ ...cfg.tls, host: cfg.host, port: cfg.port, ...(isIP(cfg.host) ? {} : { servername: cfg.host }), rejectUnauthorized: true })
+    ? tlsConnect({
+        ...cfg.tls,
+        host: cfg.host,
+        port: cfg.port,
+        ...(isIP(cfg.host) ? {} : { servername: cfg.host }),
+        rejectUnauthorized: true,
+      })
     : netConnect({ host: cfg.host, port: cfg.port });
   const conn = new Connection(socket);
   const timer = setTimeout(() => conn.socket.destroy(new Error('the SMTP server did not answer in time')), cfg.timeoutMs ?? 15_000);

@@ -13,7 +13,19 @@ import type { DashboardDeps } from '../console/types.ts';
 import { createInstallCheck, createPrStateLookup } from './install-status.ts';
 
 export interface ConsoleWiring {
-  config: Pick<ServerConfig, 'oauth' | 'secretKey' | 'publicUrl' | 'installUrl' | 'consoleFlyDefaults' | 'deploymentFly' | 'runnerBackend' | 'repoUrl' | 'defaults' | 'flyRate'>;
+  config: Pick<
+    ServerConfig,
+    | 'oauth'
+    | 'secretKey'
+    | 'publicUrl'
+    | 'installUrl'
+    | 'consoleFlyDefaults'
+    | 'deploymentFly'
+    | 'runnerBackend'
+    | 'repoUrl'
+    | 'defaults'
+    | 'flyRate'
+  >;
   store: RunStore;
   activity: ActivityStore;
   alerts: AlertStore;
@@ -28,7 +40,13 @@ export interface ConsoleWiring {
 export function createConsoleDeps(w: ConsoleWiring): DashboardDeps {
   const { config, tenant, credential, clock } = w;
   const data = createDashboardData({
-    store: w.store, activity: w.activity, tenant, credential, clock, repoNames: w.repoNames, defaults: config.defaults,
+    store: w.store,
+    activity: w.activity,
+    tenant,
+    credential,
+    clock,
+    repoNames: w.repoNames,
+    defaults: config.defaults,
     prLookup: createPrStateLookup(w.github),
     ...(config.flyRate === undefined ? {} : { flyRate: config.flyRate }),
   });

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { IncomingMessage } from 'node:http';
+import type { IncomingMessage } from 'node:http';
 import { handleDashboard } from '../src/console/router.ts';
 import { sessionLogin, sessionCookieValue } from '../src/console/session.ts';
 import { fakeReq, fakeRes, makeDeps, withAccount, SECRET, type TestRes } from './dashboard-harness.ts';
@@ -16,7 +16,11 @@ test('a session stops working after seven days even though the secret never rota
   assert.equal(sessionLogin(reqWithCookie(c), SECRET), 'octocat');
   assert.equal(sessionLogin(reqWithCookie(c), SECRET, issued + 8 * 864e5), null);
   assert.equal(sessionLogin(reqWithCookie('octocat.notamac'), SECRET), null);
-  assert.equal(sessionLogin(reqWithCookie(sessionCookieValue('octocat', SECRET, issued + 864e5)), SECRET, issued), null, 'a future issue time is rejected');
+  assert.equal(
+    sessionLogin(reqWithCookie(sessionCookieValue('octocat', SECRET, issued + 864e5)), SECRET, issued),
+    null,
+    'a future issue time is rejected',
+  );
 });
 
 /**
