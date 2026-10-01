@@ -34,13 +34,13 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { reviewDiff, type Finding, type ReviewExtras } from '../../src/shared/review.ts';
+import { reviewDiff, type Finding, type ReviewExtras } from '../../src/features/review/analyze.ts';
 import { collectDiff } from '../../src/features/shared/diff.ts';
 import { buildReviewExtras } from '../../src/features/review/context.ts';
 import { DEFAULT_CONFIG } from '../../src/config/schema.ts';
-import { loadConventions } from '../../src/shared/conventions.ts';
-import { defaultModel } from '../../src/shared/model-catalog.ts';
-import type { EngineRun } from '../../src/shared/engine-types.ts';
+import { loadConventions } from '../../src/features/shared/conventions.ts';
+import { defaultModel } from '../../src/lanes/model-catalog.ts';
+import type { EngineRun } from '../../src/ports/index.ts';
 import { judgePrompt, judgeSaysMatch, matchComments, summarize, type BenchComment, type ScoredReference } from './aacr-score.ts';
 
 const DATASET_URL = 'https://huggingface.co/datasets/Alibaba-Aone/aacr-bench/resolve/main/dataset.json';

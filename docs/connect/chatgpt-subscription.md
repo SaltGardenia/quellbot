@@ -138,7 +138,7 @@ sequenceDiagram
   R-->>CP: machine destroyed
 ```
 
-1. **Before each run on the Codex lane** (a plan, a build, a review, a CI triage or a reply), the control plane reads the stored chain and looks at when its access token expires. If that is less than five minutes away, or cannot be read, it exchanges the refresh token with OpenAI for a new chain (`src/tenant/codex-refresh.ts`, `src/shared/codex-oauth.ts`).
+1. **Before each run on the Codex lane** (a plan, a build, a review, a CI triage or a reply), the control plane reads the stored chain and looks at when its access token expires. If that is less than five minutes away, or cannot be read, it exchanges the refresh token with OpenAI for a new chain (`src/tenant/codex-refresh.ts`, `src/adapters/providers/codex-oauth.ts`).
 2. **Several runs at once share one refresh.** If three reviews start together, the first refreshes and the other two wait for its result, so the same refresh token is never spent twice.
 3. **The new chain is saved with a compare-and-swap.** It is written only if the stored chain is still the one the refresh started from. If something else saved a newer chain in the meantime, quellbot keeps the newer one and uses it.
 4. **The run gets a writeback slot.** Codex may refresh the chain itself during a long run, inside the runner machine. That machine is destroyed at the end, so the control plane gives the run a one-time URL, valid for 90 minutes, to send its final `auth.json` back to (`src/server/codex-writeback.ts`).

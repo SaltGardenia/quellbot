@@ -33,7 +33,7 @@ The harness is `scripts/bench/aacr.ts`. For each sampled PR it:
 
 1. fetches the PR title and description, and the diff between the two commits (from their merge base, the same `base...head` range the official reviewers use) from the GitHub API;
 2. rebuilds what the production review path hands the reviewer: the diff in the same framing, the linked issue if the description closes one, the repository's `AGENTS.md` or `CLAUDE.md`, and the full text of the changed files when the PR is small enough. It uses the production helpers for this (`collectDiff` in `src/features/shared/diff.ts` and `buildReviewExtras` in `src/features/review/context.ts`), so the reviewer's input matches what it gets on a real PR;
-3. calls the real `reviewDiff` from `src/shared/review.ts` with the real prompts from `prompts/`, so large PRs are split into parts and merged exactly as they are in production;
+3. calls the real `reviewDiff` from `src/features/review/analyze.ts` with the real prompts from `prompts/`, so large PRs are split into parts and merged exactly as they are in production;
 4. runs the model through the local `claude` CLI with the flags the sandbox uses for a review (JSON output, 12 turns, every tool denied, the review prompt appended to the system prompt), plus flags that keep the developer's own settings, MCP servers and `CLAUDE.md` files out of the call;
 5. scores the findings with a TypeScript port of the official matching code (`scripts/bench/aacr-score.ts`, covered by `test/aacr-score.test.ts`), using the official judge prompt word for word and the official rule for reading its answer.
 

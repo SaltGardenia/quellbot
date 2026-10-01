@@ -2,8 +2,7 @@
  * Account alerts: shown in the console, and for the actionable kinds sent as
  * one throttled email.
  */
-import type { AlertStore, AlertType, Clock } from '../../ports/index.ts';
-import type { Mailer } from '../../shared/email.ts';
+import type { AlertStore, AlertType, Clock, Mailer } from '../../ports/index.ts';
 import type { TenantStore } from '../../tenant/store.ts';
 
 export interface NotifyDeps {

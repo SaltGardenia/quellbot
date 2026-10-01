@@ -65,12 +65,6 @@ export function isTerminal(status: RunStatus): boolean {
  */
 export type PrState = 'open' | 'merged' | 'closed';
 
-export const PR_STATES: readonly PrState[] = ['open', 'merged', 'closed'] as const;
-
-export function isPrState(v: unknown): v is PrState {
-  return typeof v === 'string' && (PR_STATES as readonly string[]).includes(v);
-}
-
 /**
  * A non-fix action quellbot took. Lives here rather than in the ports layer so
  * the pure feed vocabulary (domain/feed.ts) can name the kinds without

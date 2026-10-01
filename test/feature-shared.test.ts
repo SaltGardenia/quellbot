@@ -7,7 +7,8 @@ import assert from 'node:assert/strict';
 import { activityCostCents } from '../src/features/shared/activity.ts';
 import { advisoryFooter, renderComment } from '../src/features/shared/comment.ts';
 import { webhookTarget } from '../src/features/shared/preamble.ts';
-import { verdictFor, type Finding } from '../src/shared/review.ts';
+import type { Finding } from '../src/features/review/analyze.ts';
+import { verdictFor } from '../src/features/review/render.ts';
 import { featureWorld, INSTALLATION, REPO } from './feature-world.ts';
 
 test('comment chrome: heading, body, footer and marker in the one layout', () => {

@@ -28,14 +28,14 @@ export function isMeteredKind(kind: string | undefined | null): boolean {
   return !SUBSCRIPTION_KINDS.includes(kind ?? '');
 }
 
-/** A CredentialProvider backed by a single resolved secret. */
+/** A CredentialProvider backed by a single secret. An empty secret is not configured. */
 export function credentialFromSecret(secret: string, kind: CredentialKind): CredentialProvider {
   let invalid = false;
   return {
-    isConfigured: () => !invalid,
+    isConfigured: () => !invalid && secret.length > 0,
     kind: () => kind,
     costModel: () => (kind === 'anthropic_api_key' ? 'metered' : 'subscription'),
-    secret: () => (invalid ? null : secret),
+    secret: () => (invalid || !secret ? null : secret),
     markInvalid: () => {
       invalid = true;
     },

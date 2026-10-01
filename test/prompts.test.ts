@@ -21,7 +21,7 @@ import {
   type PromptName,
   type PromptVars,
 } from '../src/prompts/index.ts';
-import { TRIAGE_LABELS, MAX_TRIAGE_LABELS } from '../src/shared/triage.ts';
+import { TRIAGE_LABELS, MAX_TRIAGE_LABELS } from '../src/features/issue-labels/labels.ts';
 import { fence, maintainerInstruction, PRIOR_PLAN_LABEL } from '../src/prompts/fence.ts';
 
 // ---- the loader, on a throwaway prompts directory ----

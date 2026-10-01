@@ -116,7 +116,7 @@ if [ "${MODE:-fix}" = "prompt" ] || [ "${MODE:-fix}" = "plan" ]; then
         # workdir decides what it can see: the clone when planning, an empty
         # directory otherwise (a self-contained prompt in the app tree turns into
         # a filesystem crawl). -s read-only keeps planning from editing anything.
-        # Same feature lockdown as the control plane (src/shared/codex-cli.ts):
+        # Same feature lockdown as the control plane (src/lanes/codex-cli.ts):
         # elicitation surfaces ask a human something and `codex exec` has nobody
         # to answer, which hangs the run outright; the rest reach outside the task.
         CX=(exec --ignore-user-config -s read-only --skip-git-repo-check -C "$P_WORKDIR")

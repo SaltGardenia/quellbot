@@ -2,7 +2,7 @@
  * The user message for drafting release notes. Tag names, the release name and
  * every commit subject were written on GitHub, so all of it is fenced.
  */
-import { fence } from '../prompts/fence.ts';
+import { fence } from '../../prompts/fence.ts';
 
 export function releaseNotesUserPrompt(opts: {
   tag: string;

@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createReviewFeature } from '../src/features/review/index.ts';
-import { REVIEW_MARKER } from '../src/shared/review.ts';
+import { REVIEW_MARKER } from '../src/features/review/render.ts';
 import type { WebhookPayload } from '../src/webhooks/payload.ts';
 import { FakeRepoGitHub } from './helpers.ts';
 import { featureWorld, INSTALLATION, REPO, ScriptedRunners } from './feature-world.ts';

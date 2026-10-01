@@ -13,8 +13,8 @@
  *
  * API keys pass straight through: they do not rotate.
  */
-import { parseCodexAuth, refreshCodexAuth, type CodexAuth } from '../shared/codex-oauth.ts';
-import { normalizeCodexAuthJson } from '../shared/codex-cli.ts';
+import { parseCodexAuth, refreshCodexAuth, type CodexAuth } from '../adapters/providers/codex-oauth.ts';
+import { normalizeCodexAuthJson } from '../lanes/codex-cli.ts';
 import type { TenantStore } from './store.ts';
 
 export interface FreshCodexCredential {

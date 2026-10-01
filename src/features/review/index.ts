@@ -7,20 +7,6 @@
 import { DEFAULT_CONFIG, validateConfig } from '../../config/schema.ts';
 import { matchAny } from '../../domain/glob.ts';
 import type { InlineComment, RepoGitHub } from '../../ports/index.ts';
-import {
-  decideResolvedThreads,
-  inlineBody,
-  renderProgress,
-  renderReReviewDelta,
-  renderReviewStub,
-  renderSummaryComment,
-  REVIEW_MARKER,
-  reviewDiff,
-  verdictEvent,
-  verdictFor,
-  type Finding,
-  type OpenThread,
-} from '../../shared/review.ts';
 import { resolveFreshCodexCredential } from '../../tenant/codex-refresh.ts';
 import type { WebhookPayload } from '../../webhooks/payload.ts';
 import { activityRecorder } from '../shared/activity.ts';
@@ -29,7 +15,18 @@ import type { FeatureDeps } from '../shared/deps.ts';
 import { collectDiff } from '../shared/diff.ts';
 import { resolveEngine } from '../shared/engine.ts';
 import { webhookTarget } from '../shared/preamble.ts';
+import { decideResolvedThreads, reviewDiff, type Finding, type OpenThread } from './analyze.ts';
 import { buildReviewExtras, commentableLines, isOwnComment, stripInlineChrome } from './context.ts';
+import {
+  inlineBody,
+  renderProgress,
+  renderReReviewDelta,
+  renderReviewStub,
+  renderSummaryComment,
+  REVIEW_MARKER,
+  verdictEvent,
+  verdictFor,
+} from './render.ts';
 
 export interface ReviewFeature {
   /** Review a pull request. Background work: never throws. */

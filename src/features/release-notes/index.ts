@@ -4,7 +4,7 @@
  * tag. It never edits the release itself.
  */
 import { renderPrompt } from '../../prompts/index.ts';
-import { releaseNotesUserPrompt } from '../../shared/release-notes.ts';
+import { releaseNotesUserPrompt } from './prompt.ts';
 import type { WebhookPayload } from '../../webhooks/payload.ts';
 import { activityRecorder } from '../shared/activity.ts';
 import { renderComment } from '../shared/comment.ts';

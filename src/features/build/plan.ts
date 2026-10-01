@@ -2,10 +2,35 @@
  * The planning run: produce the plan for an issue on the account's own runner,
  * with the repository cloned so the agent can read the code.
  */
-import type { EngineCred } from '../../shared/engine-types.ts';
-import type { LaneId } from '../../shared/lane.ts';
-import { PLAN_SYSTEM_PROMPT, planUserPrompt } from '../../shared/plan.ts';
-import type { Runners } from '../shared/runner.ts';
+import type { LaneId } from '../../lanes/index.ts';
+import type { EngineCred, Runners } from '../../ports/index.ts';
+import { fence, maintainerInstruction } from '../../prompts/fence.ts';
+import { renderPrompt } from '../../prompts/index.ts';
+
+/** The system prompt for a planning run. */
+const PLAN_SYSTEM_PROMPT = renderPrompt('plan');
+
+/** The user prompt for a planning run. */
+export function planUserPrompt(opts: {
+  issueNumber: number;
+  title: string;
+  body: string | null | undefined;
+  guidance?: string | null;
+  conventions?: string | undefined;
+}): string {
+  // `guidance` is what a maintainer typed after `/build`, and the command only
+  // runs for someone who passed the write-permission check, so it is the one
+  // unfenced instruction. Everything else came from GitHub or the repository.
+  return [
+    `Issue #${opts.issueNumber}:`,
+    fence('issue_title', opts.title),
+    fence('issue_body', opts.body?.trim() || '(no description)'),
+    opts.guidance?.trim() ? `\n${maintainerInstruction(opts.guidance.trim())}` : '',
+    opts.conventions?.trim() ? `\nThis repository's conventions:\n${fence('conventions', opts.conventions.slice(0, 20_000))}` : '',
+    '',
+    'Write the implementation plan.',
+  ].join('\n');
+}
 
 export interface PlanInput {
   accountLogin: string;

@@ -3,8 +3,7 @@
  * in-memory adapters, now durable and safe across instances:
  *   - delivery-GUID dedup via a primary-key insert,
  *   - one active run per (repo, issue) via a partial unique index,
- *   - state-machine-guarded transitions inside a transaction,
- *   - atomic budget debit / call accounting in a single UPDATE.
+ *   - state-machine-guarded transitions inside a transaction.
  * Backed by the `postgres` driver against any Postgres (local, Supabase, ...).
  */
 import type postgres from 'postgres';
@@ -45,7 +44,6 @@ import {
   windowStartUtc,
 } from '../../domain/feed.ts';
 import { assertTransition } from '../../domain/state-machine.ts';
-import { applyDebit } from '../../domain/budget.ts';
 import { generateToken, sha256 } from '../../shared/crypto.ts';
 
 type Sql = ReturnType<typeof postgres>;
@@ -393,43 +391,6 @@ export class PgGatewayTokenStore implements GatewayTokenStore {
       insert into gateway_tokens (token_hash, run_id, budget_cents, expires_at)
       values (${sha256(token)}, ${runId}, ${budgetCents}, ${expiresAt})`;
     return { token };
-  }
-
-  async lookup(tokenHash: Uint8Array) {
-    const rows = await this.sql`select * from gateway_tokens where token_hash = ${Buffer.from(tokenHash)}`;
-    const r = rows[0];
-    if (!r) return null;
-    return {
-      runId: r['run_id'] as string,
-      budgetCents: r['budget_cents'] as number,
-      spentCents: r['spent_cents'] as number,
-      callCount: r['call_count'] as number,
-      revoked: r['revoked'] as boolean,
-      expiresAt: new Date(r['expires_at'] as string),
-    };
-  }
-
-  async record(tokenHash: Uint8Array, costCents: number) {
-    const rows = await this.sql`
-      update gateway_tokens set spent_cents = spent_cents + ${costCents}, call_count = call_count + 1
-      where token_hash = ${Buffer.from(tokenHash)} and not revoked and expires_at > now()
-      returning spent_cents, call_count, budget_cents`;
-    const r = rows[0];
-    return r ? { spentCents: r['spent_cents'] as number, callCount: r['call_count'] as number, budgetCents: r['budget_cents'] as number } : null;
-  }
-
-  async debit(tokenHash: Uint8Array, costCents: number): Promise<{ ok: true; spentCents: number } | { ok: false; reason: 'budget' | 'revoked' | 'missing' | 'expired' }> {
-    const rows = await this.sql`select * from gateway_tokens where token_hash = ${Buffer.from(tokenHash)}`;
-    const r = rows[0];
-    if (!r) return { ok: false, reason: 'missing' };
-    if (new Date(r['expires_at'] as string).getTime() < Date.now()) return { ok: false, reason: 'expired' };
-    const result = applyDebit(
-      { budgetCents: r['budget_cents'] as number, spentCents: r['spent_cents'] as number, revoked: r['revoked'] as boolean },
-      costCents,
-    );
-    if (!result.ok) return { ok: false, reason: result.reason };
-    await this.sql`update gateway_tokens set spent_cents = ${result.spentCents} where token_hash = ${Buffer.from(tokenHash)}`;
-    return { ok: true, spentCents: result.spentCents };
   }
 
   async revoke(runId: string): Promise<void> {

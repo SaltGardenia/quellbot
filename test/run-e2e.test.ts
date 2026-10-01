@@ -47,7 +47,7 @@ function fixedResult(over: Partial<RunResult> = {}): RunResult {
 async function harness(runner: FakeRunner) {
   const clock = new FixedClock(new Date('2026-08-17T12:00:00Z'));
   const store = new MemoryRunStore(clock);
-  const gatewayTokens = new MemoryGatewayTokenStore(clock);
+  const gatewayTokens = new MemoryGatewayTokenStore();
   const github = new FakeGitHub({ permissions: { maintainer: 'write' }, issue: ISSUE, rawConfig: null });
   const credential = new StaticCredential(true, 'claude_oauth_token');
 
@@ -159,7 +159,7 @@ test('e2e: agent crash ends in error with a terminal comment', async () => {
 test('an acknowledged run edits that comment rather than opening a second one', async () => {
   const clock = new FixedClock(new Date('2026-08-17T12:00:00Z'));
   const store = new MemoryRunStore(clock);
-  const gatewayTokens = new MemoryGatewayTokenStore(clock);
+  const gatewayTokens = new MemoryGatewayTokenStore();
   const github = new FakeGitHub({ permissions: { maintainer: 'write' }, issue: ISSUE, rawConfig: null });
   const credential = new StaticCredential(true, 'claude_oauth_token');
 

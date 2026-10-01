@@ -1,8 +1,8 @@
 /**
  * The account's model defaults form, shared by Repositories and Connections.
  */
-import type { ModelInfo } from '../../shared/models.ts';
-import { laneEfforts } from '../../shared/lane.ts';
+import type { ModelInfo } from '../../adapters/providers/models.ts';
+import { laneEfforts } from '../../lanes/index.ts';
 import { escapeAttr, escapeHtml } from '../format.ts';
 
 /**

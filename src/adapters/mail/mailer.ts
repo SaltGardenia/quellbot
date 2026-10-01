@@ -10,30 +10,13 @@
  * With neither set the mailer is off: it reports `configured: false` and
  * callers skip the send instead of failing.
  */
-import { alertEmail, toText } from './email-render.ts';
-import { sendSmtp, envelopeAddress, type SmtpConfig } from './smtp.ts';
+import type { EmailedAlertType, Mailer, MailMessage } from '../../ports/index.ts';
+import { alertEmail, toText } from './alert-email.ts';
+import { envelopeAddress, sendSmtp, type SmtpConfig } from './smtp.ts';
 
 const RESEND_API = 'https://api.resend.com';
 /** Resend's shared test sender, which works before a domain is verified. */
 const RESEND_DEFAULT_FROM = 'quellbot <onboarding@resend.dev>';
-
-export interface SendArgs {
-  to: string;
-  subject: string;
-  html: string;
-  text?: string;
-  replyTo?: string;
-}
-
-export type AlertKind = 'credential_invalid' | 'budget_cap_reached';
-
-export interface Mailer {
-  readonly configured: boolean;
-  /** One line for the boot log: how mail goes out, or why it is off. */
-  readonly summary: string;
-  send(a: SendArgs): Promise<{ ok: boolean; error?: string }>;
-  sendAlertEmail(to: string, kind: AlertKind, message: string, consoleUrl: string): Promise<{ ok: boolean; error?: string }>;
-}
 
 export interface MailerOptions {
   smtp?: SmtpConfig | undefined;
@@ -91,7 +74,7 @@ export function createMailer(opts: MailerOptions): Mailer {
   const doSmtp = opts.sendSmtp ?? sendSmtp;
 
   let summary: string;
-  let deliver: ((a: SendArgs) => Promise<{ ok: boolean; error?: string }>) | null = null;
+  let deliver: ((a: MailMessage) => Promise<{ ok: boolean; error?: string }>) | null = null;
 
   if (opts.smtp) {
     const smtp = opts.smtp;
@@ -140,12 +123,12 @@ export function createMailer(opts: MailerOptions): Mailer {
     summary = 'off (set SMTP_HOST or RESEND_API_KEY to send alert mail)';
   }
 
-  async function send(a: SendArgs): Promise<{ ok: boolean; error?: string }> {
+  async function send(a: MailMessage): Promise<{ ok: boolean; error?: string }> {
     if (!deliver) return { ok: false, error: 'email_not_configured' };
     return deliver(a);
   }
 
-  async function sendAlertEmail(to: string, kind: AlertKind, message: string, consoleUrl: string) {
+  async function sendAlertEmail(to: string, kind: EmailedAlertType, message: string, consoleUrl: string) {
     const tpl = alertEmail({ kind, message, consoleUrl });
     // Always with a text alternative: a message without one scores worse with
     // spam filters and is unreadable in text-only clients.

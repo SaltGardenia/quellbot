@@ -5,9 +5,9 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createRunners, type RunnerDeps } from '../src/adapters/runner/select.ts';
 import { RunnerTaskRegistry } from '../src/adapters/runner/task-registry.ts';
 import { readDockerSettings } from '../src/config/server-env.ts';
-import { createRunners, type RunnerDeps } from '../src/features/shared/runner.ts';
 import { CodexWritebackSlots } from '../src/server/codex-writeback.ts';
 import { TenantStore } from '../src/tenant/store.ts';
 

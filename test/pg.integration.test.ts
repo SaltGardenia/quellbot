@@ -12,11 +12,10 @@ import { InvalidTransitionError } from '../src/shared/errors.ts';
 const URL = process.env['DATABASE_URL'];
 const opts = { skip: URL ? false : 'set DATABASE_URL to run Postgres integration tests' };
 
-test('postgres: run lifecycle + gateway + tenant persistence', opts, async () => {
+test('postgres: run lifecycle + run token + tenant persistence', opts, async () => {
   const postgres = (await import('postgres')).default;
   const { PgRunStore, PgGatewayTokenStore } = await import('../src/adapters/postgres/stores.ts');
   const { TenantStore } = await import('../src/tenant/store.ts');
-  const { sha256 } = await import('../src/shared/crypto.ts');
   const sql = postgres(URL!);
 
   try {
@@ -51,17 +50,14 @@ test('postgres: run lifecycle + gateway + tenant persistence', opts, async () =>
     const done = await store.transitionRun(runId, 'no_fix');
     assert.ok(done.finishedAt);
 
-    // gateway atomic budget
+    // per-run token: minted for the run, revoked when it ends
     const gw = new PgGatewayTokenStore(sql);
-    const { token } = await gw.mint(runId, 50, new Date(Date.now() + 60_000));
-    const state = await gw.lookup(sha256(token));
-    assert.equal(state?.runId, runId);
-    const rec = await gw.record(sha256(token), 10);
-    assert.deepEqual(rec, { spentCents: 10, callCount: 1, budgetCents: 50 });
-    const over = await gw.debit(sha256(token), 100);
-    assert.deepEqual(over, { ok: false, reason: 'budget' });
+    await gw.mint(runId, 50, new Date(Date.now() + 60_000));
+    const revokedBefore = await sql`select revoked from gateway_tokens where run_id = ${runId}`;
+    assert.deepEqual(revokedBefore.map((r) => r['revoked']), [false]);
     await gw.revoke(runId);
-    assert.equal((await gw.lookup(sha256(token)))?.revoked, true);
+    const revokedAfter = await sql`select revoked from gateway_tokens where run_id = ${runId}`;
+    assert.deepEqual(revokedAfter.map((r) => r['revoked']), [true]);
 
     // listRuns + counters
     await store.bumpCounter('policy_blocks');

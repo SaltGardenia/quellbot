@@ -7,9 +7,8 @@
  * server accepts webhooks means a re-trigger arriving in the boot window cannot
  * coalesce onto a run that is about to be terminated.
  */
-import type { InstallationClients } from '../adapters/github/installation-client.ts';
 import { isActive } from '../domain/types.ts';
-import type { GatewayTokenStore, RunRecord, RunStore } from '../ports/index.ts';
+import type { GatewayTokenStore, InstallationClients, RunRecord, RunStore } from '../ports/index.ts';
 
 export interface ReconcileDeps {
   store: RunStore;

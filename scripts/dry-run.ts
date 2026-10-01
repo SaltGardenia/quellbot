@@ -33,7 +33,7 @@ const issueNumber = Number.parseInt(issueArg, 10);
 
 const clock = new SystemClock();
 const store = new MemoryRunStore(clock);
-const gatewayTokens = new MemoryGatewayTokenStore(clock);
+const gatewayTokens = new MemoryGatewayTokenStore();
 const github = new GhCliGitHubClient({ owner, repo, dryRun: true });
 const credential: CredentialProvider = { isConfigured: () => true, kind: () => 'claude_oauth_token' };
 

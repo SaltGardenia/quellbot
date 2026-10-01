@@ -3,9 +3,8 @@
  * for an account, and what a pull request looks like right now.
  */
 import { listInstallationRepos, listInstallations } from '../adapters/github/app-auth.ts';
-import type { InstallationClients } from '../adapters/github/installation-client.ts';
 import type { PrState } from '../domain/types.ts';
-import type { Clock } from '../ports/index.ts';
+import type { Clock, InstallationClients } from '../ports/index.ts';
 import type { TenantStore } from '../tenant/store.ts';
 import type { InstallStatus } from '../console/types.ts';
 

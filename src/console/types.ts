@@ -5,7 +5,7 @@
 import type { TenantStore } from '../tenant/store.ts';
 import type { AlertStore } from '../ports/index.ts';
 import type { FeedCounts, FeedFilter, FeedUsage } from '../domain/feed.ts';
-import type { ModelInfo } from '../shared/models.ts';
+import type { ModelInfo } from '../adapters/providers/models.ts';
 import type { PrState } from '../domain/types.ts';
 
 export interface InstallStatus {

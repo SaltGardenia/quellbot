@@ -20,7 +20,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { sendSmtp, buildMessage, envelopeAddress, type SmtpMessage } from '../src/shared/smtp.ts';
+import { sendSmtp, buildMessage, envelopeAddress, type SmtpMessage } from '../src/adapters/mail/smtp.ts';
 
 function makeCert(): { key: string; cert: string } | null {
   const dir = mkdtempSync(join(tmpdir(), 'qb-smtp-'));

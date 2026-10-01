@@ -5,7 +5,7 @@
  */
 import type { DEFAULT_CONFIG } from '../../config/schema.ts';
 import type { PullFile, RepoGitHub } from '../../ports/index.ts';
-import { parseLinkedIssues, type ReviewExtras } from '../../shared/review.ts';
+import { parseLinkedIssues, type ReviewExtras } from './analyze.ts';
 import { ADVISORY_MARK } from '../shared/comment.ts';
 
 // A PR small enough to hand the reviewer whole-file context (not just hunks):

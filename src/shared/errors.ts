@@ -30,21 +30,3 @@ export class InvalidTransitionError extends QuellbotError {
     super('invalid_transition', `Cannot transition run from '${from}' to '${to}'`);
   }
 }
-
-/** The deployment credential is missing or upstream rejected it. */
-export class CredentialError extends QuellbotError {
-  constructor(message: string) {
-    super('credential_invalid', message);
-  }
-}
-
-/** A run exceeded its cost ceiling. */
-export class BudgetExceededError extends QuellbotError {
-  readonly budgetCents: number;
-  readonly spentCents: number;
-  constructor(budgetCents: number, spentCents: number) {
-    super('budget_exceeded', `Run budget of ${budgetCents}c exhausted (spent ${spentCents}c)`);
-    this.budgetCents = budgetCents;
-    this.spentCents = spentCents;
-  }
-}

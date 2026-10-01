@@ -7,7 +7,7 @@ import {
   effortLevels,
   knownModels,
   modelForTier,
-} from '../src/shared/model-catalog.ts';
+} from '../src/lanes/model-catalog.ts';
 import { TenantStore } from '../src/tenant/store.ts';
 
 /** Run `fn` with some env vars set (or unset), then put them back. */

@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { handleDashboard } from '../src/console/router.ts';
 import type { DashboardDeps } from '../src/console/types.ts';
-import { DEFAULT_REPO_URL, issuesUrl, repoUrlFrom } from '../src/shared/project.ts';
+import { DEFAULT_REPO_URL, issuesUrl, repoUrlFrom } from '../src/config/project.ts';
 import { fakeReq, fakeRes, makeDeps, withAccount } from './dashboard-harness.ts';
 
 const LOGIN = 'octocat';

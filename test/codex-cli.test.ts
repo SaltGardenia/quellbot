@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { laneCredentialKinds, laneEfforts, credKindForLane, isLane } from '../src/shared/lane.ts';
-import { codexTimeoutMs, CODEX_DISABLED_FEATURES } from '../src/shared/codex-cli.ts';
+import { laneCredentialKinds, laneEfforts, credKindForLane, isLane } from '../src/lanes/index.ts';
+import { codexTimeoutMs, CODEX_DISABLED_FEATURES } from '../src/lanes/codex-cli.ts';
 
 test('lane: the two lanes are the only lanes', () => {
   assert.ok(isLane('claude') && isLane('codex') && !isLane('gpt'));

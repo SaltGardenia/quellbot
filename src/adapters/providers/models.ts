@@ -4,7 +4,7 @@
  * automatically without a code change. Falls back to the model catalog's list
  * only when the API can't be reached (e.g. no credential yet).
  */
-import { knownModels, type CatalogModel } from './model-catalog.ts';
+import { knownModels, type CatalogModel } from '../../lanes/model-catalog.ts';
 
 const ANTHROPIC = 'https://api.anthropic.com';
 const OPENAI = 'https://api.openai.com';

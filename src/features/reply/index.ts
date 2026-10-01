@@ -8,7 +8,6 @@
  * ReplyPlace; everything else is shared.
  */
 import type { RepoGitHub } from '../../ports/index.ts';
-import { answerComment } from '../../shared/review.ts';
 import type { WebhookPayload } from '../../webhooks/payload.ts';
 import { activityRecorder } from '../shared/activity.ts';
 import { advisoryFooter, renderComment } from '../shared/comment.ts';
@@ -16,6 +15,7 @@ import type { FeatureDeps } from '../shared/deps.ts';
 import { collectDiff } from '../shared/diff.ts';
 import { resolveEngine } from '../shared/engine.ts';
 import { webhookTarget } from '../shared/preamble.ts';
+import { answerComment } from './answer.ts';
 
 /** Where a reply goes, and what that place changes about it. */
 interface ReplyPlace {

@@ -5,7 +5,7 @@
  * controls have a common unit (D6/D8).
  */
 import type { TokenUsage } from '../domain/types.ts';
-import { TIER_MODELS } from './model-catalog.ts';
+import { TIER_MODELS } from '../lanes/model-catalog.ts';
 
 /** Price per million tokens, in whole US cents. Update deliberately. */
 export interface ModelPrice {
@@ -14,9 +14,6 @@ export interface ModelPrice {
   cacheReadPerMTokCents: number;
   cacheWritePerMTokCents: number;
 }
-
-/** Versioned so drift is a visible, reviewable change (CI freshness check). */
-export const PRICE_TABLE_VERSION = '2026-08-01';
 
 /**
  * Canonical model ids map to prices. Aliases ('sonnet' -> a concrete id) are

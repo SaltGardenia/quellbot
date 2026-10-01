@@ -2,11 +2,10 @@
  * Wires the console (the dashboard module) to the stores, the App and the
  * deployment's settings.
  */
-import type { InstallationClients } from '../adapters/github/installation-client.ts';
 import type { ServerConfig } from '../config/server-env.ts';
 import { hasDeploymentRunner } from '../config/server-env.ts';
-import type { ActivityStore, AlertStore, Clock, CredentialProvider, RunStore } from '../ports/index.ts';
-import { listCodexModels, listModels } from '../shared/models.ts';
+import type { ActivityStore, AlertStore, Clock, CredentialProvider, InstallationClients, RunStore } from '../ports/index.ts';
+import { listCodexModels, listModels } from '../adapters/providers/models.ts';
 import type { TenantStore } from '../tenant/store.ts';
 import { createDashboardData } from '../console/data.ts';
 import type { ConnectTokenStore } from './connect-tokens.ts';

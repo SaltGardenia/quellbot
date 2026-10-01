@@ -29,7 +29,7 @@ import type {
   SandboxResources,
 } from '../../ports/index.ts';
 import type { CodexWritebackSlots } from '../../server/codex-writeback.ts';
-import { codexTimeoutMs } from '../../shared/codex-cli.ts';
+import { codexTimeoutMs } from '../../lanes/codex-cli.ts';
 import type { RunnerTaskRegistry } from './task-registry.ts';
 
 /** One shared vCPU and 1 GB, the size every run has used on Fly. */

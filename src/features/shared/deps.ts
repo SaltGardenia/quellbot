@@ -2,14 +2,20 @@
  * What the feature handlers are built from. The composition root fills this
  * in once; tests fill it with in-memory stores and fakes.
  */
-import type { InstallationClients } from '../../adapters/github/installation-client.ts';
 import type { DeploymentDefaults } from '../../config/resolve.ts';
 import type { ServerConfig } from '../../config/server-env.ts';
-import type { ActivityStore, Clock, CredentialProvider, GatewayTokenStore, RunStore } from '../../ports/index.ts';
+import type {
+  ActivityStore,
+  Clock,
+  CredentialProvider,
+  GatewayTokenStore,
+  InstallationClients,
+  Runners,
+  RunStore,
+} from '../../ports/index.ts';
 import type { TenantStore } from '../../tenant/store.ts';
 import type { BudgetGate } from './budget.ts';
 import type { Notify } from './notify.ts';
-import type { Runners } from './runner.ts';
 
 export interface FeatureDeps {
   tenant: TenantStore;

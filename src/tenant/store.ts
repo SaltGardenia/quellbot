@@ -7,7 +7,7 @@
  */
 import type postgres from 'postgres';
 import { encryptSecret, decryptSecret } from '../shared/crypto.ts';
-import { defaultEffort, defaultModel } from '../shared/model-catalog.ts';
+import { defaultEffort, defaultModel } from '../lanes/model-catalog.ts';
 import type { CredentialKind } from '../domain/types.ts';
 
 type Sql = ReturnType<typeof postgres>;

@@ -7,7 +7,7 @@
  * rule, or a different storage call is a single edit rather than a hunt through
  * two handlers that had drifted apart.
  */
-import { verifyClaudeCredential, verifyCodexCredential, verifyFly, type VerifyResult } from '../shared/verify.ts';
+import { verifyClaudeCredential, verifyCodexCredential, verifyFly, type VerifyResult } from '../adapters/providers/verify.ts';
 import type { TenantStore } from './store.ts';
 
 /** The credential kinds an account can connect. */

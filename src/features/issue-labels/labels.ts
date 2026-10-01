@@ -10,8 +10,8 @@
  * Labels are additive and quellbot never removes a maintainer's own label and
  * never closes an issue. Triage is a suggestion, not a verdict.
  */
-import { renderPrompt } from '../prompts/index.ts';
-import { fence } from '../prompts/fence.ts';
+import { renderPrompt } from '../../prompts/index.ts';
+import { fence } from '../../prompts/fence.ts';
 
 export interface TriageLabel {
   name: string;

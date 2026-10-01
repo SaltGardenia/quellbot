@@ -5,13 +5,12 @@
  * resolved runner (with codex effort baked in). Callers stay lane-agnostic:
  * they just pass `ctx.run`.
  */
-import type { RepoGitHub } from '../../ports/index.ts';
-import { loadConventions } from '../../shared/conventions.ts';
-import type { EngineCred, EngineRun } from '../../shared/engine-types.ts';
-import type { LaneId } from '../../shared/lane.ts';
-import { defaultModel } from '../../shared/model-catalog.ts';
+import type { LaneId } from '../../lanes/index.ts';
+import { defaultModel } from '../../lanes/model-catalog.ts';
+import type { EngineCred, EngineRun, RepoGitHub } from '../../ports/index.ts';
 import { resolveFreshCodexCredential } from '../../tenant/codex-refresh.ts';
 import { resolveRunCredential } from '../../tenant/credentials.ts';
+import { loadConventions } from './conventions.ts';
 import type { FeatureDeps } from './deps.ts';
 
 export interface EngineContext {

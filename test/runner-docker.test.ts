@@ -12,7 +12,7 @@ import { SandboxRunner } from '../src/adapters/runner/sandbox-runner.ts';
 import { RunnerTaskRegistry } from '../src/adapters/runner/task-registry.ts';
 import { DEFAULT_CONFIG } from '../src/config/schema.ts';
 import { readDockerSettings, type DockerRunnerSettings } from '../src/config/server-env.ts';
-import { callbackBaseFor, createRunners } from '../src/features/shared/runner.ts';
+import { callbackBaseFor, createRunners } from '../src/adapters/runner/select.ts';
 import type { FixTask, RunTask } from '../src/ports/index.ts';
 import { CodexWritebackSlots } from '../src/server/codex-writeback.ts';
 import { TenantStore } from '../src/tenant/store.ts';

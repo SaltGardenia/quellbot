@@ -39,7 +39,7 @@ export async function openPersistence(opts: {
   if (!opts.databaseUrl) {
     const p: Persistence = {
       store: new MemoryRunStore(clock),
-      gatewayTokens: new MemoryGatewayTokenStore(clock),
+      gatewayTokens: new MemoryGatewayTokenStore(),
       alerts: new MemoryAlertStore(clock),
       activity: new MemoryActivityStore(clock),
       tenant: new TenantStore(opts.secretKey, undefined, () => clock.now()),

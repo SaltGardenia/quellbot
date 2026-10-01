@@ -10,76 +10,15 @@
  * The control plane runs no model or CLI compute (Invariant 8). When no runner
  * resolves, the feature is off for that account, and nothing runs here instead.
  */
-import { DockerSandbox } from '../../adapters/runner/docker.ts';
-import { DockerEngine, dockerEndpoint, dockerUnreachable } from '../../adapters/runner/docker-engine.ts';
-import { SandboxFixBackend } from '../../adapters/runner/fix-backend.ts';
-import { FlyMachinesSandbox } from '../../adapters/runner/fly-machines.ts';
-import { SandboxRunner } from '../../adapters/runner/sandbox-runner.ts';
-import type { RunnerTaskRegistry } from '../../adapters/runner/task-registry.ts';
 import type { DeploymentFly, DockerRunnerSettings } from '../../config/server-env.ts';
-import type { RepoGitHub, RunnerBackend, SandboxBackend, SandboxResources } from '../../ports/index.ts';
-import type { CodexWritebackSlots } from '../../server/codex-writeback.ts';
-import type { EngineCred, EngineRun } from '../../shared/engine-types.ts';
-import type { LaneId } from '../../shared/lane.ts';
+import type { ResolvedRunner, RunnerResolution, Runners, SandboxBackend, SandboxResources } from '../../ports/index.ts';
 import type { TenantStore } from '../../tenant/store.ts';
-
-/** A complete Fly runner: the API token, the sandbox app and its image. */
-export interface FlyRunner {
-  apiToken: string;
-  app: string;
-  image: string;
-}
-
-/** A runner that resolved: which backend, and its settings. */
-export type ResolvedRunner =
-  | { ok: true; backend: 'fly-machines'; fly: FlyRunner }
-  | { ok: true; backend: 'docker'; docker: DockerRunnerSettings };
-
-/**
- * Where a repository's work runs, or why nowhere: the deployment names a
- * backend quellbot does not know, no Fly runner is connected (or it is
- * missing its app or image), or DOCKER_HOST is not an address quellbot can use.
- */
-export type RunnerResolution =
-  | ResolvedRunner
-  | { ok: false; reason: 'unknown_backend' | 'not_connected' };
-
-/** What a fix run needs beyond the runner itself. */
-export interface FixRunInput {
-  accountLogin: string;
-  lane: LaneId;
-  effort?: string | undefined;
-  cred: EngineCred;
-  /** The installation token the sandbox clones and pushes with. */
-  cloneToken: string;
-  /** The control plane's client, to inspect the branch the runner pushed. */
-  github: RepoGitHub;
-  /** Per-repo environment from the console. */
-  extraEnv?: Record<string, string> | undefined;
-}
-
-export interface Runners {
-  resolve(accountLogin: string, repoFullName: string): RunnerResolution;
-  /**
-   * A prompt run on the resolved runner, or null when there is none or the
-   * sandbox has no callback URL it can use (it fetches its prompt and posts
-   * its result over it). With `clone`, the sandbox checks the repository out
-   * first so a planning run can read the code.
-   */
-  promptRun(
-    accountLogin: string,
-    repoFullName: string,
-    lane: LaneId,
-    clone?: { fullName: string; baseBranch: string; cloneToken: string },
-  ): EngineRun | null;
-  /** A fix-run backend on a resolved runner. */
-  fixRunner(runner: ResolvedRunner, input: FixRunInput): RunnerBackend;
-  /**
-   * Why no prompt run is available for this repository, in words an operator
-   * can act on, or null when one is.
-   */
-  offReason(accountLogin: string, repoFullName: string): string | null;
-}
+import { DockerSandbox } from './docker.ts';
+import { DockerEngine, dockerEndpoint, dockerUnreachable } from './docker-engine.ts';
+import { SandboxFixBackend } from './fix-backend.ts';
+import { FlyMachinesSandbox } from './fly-machines.ts';
+import { SandboxRunner } from './sandbox-runner.ts';
+import type { RunnerTaskRegistry } from './task-registry.ts';
 
 export interface RunnerDeps {
   tenant: Pick<TenantStore, 'resolveFly'>;
@@ -92,7 +31,8 @@ export interface RunnerDeps {
   /** Where a sandbox reaches the control plane, when not at the public URL. */
   runnerCallbackUrl?: string | undefined;
   runnerTasks: RunnerTaskRegistry;
-  codexWriteback: Pick<CodexWritebackSlots, 'create'>;
+  /** Mints the one-time slot a run returns a rotated ChatGPT sign-in through. */
+  codexWriteback: { create(account: string, startedFrom: string): { id: string; token: string } };
   log?: (m: string) => void;
 }
 

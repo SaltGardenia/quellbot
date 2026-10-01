@@ -11,14 +11,14 @@ user message, fencing every piece of it (see "Untrusted text" below).
 
 | File | Used for | Rendered by |
 | --- | --- | --- |
-| `review.md` | Reviewing a pull request (or one part of a large one), returning JSON | `src/shared/review.ts` |
-| `review-synth.md` | Merging the per-part verdicts of a large review into one summary | `src/shared/review.ts` |
-| `reply.md` | Answering a comment or mention on a pull request | `src/shared/review.ts` |
-| `resolve-threads.md` | Deciding which of quellbot's own review comments new commits addressed | `src/shared/review.ts` |
-| `ci-triage.md` | Explaining a failed CI run | `src/shared/ci.ts` |
-| `issue-labels.md` | Labelling a new issue from the fixed taxonomy | `src/shared/triage.ts` |
-| `plan.md` | Writing an implementation plan for an issue | `src/shared/plan.ts` |
-| `release-notes.md` | Drafting release notes for a published release | `src/server/main.ts` |
+| `review.md` | Reviewing a pull request (or one part of a large one), returning JSON | `src/features/review/analyze.ts` |
+| `review-synth.md` | Merging the per-part verdicts of a large review into one summary | `src/features/review/analyze.ts` |
+| `reply.md` | Answering a comment or mention on a pull request | `src/features/reply/answer.ts` |
+| `resolve-threads.md` | Deciding which of quellbot's own review comments new commits addressed | `src/features/review/analyze.ts` |
+| `ci-triage.md` | Explaining a failed CI run | `src/features/ci-triage/analyze.ts` |
+| `issue-labels.md` | Labelling a new issue from the fixed taxonomy | `src/features/issue-labels/labels.ts` |
+| `plan.md` | Writing an implementation plan for an issue | `src/features/build/plan.ts` |
+| `release-notes.md` | Drafting release notes for a published release | `src/features/release-notes/index.ts` |
 | `build.md` | Fixing or building an issue inside the sandbox | see below |
 | `_partials/` | Shared blocks included by the prompts above | |
 

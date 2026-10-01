@@ -163,12 +163,14 @@ more depth.
 | `src/server/` | The composition root `main.ts` (read settings, open stores, wire everything, listen), and the console wiring. |
 | `src/http/` | The HTTP server, its route table, and `routes/` for webhooks, runner callbacks, connect, health and the console. |
 | `src/webhooks/` | Signature verification and every event routing decision, in `route.ts`. |
-| `src/features/` | The work a webhook starts, one module each: `build/`, `review/`, `reply/`, `ci-triage/`, `release-notes/`, `issue-labels/`, plus `shared/` (webhook preamble, comment chrome, activity recording, runner selection). |
+| `src/features/` | The work a webhook starts, one module each: `build/`, `review/`, `reply/`, `ci-triage/`, `release-notes/`, `issue-labels/`, plus `shared/` (webhook preamble, comment chrome, activity recording, alerts, the engine context). |
 | `src/console/` | The console: a route table (`router.ts`), handlers in `routes/`, one view per page in `views/`, shared layout, components and formatting, and the stylesheet and script in `assets/`. |
 | `src/orchestrator/` | Trigger evaluation, the fix run lifecycle, and boot-time cleanup of interrupted runs. |
-| `src/domain/` | Pure logic with no I/O: the policy gate, glob matching, slugs, budget math, the run state machine. The safest place to start. |
-| `src/shared/` | The review engine, CI triage, planning, lanes, model lists, cost, crypto and redaction. |
-| `src/adapters/` | Implementations of the interfaces in `src/ports/`: the GitHub REST client and the installation-client helper, Postgres and in-memory stores, the runners. |
+| `src/domain/` | Pure logic with no I/O: the policy gate, glob matching, slugs, the run state machine. The safest place to start. |
+| `src/ports/` | The interfaces features depend on: stores, GitHub, runners, mail. Features never import an adapter directly. |
+| `src/adapters/` | Implementations of those interfaces: the GitHub REST client and the installation-client helper, Postgres and in-memory stores, the runners and runner selection, alert mail, and calls to the model and Fly APIs. |
+| `src/lanes/` | The claude and codex lanes, and the model catalog, the one place model ids are named. |
+| `src/shared/` | Small utilities: crypto, redaction, error types and cost math. |
 | `src/config/` | The `quellbot.yml` schema and validation, deployment caps, and the server settings read from the environment (`server-env.ts`). |
 | `src/tenant/` | Accounts, repository settings, stored credentials. |
 | `src/db/` | The migration runner and the schema as numbered migrations in `src/db/migrations/`. |

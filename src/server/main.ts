@@ -9,25 +9,25 @@
  * Run: `pnpm dev` (after `.env` is populated).
  */
 import { createInstallationClients } from '../adapters/github/installation-client.ts';
+import { createMailer } from '../adapters/mail/mailer.ts';
 import { SystemClock } from '../adapters/memory/store.ts';
+import { createRunners, dockerBootReport } from '../adapters/runner/select.ts';
 import { RunnerTaskRegistry } from '../adapters/runner/task-registry.ts';
 import { DEFAULT_CONFIG } from '../config/schema.ts';
 import { bootProblems, KNOWN_RUNNER_BACKENDS, loadDotEnv, readServerConfig } from '../config/server-env.ts';
 import { createFeatures } from '../features/index.ts';
 import { createBudgetGate } from '../features/shared/budget.ts';
 import { createNotifier } from '../features/shared/notify.ts';
-import { createRunners, dockerBootReport } from '../features/shared/runner.ts';
 import { rateGuard } from '../http/rate-limit.ts';
-import { consoleRoute } from '../http/routes/console.ts';
 import { connectRoute } from '../http/routes/connect.ts';
+import { consoleRoute } from '../http/routes/console.ts';
 import { githubWebhookRoute } from '../http/routes/github-webhook.ts';
 import { healthRoute } from '../http/routes/health.ts';
 import { runnerCallbackRoutes } from '../http/routes/runner-callbacks.ts';
 import { createHttpServer } from '../http/server.ts';
 import { reconcileInterruptedRuns } from '../orchestrator/reconcile.ts';
-import { createMailer } from '../shared/email.ts';
-import { envCredentialProvider } from '../shared/env.ts';
 import { redactString } from '../shared/redact.ts';
+import { credentialFromSecret } from '../tenant/credentials.ts';
 import { CodexWritebackSlots } from './codex-writeback.ts';
 import { ConnectTokenStore } from './connect-tokens.ts';
 import { createConsoleDeps } from './console-deps.ts';
@@ -41,7 +41,7 @@ if (problems.fatal.length) process.exit(1);
 for (const w of problems.warnings) console.error(`[warn] ${w}`);
 
 const clock = new SystemClock();
-const credential = envCredentialProvider(config.modelEnv);
+const credential = credentialFromSecret(config.modelCredential.secret, config.modelCredential.kind);
 
 let db: Persistence;
 try {

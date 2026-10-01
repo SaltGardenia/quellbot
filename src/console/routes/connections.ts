@@ -7,7 +7,7 @@ import type { DashboardDeps } from '../types.ts';
 import type { TenantStore } from '../../tenant/store.ts';
 import type { CredentialKind } from '../../domain/types.ts';
 import { json, redirect, safeAppPath, withParam } from '../http.ts';
-import { verifyClaudeCredential, verifyCodexCredential, verifyFly } from '../../shared/verify.ts';
+import { verifyClaudeCredential, verifyCodexCredential, verifyFly } from '../../adapters/providers/verify.ts';
 import { connectCredential, type ConnectKind } from '../../tenant/connect-credential.ts';
 import { resolveFreshCodexCredential } from '../../tenant/codex-refresh.ts';
 

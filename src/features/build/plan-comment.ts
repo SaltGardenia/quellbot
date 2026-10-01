@@ -6,8 +6,6 @@
  * builds from, so a maintainer can read what is about to happen, and so a
  * re-run does not silently re-plan something they already approved.
  */
-import { renderPrompt } from '../prompts/index.ts';
-import { fence, maintainerInstruction } from '../prompts/fence.ts';
 
 /** Hidden marker identifying a quellbot plan comment. Mirrors REVIEW_MARKER. */
 export const PLAN_MARKER = '<!-- quellbot-plan -->';
@@ -103,30 +101,5 @@ export function renderPlanComment(opts: {
     `<sub>quellbot · plan for #${opts.issueNumber} · model \`${opts.model}\`. Edit or delete this comment to make quellbot plan again.</sub>`,
     BODY_MARK,
     PLAN_MARKER,
-  ].join('\n');
-}
-
-/** The system prompt for a planning run. */
-export const PLAN_SYSTEM_PROMPT = renderPrompt('plan');
-
-/** The user prompt for a planning run. */
-export function planUserPrompt(opts: {
-  issueNumber: number;
-  title: string;
-  body: string | null | undefined;
-  guidance?: string | null;
-  conventions?: string | undefined;
-}): string {
-  // `guidance` is what a maintainer typed after `/build`, and the command only
-  // runs for someone who passed the write-permission check, so it is the one
-  // unfenced instruction. Everything else came from GitHub or the repository.
-  return [
-    `Issue #${opts.issueNumber}:`,
-    fence('issue_title', opts.title),
-    fence('issue_body', opts.body?.trim() || '(no description)'),
-    opts.guidance?.trim() ? `\n${maintainerInstruction(opts.guidance.trim())}` : '',
-    opts.conventions?.trim() ? `\nThis repository's conventions:\n${fence('conventions', opts.conventions.slice(0, 20_000))}` : '',
-    '',
-    'Write the implementation plan.',
   ].join('\n');
 }

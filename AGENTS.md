@@ -85,8 +85,9 @@ dependency needs a maintainer's agreement first.
   `ci-triage/`, `release-notes/`, `issue-labels/`. Each is built from a deps
   object (`features/shared/deps.ts`) and has a behaviour test driven by the
   fakes in `test/feature-world.ts`. `features/shared/` holds what they share:
-  the webhook preamble, the comment chrome, activity recording, the engine
-  context and runner selection (`runner.ts`, the one place a runner is chosen).
+  the webhook preamble, the comment chrome, activity recording, alerts, the
+  repository's conventions and the engine context. Features reach GitHub, the
+  runners and mail only through `src/ports/`, never an adapter.
 - `src/console/`: the server-rendered console. `router.ts` is the route table,
   `routes/` the handlers, `views/` one file per page, `layout.ts`,
   `components.ts` and `format.ts` what the views share, `types.ts` its data
@@ -94,16 +95,26 @@ dependency needs a maintainer's agreement first.
   design tokens, served as files.
 - `src/orchestrator/`: trigger evaluation, the fix run lifecycle, and boot-time
   cleanup of interrupted runs.
-- `src/domain/`: pure logic (policy gate, globs, slugs, budget math, run state
-  machine). No I/O.
-- `src/adapters/`: implementations of `src/ports/`: GitHub, Postgres and
-  in-memory stores, runners. `adapters/github/installation-client.ts` is the
-  one path from the App's key to a client for a repository. Features code
-  against the `RepoGitHub` port, not the REST client.
+- `src/domain/`: pure logic (policy gate, globs, slugs, run state machine,
+  the run feed). No I/O.
+- `src/ports/`: the interfaces features and the orchestrator depend on: the
+  stores, GitHub (`RepoGitHub`, `InstallationClients`), the runners
+  (`Runners`, `EngineRun`) and mail.
+- `src/adapters/`: implementations of `src/ports/`. `github/` (the REST
+  client; `installation-client.ts` is the one path from the App's key to a
+  client for a repository), `postgres/` and `memory/` stores, `runner/` (the
+  runner protocol, the Fly and Docker sandboxes, and `select.ts`, the one place
+  a runner is chosen), `mail/`
+  (SMTP, Resend and the alert email), and `providers/` (calls to Anthropic,
+  OpenAI and Fly: live model lists, credential checks, the Codex token
+  refresh).
 - `src/tenant/`: accounts, repository settings, credentials, Codex token
   refresh.
-- `src/shared/`: lanes, model lists, review, CI triage and planning, cost,
-  crypto, redaction.
+- `src/lanes/`: the two model lanes (claude, codex), the model catalog
+  (`model-catalog.ts`, the one place model ids are named) and what the control
+  plane knows about the Codex CLI.
+- `src/shared/`: small utilities with no knowledge of the rest: crypto,
+  redaction, the error types and cost math.
 - `src/config/`: repository config, and the server settings read from the
   environment (`server-env.ts`, the only place the server reads `process.env`).
 - `src/db/`: the migration runner and `migrations/`.

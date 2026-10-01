@@ -142,15 +142,15 @@ GitHub --webhook--> [ingest: verify + dedup + route] --> [trigger evaluation]
 Layout:
 
 - `src/domain/` — pure logic: state machine, slug detection, glob matcher, the
-  policy gate, budget math. Zero dependencies, exhaustively tested.
+  policy gate. Zero dependencies, exhaustively tested.
 - `src/orchestrator/` — trigger evaluation and the run lifecycle.
 - `src/config/` — repo-config schema, validation, and deployment caps.
 - `src/ports/` — the interfaces every external system is reached through.
 - `src/adapters/` — implementations of those ports: Postgres stores, the REST
-  GitHub client, and the Fly Machines and Docker sandbox runners (in-memory
-  variants back the tests).
-- `src/shared/`: the review engine, lanes and model lists, cost, and
-  credential verification.
+  GitHub client, the Fly Machines and Docker sandbox runners, alert mail,
+  and the calls to the model and Fly APIs (in-memory variants back the tests).
+- `src/lanes/`: the claude and codex lanes and the model catalog.
+- `src/shared/`: small utilities: crypto, redaction, errors and cost math.
 - `src/server/`: the composition root (`main.ts`) and the console wiring.
 - `src/http/` and `src/webhooks/`: the HTTP routes (webhook ingest, runner
   callbacks, connect, health) and all webhook event routing.

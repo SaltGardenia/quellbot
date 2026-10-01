@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadConventions } from '../src/shared/conventions.ts';
+import { loadConventions } from '../src/features/shared/conventions.ts';
 
 /** A repository with the given files; records which ref each read used. */
 function repo(files: Record<string, string>) {

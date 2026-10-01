@@ -7,7 +7,7 @@
  * without labels is a non-event, and a comment apologising for it would be
  * worse than the missing label.
  */
-import { parseTriageLabels, TRIAGE_LABELS, TRIAGE_SYSTEM_PROMPT, triageUserPrompt } from '../../shared/triage.ts';
+import { parseTriageLabels, TRIAGE_LABELS, TRIAGE_SYSTEM_PROMPT, triageUserPrompt } from './labels.ts';
 import type { WebhookPayload } from '../../webhooks/payload.ts';
 import { activityRecorder } from '../shared/activity.ts';
 import type { FeatureDeps } from '../shared/deps.ts';

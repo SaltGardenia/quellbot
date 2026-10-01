@@ -94,7 +94,7 @@ const runner: RunnerBackend = {
 const credential: CredentialProvider = { isConfigured: () => true, kind: () => 'claude_oauth_token' };
 
 const store = new MemoryRunStore(clock);
-const gatewayTokens = new MemoryGatewayTokenStore(clock);
+const gatewayTokens = new MemoryGatewayTokenStore();
 
 console.log('== quellbot demo: labeled issue -> pull request ==\n');
 

@@ -3,7 +3,7 @@
  * shell. The only place page data is loaded; the views themselves are pure.
  */
 import type { Alert } from '../ports/index.ts';
-import type { ModelInfo } from '../shared/models.ts';
+import type { ModelInfo } from '../adapters/providers/models.ts';
 import type { Ctx, InstallStatus, View } from './types.ts';
 import { humanCount, monthLabel } from './format.ts';
 import { shell } from './layout.ts';

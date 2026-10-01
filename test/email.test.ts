@@ -7,9 +7,9 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { alertEmail, toText, shell, p as para } from '../src/shared/email-render.ts';
-import { createMailer, mailerOptionsFromEnv } from '../src/shared/email.ts';
-import type { SmtpConfig, SmtpMessage } from '../src/shared/smtp.ts';
+import { alertEmail, toText, shell, p as para } from '../src/adapters/mail/alert-email.ts';
+import { createMailer, mailerOptionsFromEnv } from '../src/adapters/mail/mailer.ts';
+import type { SmtpConfig, SmtpMessage } from '../src/adapters/mail/smtp.ts';
 
 test('every alert carries a subject, a preheader, and a plain-text alternative', () => {
   for (const kind of ['credential_invalid', 'budget_cap_reached'] as const) {

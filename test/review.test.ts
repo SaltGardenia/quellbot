@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { splitDiffByFile, packBatches, renderSummaryComment, renderReReviewDelta, inlineBody, parseLinkedIssues, verdictFor, verdictEvent, reviewDiff, type ReviewResult, type OpenThread, type Finding } from '../src/shared/review.ts';
+import { splitDiffByFile, packBatches, parseLinkedIssues, reviewDiff, type ReviewResult, type OpenThread, type Finding } from '../src/features/review/analyze.ts';
+import { renderSummaryComment, renderReReviewDelta, inlineBody, verdictFor, verdictEvent } from '../src/features/review/render.ts';
 
 // collectDiff frames each file as "\n--- <file> (...) ---\n<patch>\n".
 function frame(file: string, patch: string): string {

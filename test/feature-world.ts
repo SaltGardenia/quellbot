@@ -3,16 +3,22 @@
  * in-memory stores, a fake GitHub and scripted runners, so a test drives a
  * whole feature from a webhook payload and asserts what it posted and recorded.
  */
-import type { InstallationClients } from '../src/adapters/github/installation-client.ts';
 import { MemoryActivityStore, MemoryAlertStore, MemoryGatewayTokenStore, MemoryRunStore } from '../src/adapters/memory/store.ts';
 import { deploymentDefaults } from '../src/config/resolve.ts';
 import { createBudgetGate } from '../src/features/shared/budget.ts';
 import type { FeatureDeps } from '../src/features/shared/deps.ts';
 import { createNotifier } from '../src/features/shared/notify.ts';
-import type { FixRunInput, ResolvedRunner, RunnerResolution, Runners } from '../src/features/shared/runner.ts';
-import type { CredentialProvider, RunnerBackend } from '../src/ports/index.ts';
-import type { EngineResult } from '../src/shared/engine-types.ts';
-import type { LaneId } from '../src/shared/lane.ts';
+import type { LaneId } from '../src/lanes/index.ts';
+import type {
+  CredentialProvider,
+  EngineResult,
+  FixRunInput,
+  InstallationClients,
+  ResolvedRunner,
+  RunnerBackend,
+  RunnerResolution,
+  Runners,
+} from '../src/ports/index.ts';
 import { TenantStore } from '../src/tenant/store.ts';
 import { FakeRepoGitHub, FixedClock, StaticCredential } from './helpers.ts';
 
@@ -84,7 +90,7 @@ export function featureWorld(opts: WorldOptions = {}) {
   const store = new MemoryRunStore(clock);
   const activity = new MemoryActivityStore(clock);
   const alerts = new MemoryAlertStore(clock);
-  const gatewayTokens = new MemoryGatewayTokenStore(clock);
+  const gatewayTokens = new MemoryGatewayTokenStore();
   const tenant = new TenantStore('test-key', undefined, () => clock.now());
   const credential = opts.credential ?? new StaticCredential(true, 'claude_oauth_token');
   const github = opts.github ?? new FakeRepoGitHub();

@@ -306,6 +306,6 @@ export function validateConfig(input: unknown): ValidationResult {
 }
 
 /** Map the config tier to its Claude model id (the ids live in the model catalog). */
-export { modelForTier } from '../shared/model-catalog.ts';
+export { modelForTier } from '../lanes/model-catalog.ts';
 
 export type { CredentialKind };

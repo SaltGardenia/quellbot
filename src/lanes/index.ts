@@ -9,14 +9,9 @@ import { defaultEffort, effortLevels, knownModels } from './model-catalog.ts';
 
 export type LaneId = 'claude' | 'codex';
 export const LANES: LaneId[] = ['claude', 'codex'];
-export const DEFAULT_LANE: LaneId = 'claude';
 
 export function isLane(v: unknown): v is LaneId {
   return v === 'claude' || v === 'codex';
-}
-
-export function laneLabel(lane: LaneId): string {
-  return lane === 'codex' ? 'Codex (OpenAI)' : 'Claude (Anthropic)';
 }
 
 /** Credential kinds a lane accepts, for the connect UI. First is the recommended default. */

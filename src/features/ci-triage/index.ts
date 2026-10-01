@@ -3,7 +3,7 @@
  * explain the likely cause, and comment: on the pull request for a CI run, or
  * on the commit for a deploy run with no open pull request.
  */
-import { analyzeCiFailure, renderCiComment } from '../../shared/ci.ts';
+import { analyzeCiFailure, renderCiComment } from './analyze.ts';
 import type { WebhookPayload } from '../../webhooks/payload.ts';
 import { activityRecorder } from '../shared/activity.ts';
 import type { FeatureDeps } from '../shared/deps.ts';

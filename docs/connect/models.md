@@ -42,7 +42,7 @@ For every plan, build, review, CI triage and reply, quellbot takes the first of 
 
 Choosing **Inherit account default** for a repository, or **Codex default (auto)** for the account, skips that level and moves to the next one.
 
-All the model names quellbot knows about live in one file, `src/shared/model-catalog.ts`. If you run a fork and want a different built-in list or default, that is the only file to change.
+All the model names quellbot knows about live in one file, `src/lanes/model-catalog.ts`. If you run a fork and want a different built-in list or default, that is the only file to change.
 
 ## Set the default for a whole deployment
 

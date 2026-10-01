@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { canTransition, assertTransition, nextStates } from '../src/domain/state-machine.ts';
 import { detectSlugTrigger } from '../src/domain/slug.ts';
 import { matchGlob, matchAny } from '../src/domain/glob.ts';
-import { applyDebit, exceedsWorstCase } from '../src/domain/budget.ts';
 import { isTerminal, TERMINAL_STATUSES } from '../src/domain/types.ts';
 import { InvalidTransitionError } from '../src/shared/errors.ts';
 
@@ -48,25 +47,4 @@ test('glob: ** crosses slashes, * does not', () => {
   assert.ok(matchGlob('src/*.ts', 'src/index.ts'));
   assert.ok(!matchGlob('src/*.ts', 'src/a/index.ts'));
   assert.ok(matchAny(['docs/**', 'src/**'], 'src/x.ts'));
-});
-
-test('budget: debit respects ceiling and revocation', () => {
-  assert.deepEqual(applyDebit({ budgetCents: 100, spentCents: 90, revoked: false }, 10), { ok: true, spentCents: 100 });
-  assert.deepEqual(applyDebit({ budgetCents: 100, spentCents: 90, revoked: false }, 11), { ok: false, reason: 'budget' });
-  assert.deepEqual(applyDebit({ budgetCents: 100, spentCents: 0, revoked: true }, 1), { ok: false, reason: 'revoked' });
-});
-
-test('budget: two parallel debits cannot both fit', () => {
-  // Simulate the reference semantics the atomic UPDATE must match.
-  let state = { budgetCents: 100, spentCents: 80, revoked: false };
-  const first = applyDebit(state, 15);
-  assert.ok(first.ok);
-  state = { ...state, spentCents: first.spentCents };
-  const second = applyDebit(state, 15);
-  assert.deepEqual(second, { ok: false, reason: 'budget' });
-});
-
-test('budget: worst-case pre-check blocks oversized single request', () => {
-  assert.ok(exceedsWorstCase({ budgetCents: 100, spentCents: 90, revoked: false }, 100)); // remaining 10, worst 100
-  assert.ok(!exceedsWorstCase({ budgetCents: 100, spentCents: 0, revoked: false }, 150)); // remaining 100, worst 150 <= 200
 });

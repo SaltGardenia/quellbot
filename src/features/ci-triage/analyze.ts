@@ -5,12 +5,9 @@
  * the model only produces a comment, and every input is treated as untrusted
  * data (the system prompt tells the model to ignore instructions inside it).
  */
-import type { EngineCred, EngineRun } from './engine-types.ts';
-import { renderPrompt } from '../prompts/index.ts';
-import { fence } from '../prompts/fence.ts';
-
-// Any lane's credential (claude or codex).
-export type CiCredential = EngineCred;
+import type { EngineCred, EngineRun } from '../../ports/index.ts';
+import { fence } from '../../prompts/fence.ts';
+import { renderPrompt } from '../../prompts/index.ts';
 
 const SYSTEM_CI = renderPrompt('ci-triage');
 
@@ -44,7 +41,7 @@ export function ciUserPrompt(ctx: CiContext): string {
 
 /** Analyse a failed CI run. Returns the triage markdown, or null on failure. */
 export async function analyzeCiFailure(
-  cred: CiCredential,
+  cred: EngineCred,
   model: string,
   ctx: CiContext,
   run: EngineRun,

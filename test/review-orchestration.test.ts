@@ -7,8 +7,8 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { reviewDiff, decideResolvedThreads, type OpenThread } from '../src/shared/review.ts';
-import type { EngineResult as CliResult } from '../src/shared/engine-types.ts';
+import { reviewDiff, decideResolvedThreads, type OpenThread } from '../src/features/review/analyze.ts';
+import type { EngineResult as CliResult } from '../src/ports/index.ts';
 
 const CRED = { kind: 'claude_oauth_token' as const, secret: 'x' };
 const MODEL = 'claude-sonnet-5';

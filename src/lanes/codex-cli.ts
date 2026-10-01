@@ -65,9 +65,6 @@ export function codexTimeoutMs(effort?: string): number {
 /** Backstop for the unbounded tiers: not a thinking limit, a hang guard. */
 export const CODEX_MAX_TIMEOUT_MS = 60 * 60_000;
 
-/** The default budget when no effort is known (medium's). */
-export const CODEX_TIMEOUT_MS = 600_000;
-
 /**
  * Accept what a user can realistically paste for ChatGPT auth and return the
  * auth.json body codex expects, or null if it can't be used:

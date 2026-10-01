@@ -1,7 +1,7 @@
 import type { DashboardDeps, InstallStatus, Snapshot } from '../types.ts';
 import type { RepoSettings } from '../../tenant/store.ts';
-import type { ModelInfo } from '../../shared/models.ts';
-import { DEFAULT_CODEX_EFFORT, laneEfforts, laneStaticModels } from '../../shared/lane.ts';
+import type { ModelInfo } from '../../adapters/providers/models.ts';
+import { DEFAULT_CODEX_EFFORT, laneEfforts, laneStaticModels } from '../../lanes/index.ts';
 import { escapeAttr, escapeHtml, money } from '../format.ts';
 import { flash, hint, icon } from '../components.ts';
 import { modelDefaultsForm, withSaved } from './model-defaults.ts';

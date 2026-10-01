@@ -20,6 +20,8 @@ import type {
 import type { FeedCounts, FeedFilter, FeedCursor, FeedPage, FeedUsage } from '../domain/feed.ts';
 import type { RepoConfig } from '../config/schema.ts';
 import type { FileChange } from '../domain/policy.ts';
+import type { DockerRunnerSettings } from '../config/server-env.ts';
+import type { LaneId } from '../lanes/index.ts';
 
 /** Deterministic time source (so tests need no wall clock). */
 export interface Clock {
@@ -222,32 +224,10 @@ export interface RunStore {
   repoNameMap(): Promise<Record<string, string>>;
 }
 
-export interface GatewayTokenState {
-  runId: string;
-  budgetCents: number;
-  spentCents: number;
-  callCount: number;
-  revoked: boolean;
-  expiresAt: Date;
-}
-
 /** Per-run gateway token store. Runs still mint and revoke a token, but no
  * model gateway reads it since runners call the model directly. */
 export interface GatewayTokenStore {
   mint(runId: string, budgetCents: number, expiresAt: Date): Promise<{ token: string }>;
-  /** Resolve a token hash to its run + usage state (null if unknown). */
-  lookup(tokenHash: Uint8Array): Promise<GatewayTokenState | null>;
-  /** Atomically add a call's cost and increment the call count; returns the
-   * new state (null if the token is unknown/revoked/expired). */
-  record(
-    tokenHash: Uint8Array,
-    costCents: number,
-  ): Promise<{ spentCents: number; callCount: number; budgetCents: number } | null>;
-  /** Legacy atomic cents debit (metered reference semantics; used by tests). */
-  debit(
-    tokenHash: Uint8Array,
-    costCents: number,
-  ): Promise<{ ok: true; spentCents: number } | { ok: false; reason: 'budget' | 'revoked' | 'missing' | 'expired' }>;
   revoke(runId: string): Promise<void>;
 }
 
@@ -663,6 +643,132 @@ export interface Runner {
   startFix(task: FixTask): Promise<FixExit>;
   /** Run one model call. Null on any failure, which callers treat as "no answer". */
   startPrompt(task: PromptTask): Promise<PromptResult | null>;
+}
+
+/**
+ * The shared shape every model lane (claude, codex) speaks. Keeping the
+ * credential and result types loose (string kind) gives both lanes the exact
+ * same call shape, so the plan, review, CI and reply paths take a runner-backed
+ * EngineRun without knowing which lane it is.
+ */
+export interface EngineCred {
+  kind: string; // claude: claude_oauth_token|anthropic_api_key ; codex: openai_api_key|chatgpt_token
+  secret: string;
+}
+
+export interface EngineResult {
+  text: string;
+  usage?: { inputTokens: number; outputTokens: number };
+  costUsd?: number;
+}
+
+/** One runner call shape shared by every lane. */
+export type EngineRun = (
+  cred: EngineCred,
+  model: string,
+  systemPrompt: string,
+  userPrompt: string,
+  opts?: { timeoutMs?: number; effort?: string },
+) => Promise<EngineResult | null>;
+
+/** A complete Fly runner: the API token, the sandbox app and its image. */
+export interface FlyRunner {
+  apiToken: string;
+  app: string;
+  image: string;
+}
+
+/** A runner that resolved: which backend, and its settings. */
+export type ResolvedRunner =
+  | { ok: true; backend: 'fly-machines'; fly: FlyRunner }
+  | { ok: true; backend: 'docker'; docker: DockerRunnerSettings };
+
+/**
+ * Where a repository's work runs, or why nowhere: the deployment names a
+ * backend quellbot does not know, no Fly runner is connected (or it is
+ * missing its app or image), or DOCKER_HOST is not an address quellbot can use.
+ */
+export type RunnerResolution = ResolvedRunner | { ok: false; reason: 'unknown_backend' | 'not_connected' };
+
+/** What a fix run needs beyond the runner itself. */
+export interface FixRunInput {
+  accountLogin: string;
+  lane: LaneId;
+  effort?: string | undefined;
+  cred: EngineCred;
+  /** The installation token the sandbox clones and pushes with. */
+  cloneToken: string;
+  /** The control plane's client, to inspect the branch the runner pushed. */
+  github: RepoGitHub;
+  /** Per-repo environment from the console. */
+  extraEnv?: Record<string, string> | undefined;
+}
+
+/**
+ * Where agent work runs, and the two ways to run it there: a prompt run for
+ * plan, review, CI triage, replies and labels, and a fix run for a build.
+ * `adapters/runner/select.ts` is the one implementation.
+ */
+export interface Runners {
+  resolve(accountLogin: string, repoFullName: string): RunnerResolution;
+  /**
+   * A prompt run on the resolved runner, or null when there is none or the
+   * sandbox has no callback URL it can use (it fetches its prompt and posts
+   * its result over it). With `clone`, the sandbox checks the repository out
+   * first so a planning run can read the code.
+   */
+  promptRun(
+    accountLogin: string,
+    repoFullName: string,
+    lane: LaneId,
+    clone?: { fullName: string; baseBranch: string; cloneToken: string },
+  ): EngineRun | null;
+  /** A fix-run backend on a resolved runner. */
+  fixRunner(runner: ResolvedRunner, input: FixRunInput): RunnerBackend;
+  /**
+   * Why no prompt run is available for this repository, in words an operator
+   * can act on, or null when one is.
+   */
+  offReason(accountLogin: string, repoFullName: string): string | null;
+}
+
+/**
+ * Clients for a repository, authenticated as the App's installation.
+ * `adapters/github/installation-client.ts` is the one implementation.
+ */
+export interface InstallationClients {
+  /** Whether the deployment has an App id and private key at all. */
+  readonly configured: boolean;
+  /** A fresh App JWT. Throws when the App is not configured. */
+  appJwt(): string;
+  /** A fresh installation access token, scoped to that installation's repositories. */
+  installationToken(installationId: number): Promise<string>;
+  /**
+   * A client for one repository, authenticated as the installation, with the
+   * token it was built from (a run clones with it).
+   */
+  forRepo(installationId: number, owner: string, repo: string): Promise<{ github: RepoGitHub; token: string }>;
+}
+
+/** One outgoing email. */
+export interface MailMessage {
+  to: string;
+  subject: string;
+  html: string;
+  text?: string;
+  replyTo?: string;
+}
+
+/** The alert types that are also sent by email. */
+export type EmailedAlertType = Extract<AlertType, 'credential_invalid' | 'budget_cap_reached'>;
+
+/** Optional alert mail. `adapters/mail/mailer.ts` is the one implementation. */
+export interface Mailer {
+  readonly configured: boolean;
+  /** One line for the boot log: how mail goes out, or why it is off. */
+  readonly summary: string;
+  send(m: MailMessage): Promise<{ ok: boolean; error?: string }>;
+  sendAlertEmail(to: string, kind: EmailedAlertType, message: string, consoleUrl: string): Promise<{ ok: boolean; error?: string }>;
 }
 
 export type { RepoConfig, FileChange };

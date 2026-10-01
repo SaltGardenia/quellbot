@@ -8,9 +8,9 @@
  */
 import { readFileSync } from 'node:fs';
 import { loadPrivateKey } from '../adapters/github/app-auth.ts';
-import { mailerOptionsFromEnv, type MailerOptions } from '../shared/email.ts';
-import { loadEnv, type Env } from '../shared/env.ts';
-import { repoUrlFrom } from '../shared/project.ts';
+import { mailerOptionsFromEnv, type MailerOptions } from '../adapters/mail/mailer.ts';
+import type { CredentialKind } from '../domain/types.ts';
+import { repoUrlFrom } from './project.ts';
 import { deploymentDefaults, type DeploymentDefaults } from './resolve.ts';
 
 type Source = Record<string, string | undefined>;
@@ -84,8 +84,11 @@ export interface ServerConfig {
   repoUrl: string;
   defaults: DeploymentDefaults;
   mail: MailerOptions;
-  /** The deployment-wide model credential settings. */
-  modelEnv: Env;
+  /**
+   * The deployment-wide model credential (MODEL_CREDENTIAL and
+   * MODEL_CREDENTIAL_KIND), the fallback when an account has none.
+   */
+  modelCredential: { secret: string; kind: CredentialKind };
   /** Running on Fly (FLY_APP_NAME set), where missing secrets are fatal. */
   production: boolean;
 }
@@ -174,7 +177,10 @@ export function readServerConfig(env: Source, readKey: (path: string) => string 
     repoUrl: repoUrlFrom(env),
     defaults: deploymentDefaults(env),
     mail: mailerOptionsFromEnv(env),
-    modelEnv: loadEnv(env, false),
+    modelCredential: {
+      secret: env['MODEL_CREDENTIAL'] ?? '',
+      kind: env['MODEL_CREDENTIAL_KIND'] === 'anthropic_api_key' ? 'anthropic_api_key' : 'claude_oauth_token',
+    },
     production: Boolean(env['FLY_APP_NAME']),
   };
 }

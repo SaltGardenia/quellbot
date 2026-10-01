@@ -2,8 +2,8 @@
  * In-memory implementations of RunStore and GatewayTokenStore. These are real,
  * correct adapters (used by tests and by `dev` mode before Postgres is wired),
  * and they encode the same invariants the Postgres adapter must enforce:
- * delivery-GUID dedup, one active run per (repo, issue), state-machine-guarded
- * transitions, and an atomic budget debit.
+ * delivery-GUID dedup, one active run per (repo, issue), and state-machine-guarded
+ * transitions.
  */
 import type {
   Alert,
@@ -45,7 +45,6 @@ import {
   windowStartUtc,
 } from '../../domain/feed.ts';
 import { assertTransition } from '../../domain/state-machine.ts';
-import { applyDebit } from '../../domain/budget.ts';
 import { sha256Hex, generateToken } from '../../shared/crypto.ts';
 import type { Clock } from '../../ports/index.ts';
 
@@ -351,8 +350,6 @@ export class MemoryRunStore implements RunStore {
 interface TokenRow {
   runId: string;
   budgetCents: number;
-  spentCents: number;
-  callCount: number;
   revoked: boolean;
   expiresAt: Date;
 }
@@ -360,42 +357,10 @@ interface TokenRow {
 export class MemoryGatewayTokenStore implements GatewayTokenStore {
   private readonly byHash = new Map<string, TokenRow>();
 
-  constructor(private readonly clock: Clock) {}
-
   async mint(runId: string, budgetCents: number, expiresAt: Date): Promise<{ token: string }> {
     const token = generateToken();
-    this.byHash.set(sha256Hex(token), { runId, budgetCents, spentCents: 0, callCount: 0, revoked: false, expiresAt });
+    this.byHash.set(sha256Hex(token), { runId, budgetCents, revoked: false, expiresAt });
     return { token };
-  }
-
-  async lookup(tokenHash: Uint8Array): Promise<TokenRow | null> {
-    const row = this.byHash.get(Buffer.from(tokenHash).toString('hex'));
-    return row ? { ...row } : null;
-  }
-
-  async record(
-    tokenHash: Uint8Array,
-    costCents: number,
-  ): Promise<{ spentCents: number; callCount: number; budgetCents: number } | null> {
-    const row = this.byHash.get(Buffer.from(tokenHash).toString('hex'));
-    if (!row || row.revoked || row.expiresAt.getTime() < this.clock.now().getTime()) return null;
-    row.spentCents += costCents;
-    row.callCount += 1;
-    return { spentCents: row.spentCents, callCount: row.callCount, budgetCents: row.budgetCents };
-  }
-
-  async debit(
-    tokenHash: Uint8Array,
-    costCents: number,
-  ): Promise<{ ok: true; spentCents: number } | { ok: false; reason: 'budget' | 'revoked' | 'missing' | 'expired' }> {
-    const hex = Buffer.from(tokenHash).toString('hex');
-    const row = this.byHash.get(hex);
-    if (!row) return { ok: false, reason: 'missing' };
-    if (row.expiresAt.getTime() < this.clock.now().getTime()) return { ok: false, reason: 'expired' };
-    const result = applyDebit(row, costCents);
-    if (!result.ok) return { ok: false, reason: result.reason };
-    row.spentCents = result.spentCents; // atomic in the Postgres adapter (single UPDATE)
-    return { ok: true, spentCents: result.spentCents };
   }
 
   async revoke(runId: string): Promise<void> {

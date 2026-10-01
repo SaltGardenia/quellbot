@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { verifyCodexCredential } from '../src/shared/verify.ts';
+import { verifyCodexCredential } from '../src/adapters/providers/verify.ts';
 
 // Build a fake JWT (header.payload.signature) with the given payload; only the
 // payload segment is read by the verifier, so header/signature are placeholders.

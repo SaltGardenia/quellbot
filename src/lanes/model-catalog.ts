@@ -13,8 +13,9 @@
  *   4. the built-in default below.
  *
  * The lists here are a starting point, not a limit. The Claude picker is
- * fetched live from Anthropic when a credential is connected (models.ts), and
- * an OpenAI API key adds its live catalog to the Codex picker.
+ * fetched live from Anthropic when a credential is connected
+ * (adapters/providers/models.ts), and an OpenAI API key adds its live catalog
+ * to the Codex picker.
  */
 
 export type CatalogLane = 'claude' | 'codex';

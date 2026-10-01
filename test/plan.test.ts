@@ -7,8 +7,8 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { findPlan, isQuellbotComment, renderPlanComment, stripPlanChrome, PLAN_MARKER } from '../src/shared/plan.ts';
-import { parseTriageLabels, TRIAGE_LABELS, MAX_TRIAGE_LABELS } from '../src/shared/triage.ts';
+import { findPlan, isQuellbotComment, renderPlanComment, stripPlanChrome, PLAN_MARKER } from '../src/features/build/plan-comment.ts';
+import { parseTriageLabels, TRIAGE_LABELS, MAX_TRIAGE_LABELS } from '../src/features/issue-labels/labels.ts';
 import { TenantStore, DEFAULT_ACCOUNT_TRIGGERS } from '../src/tenant/store.ts';
 
 const BOT = 'quellbot';

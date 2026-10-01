@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createBuildFeature } from '../src/features/build/index.ts';
-import { PLAN_MARKER } from '../src/shared/plan.ts';
+import { PLAN_MARKER } from '../src/features/build/plan-comment.ts';
 import type { RunResult } from '../src/ports/index.ts';
 import type { WebhookPayload } from '../src/webhooks/payload.ts';
 import { FakeRepoGitHub, FakeRunner } from './helpers.ts';

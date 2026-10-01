@@ -7,7 +7,7 @@
  */
 import type { RunnerTaskRegistry } from '../../adapters/runner/task-registry.ts';
 import type { CodexWritebackSlots } from '../../server/codex-writeback.ts';
-import { normalizeCodexAuthJson } from '../../shared/codex-cli.ts';
+import { normalizeCodexAuthJson } from '../../lanes/codex-cli.ts';
 import type { TenantStore } from '../../tenant/store.ts';
 import type { RateGuard } from '../rate-limit.ts';
 import { json, queryToken, readTextBody } from '../respond.ts';

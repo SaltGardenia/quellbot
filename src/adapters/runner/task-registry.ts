@@ -13,7 +13,7 @@
  * failure.
  */
 import { generateToken, timingSafeEqualStr } from '../../shared/crypto.ts';
-import type { LaneId } from '../../shared/lane.ts';
+import type { LaneId } from '../../lanes/index.ts';
 
 export interface RunnerTaskPayload {
   lane: LaneId;

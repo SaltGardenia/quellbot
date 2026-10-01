@@ -104,7 +104,7 @@ test('cost: flyRunCostUsd scales with duration and disables at rate 0', () => {
 import { encryptSecret, decryptSecret } from '../src/shared/crypto.ts';
 import { TenantStore } from '../src/tenant/store.ts';
 import { resolveRunCredential, credentialFromSecret, isMeteredKind } from '../src/tenant/credentials.ts';
-import { listCodexModels } from '../src/shared/models.ts';
+import { listCodexModels } from '../src/adapters/providers/models.ts';
 
 test('models: listCodexModels fetches live from OpenAI and drops non-chat modalities', async () => {
   const orig = globalThis.fetch;

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { jwtExpiryMs, needsRefresh, isRefreshable, refreshCodexAuth, parseCodexAuth } from '../src/shared/codex-oauth.ts';
+import { jwtExpiryMs, needsRefresh, isRefreshable, refreshCodexAuth, parseCodexAuth } from '../src/adapters/providers/codex-oauth.ts';
 import { resolveFreshCodexCredential, _resetInFlight } from '../src/tenant/codex-refresh.ts';
 import { TenantStore } from '../src/tenant/store.ts';
 import { handleDashboard } from '../src/console/router.ts';

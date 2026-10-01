@@ -1,6 +1,6 @@
 import type { DashboardDeps } from '../types.ts';
-import type { ModelInfo } from '../../shared/models.ts';
-import { DEFAULT_CODEX_EFFORT, laneStaticModels } from '../../shared/lane.ts';
+import type { ModelInfo } from '../../adapters/providers/models.ts';
+import { DEFAULT_CODEX_EFFORT, laneStaticModels } from '../../lanes/index.ts';
 import { escapeAttr, escapeHtml } from '../format.ts';
 import { flash, hint, icon } from '../components.ts';
 import { modelDefaultsForm } from './model-defaults.ts';

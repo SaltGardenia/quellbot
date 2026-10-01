@@ -17,9 +17,9 @@ import { createIssueLabelsFeature } from '../src/features/issue-labels/index.ts'
 import { createReleaseNotesFeature } from '../src/features/release-notes/index.ts';
 import { createReplyFeature } from '../src/features/reply/index.ts';
 import { createReviewFeature } from '../src/features/review/index.ts';
-import { createRunners, type Runners } from '../src/features/shared/runner.ts';
-import type { FileChange } from '../src/ports/index.ts';
-import { PLAN_MARKER } from '../src/shared/plan.ts';
+import { createRunners } from '../src/adapters/runner/select.ts';
+import type { FileChange, Runners } from '../src/ports/index.ts';
+import { PLAN_MARKER } from '../src/features/build/plan-comment.ts';
 import type { WebhookPayload } from '../src/webhooks/payload.ts';
 import { FakeDockerEngine } from './fake-docker-engine.ts';
 import { featureWorld, INSTALLATION, REPO, settle } from './feature-world.ts';

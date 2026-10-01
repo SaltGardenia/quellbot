@@ -8,8 +8,8 @@
  * credential authenticated and some downstream detail differs, which we report
  * but treat as connected.
  */
-import { normalizeCodexAuthJson } from './codex-cli.ts';
-import { CLAUDE_PING_MODEL } from './model-catalog.ts';
+import { normalizeCodexAuthJson } from '../../lanes/codex-cli.ts';
+import { CLAUDE_PING_MODEL } from '../../lanes/model-catalog.ts';
 
 const ANTHROPIC = 'https://api.anthropic.com';
 const OPENAI = 'https://api.openai.com';

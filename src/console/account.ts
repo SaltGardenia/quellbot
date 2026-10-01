@@ -2,7 +2,7 @@
  * Small facts about the signed-in account that more than one page needs.
  */
 import type { DashboardDeps } from './types.ts';
-import { DEFAULT_REPO_URL, issuesUrl } from '../shared/project.ts';
+import { DEFAULT_REPO_URL, issuesUrl } from '../config/project.ts';
 
 /** Whether runs for this account have a Fly runner: its own, or the deployment's. */
 export function hasRunner(deps: DashboardDeps, login: string): boolean {

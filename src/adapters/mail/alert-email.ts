@@ -108,14 +108,14 @@ export function p(html: string): string {
 }
 
 /** A machine-produced value, set in mono. */
-export function mono(text: string): string {
+function mono(text: string): string {
   return `<span style="font-family:${MONO};color:${INK};">${escapeHtml(text)}</span>`;
 }
 
-export function escapeHtml(s: string): string {
+function escapeHtml(s: string): string {
   return s.replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' })[c] as string);
 }
-export function escapeAttr(s: string): string {
+function escapeAttr(s: string): string {
   return s.replace(/["<>&]/g, (c) => ({ '"': '&quot;', '<': '&lt;', '>': '&gt;', '&': '&amp;' })[c] as string);
 }
 
