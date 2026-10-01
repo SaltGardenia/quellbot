@@ -40,14 +40,15 @@ features:
 
 ## In one minute
 
-1. Sign in at [console.quellbot.dev](https://console.quellbot.dev) with GitHub.
-2. The **Get started** page walks you through the three connections: the GitHub
-   App, a model credential, and your Fly.io account.
+1. Run your own quellbot server with a Postgres database, on Fly.io or with
+   Docker, and create a GitHub App for it.
+2. Sign in to your instance's console with GitHub. **Get started** walks you
+   through connecting a model credential and a runner.
 3. Open an issue whose title starts with `quell:`, or comment `/build` on any
    issue. quellbot posts a plan, then a pull request.
 
-::: tip Your credential, your cloud
-Every model run happens in an ephemeral machine in **your own** Fly account,
-with **your own** model credential, and is destroyed when the run ends. Our
-control plane runs no agent compute at all.
+::: tip Your servers, your keys
+Every model run happens in a throwaway sandbox on your own runner (a Fly.io
+machine or a Docker container), with your own model credential, and is removed
+when the run ends. The quellbot server itself never runs an agent.
 :::
