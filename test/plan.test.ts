@@ -1,5 +1,5 @@
 /**
- * Feature 005: the plan artifact and issue triage.
+ * The plan artifact and issue triage.
  *
  * The plan is a durable comment `/build` reads back, so the risks are: building
  * from a plan someone else wrote, and re-planning something a maintainer

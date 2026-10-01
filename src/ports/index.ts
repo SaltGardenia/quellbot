@@ -2,8 +2,7 @@
  * Ports: the interfaces the domain depends on. Every external system (GitHub,
  * Postgres, the sandbox runner, the model upstream, the clock) is reached only
  * through one of these, so the orchestration logic is testable with in-memory
- * fakes and each real integration is a single, swappable adapter (Constitution
- * VI). Signatures track contracts/interfaces.md.
+ * fakes and each real integration is a single, swappable adapter.
  */
 import type {
   ActivityKind,
@@ -68,7 +67,7 @@ export interface RunRecord {
   policyVerdict: unknown | null;
   report: unknown | null;
   errorCode: string | null;
-  /** Reason a run was aborted by the gateway (budget/runaway/credential/rate). */
+  /** Why a run was aborted from outside the agent (budget, runaway, credential, rate limit). */
   abortReason: string | null;
   supersededBy: string | null;
   createdAt: Date;
@@ -190,7 +189,7 @@ export interface RunStore {
    * many rows it touched (0 = we have no run for that pull request).
    */
   setPrState(o: { installationId: bigint; repoId: bigint; prNumber: number; state: PrState; at: Date }): Promise<number>;
-  /** Record why the gateway aborted a run; the orchestrator maps it to a
+  /** Record why a run was aborted; the orchestrator maps it to a
    * terminal state + comment (credential_invalid, rate_limited, budget_exceeded,
    * runaway_stopped). */
   recordAbort(runId: string, reason: string): Promise<void>;
@@ -327,7 +326,7 @@ export interface GitHubClient {
    * the remote compare/diff works. Optional (fakes may omit it). */
   getBranchSha?(repoId: bigint, branch: string): Promise<string | null>;
   /** Delete a branch (best-effort cleanup when a policy gate blocks a run
-   * whose runner already pushed, e.g. the Fly sandbox). Optional. */
+   * whose runner already pushed its quarantine branch). Optional. */
   deleteBranch?(repoId: bigint, branch: string): Promise<void>;
 }
 
@@ -476,15 +475,15 @@ export interface RepoGitHub extends GitHubClient {
   compareChanges(base: string, head: string): Promise<FileChange[]>;
 }
 
-/** Whether the deployment has a usable model credential (D7/D8). */
+/** A model credential: whether it is usable, what kind it is, and its value. */
 export interface CredentialProvider {
   isConfigured(): boolean;
   kind(): CredentialKind;
   /** Cost model: 'metered' for API keys (dollars), 'subscription' for OAuth. */
   costModel(): 'metered' | 'subscription';
   /**
-   * The raw credential, used ONLY by the model gateway to inject upstream.
-   * Never enters the sandbox. Null when unconfigured.
+   * The raw credential, handed to the run's own runner and nowhere else. Null
+   * when unconfigured or marked invalid.
    */
   secret(): string | null;
   /** Mark the credential dead (upstream 401/403) so further runs refuse fast. */

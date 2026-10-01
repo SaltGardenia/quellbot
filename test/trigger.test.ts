@@ -50,7 +50,7 @@ test('trigger: write-permission maintainer is accepted', async () => {
   assert.equal(out.accepted!.budgetCents, 100);
 });
 
-test('trigger: read-only actor refused + counter (AC-002-1)', async () => {
+test('trigger: read-only actor refused + counter', async () => {
   const gh = new FakeGitHub({ permissions: { drive_by: 'read' }, issue: OPEN_ISSUE });
   const d = deps(gh);
   const out = await evaluateTrigger(baseInput({ actorLogin: 'drive_by' }), d);
@@ -78,13 +78,13 @@ test('trigger: invalid config refused_config (fail safe)', async () => {
   assert.ok(out.comment?.includes('version'));
 });
 
-test('trigger: no credential configured refused_credential (AC-004-2, D8)', async () => {
+test('trigger: no credential configured refused_credential', async () => {
   const gh = new FakeGitHub({ permissions: { maintainer: 'write' }, issue: OPEN_ISSUE });
   const out = await evaluateTrigger(baseInput(), deps(gh, false));
   assert.equal(out.verdict, 'refused_credential');
 });
 
-test('trigger: monthly cap reached refused_budget (AC-004-4)', async () => {
+test('trigger: monthly cap reached refused_budget', async () => {
   const gh = new FakeGitHub({ permissions: { maintainer: 'write' }, issue: OPEN_ISSUE });
   const d = deps(gh);
   // Seed a finished run this month that hits the cap.
@@ -119,7 +119,7 @@ test('trigger: review/CI/reply spend counts toward the monthly cap (activitySpen
   assert.equal(ok.verdict, 'accepted');
 });
 
-test('trigger: second trigger while active is coalesced (AC-001-4)', async () => {
+test('trigger: second trigger while active is coalesced', async () => {
   const gh = new FakeGitHub({ permissions: { maintainer: 'write' }, issue: OPEN_ISSUE });
   const d = deps(gh);
   const first = await evaluateTrigger(baseInput({ deliveryGuid: 'a' }), d);

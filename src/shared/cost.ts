@@ -1,8 +1,8 @@
 /**
- * Model cost accounting (R20). A versioned in-code price table converts token
- * usage to integer cents. For subscription OAuth tokens the cost is "notional"
- * (subscription-covered) but still metered so budget ceilings and abuse
- * controls have a common unit (D6/D8).
+ * Model cost accounting. An in-code price table converts token usage to
+ * integer cents. For a subscription token the cost is notional (the
+ * subscription covers it) but still counted, so budget ceilings and abuse
+ * controls have one unit.
  */
 import type { TokenUsage } from '../domain/types.ts';
 import { TIER_MODELS } from '../lanes/model-catalog.ts';
@@ -48,7 +48,7 @@ export function priceFor(model: string): ModelPrice {
   return price;
 }
 
-/** Whether we can price a model (used by the gateway model allowlist). */
+/** Whether we can price a model; an unpriced model's activity is recorded at zero. */
 export function isPriced(model: string): boolean {
   return resolveModel(model) in PRICES;
 }

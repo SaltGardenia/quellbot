@@ -1,5 +1,5 @@
 /**
- * Trigger evaluation (plan.md algorithm 1). Pure orchestration: given a raw
+ * Trigger evaluation. Pure orchestration: given a raw
  * trigger and the injected ports, decide whether a run starts and record the
  * verdict. Every refusal path is a first-class, tested outcome.
  *
@@ -135,7 +135,7 @@ export async function evaluateTrigger(input: TriggerInput, deps: TriggerDeps): P
     };
   }
 
-  // Credential must be configured (D7/D8: no credential, no run, no fallback).
+  // No credential, no run, and no fallback to anyone else's.
   if (!credential.isConfigured()) {
     await record('refused_credential', { actorPermission: permission });
     return {

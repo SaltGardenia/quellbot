@@ -1,7 +1,7 @@
 /**
  * Orchestration coverage for the every-PR review path, exercised through the
  * injected-runner seam (the trailing `run` param) so no real `claude` spawns.
- * The security-relevant assertion is Invariant 5: decideResolvedThreads must
+ * The security-relevant assertion is Invariant 9: decideResolvedThreads must
  * only ever return thread ids quellbot actually offered, mapping the model's
  * 1-based indices, and must fail closed ([]) on anything malformed.
  */
@@ -38,7 +38,7 @@ test('decideResolvedThreads: maps in-range 1-based indices to the exact offered 
   assert.deepEqual(ids, ['id1', 'id3']);
 });
 
-test('decideResolvedThreads: drops out-of-range, non-integer, and duplicate indices (Invariant 5)', async () => {
+test('decideResolvedThreads: drops out-of-range, non-integer, and duplicate indices (Invariant 9)', async () => {
   const offered = threads(3);
   const offeredIds = new Set(offered.map((t) => t.id));
   const { run } = stubRun(() => ({ text: JSON.stringify({ resolve: [0, 4, 2.5, 'x', 2, 2] }) }));

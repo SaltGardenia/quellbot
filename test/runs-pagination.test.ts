@@ -264,7 +264,6 @@ test('snapshot: the Overview lists stay bounded however busy the account is', as
 
 // ------------------------------- over HTTP -------------------------------
 
-/** Render a console page for `login` and return the HTML. */
 /** The card titles on a rendered run page, in the order they appear. */
 function cardTitles(html: string): string[] {
   return [...html.matchAll(/<div class="scard-t">([^<]*)<\/div>/g)].map((m) => m[1]!);

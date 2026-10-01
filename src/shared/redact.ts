@@ -1,5 +1,5 @@
 /**
- * Secret redaction for logs and ledger `detail` fields (Constitution I, R24).
+ * Secret redaction for logs and for the `detail` of recorded run events.
  *
  * A deny-list of secret-shaped patterns is intentionally broad: better to
  * redact a harmless string than to leak a token. Applied by the logger's

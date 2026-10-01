@@ -370,7 +370,7 @@ export class MemoryGatewayTokenStore implements GatewayTokenStore {
   }
 }
 
-/** A trivial real-time clock; tests inject a fixed one instead. */
+/** Account alerts in memory, newest first when listed. */
 export class MemoryAlertStore implements AlertStore {
   private seq = 0;
   private readonly rows: Alert[] = [];
@@ -532,6 +532,7 @@ function matchesRepoAndQuery(a: Activity, repo: string | undefined, q: string | 
   return matchesQuery(a.note, a.repo, q);
 }
 
+/** A trivial real-time clock; tests inject a fixed one instead. */
 export class SystemClock implements Clock {
   now(): Date {
     return new Date();

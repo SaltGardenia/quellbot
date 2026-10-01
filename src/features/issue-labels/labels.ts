@@ -1,5 +1,5 @@
 /**
- * Issue triage labels (feature 005).
+ * Issue triage labels.
  *
  * A FIXED taxonomy, not free-form labels the model invents. Two reasons: a
  * model asked to invent labels produces a slightly different vocabulary every

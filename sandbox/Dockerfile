@@ -34,9 +34,8 @@ RUN apt-get update \
 RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@openai/codex@${CODEX_VERSION}" \
   && npm cache clean --force
 
-# nftables-based egress lockdown would be added here for the hosted,
-# multi-tenant posture (deny-by-default, allow the model API + registries). For a
-# single-operator self-hosted deployment it is optional; documented in R11.
+# Deny-by-default egress (allow only the model APIs and package registries) is
+# not built yet; see SECURITY.md. Nothing here may assume the sandbox is offline.
 
 RUN useradd -m runner
 COPY entrypoint.sh /usr/local/bin/quellbot-entrypoint

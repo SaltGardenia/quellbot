@@ -1,5 +1,5 @@
 /**
- * The diff policy gate (R15, FR-020/021). Deterministic code, not model
+ * The diff policy gate. Deterministic code, not model
  * judgment, is what stands between an injected agent and the deployer's repo.
  *
  * Order matters: hard-deny paths are checked first and are NOT configurable

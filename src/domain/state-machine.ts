@@ -1,5 +1,5 @@
 /**
- * The run state machine (R22). Transitions only ever move rightward toward a
+ * The run state machine. Transitions only ever move rightward toward a
  * terminal state; the allowed-transitions map is the single source of truth,
  * enforced by {@link assertTransition} which every store MUST call.
  */

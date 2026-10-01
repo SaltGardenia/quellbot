@@ -1,8 +1,8 @@
 /**
- * Claude-powered pull-request review. Sends the PR diff to Claude and gets back
- * a structured review (a summary + findings). Read-only: the model only
- * produces comments, it never runs code, and the diff is treated as untrusted
- * data (the system prompt tells the model to ignore any instructions inside it).
+ * Pull-request review. The PR diff goes to the model on the account's lane,
+ * which returns a structured review (a summary and findings). Read-only: the
+ * model only produces comments, it never runs code, and the diff is fenced as
+ * untrusted data.
  */
 import type { EngineCred, EngineRun } from '../../ports/index.ts';
 import { fence } from '../../prompts/fence.ts';

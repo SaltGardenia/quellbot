@@ -130,7 +130,7 @@ test('codex-refresh: a refreshed chain is persisted for the NEXT run (the core b
   assert.equal(stored.tokens?.refresh_token, 'r2');
 });
 
-test('codex-refresh: concurrent dispatches spend exactly one refresh (SC-002)', async () => {
+test('codex-refresh: concurrent dispatches spend exactly one refresh', async () => {
   _resetInFlight();
   const t = storeWith(authWith(Math.floor(NOW / 1000) + 60));
   const { impl, calls } = stubFetch(() => ({ status: 200, body: JSON.stringify({ access_token: 'a2', refresh_token: 'r2' }) }));
@@ -143,7 +143,7 @@ test('codex-refresh: concurrent dispatches spend exactly one refresh (SC-002)', 
   for (const r of results) assert.equal(r.status, 'ok');
 });
 
-test('codex-refresh: invalid_grant latches, and later runs make no provider calls (SC-003)', async () => {
+test('codex-refresh: invalid_grant latches, and later runs make no provider calls', async () => {
   _resetInFlight();
   const t = storeWith(authWith(Math.floor(NOW / 1000) + 60));
   const first = stubFetch(() => ({ status: 400, body: '{"error":"invalid_grant"}' }));

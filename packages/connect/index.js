@@ -109,13 +109,6 @@ function openBrowser(url) {
   }
 }
 
-/**
- * Mint a fresh Codex credential without touching the user's own.
- *
- * Two details make this work: a throwaway CODEX_HOME so their real credentials
- * are untouched, and `cli_auth_credentials_store = "file"` so the CLI writes the
- * chain to disk instead of the OS keyring where we could not read it.
- */
 /** Vendor CLIs colourise and redraw; match and print on the plain text. */
 // biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI escape sequences start with the ESC control character.
 const stripAnsi = (s) => s.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').replace(/\u001b[()][AB012]/g, '');
@@ -218,6 +211,13 @@ function interruptible(child) {
   };
 }
 
+/**
+ * Mint a fresh Codex credential without touching the user's own.
+ *
+ * Two details make this work: a throwaway CODEX_HOME so their real credentials
+ * are untouched, and `cli_auth_credentials_store = "file"` so the CLI writes the
+ * chain to disk instead of the OS keyring where we could not read it.
+ */
 async function mintCodex() {
   if (!hasTool('codex')) {
     return {

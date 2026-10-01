@@ -7,7 +7,7 @@ repository in an isolated machine in **your own cloud**, and opens a pull
 request that fixes the issue. A human reviews and merges.
 
 It **never** merges PRs, pushes to your default branch, or modifies CI
-workflows. Those aren't settings you can flip — they're structural.
+workflows. Those aren't settings you can flip; they're structural.
 
 ## The 3 things you connect
 
@@ -18,11 +18,11 @@ flowchart LR
   B --> D[Runner<br/>ephemeral machine in YOUR Fly account]
 ```
 
-1. **The GitHub App** — installed on the repositories quellbot should watch.
-2. **A model credential** — Claude (subscription token or API key) or Codex
+1. **The GitHub App**: installed on the repositories quellbot should watch.
+2. **A model credential**: Claude (subscription token or API key) or Codex
    (ChatGPT subscription or OpenAI API key). Your own account with the
    provider; you pay them directly and quellbot never marks it up.
-3. **Your Fly.io account** — every run happens in a throwaway machine there,
+3. **Your Fly.io account**: every run happens in a throwaway machine there,
    destroyed when the run ends. Nothing executes on quellbot's servers.
 
 ## Get started in minutes
@@ -35,7 +35,7 @@ flowchart LR
    issue. quellbot posts a plan, then a pull request appears in about a minute.
    PR review and CI triage start working on their own.
 
-Per-repo behavior is tuned in `.github/quellbot.yml` — see
+Per-repo behavior is tuned in `.github/quellbot.yml`; see
 [Per-repo config](/configure/quellbot-yml).
 
 ::: info What you need

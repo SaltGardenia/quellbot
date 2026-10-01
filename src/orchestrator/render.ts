@@ -1,7 +1,7 @@
 /**
  * Rendering of GitHub-facing text: the PR body and the progress-comment
  * checklist. Pure string functions so they can be snapshot-tested for every
- * terminal state (FR-024).
+ * terminal state.
  */
 import type { RunStatus, SubPhase } from '../domain/types.ts';
 
@@ -25,7 +25,7 @@ function dollars(cents: number): string {
   return `$${(cents / 100).toFixed(2)}`;
 }
 
-/** The PR body (FR-022): closing ref, cause, approach, verification, cost, disclosure. */
+/** The PR body: closing ref, cause, approach, verification, cost, disclosure. */
 export function renderPrBody(input: {
   issueNumber: number;
   report: RunReport;

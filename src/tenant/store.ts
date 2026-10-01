@@ -1,9 +1,9 @@
 /**
- * Multi-tenant state for the internal SaaS: accounts, sessions, per-account
- * Claude credentials, and per-repo overrides. In-memory for v1
- * (the shape maps cleanly onto Postgres tables later). Credentials are stored
- * encrypted (AES-256-GCM); the plaintext exists only transiently in the
- * gateway/runner at run time.
+ * Accounts and their settings: model and runner credentials, triggers, budgets
+ * and per-repository overrides. Reads are in memory; with a database every
+ * write is mirrored to Postgres and `load()` hydrates the maps at boot.
+ * Credentials are stored encrypted (AES-256-GCM); the plaintext exists only
+ * transiently, in the runner a run is handed to.
  */
 import { logger } from '../shared/log.ts';
 import type postgres from 'postgres';
@@ -57,7 +57,7 @@ export interface TriggerOverride {
 /**
  * Per-account issue defaults.
  *
- * Feature 005 collapsed three trigger mechanisms into one. A configured slug on
+ * There is one trigger mechanism. A configured slug on
  * a NEW issue is the only thing that starts work on its own. `/build` is the
  * human's half of the loop, not a trigger, so it is not configurable.
  */
@@ -607,9 +607,8 @@ export class TenantStore {
    * default. The monthly cap is the one figure an account owns. The per-run
    * bound is deliberately NOT here: it is a deployment safety limit, not a
    * setting, so nobody has to size a ceiling for a single run. maxCalls is
-   * currently a deployment-level ceiling (the gateway enforces a single global
-   * per-run call cap), so a per-account value is not yet enforced; the column is
-   * reserved for a future gateway-token change. */
+   * currently a deployment-level ceiling, so a per-account value is not yet
+   * enforced; the column is kept for when runners enforce a per-run bound. */
   getBudget(
     login: string,
     defaults: { monthlyCapCents: number; maxModelCallsPerRun: number },

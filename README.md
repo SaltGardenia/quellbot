@@ -141,12 +141,12 @@ GitHub --webhook--> [ingest: verify + dedup + route] --> [trigger evaluation]
 
 Layout:
 
-- `src/domain/` — pure logic: state machine, slug detection, glob matcher, the
+- `src/domain/`: pure logic: state machine, slug detection, glob matcher, the
   policy gate. Zero dependencies, exhaustively tested.
-- `src/orchestrator/` — trigger evaluation and the run lifecycle.
-- `src/config/` — repo-config schema, validation, and deployment caps.
-- `src/ports/` — the interfaces every external system is reached through.
-- `src/adapters/` — implementations of those ports: Postgres stores, the REST
+- `src/orchestrator/`: trigger evaluation and the run lifecycle.
+- `src/config/`: repo-config schema, validation, and deployment caps.
+- `src/ports/`: the interfaces every external system is reached through.
+- `src/adapters/`: implementations of those ports: Postgres stores, the REST
   GitHub client, the Fly Machines and Docker sandbox runners, alert mail,
   and the calls to the model and Fly APIs (in-memory variants back the tests).
 - `src/lanes/`: the claude and codex lanes and the model catalog.
@@ -158,9 +158,9 @@ Layout:
   labels, the work a webhook starts.
 - `src/console/`: the server-rendered console, its routes, views,
   stylesheet and script.
-- `packages/connect/` — the `quellbot-connect` CLI users run to connect
+- `packages/connect/`: the `quellbot-connect` CLI users run to connect
   credentials without pasting secrets.
-- `test/` — unit, contract, integration, and red-team suites.
+- `test/`: unit, contract, integration, and red-team suites.
 
 The full spec, plan, data model, and interface contracts live in
 [`.devcycle/features/001-issue-to-pr-agent/`](.devcycle/features/001-issue-to-pr-agent/).

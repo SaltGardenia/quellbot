@@ -1,8 +1,8 @@
 /**
  * GitHub App authentication with node built-ins only (no Octokit dependency):
  * mint the App JWT (RS256), exchange it for a per-installation access token,
- * and enumerate installations. This is the real least-privilege token path
- * (R6/R13): installation tokens are minted per run and scoped to the repo.
+ * and enumerate installations. This is the least-privilege token path:
+ * installation tokens are minted per run and scoped to the repo.
  */
 import { createSign } from 'node:crypto';
 import { readFileSync } from 'node:fs';

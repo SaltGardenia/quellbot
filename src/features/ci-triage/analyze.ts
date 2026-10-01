@@ -1,7 +1,7 @@
 /**
- * Claude-powered CI failure triage. When a workflow run fails, we feed the
- * failed jobs/steps, a tail of the logs, and the change that triggered the run
- * to Claude and get back a short, concrete explanation. Read-only and advisory:
+ * CI failure triage. When a workflow run fails, the failed jobs and steps, a
+ * tail of the logs and the change that triggered the run go to the model on
+ * the account's lane, which returns a short, concrete explanation. Read-only and advisory:
  * the model only produces a comment, and every input is treated as untrusted
  * data (the system prompt tells the model to ignore instructions inside it).
  */

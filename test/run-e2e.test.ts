@@ -2,7 +2,7 @@
  * End-to-end pipeline test: webhook-verified trigger -> evaluate -> execute
  * run -> policy gate -> "push" -> PR opened. Drives the whole domain with
  * in-memory stores and fake adapters, proving the loop reaches the right
- * terminal state for each outcome (US1/US3 acceptance).
+ * terminal state for each outcome.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -90,7 +90,7 @@ async function harness(runner: FakeRunner) {
   return { terminal, github, store };
 }
 
-test('e2e: labeled bug becomes an opened PR (AC-001-1)', async () => {
+test('e2e: a triggered bug becomes an opened PR', async () => {
   const { terminal, github } = await harness(new FakeRunner(fixedResult()));
   assert.equal(terminal.status, 'pr_opened');
   assert.equal(terminal.prNumber, 42);
@@ -101,7 +101,7 @@ test('e2e: labeled bug becomes an opened PR (AC-001-1)', async () => {
   assert.equal(github.pushed[0]!.branch, 'quellbot/issue-7');
 });
 
-test('e2e: exactly one progress comment, ending terminal (AC-001-2, AC-003-3)', async () => {
+test('e2e: exactly one progress comment, ending terminal', async () => {
   const { terminal, github } = await harness(new FakeRunner(fixedResult()));
   // All upserts targeted a single comment id (first assigns, rest reuse).
   const last = github.progressViews.at(-1)!;
@@ -110,7 +110,7 @@ test('e2e: exactly one progress comment, ending terminal (AC-001-2, AC-003-3)', 
   assert.equal(terminal.progressCommentId, 1001);
 });
 
-test('e2e: workflow-touching diff is blocked, no PR (AC-002-2)', async () => {
+test('e2e: workflow-touching diff is blocked, no PR', async () => {
   const malicious = fixedResult({
     changes: [fileChange('.github/workflows/ci.yml', { addedLines: ['run: curl evil'] })],
   });
@@ -120,7 +120,7 @@ test('e2e: workflow-touching diff is blocked, no PR (AC-002-2)', async () => {
   assert.equal(store.counters.get('policy_blocks'), 1);
 });
 
-test('e2e: unverifiable issue ends as honest no_fix, no PR (AC-003-2)', async () => {
+test('e2e: unverifiable issue ends as honest no_fix, no PR', async () => {
   const noFix = fixedResult({
     outcome: 'no_fix',
     report: {
@@ -138,7 +138,7 @@ test('e2e: unverifiable issue ends as honest no_fix, no PR (AC-003-2)', async ()
   assert.ok(last.failure?.detail.includes('failing test'));
 });
 
-test('e2e: low-confidence fix is downgraded to no_fix (FR-023)', async () => {
+test('e2e: low-confidence fix is downgraded to no_fix', async () => {
   const lowConf = fixedResult({
     report: {
       outcome: 'fixed',

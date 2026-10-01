@@ -1,5 +1,5 @@
 /**
- * The plan artifact (feature 005).
+ * The plan artifact.
  *
  * quellbot's way of working is plan, then execute. The plan is not scratch
  * output: it is a durable, marked comment on the issue that `/build` finds and
@@ -43,7 +43,7 @@ export function findPlan(comments: readonly CommentLike[], isOwn: (c: CommentLik
     if (!isOwn(c)) continue;
     const text = stripPlanChrome(c.body);
     // A plan someone emptied out is not a plan. Re-plan instead of building
-    // from nothing, which is FR-002's "edited or deleted" case.
+    // from nothing: a maintainer clears the plan to ask for a new one.
     if (!text.trim()) return null;
     return { commentId: c.id, text };
   }

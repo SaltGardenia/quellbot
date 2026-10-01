@@ -1,5 +1,5 @@
 /**
- * Refresh-before-use for the rotating ChatGPT/Codex credential (feature 009).
+ * Refresh-before-use for the rotating ChatGPT/Codex credential.
  *
  * The choke point every run goes through. Given an account, it returns the
  * credential to hand the runner, refreshing the OAuth chain first when the
@@ -60,7 +60,7 @@ export async function resolveFreshCodexCredential(
   if (!login) return { status: 'none' };
   const key = login.toLowerCase();
   const existing = inFlight.get(key);
-  if (existing) return existing; // coalesce concurrent dispatches (SC-002)
+  if (existing) return existing; // concurrent dispatches share one refresh
   const p = doResolve(tenant, login, deps).finally(() => inFlight.delete(key));
   inFlight.set(key, p);
   return p;

@@ -153,7 +153,7 @@ alter table accounts add column if not exists max_model_calls_per_run int;
 alter table accounts add column if not exists default_lane text;
 alter table accounts add column if not exists codex_model text;
 alter table accounts add column if not exists codex_effort text;
--- Feature 007: Terms/Privacy consent. Nullable and additive on purpose: existing
+-- Terms/Privacy consent. Nullable and additive on purpose: existing
 -- rows read as null, which means "never accepted", so they are prompted on their
 -- next sign-in rather than silently grandfathered.
 alter table accounts add column if not exists terms_accepted_at timestamptz;
@@ -190,7 +190,7 @@ create table if not exists account_codex_credentials (
 );
 
 -- Rotation bookkeeping for the ChatGPT subscription chain, whose refresh token
--- rotates on every use (feature 009). refreshed_at is observability;
+-- rotates on every use. refreshed_at is observability;
 -- rejected_at latches a permanent invalid_grant so we stop retrying a spent
 -- chain on every run and can tell the user to reconnect.
 alter table account_codex_credentials add column if not exists refreshed_at timestamptz;
@@ -289,7 +289,7 @@ create table if not exists account_triggers (
 alter table repo_settings add column if not exists trigger_label text;
 alter table repo_settings add column if not exists trigger_slug text;
 alter table repo_settings add column if not exists trigger_command text;
--- Feature 005: the fix-me label and the /fix command stopped being triggers, so
+-- The fix-me label and the /fix command stopped being triggers, so
 -- their columns are dead but left in place (dropping them would break a rollback
 -- and they cost nothing). What replaced them: a slug LIST rather than one slug,
 -- and auto_build, which decides whether a posted plan is implemented straight

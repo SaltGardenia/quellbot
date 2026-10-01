@@ -1,5 +1,5 @@
 /**
- * Trigger-slug detection (FR-032, D3/D5). A run starts when a new issue's
+ * Trigger-slug detection. A run starts when a new issue's
  * title starts with a configured slug, or when any line of its body starts
  * with one. Line-start (not substring) matching in the body prevents
  * mid-sentence false positives like "we should not fix: anything yet".

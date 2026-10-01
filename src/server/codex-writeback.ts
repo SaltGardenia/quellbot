@@ -1,5 +1,5 @@
 /**
- * Credential writeback slots (feature 009).
+ * Credential writeback slots.
  *
  * A run may rotate the ChatGPT OAuth chain inside the machine. That rotation
  * must come back, or the account is left holding a spent refresh token. The

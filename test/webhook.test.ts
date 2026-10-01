@@ -11,7 +11,7 @@ function sign(body: string): string {
   return 'sha256=' + createHmac('sha256', SECRET).update(body).digest('hex');
 }
 
-test('webhook: forged signature rejected with no side effects (INV-1, AC-002-5)', () => {
+test('webhook: forged signature rejected with no side effects (invariant 1)', () => {
   const v = verifyWebhook(SECRET, '{}', { signature256: 'sha256=bad', event: 'issues', deliveryGuid: 'g1' });
   assert.deepEqual(v, { ok: false, status: 401, reason: 'bad_signature' });
 });
@@ -28,7 +28,7 @@ test('webhook: valid signature accepted', () => {
   assert.deepEqual(v, { ok: true });
 });
 
-test('webhook: replayed delivery GUID yields exactly one claim (INV-7, AC-001-3)', async () => {
+test('webhook: replayed delivery GUID yields exactly one claim (invariant 7)', async () => {
   const store = new MemoryRunStore(new FixedClock(new Date('2026-08-17T00:00:00Z')));
   assert.equal(await store.claimDelivery('same-guid'), true);
   assert.equal(await store.claimDelivery('same-guid'), false);

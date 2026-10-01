@@ -1,6 +1,6 @@
 # Where runs happen
 
-Every run — fix, build, review, CI triage, reply — executes in an **ephemeral
+Every run (fix, build, review, CI triage, reply) executes in an **ephemeral
 machine in a Fly.io account**: your own, or the one the deployment provides for
 its team. quellbot's control plane orchestrates
 (webhooks, GitHub I/O, the dashboard, your data) and runs **no agent compute**.
@@ -22,7 +22,7 @@ flowchart TB
   deny-by-default egress, and the machine is destroyed when the run ends.
 - **Fresh microVM every run.** No state is shared between runs or between
   repositories.
-- **You pay Fly directly** at their per-second machine pricing — typically
+- **You pay Fly directly** at their per-second machine pricing, typically
   about a minute per run. quellbot never marks up compute.
 
 ## Connecting your Fly account

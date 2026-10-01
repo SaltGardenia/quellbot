@@ -1,13 +1,12 @@
 /**
- * The run lifecycle (plan.md algorithm 2). Drives a single run from `preparing`
+ * The run lifecycle. Drives a single run from `preparing`
  * through to a terminal state, coordinating the ports. Push authority and the
  * policy gate live here on the control plane; the sandbox only ever returns
  * data to be validated.
  *
  * Every exit path - success, no-fix, policy block, crash - routes through
  * `finish`, so a run always reaches a terminal status, always edits the
- * progress comment one last time, and always releases the gateway token
- * (FR-024, Constitution V).
+ * progress comment one last time, and always revokes the run's token.
  */
 import type {
   Clock,
@@ -131,8 +130,8 @@ export async function executeRun(input: ExecuteInput, deps: RunDeps): Promise<Ru
     const result = await runner.execute(task, { deadline, gatewayToken: token.token });
     const report = result.report as RunReport;
 
-    // A gateway abort (budget/runaway/dead-credential/rate-limit) is the true
-    // reason the run ended; it wins over whatever the interrupted agent
+    // An abort recorded against the run (budget, runaway, dead credential, rate
+    // limit) is the true reason it ended; it wins over whatever the interrupted agent
     // returned, so the maintainer gets an accurate, actionable comment.
     const afterRun = await store.getRun(run.id);
     switch (afterRun?.abortReason) {
@@ -187,7 +186,7 @@ export async function executeRun(input: ExecuteInput, deps: RunDeps): Promise<Ru
 
     // outcome === 'fixed'. Guard on the agent result while still `running`
     // (these terminal transitions are only legal from `running`): a
-    // low-confidence "fix" never becomes a PR (FR-023), and a fix with no
+    // low-confidence "fix" never becomes a PR, and a fix with no
     // changes to push is an error, not a policy question.
     if (report.confidence === 'low') {
       return finish(
@@ -212,8 +211,8 @@ export async function executeRun(input: ExecuteInput, deps: RunDeps): Promise<Ru
     const verdict = runPolicyGate(result.changes, policyLimits(input.config));
     if (!verdict.pass) {
       await store.bumpCounter('policy_blocks');
-      // If the runner already pushed a branch (Fly sandbox), remove it so no
-      // blocked change lingers. No-op for the local runner (gate before push).
+      // The runner already pushed its quarantine branch, so remove it: no
+      // blocked change may linger.
       if (github.deleteBranch) {
         await github.deleteBranch(run.repoId, run.branchName ?? `quellbot/issue-${run.issueNumber}`).catch(() => {});
       }
@@ -227,8 +226,8 @@ export async function executeRun(input: ExecuteInput, deps: RunDeps): Promise<Ru
       );
     }
 
-    // Refresh the metered cost the gateway accrued during the run so the PR
-    // reports the real number, not the pre-run zero.
+    // Re-read the run's cost, which may have been added to while it ran, so
+    // the PR reports the real number, not the pre-run zero.
     const metered = await store.getRun(run.id);
     if (metered) run.costCents = metered.costCents;
 

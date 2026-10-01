@@ -2,7 +2,7 @@
  * Cryptographic helpers, built on node:crypto only (zero external deps,
  * portable anywhere).
  *
- * It covers: SHA-256 hashing (gateway token lookup), timing-safe comparison
+ * It covers: SHA-256 hashing (stored token hashes), timing-safe comparison
  * (webhook HMAC), random token generation, a small HMAC-signed cookie for the
  * console session, and AES-256-GCM encryption of the model and runner
  * credentials each account connects, which are stored encrypted at rest under
@@ -20,7 +20,7 @@ export function sha256Hex(input: string | Uint8Array): string {
   return createHash('sha256').update(input).digest('hex');
 }
 
-/** A 256-bit URL-safe random token (used for per-run gateway tokens). */
+/** A 256-bit URL-safe random token (per-run tokens, sessions, connect codes). */
 export function generateToken(): string {
   return randomBytes(32).toString('base64url');
 }

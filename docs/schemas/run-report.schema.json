@@ -47,13 +47,13 @@
           "type": "array",
           "maxItems": 10,
           "items": { "type": "string", "maxLength": 500 },
-          "description": "Explicit list of what was NOT verified (FR-017 honesty requirement)."
+          "description": "Explicit list of what was NOT verified, so the report never overstates its checks."
         }
       }
     },
     "confidence": {
       "enum": ["high", "medium", "low"],
-      "description": "low + outcome=fixed is invalid at the control plane: low-confidence work must end as no_fix (FR-023)."
+      "description": "low + outcome=fixed is invalid at the control plane: low-confidence work must end as no_fix."
     },
     "noFix": {
       "type": "object",

@@ -33,7 +33,7 @@ set -uo pipefail
 
 fail() { echo "QUELLBOT_RESULT=error"; echo "reason: $1" >&2; exit 1; }
 
-# Feature 009: the ChatGPT refresh token ROTATES ON EVERY USE, so a rotation the
+# The ChatGPT refresh token ROTATES ON EVERY USE, so a rotation the
 # codex CLI performs inside this machine would die with the machine and strand
 # the account on a spent token. If the control plane gave us a writeback URL,
 # send the on-disk chain back at the end of the run. Best-effort and silent: a
@@ -66,7 +66,7 @@ codex_auth() { # $1 = CODEX_HOME (already created)
   printf '%s' "$CODEX_AUTH_SECRET" | codex login --with-api-key >/dev/null 2>&1
 }
 
-# --- Prompt mode (feature 008) and plan mode (feature 005). Both fetch a prompt
+# --- Prompt mode and plan mode. Both fetch a prompt
 # from the control plane, run the lane CLI, and POST the result (text + the CLI's
 # self-reported cost) back; neither ever pushes. They differ in ONE thing: plan
 # mode clones the repository first and lets the agent READ it, because a plan

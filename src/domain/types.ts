@@ -6,7 +6,7 @@
  * logic that depends on them stays pure and testable.
  */
 
-/** The lifecycle of a single fix attempt. Mirrors data-model.md (R22). */
+/** The lifecycle of a single fix attempt. */
 export type RunStatus =
   | 'queued'
   | 'preparing'
@@ -92,10 +92,10 @@ export function canTrigger(permission: RepoPermission): boolean {
   return TRIGGER_PERMISSIONS.includes(permission);
 }
 
-/** Model credential kinds. OAuth is the hard-required primary (D8). */
+/** Claude credential kinds: a subscription token or an API key. */
 export type CredentialKind = 'claude_oauth_token' | 'anthropic_api_key';
 
-/** Operator-facing counters (R24). */
+/** Operator-facing counters. */
 export type CounterName =
   | 'unauthorized_triggers'
   | 'policy_blocks'

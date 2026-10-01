@@ -40,7 +40,7 @@ export const LIVE_STATUSES: readonly string[] = ['queued', 'preparing', 'running
 
 /**
  * Run statuses the console shows as blocked. Wider than `RunStatus`: the
- * gateway's abort reasons (`crashed`, `credential_invalid`, `rate_limited`)
+ * abort reasons (`crashed`, `credential_invalid`, `rate_limited`)
  * reach the row as statuses too, and dropping them here would quietly empty the
  * chip for the accounts that need it most.
  */

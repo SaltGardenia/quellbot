@@ -1,9 +1,9 @@
 /**
  * Repository configuration (`.github/quellbot.yml`) types, defaults, and a
- * dependency-free validator that mirrors contracts/quellbot-config.schema.json.
+ * dependency-free validator that mirrors docs/schemas/quellbot-config.schema.json.
  *
  * Invalid config fails safe: the caller refuses the run and comments the first
- * error (FR-011). Values beyond hard bounds are validation errors, never
+ * error. Values beyond hard bounds are validation errors, never
  * silently clamped here (clamping to deployment caps happens in resolve.ts).
  */
 import { ConfigError } from '../shared/errors.ts';
@@ -145,8 +145,8 @@ export function validateConfig(input: unknown): ValidationResult {
   if (input['trigger'] !== undefined) {
     const t = input['trigger'];
     if (!isObject(t)) return fail('trigger', 'must be a mapping');
-    // `label`, `command` and `removeLabelOnPr` configured the two triggers
-    // feature 005 removed. They are IGNORED with a warning for one release
+    // `label`, `command` and `removeLabelOnPr` configured the label and
+    // `/fix` triggers, which are gone. They are IGNORED with a warning for one release
     // rather than rejected: hard-failing here would take a repo's whole config
     // down (budgets, path policy, review settings) over a key that no longer
     // does anything, on an upgrade the maintainer did not ask for.

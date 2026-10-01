@@ -4,8 +4,8 @@
  * The per-run cap used to be a setting in two places (Usage & budget, and a
  * per-repo override in the Configure modal), which meant every account had to
  * decide what a single run was allowed to cost before it had ever seen one.
- * The bound itself did not go away: it is a deployment safety limit the gateway
- * still debits against. What went away is the knob. These drive the console the
+ * The bound itself did not go away: it is a deployment-wide limit, not an
+ * account setting. What went away is the knob. These drive the console the
  * way a user does and assert exactly that: one cap to set, run costs still
  * shown, and nothing that offers a per-run ceiling.
  */

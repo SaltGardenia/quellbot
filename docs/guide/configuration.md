@@ -10,7 +10,7 @@ quellbot has exactly two configuration surfaces:
 Nothing secret ever lives in a repository. Credentials are connected in the
 console, encrypted at rest, and decrypted only to start a run in your own
 cloud. The only thing inside your repos is the optional `.github/quellbot.yml`
-(which holds no secrets) — see [per-repo config](/configure/quellbot-yml).
+(which holds no secrets); see [per-repo config](/configure/quellbot-yml).
 
 ## Connections
 
@@ -20,7 +20,7 @@ page walks new accounts through them in order).
 ### Claude
 
 ::: code-group
-```bash [Subscription token — recommended]
+```bash [Subscription token (recommended)]
 # On a machine where you use Claude, mint a long-lived token
 # tied to your subscription, then connect it with one command:
 npx quellbot-connect claude <code-from-the-console> --host https://<your-server>
@@ -62,7 +62,7 @@ runner by default. To use your own instead, connect it either way:
 
 Under **Console → Usage & budget**:
 
-- **Monthly cap** — a soft stop: once metered spend crosses it, new work of
+- **Monthly cap**: a soft stop: once metered spend crosses it, new work of
   every kind holds until the month rolls over. This is the only cap you set.
 - Subscription credentials are flat-rate, so the monthly cap does not hold
   them.
