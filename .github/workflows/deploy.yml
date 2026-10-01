@@ -108,7 +108,7 @@ jobs:
     steps:
       # Both third-party actions are pinned to a commit SHA (not a floating
       # tag) for supply-chain safety.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           # Deploy exactly the commit that was approved, by SHA, not a tag
           # that could have moved since.
