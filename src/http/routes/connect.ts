@@ -7,11 +7,14 @@
  * else identifies the caller.
  */
 import type { ConnectTokenStore } from '../../server/connect-tokens.ts';
+import { logger } from '../../shared/log.ts';
 import { connectCredential, isConnectKind } from '../../tenant/connect-credential.ts';
 import type { TenantStore } from '../../tenant/store.ts';
 import type { RateGuard } from '../rate-limit.ts';
 import { json, readTextBody } from '../respond.ts';
 import type { Route } from '../server.ts';
+
+const connectLog = logger('connect');
 
 export interface ConnectRouteDeps {
   connectTokens: ConnectTokenStore;
@@ -24,8 +27,8 @@ export interface ConnectRouteDeps {
 }
 
 export function connectRoute(deps: ConnectRouteDeps): Route {
-  const log = deps.log ?? ((m: string) => console.log(m));
-  const logError = deps.logError ?? ((m: string) => console.error(m));
+  const log = deps.log ?? connectLog.info;
+  const logError = deps.logError ?? connectLog.error;
   return {
     matches: (req, { path }) => req.method === 'POST' && path === '/api/connect',
     handle(req, res) {
@@ -66,10 +69,10 @@ export function connectRoute(deps: ConnectRouteDeps): Route {
             });
             if (!v.ok) return json(res, 400, { error: 'rejected', detail: v.detail });
             deps.connectTokens.markUsed(code); // only after it actually worked
-            log(`[connect] ${kind} connected for @${login} via the CLI`);
+            log(`${kind} connected for @${login} via the CLI`);
             return json(res, 200, { ok: true, account: login, kind, detail: v.detail });
           } catch (e) {
-            logError(`[connect] failed: ${(e as Error).message}`);
+            logError(`failed: ${(e as Error).message}`);
             return json(res, 500, { error: 'internal' });
           }
         })

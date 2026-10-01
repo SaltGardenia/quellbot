@@ -7,8 +7,11 @@ import type { DeploymentDefaults } from '../../config/resolve.ts';
 import { monthKey } from '../../orchestrator/trigger.ts';
 import type { ActivityStore, Clock, CredentialProvider, RunStore } from '../../ports/index.ts';
 import { overCap } from '../../shared/cost.ts';
+import { logger } from '../../shared/log.ts';
 import { isMeteredKind, resolveRunCredential } from '../../tenant/credentials.ts';
 import type { TenantStore } from '../../tenant/store.ts';
+
+const log = logger('budget');
 
 export interface BudgetDeps {
   tenant: TenantStore;
@@ -73,7 +76,7 @@ export function createBudgetGate(deps: BudgetDeps): BudgetGate {
         if (!(cap > 0)) return false;
         return overCap(false, cap, await gate.monthSpendCents(accountLogin, installationId));
       } catch (e) {
-        console.error('[budget] month-spend check failed, allowing run:', (e as Error).message);
+        log.warn('month-spend check failed, allowing run', { err: e });
         return false;
       }
     },

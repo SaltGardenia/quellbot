@@ -5,10 +5,13 @@
  * encrypted (AES-256-GCM); the plaintext exists only transiently in the
  * gateway/runner at run time.
  */
+import { logger } from '../shared/log.ts';
 import type postgres from 'postgres';
 import { encryptSecret, decryptSecret } from '../shared/crypto.ts';
 import { defaultEffort, defaultModel } from '../lanes/model-catalog.ts';
 import type { CredentialKind } from '../domain/types.ts';
+
+const log = logger('tenant');
 
 type Sql = ReturnType<typeof postgres>;
 
@@ -161,7 +164,7 @@ export class TenantStore {
   /** Fire-and-forget write-through; logs on failure, never blocks the caller. */
   private p(run: (sql: Sql) => Promise<unknown>): void {
     if (!this.sql) return;
-    void run(this.sql).catch((e) => console.error('[tenant] persist failed:', (e as Error).message));
+    void run(this.sql).catch((e) => log.error('persist failed', { err: e }));
   }
 
   /** Hydrate all in-memory maps from Postgres at boot. */

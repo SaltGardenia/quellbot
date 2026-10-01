@@ -9,9 +9,12 @@ import type { LaneId } from '../../lanes/index.ts';
 import { defaultModel } from '../../lanes/model-catalog.ts';
 import type { EngineCred, EngineRun, RepoGitHub } from '../../ports/index.ts';
 import { resolveFreshCodexCredential } from '../../tenant/codex-refresh.ts';
+import { logger } from '../../shared/log.ts';
 import { resolveRunCredential } from '../../tenant/credentials.ts';
 import { loadConventions } from './conventions.ts';
 import type { FeatureDeps } from './deps.ts';
+
+const log = logger('engine');
 
 export interface EngineContext {
   cred: EngineCred;
@@ -39,7 +42,7 @@ export async function resolveEngine(
     const r = await resolveFreshCodexCredential(tenant, accountLogin);
     if (r.status !== 'ok') {
       const why = r.status === 'rejected' ? `codex credential rejected by OpenAI (${r.detail})` : 'no codex credential connected';
-      console.log(`[review] ${repoFullName} on codex lane but ${why}; skipping`);
+      log.info(`${repoFullName} on codex lane but ${why}; skipping`);
       return null;
     }
     const c = r.cred;
@@ -62,7 +65,7 @@ export async function resolveEngine(
     // Loud on purpose: a feature that is silently off has to be visible in the
     // logs to be fixed.
     const why = runners.offReason(accountLogin, repoFullName) ?? 'no runner';
-    console.error(`[placement] OFF account=@${accountLogin} repo=${repoFullName} lane=${lane} reason=${why}`);
+    log.warn(`features off: account=@${accountLogin} repo=${repoFullName} lane=${lane} reason=${why}`);
     return null;
   }
   const run: EngineRun = (c, m, sys, usr, opts) => onRunner(c, m, sys, usr, { ...opts, ...(effort ? { effort } : {}) });

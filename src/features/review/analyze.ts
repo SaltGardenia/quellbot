@@ -7,7 +7,10 @@
 import type { EngineCred, EngineRun } from '../../ports/index.ts';
 import { fence } from '../../prompts/fence.ts';
 import { renderPrompt } from '../../prompts/index.ts';
+import { logger } from '../../shared/log.ts';
 import { prTextSections } from '../shared/pr-text.ts';
+
+const log = logger('review');
 
 export interface Finding {
   file: string;
@@ -206,13 +209,13 @@ async function reviewOnePass(cred: EngineCred, model: string, userContent: strin
     // The model occasionally answers in prose instead of the JSON object. Re-ask
     // once, strictly for JSON, before giving up. This is the difference between a
     // posted review and a "could not reach the model" comment on such a run.
-    console.error(`[reviewDiff] no parseable JSON (len=${res.text.length}), retrying strict: ${res.text.slice(0, 120)}`);
+    log.warn(`no parseable JSON (len=${res.text.length}), retrying strict: ${res.text.slice(0, 120)}`);
     const strict = `${userContent}\n\nIMPORTANT: Respond with ONLY the JSON object described in the system prompt. No prose, no preamble, no code fences. Your entire reply must start with { and end with }.`;
     res = await run(cred, model, SYSTEM_REVIEWER, strict);
     if (!res) return null;
     json = extractJson(res.text);
     if (!json) {
-      console.error(`[reviewDiff] still no parseable JSON after retry (len=${res.text.length}): ${res.text.slice(0, 160)}`);
+      log.error(`still no parseable JSON after retry (len=${res.text.length}): ${res.text.slice(0, 160)}`);
       return null;
     }
   }
@@ -220,11 +223,11 @@ async function reviewOnePass(cred: EngineCred, model: string, userContent: strin
   try {
     parsed = JSON.parse(json) as ReviewResult;
   } catch (e) {
-    console.error(`[reviewDiff] JSON.parse failed: ${(e as Error).message}`);
+    log.error(`JSON.parse failed: ${(e as Error).message}`);
     return null;
   }
   if (typeof parsed.summary !== 'string' || !Array.isArray(parsed.findings)) {
-    console.error('[reviewDiff] response missing summary/findings');
+    log.error('response missing summary/findings');
     return null;
   }
   parsed.findings = parsed.findings

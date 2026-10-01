@@ -8,6 +8,7 @@
 import type { RunnerTaskRegistry } from '../../adapters/runner/task-registry.ts';
 import type { CodexWritebackSlots } from '../../server/codex-writeback.ts';
 import { normalizeCodexAuthJson } from '../../lanes/codex-cli.ts';
+import { logger } from '../../shared/log.ts';
 import type { TenantStore } from '../../tenant/store.ts';
 import type { RateGuard } from '../rate-limit.ts';
 import { json, queryToken, readTextBody } from '../respond.ts';
@@ -26,7 +27,7 @@ const RESULT = '/runner/result/';
 const CODEX_AUTH = '/runner/codex-auth/';
 
 export function runnerCallbackRoutes(deps: RunnerCallbackDeps): Route[] {
-  const log = deps.log ?? ((m: string) => console.log(m));
+  const log = deps.log ?? logger('runner-callback').info;
   return [
     {
       // The machine fetches its prompt.
@@ -105,7 +106,7 @@ export function runnerCallbackRoutes(deps: RunnerCallbackDeps): Route[] {
             }
             const ok = deps.tenant.updateCodexSecretIfUnchanged(slot.account, slot.startedFrom, next);
             deps.codexWriteback.consume(id, token);
-            if (ok) log(`[codex] stored a rotated OAuth chain returned by a run for @${slot.account}`);
+            if (ok) log(`stored a rotated OAuth chain returned by a run for @${slot.account}`);
             return json(res, 200, { ok: true, changed: ok });
           })
           .catch(() => json(res, 400, { error: 'bad_body' }));

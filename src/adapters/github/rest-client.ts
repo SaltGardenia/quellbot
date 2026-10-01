@@ -24,6 +24,7 @@ import type {
   WorkflowJob,
 } from '../../ports/index.ts';
 import { renderProgressComment } from '../../orchestrator/render.ts';
+import { logger } from '../../shared/log.ts';
 
 export interface RestClientOptions {
   owner: string;
@@ -40,7 +41,7 @@ export class RestGitHubClient implements RepoGitHub {
   constructor(opts: RestClientOptions) {
     this.opts = opts;
     this.slug = `${opts.owner}/${opts.repo}`;
-    this.log = opts.log ?? ((m) => console.log(m));
+    this.log = opts.log ?? logger('github').info;
   }
 
   private async api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
@@ -140,7 +141,7 @@ export class RestGitHubClient implements RepoGitHub {
       head: input.headBranch,
       base: input.baseBranch,
     });
-    this.log(`  [github] opened PR #${pr.number}: ${pr.html_url}`);
+    this.log(`opened PR #${pr.number}: ${pr.html_url}`);
     return { number: pr.number, url: pr.html_url };
   }
 
@@ -166,11 +167,11 @@ export class RestGitHubClient implements RepoGitHub {
   }
   async createReview(n: number, body: string, event: 'COMMENT' | 'APPROVE' | 'REQUEST_CHANGES' = 'COMMENT'): Promise<void> {
     await this.api(`/repos/${this.slug}/pulls/${n}/reviews`, 'POST', { event, body });
-    this.log(`  [github] posted review on PR #${n}`);
+    this.log(`posted review on PR #${n}`);
   }
   async createIssueComment(n: number, body: string): Promise<void> {
     await this.api(`/repos/${this.slug}/issues/${n}/comments`, 'POST', { body });
-    this.log(`  [github] commented on #${n}`);
+    this.log(`commented on #${n}`);
   }
 
   /** Post an issue/PR comment and return its id (for later in-place edits). */
@@ -192,7 +193,7 @@ export class RestGitHubClient implements RepoGitHub {
   async addLabels(n: number, labels: string[]): Promise<void> {
     if (!labels.length) return;
     await this.api(`/repos/${this.slug}/issues/${n}/labels`, 'POST', { labels });
-    this.log(`  [github] labelled #${n}: ${labels.join(', ')}`);
+    this.log(`labelled #${n}: ${labels.join(', ')}`);
   }
 
   /** The label names that already exist in this repository. */
@@ -222,12 +223,12 @@ export class RestGitHubClient implements RepoGitHub {
       return single;
     });
     await this.api(`/repos/${this.slug}/pulls/${n}/reviews`, 'POST', { event, body, comments: clean });
-    this.log(`  [github] ${event} review + ${clean.length} inline comment(s) on PR #${n}`);
+    this.log(`${event} review + ${clean.length} inline comment(s) on PR #${n}`);
   }
   /** Reply to an existing review (inline) comment, threading under it. */
   async replyToReviewComment(n: number, inReplyToId: number, body: string): Promise<void> {
     await this.api(`/repos/${this.slug}/pulls/${n}/comments/${inReplyToId}/replies`, 'POST', { body });
-    this.log(`  [github] replied to review comment ${inReplyToId} on PR #${n}`);
+    this.log(`replied to review comment ${inReplyToId} on PR #${n}`);
   }
 
   // --- CI failure triage ---
@@ -258,7 +259,7 @@ export class RestGitHubClient implements RepoGitHub {
   }
   async createCommitComment(sha: string, body: string): Promise<void> {
     await this.api(`/repos/${this.slug}/commits/${sha}/comments`, 'POST', { body });
-    this.log(`  [github] commented on commit ${sha.slice(0, 7)}`);
+    this.log(`commented on commit ${sha.slice(0, 7)}`);
   }
 
   /** Open/closed PRs whose head is this commit. Used to tell a CI run (open PR) from a CD run (merge commit). */
@@ -371,7 +372,7 @@ export class RestGitHubClient implements RepoGitHub {
   async deleteBranch(_repoId: bigint, branch: string): Promise<void> {
     try {
       await this.api(`/repos/${this.slug}/git/refs/heads/${branch}`, 'DELETE');
-      this.log(`  [github] deleted branch ${branch}`);
+      this.log(`deleted branch ${branch}`);
     } catch {
       /* 404 or already gone - best effort */
     }

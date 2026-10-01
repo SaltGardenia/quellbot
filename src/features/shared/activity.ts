@@ -5,6 +5,9 @@
  */
 import type { ActivityKind, ActivityStore } from '../../ports/index.ts';
 import { computeCostCents, isPriced } from '../../shared/cost.ts';
+import { logger } from '../../shared/log.ts';
+
+const log = logger('activity');
 
 export interface ActivityInput {
   prNumber?: number | undefined;
@@ -46,7 +49,7 @@ export function activityRecorder(activity: Pick<ActivityStore, 'record'>): Recor
         ...(input.url ? { url: input.url } : {}),
       });
     } catch (err) {
-      console.error('[activity] failed:', (err as Error).message);
+      log.error('failed', { err });
     }
   };
 }

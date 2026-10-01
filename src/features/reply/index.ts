@@ -8,6 +8,7 @@
  * ReplyPlace; everything else is shared.
  */
 import type { RepoGitHub } from '../../ports/index.ts';
+import { logger } from '../../shared/log.ts';
 import type { WebhookPayload } from '../../webhooks/payload.ts';
 import { activityRecorder } from '../shared/activity.ts';
 import { advisoryFooter, renderComment } from '../shared/comment.ts';
@@ -16,6 +17,8 @@ import { collectDiff } from '../shared/diff.ts';
 import { resolveEngine } from '../shared/engine.ts';
 import { webhookTarget } from '../shared/preamble.ts';
 import { answerComment } from './answer.ts';
+
+const log = logger('reply');
 
 /** Where a reply goes, and what that place changes about it. */
 interface ReplyPlace {
@@ -115,7 +118,7 @@ export function createReplyFeature(deps: FeatureDeps): ReplyFeature {
             }),
           )
           .catch(() => {});
-        console.log(`[review] ${place.log.capped} ${repoFullName}#${prNumber}`);
+        log.info(`${place.log.capped} ${repoFullName}#${prNumber}`);
         return;
       }
       const prData = await github.getPullRequest(prNumber);
@@ -143,7 +146,7 @@ export function createReplyFeature(deps: FeatureDeps): ReplyFeature {
       );
       if (!answer) return;
       await place.post(github, prNumber, renderComment({ heading: null, body: answer.text, footer: place.footer(ctx.model) }));
-      console.log(`[review] ${place.log.replied} ${repoFullName}#${prNumber}`);
+      log.info(`${place.log.replied} ${repoFullName}#${prNumber}`);
       await recordActivity(accountLogin, repoFullName, 'reply', String(prNumber), {
         prNumber,
         usage: answer.usage,
@@ -153,7 +156,7 @@ export function createReplyFeature(deps: FeatureDeps): ReplyFeature {
         url: `https://github.com/${repoFullName}/pull/${prNumber}`,
       });
     } catch (err) {
-      console.error(`[review] ${place.log.error}`, (err as Error).message);
+      log.error(place.log.error, { err });
     }
   }
 

@@ -3,7 +3,10 @@
  * one throttled email.
  */
 import type { AlertStore, AlertType, Clock, Mailer } from '../../ports/index.ts';
+import { logger } from '../../shared/log.ts';
 import type { TenantStore } from '../../tenant/store.ts';
+
+const log = logger('notify');
 
 export interface NotifyDeps {
   alerts: AlertStore;
@@ -39,9 +42,9 @@ export function createNotifier(deps: NotifyDeps): Notify {
       if (last && clock.now().getTime() - last.getTime() < EMAIL_THROTTLE_MS) return;
       const r = await mailer.sendAlertEmail(email, type, message, `${publicUrl}/app`);
       if (r.ok) await alerts.markEmailed(alert.id);
-      else console.error(`[notify] ${type} email to @${account} failed: ${r.error}`);
+      else log.warn(`${type} email to @${account} failed: ${r.error}`);
     } catch (err) {
-      console.error('[notify] failed:', (err as Error).message);
+      log.error('failed', { err });
     }
   };
 }

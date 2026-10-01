@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs';
 import { loadPrivateKey } from '../adapters/github/app-auth.ts';
 import { mailerOptionsFromEnv, type MailerOptions } from '../adapters/mail/mailer.ts';
 import type { CredentialKind } from '../domain/types.ts';
+import { type LogFormat, type LogLevel, parseLogFormat, parseLogLevel } from '../shared/log.ts';
 import { repoUrlFrom } from './project.ts';
 import { deploymentDefaults, type DeploymentDefaults } from './resolve.ts';
 
@@ -89,6 +90,8 @@ export interface ServerConfig {
    * MODEL_CREDENTIAL_KIND), the fallback when an account has none.
    */
   modelCredential: { secret: string; kind: CredentialKind };
+  /** LOG_LEVEL (debug, info, warn, error; info by default) and LOG_FORMAT (text or json). */
+  log: { level: LogLevel; format: LogFormat };
   /** Running on Fly (FLY_APP_NAME set), where missing secrets are fatal. */
   production: boolean;
 }
@@ -181,6 +184,7 @@ export function readServerConfig(env: Source, readKey: (path: string) => string 
       secret: env['MODEL_CREDENTIAL'] ?? '',
       kind: env['MODEL_CREDENTIAL_KIND'] === 'anthropic_api_key' ? 'anthropic_api_key' : 'claude_oauth_token',
     },
+    log: { level: parseLogLevel(env['LOG_LEVEL']), format: parseLogFormat(env['LOG_FORMAT']) },
     production: Boolean(env['FLY_APP_NAME']),
   };
 }

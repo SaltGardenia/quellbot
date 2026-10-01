@@ -4,6 +4,7 @@
  * tag. It never edits the release itself.
  */
 import { renderPrompt } from '../../prompts/index.ts';
+import { logger } from '../../shared/log.ts';
 import { releaseNotesUserPrompt } from './prompt.ts';
 import type { WebhookPayload } from '../../webhooks/payload.ts';
 import { activityRecorder } from '../shared/activity.ts';
@@ -11,6 +12,8 @@ import { renderComment } from '../shared/comment.ts';
 import type { FeatureDeps } from '../shared/deps.ts';
 import { resolveEngine } from '../shared/engine.ts';
 import { webhookTarget } from '../shared/preamble.ts';
+
+const log = logger('release-notes');
 
 const SYSTEM_RELEASE = renderPrompt('release-notes');
 
@@ -33,23 +36,23 @@ export function createReleaseNotesFeature(deps: FeatureDeps): ReleaseNotesFeatur
       const releases = await github.listReleases(10);
       const prev = releases.find((r) => !r.draft && r.tag_name !== tag)?.tag_name;
       if (!prev) {
-        console.log(`[release] ${repoFullName} ${tag}: no previous release; skipping notes`);
+        log.info(`${repoFullName} ${tag}: no previous release; skipping notes`);
         return;
       }
       const commits = await github.listCommitsBetween(prev, tag);
       if (!commits.length) {
-        console.log(`[release] ${repoFullName} ${tag}: no commits since ${prev}; skipping`);
+        log.info(`${repoFullName} ${tag}: no commits since ${prev}; skipping`);
         return;
       }
       const ctx = await resolveEngine(deps, github, accountLogin, repoFullName);
       if (!ctx) {
-        console.log('[release] no credential; skipping');
+        log.info('no credential; skipping');
         return;
       }
       const userContent = releaseNotesUserPrompt({ tag, name: rel.name, previousTag: prev, commits });
       const res = await ctx.run(ctx.cred, ctx.model, SYSTEM_RELEASE, userContent);
       if (!res?.text.trim()) {
-        console.log('[release] model returned no notes; skipping');
+        log.info('model returned no notes; skipping');
         return;
       }
       const tagSha = (await github.getCommit(tag).catch(() => null)) ? tag : null;
@@ -59,7 +62,7 @@ export function createReleaseNotesFeature(deps: FeatureDeps): ReleaseNotesFeatur
         footer: `<sub>Drafted from ${commits.length} commit(s) since ${prev} · advisory only, paste into the release if useful.${rel.html_url ? ` <a href="${rel.html_url}">View the release</a>.` : ''}</sub>`,
       });
       if (tagSha) await github.createCommitComment(tag, body);
-      console.log(`[release] ${repoFullName} ${tag}: notes drafted (${commits.length} commits since ${prev})`);
+      log.info(`${repoFullName} ${tag}: notes drafted (${commits.length} commits since ${prev})`);
       await recordActivity(accountLogin, repoFullName, 'review', tag, {
         usage: res.usage,
         costUsd: res.costUsd,
@@ -68,7 +71,7 @@ export function createReleaseNotesFeature(deps: FeatureDeps): ReleaseNotesFeatur
         url: rel.html_url,
       });
     } catch (err) {
-      console.error('[release] error:', (err as Error).message);
+      log.error('drafting failed', { err });
     }
   }
 

@@ -18,6 +18,7 @@ test('server env: an empty environment boots with development defaults', () => {
   assert.equal(c.privateKey, '');
   assert.equal(c.installUrl, 'https://github.com/apps/quellbot/installations/new');
   assert.equal(c.flyRate, undefined);
+  assert.deepEqual(c.log, { level: 'info', format: 'text' });
   assert.equal(hasDeploymentRunner(c), false);
 });
 

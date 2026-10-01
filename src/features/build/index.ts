@@ -12,6 +12,7 @@ import { canTrigger } from '../../domain/types.ts';
 import { executeRun } from '../../orchestrator/run.ts';
 import { evaluateTrigger, monthKey } from '../../orchestrator/trigger.ts';
 import type { CredentialProvider, RunnerBackend, TriggerSource } from '../../ports/index.ts';
+import { logger } from '../../shared/log.ts';
 import { loadConventions } from '../shared/conventions.ts';
 import { defaultModel } from '../../lanes/model-catalog.ts';
 import { findPlan, isQuellbotComment, renderPlanComment } from './plan-comment.ts';
@@ -24,6 +25,8 @@ import type { FeatureDeps } from '../shared/deps.ts';
 import { webhookTarget } from '../shared/preamble.ts';
 import { acknowledgeRun, replyAlreadyRunning } from './ack.ts';
 import { runPlan } from './plan.ts';
+
+const log = logger('build');
 
 export interface BuildFeature {
   /** Plan and build for a routed trigger. Background work: never throws. */
@@ -54,8 +57,8 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
       remember: true,
       link: true,
       onSkip: (why, repoFullName) => {
-        if (why === 'missing') console.error('[process] missing owner/repo/issue/installation or App creds; skipping');
-        else console.log(`[process] ${repoFullName} is disabled; skipping`);
+        if (why === 'missing') log.warn('missing owner/repo/issue/installation or App creds; skipping');
+        else log.info(`${repoFullName} is disabled; skipping`);
       },
     });
     if (!t) return;
@@ -98,7 +101,7 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
               : 'This repository is set to the **Codex lane**, but no Codex (OpenAI) account is connected. Connect one in the console under **Connections → Codex**, or switch the repo back to the Claude lane, then re-trigger.',
         });
         await github.createIssueComment(issueNumber, body).catch(() => {});
-        console.log(`[process] ${owner}/${repo}#${issueNumber} refused: codex ${codexResolved.status} for @${accountLogin}`);
+        log.info(`${owner}/${repo}#${issueNumber} refused: codex ${codexResolved.status} for @${accountLogin}`);
         return;
       }
       const modelToken = runLane === 'codex' ? codexCred!.secret : runCredential.secret();
@@ -114,7 +117,7 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
             }),
           )
           .catch(() => {});
-        console.log(`[process] ${owner}/${repo}#${issueNumber} refused: the Docker runner is not set up`);
+        log.info(`${owner}/${repo}#${issueNumber} refused: the Docker runner is not set up`);
         return;
       }
       if (!placement.ok && placement.reason === 'not_connected') {
@@ -126,7 +129,7 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
             }),
           )
           .catch(() => {});
-        console.log(`[process] ${owner}/${repo}#${issueNumber} refused: no Fly runner for @${accountLogin}`);
+        log.info(`${owner}/${repo}#${issueNumber} refused: no Fly runner for @${accountLogin}`);
         return;
       }
       if (placement.ok && !modelToken) {
@@ -138,7 +141,7 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
             }),
           )
           .catch(() => {});
-        console.log(`[process] ${owner}/${repo}#${issueNumber} refused: no model credential for @${accountLogin}`);
+        log.info(`${owner}/${repo}#${issueNumber} refused: no model credential for @${accountLogin}`);
         return;
       }
       if (!placement.ok || !modelToken) {
@@ -150,7 +153,7 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
             }),
           )
           .catch(() => {});
-        console.log(`[process] ${owner}/${repo}#${issueNumber} refused: no runner (RUNNER_BACKEND=${config.runnerBackend})`);
+        log.info(`${owner}/${repo}#${issueNumber} refused: no runner (RUNNER_BACKEND=${config.runnerBackend})`);
         return;
       }
       const runner: RunnerBackend = runners.fixRunner(placement, {
@@ -164,7 +167,7 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
       });
 
       const defaultBranch = await github.getDefaultBranch(repoId);
-      console.log(`[process] ${owner}/${repo}#${issueNumber} via ${source} by @${actorLogin}`);
+      log.info(`${owner}/${repo}#${issueNumber} via ${source} by @${actorLogin}`);
 
       // Planning spends tokens and speaks in quellbot's voice on the issue, so it
       // is a run and gets the same authorization as one. Doing it here rather than
@@ -184,11 +187,11 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
       const authorSelfTrigger = source === 'slug_pattern' && actorLogin === (payload.issue?.user?.login ?? '');
       const allowAuthor = validated.ok && validated.config.trigger.allowAuthorTrigger;
       if (!planActorOk && !(authorSelfTrigger && allowAuthor)) {
-        console.log(`[process] ${repoFullName}#${issueNumber}: @${actorLogin} lacks write access; nothing started`);
+        log.info(`${repoFullName}#${issueNumber}: @${actorLogin} lacks write access; nothing started`);
         return;
       }
       if (validated.ok && validated.warnings.length) {
-        for (const w of validated.warnings) console.log(`[config] ${repoFullName}: ${w.path} ${w.message}`);
+        for (const w of validated.warnings) log.warn(`${repoFullName} quellbot.yml: ${w.path} ${w.message}`);
       }
 
       // --- plan, then build ------------------------------------------------
@@ -203,7 +206,7 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
           // Two triggers landing together must not each pay for a plan and post
           // two plan comments. evaluateTrigger coalesces builds, but planning
           // happens before it, so this is the guard for that half.
-          console.log(`[process] ${planKey}: already planning; coalescing`);
+          log.info(`${planKey}: already planning; coalescing`);
           return;
         }
         const conventions = await loadConventions(github);
@@ -257,14 +260,14 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
           note: waitForApproval ? `Planned #${issueNumber}; awaiting /build.` : `Planned #${issueNumber}.`,
         });
         if (waitForApproval) {
-          console.log(`[process] ${planKey}: plan posted, awaiting /build`);
+          log.info(`${planKey}: plan posted, awaiting /build`);
           return;
         }
       } else if (source !== 'command') {
         // A plan already exists and nobody asked for anything. Re-running the
         // build off the back of an automatic trigger would rebuild work that is
         // already in flight or already approved, so stop.
-        console.log(`[process] ${planKey}: a plan already exists; waiting for /build`);
+        log.info(`${planKey}: a plan already exists; waiting for /build`);
         return;
       }
 
@@ -299,7 +302,7 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
         },
         { store, github, credential: runCredential, clock },
       );
-      console.log(`[process] trigger verdict: ${decision.verdict}`);
+      log.info(`trigger verdict: ${decision.verdict}`);
       if (!decision.accepted) {
         if (decision.verdict === 'refused_budget') {
           await github
@@ -340,7 +343,7 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
         },
         { store, github, runner, gatewayTokens, credential: runCredential, clock },
       );
-      console.log(`[process] terminal: ${terminal.status}${terminal.prNumber ? ` (PR #${terminal.prNumber})` : ''}`);
+      log.info(`terminal: ${terminal.status}${terminal.prNumber ? ` (PR #${terminal.prNumber})` : ''}`);
       const abort = terminal.abortReason;
       const runId = decision.accepted.runId;
       if (abort === 'credential_invalid')
@@ -361,7 +364,7 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
           runId,
         });
     } catch (err) {
-      console.error('[process] error:', (err as Error).message);
+      log.error('run failed', { err });
     }
   }
 

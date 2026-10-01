@@ -10,7 +10,10 @@
  * Each takes only the calls it makes, so it can be tested on its own.
  */
 import type { GitHubClient, RepoGitHub, RunStore } from '../../ports/index.ts';
+import { logger } from '../../shared/log.ts';
 import { renderComment } from '../shared/comment.ts';
+
+const log = logger('build');
 
 /**
  * Post the queued state and remember which comment it is.
@@ -34,7 +37,7 @@ export async function acknowledgeRun(
     await store.setProgressComment(runId, commentId);
     return true;
   } catch (e) {
-    console.error('[process] early ack failed:', (e as Error).message);
+    log.warn('early ack failed', { err: e });
     return false;
   }
 }
@@ -59,7 +62,7 @@ export async function replyAlreadyRunning(
     );
     return true;
   } catch (e) {
-    console.error('[process] coalesced notice failed:', (e as Error).message);
+    log.warn('coalesced notice failed', { err: e });
     return false;
   }
 }

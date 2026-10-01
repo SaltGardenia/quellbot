@@ -12,8 +12,11 @@
  * is and the console's own re-check picks it up.
  */
 import type { Clock, RunStore } from '../../ports/index.ts';
+import { logger } from '../../shared/log.ts';
 import type { WebhookPayload } from '../../webhooks/payload.ts';
 import { routePrOutcome } from '../../webhooks/route.ts';
+
+const log = logger('pr-state');
 
 export async function recordPrOutcome(deps: { store: Pick<RunStore, 'setPrState'>; clock: Clock }, payload: WebhookPayload): Promise<void> {
   const state = routePrOutcome('pull_request', payload);
@@ -30,6 +33,6 @@ export async function recordPrOutcome(deps: { store: Pick<RunStore, 'setPrState'
       at: deps.clock.now(),
     });
   } catch (e) {
-    console.log(`[pr-state] #${prNumber}: ${(e as Error).message}`);
+    log.warn(`#${prNumber}: ${(e as Error).message}`);
   }
 }

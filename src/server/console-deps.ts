@@ -5,6 +5,7 @@
 import type { ServerConfig } from '../config/server-env.ts';
 import { hasDeploymentRunner } from '../config/server-env.ts';
 import type { ActivityStore, AlertStore, Clock, CredentialProvider, InstallationClients, RunStore } from '../ports/index.ts';
+import { logger } from '../shared/log.ts';
 import { listCodexModels, listModels } from '../adapters/providers/models.ts';
 import type { TenantStore } from '../tenant/store.ts';
 import { createDashboardData } from '../console/data.ts';
@@ -79,6 +80,6 @@ export function createConsoleDeps(w: ConsoleWiring): DashboardDeps {
       const c = tenant.resolveCodexCredential(login);
       return listCodexModels(c ? { kind: c.kind as 'openai_api_key' | 'chatgpt_token', secret: c.secret } : undefined);
     },
-    log: (m: string) => console.log(m),
+    log: logger('console').info,
   };
 }

@@ -9,6 +9,9 @@
  */
 import { isActive } from '../domain/types.ts';
 import type { GatewayTokenStore, InstallationClients, RunRecord, RunStore } from '../ports/index.ts';
+import { logger } from '../shared/log.ts';
+
+const reconcileLog = logger('reconcile');
 
 export interface ReconcileDeps {
   store: RunStore;
@@ -28,23 +31,23 @@ export interface ReconcileDeps {
  * is guarded, and it is a no-op on an empty store.
  */
 export async function reconcileInterruptedRuns(deps: ReconcileDeps): Promise<void> {
-  const log = deps.log ?? ((m: string) => console.log(m));
-  const logError = deps.logError ?? ((m: string) => console.error(m));
+  const log = deps.log ?? reconcileLog.info;
+  const logError = deps.logError ?? reconcileLog.error;
   const { store, gatewayTokens, repoNames, github: clients } = deps;
   let runs: RunRecord[];
   try {
     runs = (await store.listRuns(500)).filter((r) => isActive(r.status));
   } catch (err) {
-    logError(`[reconcile] could not list runs: ${(err as Error).message}`);
+    logError(`could not list runs: ${(err as Error).message}`);
     return;
   }
   if (!runs.length) return;
-  log(`  reconcile: terminating ${runs.length} interrupted run(s) from before this boot`);
+  log(`terminating ${runs.length} interrupted run(s) from before this boot`);
   for (const r of runs) {
     try {
       await store.transitionRun(r.id, 'error', { errorCode: 'interrupted' });
     } catch (err) {
-      logError(`[reconcile] transition ${r.id} failed: ${(err as Error).message}`);
+      logError(`transition ${r.id} failed: ${(err as Error).message}`);
     }
     // Stop any orphaned runner still spending against a valid run token.
     await gatewayTokens.revoke(r.id).catch(() => {});
@@ -68,7 +71,7 @@ export async function reconcileInterruptedRuns(deps: ReconcileDeps): Promise<voi
             })
             .catch(() => {});
         } catch (err) {
-          logError(`[reconcile] comment for ${r.id} failed: ${(err as Error).message}`);
+          logError(`comment for ${r.id} failed: ${(err as Error).message}`);
         }
       }
     }

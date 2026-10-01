@@ -12,6 +12,7 @@
  */
 import type { DeploymentFly, DockerRunnerSettings } from '../../config/server-env.ts';
 import type { ResolvedRunner, RunnerResolution, Runners, SandboxBackend, SandboxResources } from '../../ports/index.ts';
+import { logger } from '../../shared/log.ts';
 import type { TenantStore } from '../../tenant/store.ts';
 import { DockerSandbox } from './docker.ts';
 import { DockerEngine, dockerEndpoint, dockerUnreachable } from './docker-engine.ts';
@@ -72,7 +73,7 @@ export function callbackBaseFor(backend: 'fly-machines' | 'docker', url: string)
 }
 
 export function createRunners(deps: RunnerDeps): Runners {
-  const log = deps.log ?? ((m: string) => console.log(m));
+  const log = deps.log ?? logger('runner').info;
   const callbackUrl = deps.runnerCallbackUrl ?? deps.publicUrl;
 
   // One Engine API client for the instance; a DOCKER_HOST it cannot use turns
@@ -82,7 +83,7 @@ export function createRunners(deps: RunnerDeps): Runners {
     try {
       dockerEngine = new DockerEngine(dockerEndpoint(deps.docker?.host));
     } catch (e) {
-      log(`[runner] ${(e as Error).message}; the Docker runner is off`);
+      log(`${(e as Error).message}; the Docker runner is off`);
     }
   }
 
@@ -212,16 +213,14 @@ export async function dockerBootReport(cfg: {
 }): Promise<{ info: string[]; problems: string[] }> {
   const d = cfg.docker;
   const callback = cfg.runnerCallbackUrl ?? cfg.publicUrl;
-  const info = [`  docker runner: image ${d.image}, network ${d.network}, ${d.cpus} CPU, ${d.memoryMb} MB, callbacks to ${callback}`];
+  const info = [`docker runner: image ${d.image}, network ${d.network}, ${d.cpus} CPU, ${d.memoryMb} MB, callbacks to ${callback}`];
   const problems: string[] = [];
   const unreachable = await dockerUnreachable(d.host);
   if (unreachable)
-    problems.push(
-      `[runner] cannot reach Docker at ${d.host ?? 'the default socket'} (${unreachable}); runs will fail until it is reachable`,
-    );
+    problems.push(`cannot reach Docker at ${d.host ?? 'the default socket'} (${unreachable}); runs will fail until it is reachable`);
   if (!callbackBaseFor('docker', callback)) {
     problems.push(
-      `[runner] ${callback} is neither https nor an address on this host, so runner containers cannot call back; set RUNNER_CALLBACK_URL (plans, builds, reviews, CI triage and replies are off until then)`,
+      `${callback} is neither https nor an address on this host, so runner containers cannot call back; set RUNNER_CALLBACK_URL (plans, builds, reviews, CI triage and replies are off until then)`,
     );
   }
   return { info, problems };

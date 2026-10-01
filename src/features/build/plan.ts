@@ -6,6 +6,9 @@ import type { LaneId } from '../../lanes/index.ts';
 import type { EngineCred, Runners } from '../../ports/index.ts';
 import { fence, maintainerInstruction } from '../../prompts/fence.ts';
 import { renderPrompt } from '../../prompts/index.ts';
+import { logger } from '../../shared/log.ts';
+
+const log = logger('plan');
 
 /** The system prompt for a planning run. */
 const PLAN_SYSTEM_PROMPT = renderPrompt('plan');
@@ -58,7 +61,7 @@ export async function runPlan(runners: Runners, opts: PlanInput): Promise<{ text
     cloneToken: opts.cloneToken,
   });
   if (!run) {
-    console.log(`[plan] ${opts.repoFullName}#${opts.issue.number}: no runner resolved; cannot plan`);
+    log.info(`${opts.repoFullName}#${opts.issue.number}: no runner resolved; cannot plan`);
     return null;
   }
   const r = await run(

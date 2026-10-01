@@ -7,6 +7,8 @@
  * run and a fix run disagreeing about it (a prompt run that skipped it failed
  * with "app not found" for anyone who had never run a fix).
  */
+import { logger } from '../../shared/log.ts';
+
 export const MACHINES_API = 'https://api.machines.dev/v1';
 
 /** One request to the Machines API, returning the raw response. */
@@ -36,7 +38,7 @@ export async function ensureFlyApp(
   app: string,
   opts: { orgSlug?: string | undefined; log?: (m: string) => void } = {},
 ): Promise<void> {
-  const log = opts.log ?? ((m: string) => console.log(m));
+  const log = opts.log ?? logger('fly').info;
   try {
     await flyApi(token, `/apps/${app}`, 'GET');
     return; // already there
@@ -45,8 +47,8 @@ export async function ensureFlyApp(
   }
   try {
     await flyApi(token, '/apps', 'POST', { app_name: app, org_slug: opts.orgSlug ?? 'personal' });
-    log(`  [fly] created sandbox app ${app}`);
+    log(`created sandbox app ${app}`);
   } catch (e) {
-    log(`  [fly] ensureApp: ${(e as Error).message.slice(0, 120)}`);
+    log(`could not check the sandbox app: ${(e as Error).message.slice(0, 120)}`);
   }
 }

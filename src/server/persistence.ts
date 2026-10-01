@@ -45,7 +45,7 @@ export async function openPersistence(opts: {
       tenant: new TenantStore(opts.secretKey, undefined, () => clock.now()),
       dbPing: async () => true,
     };
-    log('  persistence: in-memory (set DATABASE_URL to persist)');
+    log('persistence: in-memory (set DATABASE_URL to persist)');
     return p;
   }
   const sql = postgres(opts.databaseUrl);
@@ -56,10 +56,10 @@ export async function openPersistence(opts: {
   } catch (e) {
     throw new MigrationFailed((e as Error).message);
   }
-  log(`  migrations: ${applied.length ? `applied ${applied.length}` : 'up to date'}`);
+  log(`migrations: ${applied.length ? `applied ${applied.length}` : 'up to date'}`);
   const tenant = new TenantStore(opts.secretKey, sql, () => clock.now());
   await tenant.load();
-  log('  persistence: postgres');
+  log('persistence: postgres');
   return {
     store: new PgRunStore(sql),
     gatewayTokens: new PgGatewayTokenStore(sql),

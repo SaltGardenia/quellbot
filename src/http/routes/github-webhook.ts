@@ -7,12 +7,15 @@
  * side effect, so a forged or repeated delivery never reaches a handler.
  */
 import type { RunStore } from '../../ports/index.ts';
+import { logger } from '../../shared/log.ts';
 import type { WebhookPayload } from '../../webhooks/payload.ts';
 import { routeWebhook, type RouteContext, type WebhookWork } from '../../webhooks/route.ts';
 import { verifyWebhook } from '../../webhooks/verify.ts';
 import type { RateGuard } from '../rate-limit.ts';
 import { json, readTextBody } from '../respond.ts';
 import type { Route } from '../server.ts';
+
+const webhookLog = logger('webhook');
 
 export interface GithubWebhookDeps {
   secret: string;
@@ -31,13 +34,13 @@ export interface GithubWebhookDeps {
 const MAX_WEBHOOK_BYTES = 26_000_000;
 
 export function githubWebhookRoute(deps: GithubWebhookDeps): Route {
-  const logError = deps.logError ?? ((m, err) => console.error(m, err));
+  const logError = deps.logError ?? ((m, err) => webhookLog.error(m, { err }));
   return {
     matches: (req, { url }) => req.method === 'POST' && url === '/webhooks/github',
     handle(req, res) {
       if (deps.rateLimited(req, res, 'webhook')) return;
       handle(req, res).catch((err) => {
-        logError('[webhook] error', err);
+        logError('handling failed', err);
         json(res, 500, { error: 'internal' });
       });
     },

@@ -7,12 +7,15 @@
  * without labels is a non-event, and a comment apologising for it would be
  * worse than the missing label.
  */
+import { logger } from '../../shared/log.ts';
 import { parseTriageLabels, TRIAGE_LABELS, TRIAGE_SYSTEM_PROMPT, triageUserPrompt } from './labels.ts';
 import type { WebhookPayload } from '../../webhooks/payload.ts';
 import { activityRecorder } from '../shared/activity.ts';
 import type { FeatureDeps } from '../shared/deps.ts';
 import { resolveEngine } from '../shared/engine.ts';
 import { webhookTarget } from '../shared/preamble.ts';
+
+const log = logger('labels');
 
 export interface IssueLabelsFeature {
   /** Label a newly opened issue. Background work: never throws. */
@@ -54,7 +57,7 @@ export function createIssueLabelsFeature(deps: FeatureDeps): IssueLabelsFeature 
         note: `Triaged #${issueNumber}: ${labels.join(', ')}.`,
       });
     } catch (e) {
-      console.log(`[triage] ${repoFullName}#${issueNumber}: ${(e as Error).message.slice(0, 120)}`);
+      log.warn(`${repoFullName}#${issueNumber}: ${(e as Error).message.slice(0, 120)}`);
     }
   }
 

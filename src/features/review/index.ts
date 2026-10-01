@@ -7,6 +7,7 @@
 import { DEFAULT_CONFIG, validateConfig } from '../../config/schema.ts';
 import { matchAny } from '../../domain/glob.ts';
 import type { InlineComment, RepoGitHub } from '../../ports/index.ts';
+import { logger } from '../../shared/log.ts';
 import { resolveFreshCodexCredential } from '../../tenant/codex-refresh.ts';
 import type { WebhookPayload } from '../../webhooks/payload.ts';
 import { activityRecorder } from '../shared/activity.ts';
@@ -27,6 +28,8 @@ import {
   verdictEvent,
   verdictFor,
 } from './render.ts';
+
+const log = logger('review');
 
 export interface ReviewFeature {
   /** Review a pull request. Background work: never throws. */
@@ -82,7 +85,7 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
     // other compute. Flat subscriptions are never gated. Logged, not commented,
     // so an over-cap account isn't spammed on every PR; spend shows in the console.
     if (await t.overCap()) {
-      console.log(`[review] ${repoFullName}#${prNumber} skipped: monthly budget cap reached for ${accountLogin}`);
+      log.info(`${repoFullName}#${prNumber} skipped: monthly budget cap reached for ${accountLogin}`);
       return;
     }
 
@@ -128,7 +131,7 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
           progressId,
           renderComment({ heading: 'quellbot review', body: 'Nothing textual to review in this diff.', marker: REVIEW_MARKER }),
         );
-        console.log(`[review] ${repoFullName}#${prNumber} no textual diff; skipping`);
+        log.info(`${repoFullName}#${prNumber} no textual diff; skipping`);
         return;
       }
 
@@ -148,12 +151,12 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
           if (deltaDiff.trim()) {
             reviewFiles = deltaFiles;
             reviewDiffText = deltaDiff;
-            console.log(
-              `[review] ${repoFullName}#${prNumber} re-review scoped to delta (${deltaFiles.length} file(s) in ${payload.before.slice(0, 7)}..${payload.after.slice(0, 7)})`,
+            log.info(
+              `${repoFullName}#${prNumber} re-review scoped to delta (${deltaFiles.length} file(s) in ${payload.before.slice(0, 7)}..${payload.after.slice(0, 7)})`,
             );
           }
         } catch (e) {
-          console.error('[review] delta compare failed, reviewing full diff:', (e as Error).message);
+          log.warn('delta compare failed, reviewing full diff', { err: e });
         }
       }
 
@@ -166,7 +169,7 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
             .filter((th) => !th.isResolved && isOwnComment(config.appSlug, th.author, th.body))
             .map((th) => ({ id: th.id, file: th.path ?? '', line: th.line, note: stripInlineChrome(th.body) }));
         } catch (e) {
-          console.error('[review] listing prior threads failed:', (e as Error).message);
+          log.warn('listing prior threads failed', { err: e });
         }
       }
 
@@ -178,18 +181,18 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
         if (health.status === 'rejected') {
           const body = `I couldn't review: ${health.detail}\n\nChatGPT sessions rotate and expire, so this needs reconnecting rather than a key rotation: get the connect command under **Connections → Codex** in the console (${config.publicUrl.replace(/\/+$/, '')}/app/connections) and run it. It names this instance with \`--host\`, so the new credential comes straight back here.`;
           await editOrComment(github, prNumber, progressId, renderComment({ body, footer: advisoryFooter() }));
-          console.log(`[review] ${repoFullName}#${prNumber} skipped: codex credential rejected for @${accountLogin}`);
+          log.info(`${repoFullName}#${prNumber} skipped: codex credential rejected for @${accountLogin}`);
           return;
         }
       }
       const ctx = await resolveEngine(deps, github, accountLogin, repoFullName, prData.base?.ref);
       if (!ctx) {
-        console.log('[review] no credential; skipping');
+        log.info('no credential; skipping');
         return;
       }
       if (progressId) await github.editIssueComment(progressId, renderProgress('reviewing', reReview)).catch(() => {});
-      console.log(
-        `[review] ${repoFullName}#${prNumber} reviewing (+${adds}, model ${ctx.model}${ctx.conventions ? ', +conventions' : ''}${reReview ? ', re-review' : ''})`,
+      log.info(
+        `${repoFullName}#${prNumber} reviewing (+${adds}, model ${ctx.model}${ctx.conventions ? ', +conventions' : ''}${reReview ? ', re-review' : ''})`,
       );
       let ciFailures = '';
       try {
@@ -225,7 +228,7 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
             marker: REVIEW_MARKER,
           }),
         );
-        console.log('[review] model unreachable, no review produced');
+        log.warn('model unreachable, no review produced');
         return;
       }
 
@@ -246,7 +249,7 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
           fixed = priorThreads.filter((th) => resolvedSet.has(th.id));
           remaining = priorThreads.filter((th) => !resolvedSet.has(th.id));
         } catch (e) {
-          console.error('[review] resolve check failed:', (e as Error).message);
+          log.warn('resolve check failed', { err: e });
         }
       }
 
@@ -283,7 +286,7 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
         try {
           await github.createReviewWithComments(prNumber, renderReviewStub(verdict, ctx.model), placed, event);
         } catch (e) {
-          console.error('[review] inline/verdict post failed, folding into summary:', (e as Error).message);
+          log.warn('inline/verdict post failed, folding into summary', { err: e });
           unplaced = result.findings.filter((f) => !(reReview && f.line && priorKeys.has(`${f.file}:${f.line}`)));
           placed = [];
         }
@@ -298,8 +301,8 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
           ...(large ? { largeAdds: adds, largeThreshold: cfg.maxAdds } : {}),
         }),
       );
-      console.log(
-        `[review] ${repoFullName}#${prNumber} ${event} posted (${placed.length} inline, ${unplaced.length} summary${reReview ? `, ${fixed.length} fixed, ${remaining.length} still open` : ''})`,
+      log.info(
+        `${repoFullName}#${prNumber} ${event} posted (${placed.length} inline, ${unplaced.length} summary${reReview ? `, ${fixed.length} fixed, ${remaining.length} still open` : ''})`,
       );
 
       // On a re-review, post a fresh delta comment (so the author gets a
@@ -310,7 +313,7 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
         await github
           .postIssueComment(prNumber, renderReReviewDelta({ fixed, remaining, newFindings, placedCount: placed.length, model: ctx.model }))
           .catch((e) => {
-            console.error('[review] re-review delta failed:', (e as Error).message);
+            log.warn('re-review delta failed', { err: e });
           });
       }
       await recordActivity(accountLogin, repoFullName, 'review', String(prNumber), {
@@ -322,7 +325,7 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
         url: `https://github.com/${repoFullName}/pull/${prNumber}`,
       });
     } catch (err) {
-      console.error('[review] error:', (err as Error).message);
+      log.error('review failed', { err });
     }
   }
 

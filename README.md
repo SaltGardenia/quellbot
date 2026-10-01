@@ -150,7 +150,7 @@ Layout:
   GitHub client, the Fly Machines and Docker sandbox runners, alert mail,
   and the calls to the model and Fly APIs (in-memory variants back the tests).
 - `src/lanes/`: the claude and codex lanes and the model catalog.
-- `src/shared/`: small utilities: crypto, redaction, errors and cost math.
+- `src/shared/`: small utilities: crypto, redaction, logging, errors and cost math.
 - `src/server/`: the composition root (`main.ts`) and the console wiring.
 - `src/http/` and `src/webhooks/`: the HTTP routes (webhook ingest, runner
   callbacks, connect, health) and all webhook event routing.

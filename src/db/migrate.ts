@@ -141,10 +141,10 @@ export async function runMigrations(
     if (step.fromLegacy) {
       result.fromLegacy = true;
       result.applied.push(LEGACY_BASELINE_NAME);
-      log(`  [migrate] applied ${LEGACY_BASELINE_NAME} (carried the database over from the old schema.sql)`);
+      log(`migration applied: ${LEGACY_BASELINE_NAME} (carried the database over from the old schema.sql)`);
     }
     result.applied.push(step.name);
-    log(`  [migrate] applied ${step.name}`);
+    log(`migration applied: ${step.name}`);
   }
   return result;
 }

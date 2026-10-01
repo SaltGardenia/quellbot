@@ -26,7 +26,7 @@ import { healthRoute } from '../http/routes/health.ts';
 import { runnerCallbackRoutes } from '../http/routes/runner-callbacks.ts';
 import { createHttpServer } from '../http/server.ts';
 import { reconcileInterruptedRuns } from '../orchestrator/reconcile.ts';
-import { redactString } from '../shared/redact.ts';
+import { configureLogging, logger } from '../shared/log.ts';
 import { credentialFromSecret } from '../tenant/credentials.ts';
 import { CodexWritebackSlots } from './codex-writeback.ts';
 import { ConnectTokenStore } from './connect-tokens.ts';
@@ -35,20 +35,22 @@ import { MigrationFailed, openPersistence, type Persistence } from './persistenc
 
 loadDotEnv('.env');
 const config = readServerConfig(process.env);
+configureLogging(config.log);
+const log = logger('boot');
 const problems = bootProblems(process.env, config);
-for (const p of problems.fatal) console.error(`[fatal] ${p}`);
+for (const p of problems.fatal) log.error(p);
 if (problems.fatal.length) process.exit(1);
-for (const w of problems.warnings) console.error(`[warn] ${w}`);
+for (const w of problems.warnings) log.warn(w);
 
 const clock = new SystemClock();
 const credential = credentialFromSecret(config.modelCredential.secret, config.modelCredential.kind);
 
 let db: Persistence;
 try {
-  db = await openPersistence({ databaseUrl: config.databaseUrl, secretKey: config.secretKey, clock, log: (line) => console.log(line) });
+  db = await openPersistence({ databaseUrl: config.databaseUrl, secretKey: config.secretKey, clock, log: log.info });
 } catch (e) {
   if (!(e instanceof MigrationFailed)) throw e;
-  console.error(`[fatal] database migration failed: ${e.message}`);
+  log.error(`database migration failed: ${e.message}`);
   process.exit(1);
 }
 const { store, gatewayTokens, alerts, activity, tenant } = db;
@@ -93,17 +95,17 @@ const startWork = createFeatures({
 });
 const dashboard = createConsoleDeps({ config, store, activity, alerts, tenant, credential, clock, repoNames, connectTokens, github });
 
-console.log(`  alert email: ${mailer.summary}`);
-if (KNOWN_RUNNER_BACKENDS.includes(config.runnerBackend)) console.log(`  runner: ${config.runnerBackend}`);
+log.info(`alert email: ${mailer.summary}`);
+if (KNOWN_RUNNER_BACKENDS.includes(config.runnerBackend)) log.info(`runner: ${config.runnerBackend}`);
 if (config.runnerBackend === 'docker') {
   const report = await dockerBootReport(config);
-  for (const line of report.info) console.log(line);
-  for (const p of report.problems) console.error(p);
+  for (const line of report.info) log.info(line);
+  for (const p of report.problems) log.error(p);
 } else if (!KNOWN_RUNNER_BACKENDS.includes(config.runnerBackend))
-  console.error(
-    `[runner] RUNNER_BACKEND=${config.runnerBackend} is not a runner quellbot knows (${KNOWN_RUNNER_BACKENDS.join(', ')}); builds, reviews, CI triage and replies are off`,
+  log.error(
+    `RUNNER_BACKEND=${config.runnerBackend} is not a runner quellbot knows (${KNOWN_RUNNER_BACKENDS.join(', ')}); builds, reviews, CI triage and replies are off`,
   );
-console.log(`  model credential: ${credential.isConfigured() ? credential.kind() : 'UNSET (runs will be refused)'}`);
+log.info(`model credential: ${credential.isConfigured() ? credential.kind() : 'UNSET (runs will be refused)'}`);
 
 const rateLimited = rateGuard();
 const server = createHttpServer({
@@ -132,28 +134,21 @@ const server = createHttpServer({
   ],
 });
 
-// Redact token-shaped strings so an error message can never carry a credential into logs.
-function redactErr(s: string): string {
-  return redactString(s).replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [redacted]');
-}
 // Background work is dispatched with `void ...`; an unhandled rejection there should
-// be logged, not silently swallowed, and must never take the whole server down.
+// be logged, not silently swallowed, and must never take the whole server down. The
+// logger redacts token-shaped strings, so a stack cannot carry a credential out.
+const crash = logger('fatal');
 process.on('unhandledRejection', (reason) => {
-  console.error(
-    '[fatal] unhandledRejection:',
-    redactErr(reason instanceof Error ? (reason.stack ?? reason.message) : String(reason)).slice(0, 500),
-  );
+  crash.error(`unhandledRejection: ${(reason instanceof Error ? (reason.stack ?? reason.message) : String(reason)).slice(0, 500)}`);
 });
 // An uncaught exception leaves the process in an unknown state: log it and exit so
 // the platform restarts a clean instance (Fly restarts the machine automatically).
 process.on('uncaughtException', (err) => {
-  console.error('[fatal] uncaughtException:', redactErr(err.stack ?? err.message).slice(0, 500));
+  crash.error(`uncaughtException: ${(err.stack ?? err.message).slice(0, 500)}`);
   process.exit(1);
 });
 
 server.listen(config.port, () => {
-  console.log(
-    `quellbot ${config.appVersion} listening on :${config.port}  (app=${config.appId ?? 'unset'}, runner=${config.runnerBackend})`,
-  );
-  console.log(`  POST /webhooks/github   <- point your smee tunnel here`);
+  log.info(`quellbot ${config.appVersion} listening on :${config.port} (app=${config.appId ?? 'unset'}, runner=${config.runnerBackend})`);
+  log.info('point GitHub (or a smee tunnel) at POST /webhooks/github');
 });

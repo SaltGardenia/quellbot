@@ -23,6 +23,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import type { SandboxBackend, SandboxHandle, SandboxSpec, SandboxStatus } from '../../ports/index.ts';
+import { logger } from '../../shared/log.ts';
 import { redactString } from '../../shared/redact.ts';
 import { DockerApiError, type DockerEngine } from './docker-engine.ts';
 
@@ -56,7 +57,7 @@ export class DockerSandbox implements SandboxBackend {
 
   constructor(cfg: DockerSandboxConfig) {
     this.cfg = cfg;
-    this.log = cfg.log ?? ((m) => console.log(m));
+    this.log = cfg.log ?? logger('docker').info;
   }
 
   async start(spec: SandboxSpec): Promise<SandboxHandle> {
@@ -66,12 +67,12 @@ export class DockerSandbox implements SandboxBackend {
     const imageUser = await this.ensureImage(spec.image);
     if (!this.cfg.user && isRootUser(imageUser) && !this.warnedRoot.has(spec.image)) {
       this.warnedRoot.add(spec.image);
-      this.log(`[docker] warning: ${spec.image} runs as root; build it with a USER, or set DOCKER_RUNNER_USER`);
+      this.log(`warning: ${spec.image} runs as root; build it with a USER, or set DOCKER_RUNNER_USER`);
     }
 
     const deadline = Date.now() + spec.timeoutMs;
     const name = `quellbot-run-${randomBytes(6).toString('hex')}`;
-    this.log(`  [docker] creating container ${name} for ${spec.label}`);
+    this.log(`creating container ${name} for ${spec.label}`);
     const created = await engine.json<{ Id: string }>('POST', `/containers/create?name=${name}`, containerConfig(spec, this.cfg, deadline));
     const container = new DockerContainer(engine, created.Id, name, secretRedactor(spec.env), this.cfg.streamLogs === true, this.log);
     // Attach to its output and its exit before starting it, so even a
@@ -102,7 +103,7 @@ export class DockerSandbox implements SandboxBackend {
       const due = Number(c.Labels?.[DEADLINE_LABEL]);
       if (Number.isFinite(due) && due < now) {
         await this.cfg.engine.call('DELETE', `/containers/${c.Id}?force=true`).catch(() => {});
-        this.log(`  [docker] removed expired container ${c.Id.slice(0, 12)}`);
+        this.log(`removed expired container ${c.Id.slice(0, 12)}`);
       }
     }
   }
@@ -113,7 +114,7 @@ export class DockerSandbox implements SandboxBackend {
     if (found.status === 200) return;
     try {
       await engine.json('POST', '/networks/create', { Name: network, Driver: 'bridge', Labels: { [RUNNER_LABEL]: 'true' } });
-      this.log(`  [docker] created network ${network}`);
+      this.log(`created network ${network}`);
     } catch (e) {
       // Another run created it at the same moment.
       if (!(e instanceof DockerApiError && e.status === 409)) throw e;
@@ -126,7 +127,7 @@ export class DockerSandbox implements SandboxBackend {
     const path = `/images/${imageRef(image)}/json`;
     let res = await engine.call('GET', path);
     if (res.status === 404) {
-      this.log(`  [docker] pulling ${image}`);
+      this.log(`pulling ${image}`);
       const pulled = await engine.call('POST', `/images/create?${pullQuery(image)}`, undefined, 15 * 60_000);
       const failure = pullError(pulled);
       if (failure) throw new Error(`docker could not pull ${image}: ${failure}`);
@@ -219,9 +220,9 @@ class DockerContainer implements SandboxHandle {
         const failed = this.killed || (code !== 0 && !this.removedByRunner);
         if (!this.streamLogs && failed && this.tail.length) {
           this.log(
-            `  [docker] ${this.name} ${this.killed ? 'was stopped at its deadline' : `exited with ${code ?? 'an unknown status'}`}; last output:`,
+            `${this.name} ${this.killed ? 'was stopped at its deadline' : `exited with ${code ?? 'an unknown status'}`}; last output:`,
           );
-          for (const line of this.tail) this.log(`  [docker ${this.name}] ${line}`);
+          for (const line of this.tail) this.log(`${this.name}: ${line}`);
         }
         return code;
       });
@@ -247,7 +248,7 @@ class DockerContainer implements SandboxHandle {
     this.killTimer = setTimeout(
       () => {
         this.killed = true;
-        this.log(`  [docker] ${this.name} reached its deadline; killing it`);
+        this.log(`${this.name} reached its deadline; killing it`);
         void this.remove();
       },
       Math.max(0, deadline - Date.now()),
@@ -269,7 +270,7 @@ class DockerContainer implements SandboxHandle {
   private addLine(raw: string): void {
     const line = this.redact(raw.replace(/\r$/, ''));
     if (this.streamLogs) {
-      this.log(`  [docker ${this.name}] ${line}`);
+      this.log(`${this.name}: ${line}`);
       return;
     }
     this.tail.push(line);
@@ -311,7 +312,7 @@ class DockerContainer implements SandboxHandle {
     if (this.killTimer) clearTimeout(this.killTimer);
     // 404: already removed. 409: removal already in progress. Both are fine.
     const res = await this.engine.call('DELETE', `/containers/${this.id}?force=true`).catch(() => null);
-    if (res && res.status >= 200 && res.status < 300) this.log(`  [docker] removed container ${this.name}`);
+    if (res && res.status >= 200 && res.status < 300) this.log(`removed container ${this.name}`);
   }
 }
 

@@ -11,6 +11,7 @@
  * push the image, never at runtime.
  */
 import type { SandboxBackend, SandboxHandle, SandboxSpec, SandboxStatus } from '../../ports/index.ts';
+import { logger } from '../../shared/log.ts';
 import { ensureFlyApp, flyApi, flyRequest } from './fly-app.ts';
 
 export interface FlySandboxConfig {
@@ -31,13 +32,13 @@ export class FlyMachinesSandbox implements SandboxBackend {
 
   constructor(cfg: FlySandboxConfig) {
     this.cfg = cfg;
-    this.log = cfg.log ?? ((m) => console.log(m));
+    this.log = cfg.log ?? logger('fly').info;
   }
 
   async start(spec: SandboxSpec): Promise<SandboxHandle> {
     const { apiToken, app } = this.cfg;
     await ensureFlyApp(apiToken, app, { orgSlug: this.cfg.orgSlug, log: this.log });
-    this.log(`  [fly] creating machine for ${spec.label}`);
+    this.log(`creating machine for ${spec.label}`);
     const created = await flyApi<{ id: string }>(apiToken, `/apps/${app}/machines`, 'POST', {
       config: {
         image: spec.image,
@@ -99,6 +100,6 @@ class FlyMachine implements SandboxHandle {
 
   async destroy(): Promise<void> {
     await flyApi(this.token, `${this.path}?force=true`, 'DELETE').catch(() => {});
-    this.log(`  [fly] destroyed machine ${this.id}`);
+    this.log(`destroyed machine ${this.id}`);
   }
 }

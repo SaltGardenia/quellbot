@@ -3,12 +3,15 @@
  */
 import { handleDashboard } from '../../console/router.ts';
 import type { DashboardDeps } from '../../console/types.ts';
+import { logger } from '../../shared/log.ts';
 import type { RateGuard } from '../rate-limit.ts';
 import { json } from '../respond.ts';
 import type { Route } from '../server.ts';
 
+const consoleLog = logger('console');
+
 export function consoleRoute(deps: { dashboard: DashboardDeps; rateLimited: RateGuard; log?: (m: string, err: unknown) => void }): Route {
-  const log = deps.log ?? ((m, err) => console.error(m, err));
+  const log = deps.log ?? ((m, err) => consoleLog.error(m, { err }));
   return {
     matches: (_req, { path }) => path === '/' || path.startsWith('/auth') || path === '/app' || path.startsWith('/app/'),
     handle(req, res, { path }) {
@@ -22,7 +25,7 @@ export function consoleRoute(deps: { dashboard: DashboardDeps; rateLimited: Rate
           if (!handled && !res.headersSent) json(res, 404, { error: 'not_found' });
         })
         .catch((err) => {
-          log('[dashboard] error', err);
+          log('request failed', err);
           if (!res.headersSent) json(res, 500, { error: 'internal' });
         });
     },

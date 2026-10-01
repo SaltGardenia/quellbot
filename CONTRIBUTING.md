@@ -173,7 +173,7 @@ more depth.
 | `src/ports/` | The interfaces features depend on: stores, GitHub, runners, mail. Features never import an adapter directly. |
 | `src/adapters/` | Implementations of those interfaces: the GitHub REST client and the installation-client helper, Postgres and in-memory stores, the runners and runner selection, alert mail, and calls to the model and Fly APIs. |
 | `src/lanes/` | The claude and codex lanes, and the model catalog, the one place model ids are named. |
-| `src/shared/` | Small utilities: crypto, redaction, error types and cost math. |
+| `src/shared/` | Small utilities: crypto, redaction, the logger, error types and cost math. |
 | `src/config/` | The `quellbot.yml` schema and validation, deployment caps, and the server settings read from the environment (`server-env.ts`). |
 | `src/tenant/` | Accounts, repository settings, stored credentials. |
 | `src/db/` | The migration runner and the schema as numbered migrations in `src/db/migrations/`. |

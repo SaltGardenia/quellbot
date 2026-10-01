@@ -15,6 +15,7 @@
  */
 import { parseCodexAuth, refreshCodexAuth, type CodexAuth } from '../adapters/providers/codex-oauth.ts';
 import { normalizeCodexAuthJson } from '../lanes/codex-cli.ts';
+import { logger } from '../shared/log.ts';
 import type { TenantStore } from './store.ts';
 
 export interface FreshCodexCredential {
@@ -66,7 +67,7 @@ export async function resolveFreshCodexCredential(
 }
 
 async function doResolve(tenant: TenantStore, login: string, deps: RefreshDeps): Promise<CodexResolveResult> {
-  const log = deps.log ?? ((m: string) => console.log(m));
+  const log = deps.log ?? logger('codex').info;
   const cred = tenant.resolveCodexCredential(login);
   if (!cred) return { status: 'none' };
 
@@ -100,21 +101,21 @@ async function doResolve(tenant: TenantStore, login: string, deps: RefreshDeps):
       const next = JSON.stringify(outcome.auth);
       // CAS: only persist if nobody rotated the chain while we were away.
       if (tenant.updateCodexSecretIfUnchanged(login, cred.secret, next)) {
-        log(`[codex] refreshed OAuth chain for @${login}`);
+        log(`refreshed OAuth chain for @${login}`);
         return { status: 'ok', cred: { secret: next, kind: cred.kind }, check: { status: 'refreshed' } };
       }
       // Someone else won; their chain is newer than ours, so use it.
-      log(`[codex] refresh raced for @${login}; using the newer stored chain`);
+      log(`refresh raced for @${login}; using the newer stored chain`);
       const reread = tenant.resolveCodexCredential(login);
       return reread ? { status: 'ok', cred: reread, check: { status: 'refreshed' } } : { status: 'none' };
     }
     case 'rejected':
       tenant.markCodexRejected(login);
-      log(`[codex] OAuth chain permanently rejected for @${login}: ${outcome.detail}`);
+      log(`OAuth chain permanently rejected for @${login}: ${outcome.detail}`);
       return { status: 'rejected', detail: `${outcome.detail} Reconnect your ChatGPT account.` };
     case 'unavailable':
       // Transient: keep the current credential rather than failing the run.
-      log(`[codex] refresh unavailable for @${login} (${outcome.detail}); using the current chain`);
+      log(`refresh unavailable for @${login} (${outcome.detail}); using the current chain`);
       return { status: 'ok', cred, check: { status: 'unavailable', detail: outcome.detail } };
     case 'not_needed':
       return { status: 'ok', cred, check: { status: 'current' } };

@@ -30,6 +30,7 @@ import type {
 } from '../../ports/index.ts';
 import type { CodexWritebackSlots } from '../../server/codex-writeback.ts';
 import { codexTimeoutMs } from '../../lanes/codex-cli.ts';
+import { logger } from '../../shared/log.ts';
 import type { RunnerTaskRegistry } from './task-registry.ts';
 
 /** One shared vCPU and 1 GB, the size every run has used on Fly. */
@@ -82,7 +83,7 @@ export class SandboxRunner implements Runner {
 
   constructor(opts: SandboxRunnerOptions) {
     this.opts = opts;
-    this.log = opts.log ?? ((m) => console.log(m));
+    this.log = opts.log ?? logger('runner').info;
     this.base = opts.callbackBase ? opts.callbackBase.replace(/\/+$/, '') : null;
   }
 
@@ -136,7 +137,7 @@ export class SandboxRunner implements Runner {
       return { exited: true };
     } catch (err) {
       const error = (err as Error).message.slice(0, 200);
-      this.log(`  [${this.opts.backend.name}] error: ${error}`);
+      this.log(`${this.opts.backend.name}: ${error}`);
       return { exited: false, error };
     } finally {
       await sandbox.destroy();
@@ -181,7 +182,7 @@ export class SandboxRunner implements Runner {
         label: `prompt task ${id.slice(0, 8)}`,
       });
     } catch (e) {
-      this.log(`[runner] ${backend.name} sandbox start failed: ${(e as Error).message.slice(0, 160)}`);
+      this.log(`${backend.name} sandbox start failed: ${(e as Error).message.slice(0, 160)}`);
       tasks.cancel(id);
       return null;
     }
@@ -192,7 +193,7 @@ export class SandboxRunner implements Runner {
     // Best-effort cleanup; the backend removes a sandbox that exits on its own.
     void sandbox.destroy();
     if (!result || !result.text) {
-      this.log(`[runner] task ${id.slice(0, 8)} returned no result`);
+      this.log(`task ${id.slice(0, 8)} returned no result`);
       return null;
     }
     return {

@@ -109,7 +109,7 @@ async function finishSignIn({ req, res, deps, url, secure }: BaseCtx): Promise<v
       `${NEXT}=; Path=/; Max-Age=0`,
     ]);
   } catch (err) {
-    deps.log?.(`[oauth] ${(err as Error).message}`);
+    deps.log?.(`sign-in failed: ${(err as Error).message}`);
     html(
       res,
       502,

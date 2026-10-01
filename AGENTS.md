@@ -57,6 +57,8 @@ dependency needs a maintainer's agreement first.
 - `node:http` for the control plane: webhook ingest, the server-rendered
   console, runner callbacks. Not Hono, not Express.
 - `node:test` + `node:assert/strict` for the tests. Not Vitest or Jest.
+- `logger(scope)` from `src/shared/log.ts` for every log line, never
+  `console.*`: it applies the level, the format and secret redaction.
 - `node:crypto` for JWTs, HMAC cookies and credential encryption. Not
   libsodium.
 - A hand-written GitHub REST client (`RestGitHubClient`) and App JWT minting.
@@ -118,7 +120,7 @@ dependency needs a maintainer's agreement first.
   (`model-catalog.ts`, the one place model ids are named) and what the control
   plane knows about the Codex CLI.
 - `src/shared/`: small utilities with no knowledge of the rest: crypto,
-  redaction, the error types and cost math.
+  redaction, the logger, the error types and cost math.
 - `src/config/`: repository config, and the server settings read from the
   environment (`server-env.ts`, the only place the server reads `process.env`).
 - `src/db/`: the migration runner and `migrations/`.
