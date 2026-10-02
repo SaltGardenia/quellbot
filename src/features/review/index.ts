@@ -71,7 +71,7 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
 
   async function review(payload: WebhookPayload, reReview = false): Promise<void> {
     const pr = payload.pull_request;
-    const t = webhookTarget(deps, payload, pr?.number ?? payload.number, {
+    const t = await webhookTarget(deps, payload, pr?.number ?? payload.number, {
       remember: true,
       enabled: (tn, account) => tn.getPrReview(account).on,
     });

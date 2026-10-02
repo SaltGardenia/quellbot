@@ -203,7 +203,7 @@ test('protocol: with no callback URL a prompt run never starts, and a fix run ca
 test('protocol: a codex run on a ChatGPT sign-in returns its rotated chain to the account', async () => {
   const cb = await callbackServer();
   try {
-    cb.tenant.setCodexCredential('acme', 'chatgpt_token', CHATGPT);
+    await cb.tenant.setCodexCredential('acme', 'chatgpt_token', CHATGPT);
     const stored = cb.tenant.resolveCodexCredential('acme')!.secret;
     const rotated = { tokens: { id_token: 'id-2', access_token: 'at-2', refresh_token: 'rt-2' } };
     const backend = new ScriptedSandboxBackend(async (spec) => {

@@ -13,7 +13,7 @@ test('setup: a fresh account sees the guided steps, install first, later steps g
   await handleDashboard(
     fakeReq('GET', '/app/setup', { login: 'newbie' }),
     res,
-    makeDeps(withAccount('newbie'), { install: { installed: false, repos: [], detail: '' } }),
+    makeDeps(await withAccount('newbie'), { install: { installed: false, repos: [], detail: '' } }),
   );
   assert.equal(res.statusCode, 200);
   assert.ok(res.body.includes('Get started'));
@@ -22,8 +22,8 @@ test('setup: a fresh account sees the guided steps, install first, later steps g
 });
 
 test('setup: steps read done from live state, and the Fly step offers both lanes', async () => {
-  const tenant = withAccount('mid');
-  tenant.setAccountCredential('mid', 'anthropic_api_key', 'sk-ant-test');
+  const tenant = await withAccount('mid');
+  await tenant.setAccountCredential('mid', 'anthropic_api_key', 'sk-ant-test');
   const res = fakeRes();
   await handleDashboard(
     fakeReq('GET', '/app/setup', { login: 'mid' }),
@@ -38,7 +38,7 @@ test('setup: steps read done from live state, and the Fly step offers both lanes
 });
 
 test('setup: connect-code returns to the page that asked, never off-site', async () => {
-  const deps = makeDeps(withAccount('coder'));
+  const deps = makeDeps(await withAccount('coder'));
   const ok = fakeRes();
   await handleDashboard(fakeReq('POST', '/app/api/connect-code', { login: 'coder', body: 'to=%2Fapp%2Fsetup' }), ok, deps);
   assert.equal(ok.headers['location'], '/app/setup?code=TEST-CODE');
@@ -48,8 +48,8 @@ test('setup: connect-code returns to the page that asked, never off-site', async
 });
 
 test('setup: an account on the deployment runner is not asked to connect its own', async () => {
-  const tenant = withAccount('team');
-  tenant.setAccountCredential('team', 'anthropic_api_key', 'sk-ant-test');
+  const tenant = await withAccount('team');
+  await tenant.setAccountCredential('team', 'anthropic_api_key', 'sk-ant-test');
   const deps = { ...makeDeps(tenant, { snapshot: { counts: { ...ZERO_COUNTS, all: 1, fixes: 1 } } }), deploymentRunner: true };
 
   const setup = fakeRes();
@@ -64,8 +64,8 @@ test('setup: an account on the deployment runner is not asked to connect its own
 });
 
 test('setup: a Docker deployment names its runner and asks nobody to connect Fly', async () => {
-  const tenant = withAccount('solo');
-  tenant.setAccountCredential('solo', 'anthropic_api_key', 'sk-ant-test');
+  const tenant = await withAccount('solo');
+  await tenant.setAccountCredential('solo', 'anthropic_api_key', 'sk-ant-test');
   const deps = {
     ...makeDeps(tenant, { install: { installed: true, repos: ['a/b'], detail: '' } }),
     deploymentRunner: true,

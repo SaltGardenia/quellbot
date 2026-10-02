@@ -100,7 +100,17 @@ async function doResolve(tenant: TenantStore, login: string, deps: RefreshDeps):
     case 'refreshed': {
       const next = JSON.stringify(outcome.auth);
       // CAS: only persist if nobody rotated the chain while we were away.
-      if (tenant.updateCodexSecretIfUnchanged(login, cred.secret, next)) {
+      let stored: boolean;
+      try {
+        stored = await tenant.updateCodexSecretIfUnchanged(login, cred.secret, next);
+      } catch (err) {
+        // The old refresh token is spent, so this chain is the only one that
+        // works now. Use it for this run, and say loudly that it was not kept:
+        // the next run will find the stored chain rejected and ask to reconnect.
+        logger('codex').error(`could not store the refreshed OAuth chain for @${login}; reconnect may be needed`, { err });
+        return { status: 'ok', cred: { secret: next, kind: cred.kind }, check: { status: 'refreshed' } };
+      }
+      if (stored) {
         log(`refreshed OAuth chain for @${login}`);
         return { status: 'ok', cred: { secret: next, kind: cred.kind }, check: { status: 'refreshed' } };
       }
@@ -110,7 +120,7 @@ async function doResolve(tenant: TenantStore, login: string, deps: RefreshDeps):
       return reread ? { status: 'ok', cred: reread, check: { status: 'refreshed' } } : { status: 'none' };
     }
     case 'rejected':
-      tenant.markCodexRejected(login);
+      await tenant.markCodexRejected(login).catch((err) => logger('codex').error(`could not latch the rejection for @${login}`, { err }));
       log(`OAuth chain permanently rejected for @${login}: ${outcome.detail}`);
       return { status: 'rejected', detail: `${outcome.detail} Reconnect your ChatGPT account.` };
     case 'unavailable':

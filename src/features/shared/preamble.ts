@@ -42,12 +42,12 @@ export interface PreambleOptions {
  * deployment has no GitHub App, the account turned the feature off, or the
  * repository is disabled.
  */
-export function webhookTarget<S>(
+export async function webhookTarget<S>(
   deps: Pick<FeatureDeps, 'tenant' | 'store' | 'repoNames' | 'github' | 'budget'>,
   payload: WebhookPayload,
   subject: S | null | undefined,
   opts: PreambleOptions = {},
-): WebhookTarget<NonNullable<S>> | null {
+): Promise<WebhookTarget<NonNullable<S>> | null> {
   const owner = payload.repository?.owner?.login;
   const repo = payload.repository?.name;
   const installationId = payload.installation?.id;
@@ -65,7 +65,7 @@ export function webhookTarget<S>(
   // account, so the repository owner IS the installation account. Recording
   // the link lets the console find this installation's runs.
   const accountLogin = owner.toLowerCase();
-  deps.tenant.linkInstallation(installationId, accountLogin);
+  await deps.tenant.linkInstallation(installationId, accountLogin);
   if (opts.enabled && !opts.enabled(deps.tenant, accountLogin)) return null;
   if (!deps.tenant.isRepoEnabled(repoFullName)) {
     opts.onSkip?.('repo_disabled', repoFullName);

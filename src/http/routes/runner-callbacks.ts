@@ -28,6 +28,7 @@ const CODEX_AUTH = '/runner/codex-auth/';
 
 export function runnerCallbackRoutes(deps: RunnerCallbackDeps): Route[] {
   const log = deps.log ?? logger('runner-callback').info;
+  const logError = (m: string, err: unknown) => logger('runner-callback').error(m, { err });
   return [
     {
       // The machine fetches its prompt.
@@ -84,7 +85,7 @@ export function runnerCallbackRoutes(deps: RunnerCallbackDeps): Route[] {
         const id = path.slice(CODEX_AUTH.length);
         const token = queryToken(url);
         readTextBody(req)
-          .then((raw) => {
+          .then(async (raw) => {
             const slot = deps.codexWriteback.resolve(id, token);
             if (!slot) return json(res, 404, { error: 'unknown_slot' });
             let body: { codexAuth?: unknown };
@@ -104,7 +105,14 @@ export function runnerCallbackRoutes(deps: RunnerCallbackDeps): Route[] {
               deps.codexWriteback.consume(id, token);
               return json(res, 200, { ok: true, changed: false });
             }
-            const ok = deps.tenant.updateCodexSecretIfUnchanged(slot.account, slot.startedFrom, next);
+            let ok: boolean;
+            try {
+              ok = await deps.tenant.updateCodexSecretIfUnchanged(slot.account, slot.startedFrom, next);
+            } catch (err) {
+              // Not stored: keep the slot, so the runner's retry can still land it.
+              logError(`could not store the rotated OAuth chain for @${slot.account}`, err);
+              return json(res, 503, { error: 'store_unavailable' });
+            }
             deps.codexWriteback.consume(id, token);
             if (ok) log(`stored a rotated OAuth chain returned by a run for @${slot.account}`);
             return json(res, 200, { ok: true, changed: ok });

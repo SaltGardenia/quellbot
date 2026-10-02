@@ -41,17 +41,17 @@ test('AlertStore: email throttle marker per (account,type)', async () => {
   assert.equal(await a.lastEmailedAt('octo', 'budget_cap_reached'), null);
 });
 
-test('TenantStore.getBudget: account value overrides env default, blank clears back', () => {
+test('TenantStore.getBudget: account value overrides env default, blank clears back', async () => {
   const t = new TenantStore('k');
-  t.ensureAccount('octo');
+  await t.ensureAccount('octo');
   // Defaults when unset.
   assert.deepEqual(t.getBudget('octo', DEFAULTS), { monthlyCapCents: 2000, maxCalls: 40 });
   // Account override wins.
-  t.setBudget('octo', { monthlyCapCents: 5000 });
+  await t.setBudget('octo', { monthlyCapCents: 5000 });
   assert.equal(t.getBudget('octo', DEFAULTS).monthlyCapCents, 5000);
   // The runaway guard stays a deployment figure either way.
   assert.equal(t.getBudget('octo', DEFAULTS).maxCalls, 40);
   // Clearing (null) falls back to the default again.
-  t.setBudget('octo', { monthlyCapCents: null });
+  await t.setBudget('octo', { monthlyCapCents: null });
   assert.equal(t.getBudget('octo', DEFAULTS).monthlyCapCents, 2000);
 });

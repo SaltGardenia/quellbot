@@ -90,37 +90,37 @@ test('triage: at most three labels, so triage narrows rather than decorates', ()
 
 // --- resolution ---
 
-test('triggers: a repo overrides the account slug list, and the account switch still wins', () => {
+test('triggers: a repo overrides the account slug list, and the account switch still wins', async () => {
   const tenant = new TenantStore('k');
-  tenant.setAccountTriggers('acme', { ...DEFAULT_ACCOUNT_TRIGGERS, slugs: ['acme:'] });
+  await tenant.setAccountTriggers('acme', { ...DEFAULT_ACCOUNT_TRIGGERS, slugs: ['acme:'] });
   assert.deepEqual(tenant.resolveTriggers('acme', 'acme/api', { slugs: ['fix:'] }).slugs, ['acme:']);
 
-  tenant.setRepoSettings('acme/api', { trigger: { slugs: ['api:'] } });
+  await tenant.setRepoSettings('acme/api', { trigger: { slugs: ['api:'] } });
   assert.deepEqual(tenant.resolveTriggers('acme', 'acme/api', { slugs: ['fix:'] }).slugs, ['api:']);
   assert.deepEqual(tenant.resolveTriggers('acme', 'acme/other', { slugs: ['fix:'] }).slugs, ['acme:']);
 
   // Turning auto-triggering off at the account is a master switch: a repo may
   // change WHICH slugs fire, not whether the account allows any to.
-  tenant.setAccountTriggers('acme', { ...DEFAULT_ACCOUNT_TRIGGERS, slugs: ['acme:'], slugOn: false });
+  await tenant.setAccountTriggers('acme', { ...DEFAULT_ACCOUNT_TRIGGERS, slugs: ['acme:'], slugOn: false });
   assert.equal(tenant.resolveTriggers('acme', 'acme/api', { slugs: ['fix:'] }).slugTriggerEnabled, false);
 });
 
-test('auto-build: the repo override beats the account default in BOTH directions', () => {
+test('auto-build: the repo override beats the account default in BOTH directions', async () => {
   const tenant = new TenantStore('k');
   // Default on: quellbot plans then builds, and reviewing the PR is the gate.
   assert.equal(tenant.autoBuildEnabled('acme', 'acme/api'), true);
 
-  tenant.setAccountTriggers('acme', { ...DEFAULT_ACCOUNT_TRIGGERS, autoBuild: false });
+  await tenant.setAccountTriggers('acme', { ...DEFAULT_ACCOUNT_TRIGGERS, autoBuild: false });
   assert.equal(tenant.autoBuildEnabled('acme', 'acme/api'), false);
 
   // Make every repo wait, then exempt one.
-  tenant.setRepoSettings('acme/api', { autoBuild: true });
+  await tenant.setRepoSettings('acme/api', { autoBuild: true });
   assert.equal(tenant.autoBuildEnabled('acme', 'acme/api'), true);
   assert.equal(tenant.autoBuildEnabled('acme', 'acme/other'), false);
 
   // And the reverse: build everywhere, but make one repo wait.
-  tenant.setAccountTriggers('acme', { ...DEFAULT_ACCOUNT_TRIGGERS, autoBuild: true });
-  tenant.setRepoSettings('acme/api', { autoBuild: false });
+  await tenant.setAccountTriggers('acme', { ...DEFAULT_ACCOUNT_TRIGGERS, autoBuild: true });
+  await tenant.setRepoSettings('acme/api', { autoBuild: false });
   assert.equal(tenant.autoBuildEnabled('acme', 'acme/api'), false);
   assert.equal(tenant.autoBuildEnabled('acme', 'acme/other'), true);
 });

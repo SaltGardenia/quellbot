@@ -16,8 +16,8 @@ async function post(deps: DashboardDeps, path: string, body: string) {
 }
 
 test('model defaults: posting only the codex model keeps the saved effort, and the reverse', async () => {
-  const tenant = withAccount('acme');
-  tenant.setCodexDefaults('acme', 'gpt-a', 'high');
+  const tenant = await withAccount('acme');
+  await tenant.setCodexDefaults('acme', 'gpt-a', 'high');
   const deps = makeDeps(tenant);
 
   await post(deps, '/app/api/lane', 'codexModel=gpt-b');
@@ -34,7 +34,7 @@ test('model defaults: posting only the codex model keeps the saved effort, and t
 });
 
 test('repository env: saved, kept by a form without the field, cleared by a blank one', async () => {
-  const tenant = withAccount('acme');
+  const tenant = await withAccount('acme');
   const deps = makeDeps(tenant, { install: { installed: true, repos: ['acme/api'], detail: '' } });
 
   await post(deps, '/app/api/repo', 'repo=acme%2Fapi&env=A%3D1%0AB%3D2');
@@ -48,7 +48,7 @@ test('repository env: saved, kept by a form without the field, cleared by a blan
 });
 
 test('fly: both answers land on a return path that already has a query', async () => {
-  const tenant = withAccount('acme');
+  const tenant = await withAccount('acme');
   const deps = makeDeps(tenant);
 
   const cleared = await post(deps, '/app/api/fly', 'to=%2Fapp%2Fsetup%3Fcode%3DAB&apiToken=');
@@ -68,7 +68,7 @@ test('fly: both answers land on a return path that already has a query', async (
 });
 
 test('monthly cap: only a whole number string in range is saved', async () => {
-  const tenant = withAccount('acme');
+  const tenant = await withAccount('acme');
   const deps = makeDeps(tenant);
   const cap = () => tenant.getBudget('acme', { monthlyCapCents: 999, maxModelCallsPerRun: 1 }).monthlyCapCents;
 

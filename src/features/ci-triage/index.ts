@@ -23,7 +23,7 @@ export function createCiTriageFeature(deps: FeatureDeps): CiTriageFeature {
   const recordActivity = activityRecorder(deps.activity);
 
   async function triage(payload: WebhookPayload): Promise<void> {
-    const t = webhookTarget(deps, payload, payload.workflow_run?.id ? payload.workflow_run : null, {
+    const t = await webhookTarget(deps, payload, payload.workflow_run?.id ? payload.workflow_run : null, {
       remember: true,
       enabled: (tn, account) => tn.getCiTriage(account).on,
     });

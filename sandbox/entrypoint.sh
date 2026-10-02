@@ -36,14 +36,16 @@ fail() { echo "QUELLBOT_RESULT=error"; echo "reason: $1" >&2; exit 1; }
 # The ChatGPT refresh token ROTATES ON EVERY USE, so a rotation the
 # codex CLI performs inside this machine would die with the machine and strand
 # the account on a spent token. If the control plane gave us a writeback URL,
-# send the on-disk chain back at the end of the run. Best-effort and silent: a
-# failed writeback must never fail the run (it degrades to "reconnect").
+# send the on-disk chain back at the end of the run. A 503 means the control
+# plane could not store it yet, so curl retries a few times. Best-effort and
+# silent: a failed writeback must never fail the run (it degrades to
+# "reconnect").
 codex_writeback() { # $1 = CODEX_HOME
   [ -n "${CODEX_WRITEBACK_URL:-}" ] || return 0
   [ "${CODEX_AUTH_KIND:-}" = "chatgpt_token" ] || return 0
   [ -s "$1/auth.json" ] || return 0
   jq -c '{codexAuth: .}' "$1/auth.json" 2>/dev/null \
-    | curl -fsS --max-time 20 -X POST -H 'Content-Type: application/json' --data @- "$CODEX_WRITEBACK_URL" >/dev/null 2>&1 || true
+    | curl -fsS --max-time 20 --retry 3 --retry-delay 2 -X POST -H 'Content-Type: application/json' --data @- "$CODEX_WRITEBACK_URL" >/dev/null 2>&1 || true
 }
 
 # Authenticate CODEX_HOME from CODEX_AUTH_KIND/CODEX_AUTH_SECRET. ChatGPT

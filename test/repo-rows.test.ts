@@ -23,9 +23,9 @@ interface Row {
 /** Render Repositories for an account whose one repo carries `settings`. */
 async function row(settings: Partial<RepoSettings>, lane: 'claude' | 'codex' = 'claude'): Promise<Row> {
   const tenant = new TenantStore('test-session-secret');
-  tenant.ensureAccount('alice');
-  tenant.setDefaultLane('alice', lane);
-  tenant.setRepoSettings('alice/api', { accountLogin: 'alice', ...settings });
+  await tenant.ensureAccount('alice');
+  await tenant.setDefaultLane('alice', lane);
+  await tenant.setRepoSettings('alice/api', { accountLogin: 'alice', ...settings });
   const deps: DashboardDeps = makeDeps(tenant, { install: { installed: true, repos: ['alice/api'], detail: '' } });
   deps.listModels = async () => [];
   deps.listCodexModels = async () => [];

@@ -36,7 +36,7 @@ test('issue labels: an account that turned labelling off gets nothing', async ()
   const github = new FakeRepoGitHub();
   const runners = new ScriptedRunners(() => ({ text: 'bug' }));
   const w = featureWorld({ github, runners });
-  w.tenant.setAccountTriggers('acme', { ...w.tenant.getAccountTriggers('acme'), labelingOn: false });
+  await w.tenant.setAccountTriggers('acme', { ...w.tenant.getAccountTriggers('acme'), labelingOn: false });
 
   await createIssueLabelsFeature(w.deps).label(opened);
 

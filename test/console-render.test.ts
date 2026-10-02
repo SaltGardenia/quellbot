@@ -5,9 +5,9 @@ import { handleDashboard } from '../src/console/router.ts';
 import { TenantStore } from '../src/tenant/store.ts';
 import { fakeData, fakeReq, fakeRes, linkedAsset, makeDeps, withAccount } from './dashboard-harness.ts';
 
-function ctx(lanes: { claude: boolean; codex: boolean }, urlStr = 'http://x/app/connections') {
+async function ctx(lanes: { claude: boolean; codex: boolean }, urlStr = 'http://x/app/connections') {
   const tenant = new TenantStore('k');
-  tenant.ensureAccount('acme');
+  await tenant.ensureAccount('acme');
   return {
     account: 'acme',
     user: 'acme',
@@ -34,7 +34,7 @@ function ctx(lanes: { claude: boolean; codex: boolean }, urlStr = 'http://x/app/
 }
 
 test('render: an unconnected lane is not selectable', async () => {
-  const html = await renderConsole('conn', ctx({ claude: true, codex: false }) as never);
+  const html = await renderConsole('conn', (await ctx({ claude: true, codex: false })) as never);
   assert.match(html, /<option value="codex"[^>]*disabled/, 'codex must be disabled when not connected');
   assert.doesNotMatch(html, /<option value="claude"[^>]*disabled/, 'claude is connected, so selectable');
 });
@@ -45,7 +45,7 @@ function connectCommands(html: string): string[] {
 }
 
 test('render: once a code is issued, each lane shows a command ready to run, naming this instance', async () => {
-  const c = ctx({ claude: true, codex: true }, 'http://x/app/connections?code=ABCD-2345');
+  const c = await ctx({ claude: true, codex: true }, 'http://x/app/connections?code=ABCD-2345');
   // A trailing slash on PUBLIC_URL must not leak into the pasted command.
   (c.deps as { publicUrl: string }).publicUrl = 'https://quellbot.example.com/';
   const cmds = connectCommands(await renderConsole('conn', c as never));
@@ -67,9 +67,9 @@ test('setup: every connect command on Get started names this instance', async ()
     await handleDashboard(fakeReq('GET', '/app/setup?code=ABCD-2345', { login: 'acme' }), res, deps);
     return connectCommands(res.body);
   };
-  const fresh = await render(withAccount('acme'));
-  const withModel = withAccount('acme');
-  withModel.setAccountCredential('acme', 'anthropic_api_key', 'sk-ant-test');
+  const fresh = await render(await withAccount('acme'));
+  const withModel = await withAccount('acme');
+  await withModel.setAccountCredential('acme', 'anthropic_api_key', 'sk-ant-test');
   const later = await render(withModel);
   assert.deepEqual(fresh.sort(), [
     `npx quellbot-connect claude ABCD-2345 --host ${host}`,
@@ -79,7 +79,7 @@ test('setup: every connect command on Get started names this instance', async ()
 });
 
 test('render: connecting a lane is the primary action, pasting is not', async () => {
-  const html = await renderConsole('conn', ctx({ claude: true, codex: false }) as never);
+  const html = await renderConsole('conn', (await ctx({ claude: true, codex: false })) as never);
   // One card per lane, each leading with connect; the paste form is tucked away.
   assert.ok(html.includes('Connect Codex'), 'the lane card offers connecting');
   assert.ok(html.includes('Use an OpenAI API key instead'), 'pasting is the fallback, behind a disclosure');
@@ -87,7 +87,7 @@ test('render: connecting a lane is the primary action, pasting is not', async ()
 });
 
 test('render: the connections cards read in one order, with nothing stranded in an empty row', async () => {
-  const html = await renderConsole('conn', ctx({ claude: true, codex: true }) as never);
+  const html = await renderConsole('conn', (await ctx({ claude: true, codex: true })) as never);
   // The page is two column stacks rather than rows of cards, so a short card is
   // followed straight away by the next one. Collapsed to a single column that
   // has to stay the order the settings are worked through.
@@ -116,7 +116,7 @@ async function consoleScripts(html: string): Promise<number> {
 }
 
 test('render: a dropdown is still a real select, and the styled one ships once a page', async () => {
-  const html = await renderConsole('conn', ctx({ claude: true, codex: false }) as never);
+  const html = await renderConsole('conn', (await ctx({ claude: true, codex: false })) as never);
   // Named, id'd and posted exactly as before: with JavaScript off the form is
   // unchanged, and the enhancement is one page-level script, not one per menu.
   const selects = (html.match(/<select\b[^>]*\bname="/g) ?? []).length;
@@ -127,7 +127,7 @@ test('render: a dropdown is still a real select, and the styled one ships once a
 });
 
 test('render: the repository modal keeps its named selects and ships the same one script', async () => {
-  const html = await renderConsole('repos', ctx({ claude: true, codex: true }) as never);
+  const html = await renderConsole('repos', (await ctx({ claude: true, codex: true })) as never);
   for (const name of ['lane', 'model', 'codexModel', 'autoBuild', 'effort']) {
     assert.match(html, new RegExp(`<select name="${name}"`), `the modal still posts ${name}`);
   }
@@ -135,7 +135,7 @@ test('render: the repository modal keeps its named selects and ships the same on
 });
 
 test('render: the console draws its own checkboxes, and the controls that draw their own out-rank it', async () => {
-  const css = (await linkedAsset(await renderConsole('repos', ctx({ claude: true, codex: true }) as never), 'css')).body;
+  const css = (await linkedAsset(await renderConsole('repos', (await ctx({ claude: true, codex: true })) as never), 'css')).body;
   // The native control is painted by the OS and ignores the palette, so a stark
   // white system square sat in every dark repository row until this rule.
   assert.match(css, /input\[type="checkbox"\]\{[^}]*appearance:none/);
@@ -148,7 +148,7 @@ test('render: the console draws its own checkboxes, and the controls that draw t
 });
 
 test('repositories: the run env field keeps one variable per line', async () => {
-  const html = await renderConsole('repos', ctx({ claude: true, codex: false }, 'http://x/app/repositories') as never);
+  const html = await renderConsole('repos', (await ctx({ claude: true, codex: false }, 'http://x/app/repositories')) as never);
   assert.match(html, /<textarea[^>]*\bid="f_env"/, 'the env field is a multi-line textarea');
   assert.doesNotMatch(html, /<input[^>]*\bid="f_env"/, 'a single-line input would merge the variables');
 });

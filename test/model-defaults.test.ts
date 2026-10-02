@@ -22,13 +22,13 @@ const CLAUDE = [
   { id: 'claude-sonnet-5', name: 'sonnet-5' },
 ];
 
-function account(o: { lane?: 'claude' | 'codex'; lanes?: { claude: boolean; codex: boolean } } = {}): {
+async function account(o: { lane?: 'claude' | 'codex'; lanes?: { claude: boolean; codex: boolean } } = {}): Promise<{
   tenant: TenantStore;
   deps: DashboardDeps;
-} {
+}> {
   const tenant = new TenantStore('test-session-secret');
-  tenant.ensureAccount('alice');
-  if (o.lane) tenant.setDefaultLane('alice', o.lane);
+  await tenant.ensureAccount('alice');
+  if (o.lane) await tenant.setDefaultLane('alice', o.lane);
   const deps = makeDeps(tenant, { install: { installed: true, repos: ['alice/api'], detail: '' } });
   deps.listModels = async () => CLAUDE;
   deps.listCodexModels = async () => [];
@@ -64,7 +64,7 @@ function shown(html: string, id: string): boolean {
 }
 
 test('repositories: a codex account is offered the codex catalog, not a Claude one it would never use', async () => {
-  const { deps } = account({ lane: 'codex' });
+  const { deps } = await account({ lane: 'codex' });
   const card = defaultsCard(await page(deps, '/app/repositories'));
 
   assert.equal(shown(card, 'acct-codexmodelw'), true, 'the codex catalog is what is on offer');
@@ -75,7 +75,7 @@ test('repositories: a codex account is offered the codex catalog, not a Claude o
 });
 
 test('repositories: a claude account is offered the Claude catalog and no codex effort', async () => {
-  const { deps } = account({ lane: 'claude' });
+  const { deps } = await account({ lane: 'claude' });
   const card = defaultsCard(await page(deps, '/app/repositories'));
 
   assert.equal(shown(card, 'acct-modelw'), true);
@@ -85,7 +85,7 @@ test('repositories: a claude account is offered the Claude catalog and no codex 
 });
 
 test('repositories: a lane with no credential is offered but cannot be chosen', async () => {
-  const { deps } = account({ lane: 'claude', lanes: { claude: true, codex: false } });
+  const { deps } = await account({ lane: 'claude', lanes: { claude: true, codex: false } });
   const card = defaultsCard(await page(deps, '/app/repositories'));
 
   assert.match(card, /<option value="codex"[^>]*disabled[^>]*>Codex \(OpenAI\) - not connected</);
@@ -93,7 +93,7 @@ test('repositories: a lane with no credential is offered but cannot be chosen', 
 });
 
 test('repositories: the card and the Connections one offer the same setting', async () => {
-  const { deps } = account({ lane: 'codex' });
+  const { deps } = await account({ lane: 'codex' });
   /** The fields the account-defaults form posts, in order. */
   const posted = (html: string): string[] => {
     const form = /<form method="POST" action="\/app\/api\/lane"[\s\S]*?<\/form>/.exec(html);
@@ -109,7 +109,7 @@ test('repositories: the card and the Connections one offer the same setting', as
 });
 
 test('saving the defaults writes all four fields and comes back to the page it was posted from', async () => {
-  const { tenant, deps } = account({ lane: 'claude' });
+  const { tenant, deps } = await account({ lane: 'claude' });
 
   const fromRepos = await save(
     deps,
@@ -133,15 +133,15 @@ test('saving the defaults writes all four fields and comes back to the page it w
 });
 
 test('saving the defaults refuses to be redirected off the console', async () => {
-  const { deps } = account();
+  const { deps } = await account();
   const away = await save(deps, 'to=https%3A%2F%2Fevil.example%2Fx&defaultLane=claude');
   assert.equal(away.location, '/app/connections?lane=ok', 'an off-app return lands on the default page');
 });
 
 test('a saved model the catalog no longer lists still shows, rather than reading as another choice', async () => {
-  const { tenant, deps } = account({ lane: 'claude' });
-  tenant.setAccountModel('alice', 'claude-opus-4-6'); // retired since it was chosen
-  tenant.setRepoSettings('alice/api', { accountLogin: 'alice', model: 'claude-haiku-4-1' });
+  const { tenant, deps } = await account({ lane: 'claude' });
+  await tenant.setAccountModel('alice', 'claude-opus-4-6'); // retired since it was chosen
+  await tenant.setRepoSettings('alice/api', { accountLogin: 'alice', model: 'claude-haiku-4-1' });
 
   const html = await page(deps, '/app/repositories');
   const card = defaultsCard(html);

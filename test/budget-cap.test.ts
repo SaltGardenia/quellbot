@@ -19,9 +19,9 @@ import { fakeReq, fakeRes, fakeData, makeDeps } from './dashboard-harness.ts';
 const LOGIN = 'octocat';
 const DEFAULTS = { monthlyCapCents: 2000, maxModelCallsPerRun: 40 };
 
-function account(): { tenant: TenantStore; deps: DashboardDeps } {
+async function account(): Promise<{ tenant: TenantStore; deps: DashboardDeps }> {
   const tenant = new TenantStore('test-session-secret');
-  tenant.ensureAccount(LOGIN);
+  await tenant.ensureAccount(LOGIN);
   const deps = makeDeps(tenant, { install: { installed: true, repos: ['octocat/api'], detail: '' } });
   return { tenant, deps };
 }
@@ -40,7 +40,7 @@ async function post(deps: DashboardDeps, path: string, body: string): Promise<nu
 }
 
 test('usage offers one cap to set, and it is the monthly one', async () => {
-  const { deps } = account();
+  const { deps } = await account();
   const html = await page(deps, '/app/usage');
   // Exactly one cap is editable, and it is the monthly one. The per-run field
   // that used to sit beside it is gone from the form, not merely hidden.
@@ -49,7 +49,7 @@ test('usage offers one cap to set, and it is the monthly one', async () => {
 });
 
 test('saving the budget records the monthly cap and nothing else', async () => {
-  const { tenant, deps } = account();
+  const { tenant, deps } = await account();
   // A per-run figure posted by hand (an old bookmark, a curl) must not become a
   // setting again just because the name is still in someone's muscle memory.
   assert.equal(await post(deps, '/app/api/budget', 'monthlyCap=50.00&perRunCap=9.00'), 302);
@@ -57,7 +57,7 @@ test('saving the budget records the monthly cap and nothing else', async () => {
 });
 
 test('a repository cannot be given a per-run budget', async () => {
-  const { deps } = account();
+  const { deps } = await account();
   const before = await page(deps, '/app/repositories');
   assert.doesNotMatch(before, /name="budgetCents"/, 'the Configure modal offers no per-run budget');
 
@@ -82,7 +82,7 @@ test('a run still shows what it cost, with no cap beside it', async () => {
     },
   ];
   const detail: RunDetail = { ...rows[0]!, events: [], policyVerdict: {}, report: null, baseBranch: 'main', branchName: 'b' };
-  const { deps } = account();
+  const { deps } = await account();
   deps.data = { ...fakeData(rows), run: async () => detail };
 
   const feed = await page(deps, '/app/runs');

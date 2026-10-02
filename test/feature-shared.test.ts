@@ -31,27 +31,27 @@ test('activity cost: the CLI cost wins, rounds up, and never over-counts a float
   assert.equal(activityCostCents({ model: 'x' }), 0);
 });
 
-test('preamble: resolves the target, keeps the repo name, and honours the switches', () => {
+test('preamble: resolves the target, keeps the repo name, and honours the switches', async () => {
   const w = featureWorld();
   const payload = { repository: REPO, installation: INSTALLATION };
 
-  const t = webhookTarget(w.deps, payload, 3, { remember: true });
+  const t = await webhookTarget(w.deps, payload, 3, { remember: true });
   assert.equal(t?.repoFullName, 'acme/app');
   assert.equal(t?.accountLogin, 'acme');
   assert.equal(t?.subject, 3);
   assert.equal(w.deps.repoNames.get('100'), 'acme/app');
 
-  assert.equal(webhookTarget(w.deps, payload, undefined), null, 'no subject');
-  assert.equal(webhookTarget(w.deps, { repository: REPO }, 3), null, 'no installation');
-  assert.equal(webhookTarget(w.deps, payload, 3, { enabled: () => false }), null, 'feature off');
-  w.tenant.setRepoSettings('acme/app', { enabled: false });
-  assert.equal(webhookTarget(w.deps, payload, 3), null, 'repo off');
+  assert.equal(await webhookTarget(w.deps, payload, undefined), null, 'no subject');
+  assert.equal(await webhookTarget(w.deps, { repository: REPO }, 3), null, 'no installation');
+  assert.equal(await webhookTarget(w.deps, payload, 3, { enabled: () => false }), null, 'feature off');
+  await w.tenant.setRepoSettings('acme/app', { enabled: false });
+  assert.equal(await webhookTarget(w.deps, payload, 3), null, 'repo off');
 });
 
-test('preamble: settings belong to the account the App is installed on, whoever was linked before', () => {
+test('preamble: settings belong to the account the App is installed on, whoever was linked before', async () => {
   const w = featureWorld();
-  w.tenant.linkInstallation(INSTALLATION.id, 'someone-who-signed-in');
-  assert.equal(webhookTarget(w.deps, { repository: REPO, installation: INSTALLATION }, 3)?.accountLogin, 'acme');
+  await w.tenant.linkInstallation(INSTALLATION.id, 'someone-who-signed-in');
+  assert.equal((await webhookTarget(w.deps, { repository: REPO, installation: INSTALLATION }, 3))?.accountLogin, 'acme');
   assert.equal(w.tenant.accountForInstallation(INSTALLATION.id), 'acme', 'the installation now points at its owner');
 });
 

@@ -436,14 +436,14 @@ test('month spend follows finished_at, so the console and the budget cap agree',
   assert.equal(august.runs, 1);
 });
 
-test('ownership: an installation resolves to its account whatever the casing', () => {
+test('ownership: an installation resolves to its account whatever the casing', async () => {
   // Both write paths lowercase today, so this is the belt to that braces: the
   // check ownedBy used to do was case-insensitive on BOTH sides, and losing
   // that would empty an account's entire scope rather than fail loudly.
   const tenant = new TenantStore(SECRET);
-  tenant.linkInstallation(11, 'Alice');
-  tenant.linkInstallation(12, 'ALICE');
-  tenant.linkInstallation(13, 'bob');
+  await tenant.linkInstallation(11, 'Alice');
+  await tenant.linkInstallation(12, 'ALICE');
+  await tenant.linkInstallation(13, 'bob');
 
   assert.deepEqual(tenant.installationsForAccount('alice').sort(), [11, 12]);
   assert.deepEqual(tenant.installationsForAccount('ALICE').sort(), [11, 12]);

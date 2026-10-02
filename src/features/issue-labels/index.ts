@@ -26,7 +26,7 @@ export function createIssueLabelsFeature(deps: FeatureDeps): IssueLabelsFeature 
   const recordActivity = activityRecorder(deps.activity);
 
   async function label(payload: WebhookPayload): Promise<void> {
-    const t = webhookTarget(deps, payload, payload.issue?.number, { enabled: (tn, account) => tn.labelingEnabled(account) });
+    const t = await webhookTarget(deps, payload, payload.issue?.number, { enabled: (tn, account) => tn.labelingEnabled(account) });
     if (!t) return;
     const { owner, repo, repoFullName, installationId, accountLogin, subject: issueNumber } = t;
     try {

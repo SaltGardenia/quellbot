@@ -29,7 +29,8 @@ export interface FlyTarget {
 /**
  * Verify a credential against its provider and store it. Returns the verifier's
  * verdict; the caller decides how to report it. Nothing is stored unless the
- * provider accepted the credential.
+ * provider accepted the credential, and a credential the store could not keep
+ * rejects rather than reporting success.
  */
 export async function connectCredential(
   tenant: TenantStore,
@@ -43,14 +44,14 @@ export async function connectCredential(
   if (kind === 'codex_chatgpt' || kind === 'codex_api_key') {
     const k = kind === 'codex_chatgpt' ? 'chatgpt_token' : 'openai_api_key';
     const v = await verifyCodexCredential(k, secret);
-    if (v.ok) tenant.setCodexCredential(login, k, secret);
+    if (v.ok) await tenant.setCodexCredential(login, k, secret);
     return v;
   }
 
   if (kind === 'claude_oauth' || kind === 'claude_api_key') {
     const k = kind === 'claude_oauth' ? 'claude_oauth_token' : 'anthropic_api_key';
     const v = await verifyClaudeCredential(k, secret);
-    if (v.ok) tenant.setAccountCredential(login, k, secret);
+    if (v.ok) await tenant.setAccountCredential(login, k, secret);
     return v;
   }
 
@@ -58,6 +59,6 @@ export async function connectCredential(
   const image = fly.image?.trim() || fly.defaultImage?.trim() || '';
   if (!image) return { ok: false, detail: 'This deployment has no sandbox image configured.' };
   const v = await verifyFly(secret, app);
-  if (v.ok) tenant.setAccountFly(login, secret, app, image);
+  if (v.ok) await tenant.setAccountFly(login, secret, app, image);
   return v;
 }

@@ -101,15 +101,15 @@ test('codex-oauth: invalid_grant is permanent, 5xx and timeouts are not', async 
 
 // --- the orchestration layer (store + mutex + CAS + latch) ---
 
-function storeWith(secret: string, kind = 'chatgpt_token'): TenantStore {
+async function storeWith(secret: string, kind = 'chatgpt_token'): Promise<TenantStore> {
   const t = new TenantStore('test-key');
-  t.setCodexCredential('acme', kind, secret);
+  await t.setCodexCredential('acme', kind, secret);
   return t;
 }
 
 test('codex-refresh: an API key passes straight through (never rotates)', async () => {
   _resetInFlight();
-  const t = storeWith('sk-openai-key', 'openai_api_key');
+  const t = await storeWith('sk-openai-key', 'openai_api_key');
   const called = stubFetch(() => ({ status: 200, body: '{}' }));
   const r = await resolveFreshCodexCredential(t, 'acme', { fetchImpl: called.impl, now: () => NOW, log: () => {} });
   assert.equal(r.status, 'ok');
@@ -118,7 +118,7 @@ test('codex-refresh: an API key passes straight through (never rotates)', async 
 
 test('codex-refresh: a refreshed chain is persisted for the NEXT run (the core bug)', async () => {
   _resetInFlight();
-  const t = storeWith(authWith(Math.floor(NOW / 1000) + 60));
+  const t = await storeWith(authWith(Math.floor(NOW / 1000) + 60));
   const { impl } = stubFetch(() => ({
     status: 200,
     body: JSON.stringify({ access_token: jwt({ exp: Math.floor(NOW / 1000) + 3600 }), refresh_token: 'r2' }),
@@ -132,7 +132,7 @@ test('codex-refresh: a refreshed chain is persisted for the NEXT run (the core b
 
 test('codex-refresh: concurrent dispatches spend exactly one refresh', async () => {
   _resetInFlight();
-  const t = storeWith(authWith(Math.floor(NOW / 1000) + 60));
+  const t = await storeWith(authWith(Math.floor(NOW / 1000) + 60));
   const { impl, calls } = stubFetch(() => ({ status: 200, body: JSON.stringify({ access_token: 'a2', refresh_token: 'r2' }) }));
   const results = await Promise.all([
     resolveFreshCodexCredential(t, 'acme', { fetchImpl: impl, now: () => NOW, log: () => {} }),
@@ -145,7 +145,7 @@ test('codex-refresh: concurrent dispatches spend exactly one refresh', async () 
 
 test('codex-refresh: invalid_grant latches, and later runs make no provider calls', async () => {
   _resetInFlight();
-  const t = storeWith(authWith(Math.floor(NOW / 1000) + 60));
+  const t = await storeWith(authWith(Math.floor(NOW / 1000) + 60));
   const first = stubFetch(() => ({ status: 400, body: '{"error":"invalid_grant"}' }));
   const r1 = await resolveFreshCodexCredential(t, 'acme', { fetchImpl: first.impl, now: () => NOW, log: () => {} });
   assert.equal(r1.status, 'rejected');
@@ -160,12 +160,12 @@ test('codex-refresh: invalid_grant latches, and later runs make no provider call
 
 test('codex-refresh: reconnecting clears the rejection latch', async () => {
   _resetInFlight();
-  const t = storeWith(authWith(Math.floor(NOW / 1000) + 60));
+  const t = await storeWith(authWith(Math.floor(NOW / 1000) + 60));
   const bad = stubFetch(() => ({ status: 400, body: '{"error":"invalid_grant"}' }));
   await resolveFreshCodexCredential(t, 'acme', { fetchImpl: bad.impl, now: () => NOW, log: () => {} });
   assert.ok(t.codexRejectedAt('acme'));
 
-  t.setCodexCredential('acme', 'chatgpt_token', authWith(Math.floor(NOW / 1000) + 3600));
+  await t.setCodexCredential('acme', 'chatgpt_token', authWith(Math.floor(NOW / 1000) + 3600));
   assert.equal(t.codexRejectedAt('acme'), null);
   _resetInFlight();
   const ok = await resolveFreshCodexCredential(t, 'acme', { now: () => NOW, log: () => {} });
@@ -174,19 +174,19 @@ test('codex-refresh: reconnecting clears the rejection latch', async () => {
 
 test('codex-refresh: a provider outage keeps the run alive on the current chain', async () => {
   _resetInFlight();
-  const t = storeWith(authWith(Math.floor(NOW / 1000) + 60));
+  const t = await storeWith(authWith(Math.floor(NOW / 1000) + 60));
   const { impl } = stubFetch(() => ({ status: 500, body: 'boom' }));
   const r = await resolveFreshCodexCredential(t, 'acme', { fetchImpl: impl, now: () => NOW, log: () => {} });
   assert.equal(r.status, 'ok'); // degraded, not blocked
   assert.equal(t.codexRejectedAt('acme'), null); // and never latched
 });
 
-test('codex-refresh: CAS refuses to clobber a chain that changed underneath', () => {
-  const t = storeWith(authWith(Math.floor(NOW / 1000) + 60));
+test('codex-refresh: CAS refuses to clobber a chain that changed underneath', async () => {
+  const t = await storeWith(authWith(Math.floor(NOW / 1000) + 60));
   const original = t.resolveCodexCredential('acme')!.secret;
-  t.setCodexCredential('acme', 'chatgpt_token', authWith(Math.floor(NOW / 1000) + 7200, 'r-newer'));
+  await t.setCodexCredential('acme', 'chatgpt_token', authWith(Math.floor(NOW / 1000) + 7200, 'r-newer'));
   // A late writer holding the ORIGINAL secret must lose.
-  assert.equal(t.updateCodexSecretIfUnchanged('acme', original, authWith(1, 'r-stale')), false);
+  assert.equal(await t.updateCodexSecretIfUnchanged('acme', original, authWith(1, 'r-stale')), false);
   assert.equal(parseCodexAuth(t.resolveCodexCredential('acme')!.secret)!.tokens?.refresh_token, 'r-newer');
 });
 
@@ -195,7 +195,7 @@ test('codex-refresh: an unusable stored chain fails once with guidance, not N do
   // What a user actually ends up with after pasting a raw token instead of the
   // whole auth.json. Previously this passed through and every review batch
   // retried the same doomed login, surfacing as "model unreachable".
-  const t = storeWith('sk-ant-oat01-not-an-auth-json');
+  const t = await storeWith('sk-ant-oat01-not-an-auth-json');
   const called = stubFetch(() => ({ status: 200, body: '{}' }));
   const r = await resolveFreshCodexCredential(t, 'acme', { fetchImpl: called.impl, now: () => NOW, log: () => {} });
   assert.equal(r.status, 'rejected');
@@ -206,7 +206,7 @@ test('codex-refresh: an unusable stored chain fails once with guidance, not N do
 
 test('codex-refresh: a chain missing refresh_token is rejected rather than half-used', async () => {
   _resetInFlight();
-  const t = storeWith(authWith(Math.floor(NOW / 1000) + 60, null)); // no refresh_token
+  const t = await storeWith(authWith(Math.floor(NOW / 1000) + 60, null)); // no refresh_token
   const r = await resolveFreshCodexCredential(t, 'acme', { now: () => NOW, log: () => {} });
   // codex itself refuses to load a chain without the full token set, so we must
   // not hand it one and call it success.
@@ -244,8 +244,8 @@ const chain = (accessExp: number): string =>
   });
 
 test('test connection: a chain due for refresh is refreshed with OpenAI and the rotation is stored', async () => {
-  const t = withAccount('acme');
-  t.setCodexCredential('acme', 'chatgpt_token', chain(nowSec() - 60));
+  const t = await withAccount('acme');
+  await t.setCodexCredential('acme', 'chatgpt_token', chain(nowSec() - 60));
   const { result, calls } = await testConnection(t, {
     status: 200,
     body: JSON.stringify({ access_token: jwt({ exp: nowSec() + 3600 }), refresh_token: 'r2' }),
@@ -257,8 +257,8 @@ test('test connection: a chain due for refresh is refreshed with OpenAI and the 
 });
 
 test('test connection: a lapsed id_token with a live access token is current, not expired', async () => {
-  const t = withAccount('acme');
-  t.setCodexCredential('acme', 'chatgpt_token', chain(nowSec() + 3600));
+  const t = await withAccount('acme');
+  await t.setCodexCredential('acme', 'chatgpt_token', chain(nowSec() + 3600));
   const { result, calls } = await testConnection(t, { status: 500, body: '' });
   assert.equal(calls.length, 0, 'no refresh is spent while the access token is valid');
   assert.equal(result.ok, true);
@@ -266,8 +266,8 @@ test('test connection: a lapsed id_token with a live access token is current, no
 });
 
 test('test connection: a refresh token OpenAI rejects says to run the connect command again', async () => {
-  const t = withAccount('acme');
-  t.setCodexCredential('acme', 'chatgpt_token', chain(nowSec() - 60));
+  const t = await withAccount('acme');
+  await t.setCodexCredential('acme', 'chatgpt_token', chain(nowSec() - 60));
   const { result } = await testConnection(t, { status: 400, body: '{"error":"invalid_grant"}' });
   assert.equal(result.ok, false);
   assert.match(result.detail, /connect command/);

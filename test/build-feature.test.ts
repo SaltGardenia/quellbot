@@ -89,7 +89,7 @@ test('build: with auto-build off, a slug trigger posts the plan and waits for /b
   const github = maintainerRepo();
   const runners = new ScriptedRunners(() => ({ text: 'The plan.' }));
   const w = featureWorld({ github, runners });
-  w.tenant.setRepoSettings('acme/app', { autoBuild: false });
+  await w.tenant.setRepoSettings('acme/app', { autoBuild: false });
 
   await createBuildFeature(w.deps).handleTrigger('issues', 'slug_pattern', null, slugPayload());
   await settle();

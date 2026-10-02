@@ -289,9 +289,9 @@ function settings(e: FakeDockerEngine, over: Partial<DockerRunnerSettings> = {})
   return { ...readDockerSettings({}), host: `unix://${e.socketPath}`, image: IMAGE, ...over };
 }
 
-test('docker: RUNNER_BACKEND=docker runs every account on the host, whatever Fly is connected', () => {
+test('docker: RUNNER_BACKEND=docker runs every account on the host, whatever Fly is connected', async () => {
   const tenant = new TenantStore('k');
-  tenant.setAccountFly('acme', 'fly-token', 'fly-app', 'fly-img');
+  await tenant.setAccountFly('acme', 'fly-token', 'fly-app', 'fly-img');
   const base = {
     tenant,
     deploymentFly: {},

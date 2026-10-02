@@ -89,7 +89,7 @@ test("review: stays off for quellbot's own pull requests and for a disabled repo
   const feature = createReviewFeature(w.deps);
 
   await feature.review(prPayload({ pull_request: { number: 3, head: { ref: 'quellbot/issue-7' } } }));
-  w.tenant.setRepoSettings('acme/app', { enabled: false });
+  await w.tenant.setRepoSettings('acme/app', { enabled: false });
   await feature.review(prPayload());
 
   assert.equal(runners.prompts.length, 0);

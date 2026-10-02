@@ -164,7 +164,7 @@ test('crypto: encryptSecret round-trips and rejects tampering', () => {
   assert.equal(decryptSecret(enc.slice(0, -4) + 'AAAA', key), null);
 });
 
-test('tenant: credential resolution order (repo > account > deployment)', () => {
+test('tenant: credential resolution order (repo > account > deployment)', async () => {
   const t = new TenantStore('k');
   const deployment = credentialFromSecret('DEPLOY', 'anthropic_api_key');
 
@@ -172,14 +172,14 @@ test('tenant: credential resolution order (repo > account > deployment)', () => 
   assert.equal(resolveRunCredential(t, deployment, 'acme', 'acme/api')?.source, 'deployment');
 
   // account credential wins over deployment
-  t.setAccountCredential('acme', 'claude_oauth_token', 'ACCOUNT');
+  await t.setAccountCredential('acme', 'claude_oauth_token', 'ACCOUNT');
   let r = resolveRunCredential(t, deployment, 'acme', 'acme/api');
   assert.equal(r?.source, 'account');
   assert.equal(r?.provider.secret(), 'ACCOUNT');
   assert.equal(r?.provider.kind(), 'claude_oauth_token');
 
   // repo override wins over account
-  t.setRepoCredential('acme/api', 'anthropic_api_key', 'REPO');
+  await t.setRepoCredential('acme/api', 'anthropic_api_key', 'REPO');
   r = resolveRunCredential(t, deployment, 'acme', 'acme/api');
   assert.equal(r?.source, 'repo');
   assert.equal(r?.provider.secret(), 'REPO');
@@ -192,33 +192,33 @@ test('tenant: no credential anywhere and no deployment default -> null', () => {
   assert.equal(resolveRunCredential(t, none, 'acme', 'acme/api'), null);
 });
 
-test('tenant: account Fly connection resolves and round-trips', () => {
+test('tenant: account Fly connection resolves and round-trips', async () => {
   const t = new TenantStore('k');
   assert.equal(t.resolveFly('acme', 'acme/api'), null);
-  t.setAccountFly('acme', 'fm2_ACCOUNT', 'acme-sandbox', 'registry.fly.io/acme-sandbox:latest');
+  await t.setAccountFly('acme', 'fm2_ACCOUNT', 'acme-sandbox', 'registry.fly.io/acme-sandbox:latest');
   const r = t.resolveFly('acme', 'acme/api');
   assert.equal(r?.apiToken, 'fm2_ACCOUNT');
   assert.equal(r?.app, 'acme-sandbox');
   assert.equal(r?.image, 'registry.fly.io/acme-sandbox:latest');
   assert.equal(t.accountFlyInfo('acme')?.lastFour, '…OUNT');
-  t.clearAccountFly('acme');
+  await t.clearAccountFly('acme');
   assert.equal(t.resolveFly('acme', 'acme/api'), null);
 });
 
-test('lanes: a model chosen for one lane is never handed to the other', () => {
+test('lanes: a model chosen for one lane is never handed to the other', async () => {
   const t = new TenantStore('k');
   // The exact trap: pick a Claude model, then switch the account to codex.
-  t.setAccountModel('acme', 'claude-opus-5');
-  t.setDefaultLane('acme', 'codex');
+  await t.setAccountModel('acme', 'claude-opus-5');
+  await t.setDefaultLane('acme', 'codex');
   assert.equal(t.resolveLaneModel('acme', 'acme/api', 'codex'), '', 'codex must not inherit a Claude id');
   assert.equal(t.resolveLaneModel('acme', 'acme/api', 'claude', 'fallback'), 'claude-opus-5');
 
   // Same at the repo level: a repo pinned to a Claude model, running on codex.
-  t.setRepoSettings('acme/api', { model: 'claude-sonnet-5', lane: 'codex' });
+  await t.setRepoSettings('acme/api', { model: 'claude-sonnet-5', lane: 'codex' });
   assert.equal(t.resolveLaneModel('acme', 'acme/api', 'codex'), '');
 
   // And each lane honours its own repo override.
-  t.setRepoSettings('acme/api', { codexModel: 'gpt-5.6-luna' });
+  await t.setRepoSettings('acme/api', { codexModel: 'gpt-5.6-luna' });
   assert.equal(t.resolveLaneModel('acme', 'acme/api', 'codex'), 'gpt-5.6-luna');
   assert.equal(t.resolveLaneModel('acme', 'acme/api', 'claude', 'fallback'), 'claude-sonnet-5');
 });

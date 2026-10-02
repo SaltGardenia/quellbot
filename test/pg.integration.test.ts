@@ -16,6 +16,7 @@ test('postgres: run lifecycle + run token + tenant persistence', opts, async () 
   const postgres = (await import('postgres')).default;
   const { PgRunStore, PgGatewayTokenStore } = await import('../src/adapters/postgres/stores.ts');
   const { TenantStore } = await import('../src/tenant/store.ts');
+  const { PgTenantRepository } = await import('../src/adapters/postgres/tenant.ts');
   const sql = postgres(URL!);
 
   try {
@@ -95,17 +96,12 @@ test('postgres: run lifecycle + run token + tenant persistence', opts, async () 
     assert.ok((counters['policy_blocks'] ?? 0) >= 1);
     assert.ok((await store.listRuns(200)).some((r) => r.id === runId));
 
-    // tenant persistence: write-through then hydrate a fresh store
+    // tenant persistence: a write is stored by the time it resolves, so a
+    // fresh store reads it straight back
     const acct = `acct-${uniq}`;
-    const t1 = new TenantStore('enc-key', sql);
-    t1.setAccountCredential(acct, 'claude_oauth_token', 'sk-ant-oat01-SECRETVALUE');
-    // wait for the fire-and-forget write-through to land
-    for (let i = 0; i < 50; i++) {
-      const rows = await sql`select 1 from account_credentials where account_login = ${acct}`;
-      if (rows.length) break;
-      await new Promise((r) => setTimeout(r, 40));
-    }
-    const t2 = new TenantStore('enc-key', sql);
+    const t1 = new TenantStore('enc-key', new PgTenantRepository(sql));
+    await t1.setAccountCredential(acct, 'claude_oauth_token', 'sk-ant-oat01-SECRETVALUE');
+    const t2 = new TenantStore('enc-key', new PgTenantRepository(sql));
     await t2.load();
     assert.equal(t2.accountCredentialInfo(acct)?.lastFour, '…ALUE');
     assert.equal(t2.resolveCredential(acct, 'x/y')?.secret, 'sk-ant-oat01-SECRETVALUE');
@@ -521,13 +517,10 @@ async function recorded(sql: Sql): Promise<number[]> {
   return (await sql`select version from schema_migrations order by version`).map((r) => Number(r['version']));
 }
 
-async function until(check: () => Promise<boolean>): Promise<void> {
-  for (let i = 0; i < 50 && !(await check()); i++) await new Promise((r) => setTimeout(r, 40));
-}
-
 test('postgres migrations: a fresh database gets the whole schema in one boot', opts, async () => {
   const { migrate } = await import('../src/db/migrate.ts');
   const { TenantStore } = await import('../src/tenant/store.ts');
+  const { PgTenantRepository } = await import('../src/adapters/postgres/tenant.ts');
   await inScratchSchema('fresh', async (sql, schema) => {
     assert.deepEqual(await migrate(sql), {
       applied: ['0001_initial', '0002_drop_hosted_account_state', '0003_drop_lifecycle_email_columns', '0004_installation_accounts'],
@@ -557,11 +550,10 @@ test('postgres migrations: a fresh database gets the whole schema in one boot', 
     );
 
     // The app's stores work against it straight away.
-    const t = new TenantStore('enc-key', sql);
+    const t = new TenantStore('enc-key', new PgTenantRepository(sql));
     await t.load();
-    t.setRepoSettings('o/r', { lane: 'codex', effort: 'high' });
-    await until(async () => (await sql`select 1 from repo_settings where repo_full_name = 'o/r'`).length > 0);
-    const t2 = new TenantStore('enc-key', sql);
+    await t.setRepoSettings('o/r', { lane: 'codex', effort: 'high' });
+    const t2 = new TenantStore('enc-key', new PgTenantRepository(sql));
     await t2.load();
     assert.equal(t2.getRepoSettings('o/r').lane, 'codex');
 
@@ -586,6 +578,7 @@ test('postgres migrations: two instances booting at once apply each migration ex
 test('postgres migrations: an instance already at 0002 drops the lifecycle email stamps and keeps its alert address', opts, async () => {
   const { migrate, runMigrations, loadMigrations, loadLegacyBaseline, pgMigrationClient } = await import('../src/db/migrate.ts');
   const { TenantStore } = await import('../src/tenant/store.ts');
+  const { PgTenantRepository } = await import('../src/adapters/postgres/tenant.ts');
   await inScratchSchema('at0002', async (sql, schema) => {
     // The release before this one: 0001 and 0002 applied, with the stamps set.
     const upTo2 = loadMigrations().filter((m) => m.version <= 2);
@@ -609,7 +602,7 @@ test('postgres migrations: an instance already at 0002 drops the lifecycle email
       'the alert mail throttle keeps its history',
     );
 
-    const t = new TenantStore('enc-key', sql);
+    const t = new TenantStore('enc-key', new PgTenantRepository(sql));
     await t.load();
     assert.equal(t.getAccount('alice')?.email, 'a@example.com', 'the store loads against the new shape');
   });
@@ -618,6 +611,7 @@ test('postgres migrations: an instance already at 0002 drops the lifecycle email
 test('postgres migrations: a database from the old schema.sql converges to the fresh shape and keeps its data', opts, async () => {
   const { migrate } = await import('../src/db/migrate.ts');
   const { TenantStore } = await import('../src/tenant/store.ts');
+  const { PgTenantRepository } = await import('../src/adapters/postgres/tenant.ts');
   let fresh: string[] = [];
   await inScratchSchema('ref', async (sql, schema) => {
     await migrate(sql);
@@ -712,7 +706,7 @@ test('postgres migrations: a database from the old schema.sql converges to the f
       assert.equal((await sql`select pr_state from runs where id = ${run!['id']}`)[0]!['pr_state'], 'open');
 
       // A single legacy slug became a one-entry list; an existing list won.
-      const t = new TenantStore('enc-key', sql);
+      const t = new TenantStore('enc-key', new PgTenantRepository(sql));
       await t.load();
       assert.deepEqual(t.getAccountTriggers('alice').slugs, ['quell:']);
       assert.deepEqual(t.getAccountTriggers('bob').slugs, ['build:']);
@@ -736,6 +730,7 @@ test('postgres migrations: a database from the old schema.sql converges to the f
 test('postgres migrations: per-login settings carry over to their installation accounts', opts, async () => {
   const { migrate, runMigrations, loadMigrations, loadLegacyBaseline, pgMigrationClient } = await import('../src/db/migrate.ts');
   const { TenantStore } = await import('../src/tenant/store.ts');
+  const { PgTenantRepository } = await import('../src/adapters/postgres/tenant.ts');
   const { encryptSecret } = await import('../src/shared/crypto.ts');
   await inScratchSchema('instacct', async (sql) => {
     const upTo3 = loadMigrations().filter((m) => m.version <= 3);
@@ -790,7 +785,7 @@ test('postgres migrations: per-login settings carry over to their installation a
       ],
     );
 
-    const t = new TenantStore('enc-key', sql);
+    const t = new TenantStore('enc-key', new PgTenantRepository(sql));
     await t.load();
     // Each installation resolves to its own account, with its own settings.
     assert.equal(t.accountForInstallation(101), 'abdulmunimjemal');
@@ -848,4 +843,51 @@ test('postgres migrations: per-login settings carry over to their installation a
     );
     assert.deepEqual((await migrate(sql)).applied, [], 'a second boot is a no-op');
   });
+});
+
+/**
+ * The codex chain swap is the one write two instances race on: both hold the
+ * same rotating refresh token, both refresh, and only one result may be kept.
+ * The row lock makes the check and the write one step.
+ */
+test('postgres tenant: two instances swapping one codex chain, exactly one wins', opts, async () => {
+  const { migrate } = await import('../src/db/migrate.ts');
+  const { TenantStore } = await import('../src/tenant/store.ts');
+  const { PgTenantRepository } = await import('../src/adapters/postgres/tenant.ts');
+  await inScratchSchema('cas', async (sql) => {
+    await migrate(sql);
+    const a = new TenantStore('enc-key', new PgTenantRepository(sql));
+    await a.setCodexCredential('acme', 'chatgpt_token', 'chain-0');
+    await a.markCodexRejected('acme');
+    const b = new TenantStore('enc-key', new PgTenantRepository(sql));
+    await b.load();
+
+    for (let round = 0; round < 5; round++) {
+      const from = a.resolveCodexCredential('acme')!.secret;
+      assert.equal(b.resolveCodexCredential('acme')?.secret, from, 'both instances start from the same chain');
+      const [wonA, wonB] = await Promise.all([
+        a.updateCodexSecretIfUnchanged('acme', from, `a-${round}`),
+        b.updateCodexSecretIfUnchanged('acme', from, `b-${round}`),
+      ]);
+      assert.equal(Number(wonA) + Number(wonB), 1, `round ${round}: exactly one swap wins`);
+      const winner = wonA ? `a-${round}` : `b-${round}`;
+      const fresh = new TenantStore('enc-key', new PgTenantRepository(sql));
+      await fresh.load();
+      assert.equal(fresh.resolveCodexCredential('acme')?.secret, winner, 'the database holds the winner');
+      assert.equal(fresh.codexRejectedAt('acme'), null, 'a stored refresh clears the rejection latch');
+      assert.equal(a.resolveCodexCredential('acme')?.secret, winner);
+      assert.equal(b.resolveCodexCredential('acme')?.secret, winner, 'the loser reads the newer chain');
+    }
+  });
+});
+
+test('postgres tenant: a write the database refuses rejects instead of being lost', opts, async () => {
+  const postgres = (await import('postgres')).default;
+  const { TenantStore } = await import('../src/tenant/store.ts');
+  const { PgTenantRepository } = await import('../src/adapters/postgres/tenant.ts');
+  const sql = postgres(URL!, { onnotice: () => {} });
+  await sql.end();
+  const t = new TenantStore('enc-key', new PgTenantRepository(sql));
+  await assert.rejects(t.setAccountTriggers('acme', { slugOn: false, slugs: ['x:'], autoBuild: true, labelingOn: true }));
+  assert.equal(t.getAccountTriggers('acme').slugOn, true, 'the store did not adopt a change it could not keep');
 });

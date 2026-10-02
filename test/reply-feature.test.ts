@@ -66,7 +66,7 @@ test('reply: an account over its monthly cap is told so, and no model runs', asy
   const github = new FakeRepoGitHub();
   const runners = new ScriptedRunners(() => ({ text: 'never' }));
   const w = featureWorld({ github, runners, credential: new StaticCredential(true, 'anthropic_api_key') });
-  w.tenant.setBudget('acme', { monthlyCapCents: 10 });
+  await w.tenant.setBudget('acme', { monthlyCapCents: 10 });
   await w.activity.record({ account: 'acme', repo: 'acme/app', kind: 'review', ref: '1', costCents: 50, model: 'm', note: 'earlier' });
 
   await createReplyFeature(w.deps).replyInConversation(conversation);

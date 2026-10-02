@@ -3,6 +3,7 @@
  * and the Secure cookie flag follows the deployment's own URL.
  */
 import { test } from 'node:test';
+import type { DashboardDeps } from '../src/console/types.ts';
 import assert from 'node:assert/strict';
 import { handleDashboard } from '../src/console/router.ts';
 import { fakeReq, fakeRes, linkedAsset, makeDeps, withAccount } from './dashboard-harness.ts';
@@ -19,9 +20,9 @@ const PAGES = [
   '/app/alerts',
 ];
 
-async function get(path: string, login?: string, deps = makeDeps(withAccount('acme'))) {
+async function get(path: string, login?: string, deps?: DashboardDeps) {
   const res = fakeRes();
-  await handleDashboard(fakeReq('GET', path, login ? { login } : {}), res, deps);
+  await handleDashboard(fakeReq('GET', path, login ? { login } : {}), res, deps ?? makeDeps(await withAccount('acme')));
   return res;
 }
 
@@ -60,8 +61,8 @@ test('assets: pages carry no inline style block and no inline program', async ()
 });
 
 test('assets: a saved repository value cannot close the data block it rides in', async () => {
-  const tenant = withAccount('acme');
-  tenant.setRepoSettings('acme/api', { accountLogin: 'acme', env: { X: '</script><script>alert(1)</script>' } });
+  const tenant = await withAccount('acme');
+  await tenant.setRepoSettings('acme/api', { accountLogin: 'acme', env: { X: '</script><script>alert(1)</script>' } });
   const page = await get('/app/repositories', 'acme', makeDeps(tenant, { install: { installed: true, repos: ['acme/api'], detail: '' } }));
   const block = /<script type="application\/json" id="qb-repos">([\s\S]*?)<\/script>/.exec(page.body);
   assert.ok(block, 'the settings ride in a data block');
@@ -74,7 +75,7 @@ test('cookies: Secure follows the deployment URL, with no setting to forget', as
     ['https://q.example', true],
     ['http://localhost', false],
   ] as const) {
-    const deps = makeDeps(withAccount('acme'));
+    const deps = makeDeps(await withAccount('acme'));
     deps.publicUrl = publicUrl;
     const res = await get('/auth/logout', undefined, deps);
     assert.equal(String(res.headers['set-cookie']).includes('; Secure'), secure, publicUrl);

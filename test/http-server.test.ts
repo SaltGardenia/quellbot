@@ -17,16 +17,18 @@ import { RunnerTaskRegistry } from '../src/adapters/runner/task-registry.ts';
 import { CodexWritebackSlots } from '../src/server/codex-writeback.ts';
 import { MemoryRunStore } from '../src/adapters/memory/store.ts';
 import { TenantStore } from '../src/tenant/store.ts';
+import { MemoryTenantRepository } from '../src/adapters/memory/tenant.ts';
 import type { WebhookWork } from '../src/webhooks/route.ts';
 import { FixedClock } from './helpers.ts';
 
 const SECRET = 'whsec';
 const sign = (body: string): string => 'sha256=' + createHmac('sha256', SECRET).update(body).digest('hex');
 
-async function world(publicUrl = 'http://localhost') {
+async function world(publicUrl = 'http://localhost', tenant = new TenantStore('k')) {
   const store = new MemoryRunStore(new FixedClock(new Date('2026-09-01T00:00:00Z')));
   const started: WebhookWork[] = [];
   const runnerTasks = new RunnerTaskRegistry();
+  const codexWriteback = new CodexWritebackSlots();
   const rateLimited = rateGuard();
   const server: Server = createHttpServer({
     publicUrl,
@@ -42,8 +44,8 @@ async function world(publicUrl = 'http://localhost') {
       }),
       ...runnerCallbackRoutes({
         runnerTasks,
-        codexWriteback: new CodexWritebackSlots(),
-        tenant: new TenantStore('k'),
+        codexWriteback,
+        tenant,
         rateLimited,
         log: () => {},
       }),
@@ -51,7 +53,7 @@ async function world(publicUrl = 'http://localhost') {
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return { server, base, store, started, runnerTasks };
+  return { server, base, store, started, runnerTasks, codexWriteback };
 }
 
 function deliver(base: string, body: string, headers: Record<string, string>) {
@@ -119,6 +121,33 @@ test('http: a delivery for an account this instance does not serve starts nothin
     assert.equal(res.status, 202);
     assert.deepEqual(await res.json(), { status: 'ignored_owner' });
     assert.equal(w.started.length, 0);
+  } finally {
+    w.server.close();
+  }
+});
+
+test('http: a rotated chain the store cannot keep is refused, and the run may send it again', async () => {
+  const repo = new MemoryTenantRepository();
+  const tenant = new TenantStore('k', repo);
+  await tenant.setCodexCredential('acme', 'chatgpt_token', 'chain-0');
+  const w = await world('http://localhost', tenant);
+  try {
+    const { id, token } = w.codexWriteback.create('acme', 'chain-0');
+    const body = JSON.stringify({ codexAuth: { id_token: 'i', access_token: 'a', refresh_token: 'r' } });
+    const send = () => fetch(`${w.base}/runner/codex-auth/${id}?token=${token}`, { method: 'POST', body });
+
+    const swap = repo.swapCodexCredential.bind(repo);
+    repo.swapCodexCredential = async () => {
+      throw new Error('connection refused');
+    };
+    const refused = await send();
+    assert.equal(refused.status, 503);
+    assert.equal(tenant.resolveCodexCredential('acme')?.secret, 'chain-0', 'nothing changed');
+
+    repo.swapCodexCredential = swap;
+    const stored = await send();
+    assert.deepEqual(await stored.json(), { ok: true, changed: true }, 'the slot was kept for the retry');
+    assert.match(tenant.resolveCodexCredential('acme')?.secret ?? '', /refresh_token/);
   } finally {
     w.server.close();
   }

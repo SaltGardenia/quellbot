@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { defaultEffort, defaultModel, defaultTier, effortLevels, knownModels, modelForTier } from '../src/lanes/model-catalog.ts';
 import { TenantStore } from '../src/tenant/store.ts';
 
-/** Run `fn` with some env vars set (or unset), then put them back. */
-function withEnv(vars: Record<string, string | undefined>, fn: () => void): void {
+/** Run `fn` with some env vars set (or unset), then put them back once it has finished. */
+async function withEnv(vars: Record<string, string | undefined>, fn: () => void | Promise<void>): Promise<void> {
   const saved = Object.fromEntries(Object.keys(vars).map((k) => [k, process.env[k]]));
   const apply = (v: Record<string, string | undefined>): void => {
     for (const [k, val] of Object.entries(v)) {
@@ -14,7 +14,7 @@ function withEnv(vars: Record<string, string | undefined>, fn: () => void): void
   };
   apply(vars);
   try {
-    fn();
+    await fn();
   } finally {
     apply(saved);
   }
@@ -69,35 +69,35 @@ test('catalog: callers get copies, so editing one cannot change the catalog', ()
   assert.notEqual(knownModels('codex')[1]?.id, 'changed');
 });
 
-test('precedence: repo beats account beats deployment beats the built-in default', () => {
-  withEnv({ ...NO_OVERRIDES, DEFAULT_MODEL_CODEX: 'gpt-deploy', DEFAULT_EFFORT_CODEX: 'high' }, () => {
+test('precedence: repo beats account beats deployment beats the built-in default', async () => {
+  await withEnv({ ...NO_OVERRIDES, DEFAULT_MODEL_CODEX: 'gpt-deploy', DEFAULT_EFFORT_CODEX: 'high' }, async () => {
     const t = new TenantStore('k');
     // Only the deployment says anything.
     assert.equal(t.resolveLaneModel('acme', 'acme/api', 'codex'), 'gpt-deploy');
     assert.equal(t.resolveCodexEffort('acme', 'acme/api'), 'high');
 
     // The account default beats the deployment.
-    t.ensureAccount('acme');
-    t.setCodexDefaults('acme', 'gpt-account', 'low');
+    await t.ensureAccount('acme');
+    await t.setCodexDefaults('acme', 'gpt-account', 'low');
     assert.equal(t.resolveLaneModel('acme', 'acme/api', 'codex'), 'gpt-account');
     assert.equal(t.resolveCodexEffort('acme', 'acme/api'), 'low');
 
     // The repository beats the account.
-    t.setRepoSettings('acme/api', { codexModel: 'gpt-repo', effort: 'xhigh' });
+    await t.setRepoSettings('acme/api', { codexModel: 'gpt-repo', effort: 'xhigh' });
     assert.equal(t.resolveLaneModel('acme', 'acme/api', 'codex'), 'gpt-repo');
     assert.equal(t.resolveCodexEffort('acme', 'acme/api'), 'xhigh');
   });
 
-  withEnv({ ...NO_OVERRIDES, DEFAULT_MODEL: 'claude-deploy' }, () => {
+  await withEnv({ ...NO_OVERRIDES, DEFAULT_MODEL: 'claude-deploy' }, async () => {
     const t = new TenantStore('k');
     assert.equal(t.resolveLaneModel('acme', 'acme/api', 'claude'), 'claude-deploy');
-    t.setAccountModel('acme', 'claude-account');
+    await t.setAccountModel('acme', 'claude-account');
     assert.equal(t.resolveLaneModel('acme', 'acme/api', 'claude'), 'claude-account');
-    t.setRepoSettings('acme/api', { model: 'claude-repo' });
+    await t.setRepoSettings('acme/api', { model: 'claude-repo' });
     assert.equal(t.resolveLaneModel('acme', 'acme/api', 'claude'), 'claude-repo');
   });
 
-  withEnv(NO_OVERRIDES, () => {
+  await withEnv(NO_OVERRIDES, () => {
     const t = new TenantStore('k');
     assert.equal(t.resolveLaneModel('acme', 'acme/api', 'claude'), modelForTier('sonnet'));
     assert.equal(t.resolveLaneModel('acme', 'acme/api', 'codex'), '');

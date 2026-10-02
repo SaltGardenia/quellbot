@@ -60,8 +60,8 @@ export function world(o: WorldOptions = {}): World {
 
 /** Give `login` an installation, and teach the console the repo's name. */
 export async function install(w: World, login: string, installationId: number, repos: Record<number, string>): Promise<void> {
-  w.tenant.ensureAccount(login);
-  w.tenant.linkInstallation(installationId, login);
+  await w.tenant.ensureAccount(login);
+  await w.tenant.linkInstallation(installationId, login);
   for (const [id, name] of Object.entries(repos)) {
     w.repoNames.set(id, name);
     await w.store.rememberRepoName(BigInt(id), name);

@@ -2,77 +2,33 @@
  * Installation accounts and their settings: model and runner credentials,
  * triggers, budgets and per-repository overrides. An installation account is
  * the GitHub user or organisation the App is installed on, keyed by its login
- * lowercased; everyone who may manage it shares the same settings. Reads are in memory; with a database every
- * write is mirrored to Postgres and `load()` hydrates the maps at boot.
- * Credentials are stored encrypted (AES-256-GCM); the plaintext exists only
- * transiently, in the runner a run is handed to.
+ * lowercased; everyone who may manage it shares the same settings.
+ *
+ * Rows live behind a TenantRepository (Postgres, or memory in tests and
+ * development). Reads are answered from a copy loaded at boot, so the many
+ * places that ask "which lane, which model, which runner" stay synchronous.
+ * Every write goes to the repository FIRST and is awaited: the copy only
+ * changes once the change is stored, and a failed write rejects to the
+ * caller instead of being logged and lost. Credentials are stored encrypted
+ * (AES-256-GCM); the plaintext exists only transiently, in the runner a run
+ * is handed to.
  */
-import { logger } from '../shared/log.ts';
-import type postgres from 'postgres';
 import { encryptSecret, decryptSecret } from '../shared/crypto.ts';
 import { defaultEffort, defaultModel } from '../lanes/model-catalog.ts';
 import type { CredentialKind } from '../domain/types.ts';
+import type {
+  Account,
+  AccountTriggers,
+  CodexCredential,
+  FlyConfig,
+  RepoSettings,
+  StoredCredential,
+  TenantRepository,
+} from '../ports/index.ts';
+import { MemoryTenantRepository } from '../adapters/memory/tenant.ts';
 
-const log = logger('tenant');
+export type { Account, AccountTriggers, FlyConfig, RepoSettings, StoredCredential, TriggerOverride } from '../ports/index.ts';
 
-type Sql = ReturnType<typeof postgres>;
-
-/**
- * Read a stored slug list. Persisted as JSON; anything unparseable or not a
- * list of non-empty strings reads as "not set" so the caller falls back to a
- * default rather than configuring a repo with garbage.
- */
-function parseSlugs(raw: string | null | undefined): string[] | null {
-  if (!raw) return null;
-  try {
-    const v: unknown = JSON.parse(raw);
-    if (!Array.isArray(v)) return null;
-    const out = v.filter((s): s is string => typeof s === 'string' && s.trim().length > 0);
-    return out.length ? out : null;
-  } catch {
-    return null;
-  }
-}
-
-export interface StoredCredential {
-  kind: CredentialKind;
-  ciphertext: string;
-  lastFour: string; // for display, e.g. "…AAAA"
-  updatedAt: Date;
-}
-
-/** A connected Fly.io account: the API token (encrypted) + which app/image
- * to launch sandbox machines in. Lets each tenant bring their own Fly. */
-export interface FlyConfig {
-  apiTokenCiphertext: string;
-  app: string;
-  image: string;
-  lastFour: string;
-}
-
-/** Per-repo trigger overrides. Blank fields inherit the account default. */
-export interface TriggerOverride {
-  /** Title/body openings that auto-start work on this repo. */
-  slugs?: string[];
-}
-
-/**
- * Per-account issue defaults.
- *
- * There is one trigger mechanism. A configured slug on
- * a NEW issue is the only thing that starts work on its own. `/build` is the
- * human's half of the loop, not a trigger, so it is not configurable.
- */
-export interface AccountTriggers {
-  /** Master switch for slug auto-triggering. */
-  slugOn: boolean;
-  /** The slugs that auto-start work. */
-  slugs: string[];
-  /** Implement the plan straight away. When false, the plan waits for a `/build` reply. */
-  autoBuild: boolean;
-  /** Apply triage labels when an issue opens. */
-  labelingOn: boolean;
-}
 export const DEFAULT_ACCOUNT_TRIGGERS: AccountTriggers = {
   slugOn: true,
   slugs: ['quell:', 'build:', 'fix:'],
@@ -80,215 +36,103 @@ export const DEFAULT_ACCOUNT_TRIGGERS: AccountTriggers = {
   labelingOn: true,
 };
 
-export interface RepoSettings {
-  modelTier?: 'sonnet' | 'opus';
-  /** Optional repo-level credential override (wins over the account's). */
-  credential?: StoredCredential;
-  /** Optional repo-level Fly override (wins over the account's). */
-  fly?: FlyConfig;
-  /** Arbitrary env the deployer wants injected for this repo's runs. */
-  env?: Record<string, string>;
-  /** Per-repo trigger overrides (blank fields inherit the defaults). */
-  trigger?: TriggerOverride;
-  /** Explicit CLAUDE model id for this repo (e.g. claude-opus-5). */
-  model?: string;
-  /** Explicit CODEX model id for this repo ('' = let codex pick). Separate from
-   * `model` because a model only means anything on its own lane: mixing them
-   * hands a Claude id to `codex -m`, which rejects it. */
-  codexModel?: string;
-  /** Which model lane this repo uses (overrides the account default lane). */
-  lane?: 'claude' | 'codex';
-  /** Reasoning effort for the codex lane (low|medium|high); ignored for claude. */
-  effort?: string;
-  /** The installation account the repository belongs to (its owner). */
-  accountLogin?: string;
-  /** Master on/off for this repo. Undefined or true = enabled. */
-  enabled?: boolean;
-  /** Repo-level auto-build override. Undefined inherits the account default. */
-  autoBuild?: boolean;
-}
-
-/** An installation account: the user or organisation the App is installed on. */
-export interface Account {
-  login: string;
-  createdAt: Date;
-  email?: string;
-  /** Account-wide default model id for the claude lane (applies to all repos). */
-  defaultModel?: string;
-  /** Which model lane the account uses by default (claude|codex). */
-  defaultLane?: 'claude' | 'codex';
-  /** Default model id for the codex lane (empty = codex's own default). */
-  codexModel?: string;
-  /** Default reasoning effort for the codex lane (low|medium|high). */
-  codexEffort?: string;
-  /** Review new PRs on the account's repos (default on). */
-  prReviewOn?: boolean;
-  /** Skip review + ask to split when additions exceed this (default 7000). */
-  prReviewMaxAdds?: number;
-  /** Triage failed CI runs on the account's repos (default on). */
-  ciTriageOn?: boolean;
-  /** Account monthly cap; null/undefined means use the deployment env default. */
-  monthlyCapCents?: number;
-  maxModelCallsPerRun?: number;
-}
-
 export class TenantStore {
   private readonly accounts = new Map<string, Account>();
   private readonly accountCred = new Map<string, StoredCredential>();
-  // Codex-lane credential, stored separately so the existing claude-lane table is untouched.
-  private readonly accountCodexCred = new Map<
-    string,
-    { kind: string; ciphertext: string; lastFour: string; refreshedAt?: Date; rejectedAt?: Date }
-  >();
+  // Codex-lane credential, kept apart from the claude-lane one.
+  private readonly accountCodexCred = new Map<string, CodexCredential>();
   private readonly accountFly = new Map<string, FlyConfig>();
   private readonly accountTriggers = new Map<string, AccountTriggers>();
   private readonly repoSettings = new Map<string, RepoSettings>(); // key: owner/repo
   private readonly installations = new Map<number, string>(); // installationId -> accountLogin
+  /** The tail of the writes queued per account or repository, see `serial`. */
+  private readonly queues = new Map<string, Promise<unknown>>();
   private readonly encKey: string;
-  private readonly sql: Sql | undefined;
+  private readonly repo: TenantRepository;
   private readonly now: () => Date;
 
   /**
-   * `sql` (optional) makes the store durable: reads stay in-memory (hydrated by
-   * load() at boot), writes are mirrored to Postgres write-through. Without it
-   * the store is pure in-memory (tests, dev).
+   * `repo` is where rows are stored; without one the store keeps them in
+   * memory (tests, development).
    *
    * `now` (optional) is the clock createdAt is stamped from. It matters because
    * a caller running on a fixed clock (a test world, a replay) would otherwise
    * mint accounts at the host's wall time and place them outside its own
    * reporting windows.
    */
-  constructor(encKey: string, sql?: Sql, now: () => Date = () => new Date()) {
+  constructor(encKey: string, repo: TenantRepository = new MemoryTenantRepository(), now: () => Date = () => new Date()) {
     this.encKey = encKey;
-    this.sql = sql;
+    this.repo = repo;
     this.now = now;
   }
 
-  /** Fire-and-forget write-through; logs on failure, never blocks the caller. */
-  private p(run: (sql: Sql) => Promise<unknown>): void {
-    if (!this.sql) return;
-    void run(this.sql).catch((e) => log.error('persist failed', { err: e }));
+  /** Read every stored row into the copy reads are answered from. */
+  async load(): Promise<void> {
+    const rows = await this.repo.load();
+    this.accounts.clear();
+    this.accountCred.clear();
+    this.accountCodexCred.clear();
+    this.accountFly.clear();
+    this.accountTriggers.clear();
+    this.repoSettings.clear();
+    this.installations.clear();
+    for (const a of rows.accounts) this.accounts.set(a.login.toLowerCase(), a);
+    for (const i of rows.installations) this.installations.set(i.installationId, i.accountLogin.toLowerCase());
+    for (const c of rows.credentials) this.accountCred.set(c.login.toLowerCase(), c.credential);
+    for (const c of rows.codexCredentials) this.accountCodexCred.set(c.login.toLowerCase(), c.credential);
+    for (const f of rows.fly) this.accountFly.set(f.login.toLowerCase(), f.fly);
+    for (const t of rows.triggers) this.accountTriggers.set(t.login.toLowerCase(), t.triggers);
+    for (const r of rows.repos) this.repoSettings.set(r.repo.toLowerCase(), r.settings);
   }
 
-  /** Hydrate all in-memory maps from Postgres at boot. */
-  async load(): Promise<void> {
-    if (!this.sql) return;
-    const sql = this.sql;
-    for (const r of await sql`select login, created_at, email, default_model, default_lane, codex_model, codex_effort, pr_review_on, pr_review_max_adds, ci_triage_on, monthly_cap_cents, max_model_calls_per_run from accounts`)
-      this.accounts.set(String(r['login']).toLowerCase(), {
-        login: r['login'] as string,
-        createdAt: new Date(r['created_at'] as string),
-        ...(r['email'] ? { email: r['email'] as string } : {}),
-        ...(r['default_model'] ? { defaultModel: r['default_model'] as string } : {}),
-        ...(r['default_lane'] === 'codex' ? { defaultLane: 'codex' as const } : {}),
-        ...(r['codex_model'] ? { codexModel: r['codex_model'] as string } : {}),
-        ...(r['codex_effort'] ? { codexEffort: r['codex_effort'] as string } : {}),
-        ...(r['pr_review_on'] != null ? { prReviewOn: r['pr_review_on'] as boolean } : {}),
-        ...(r['pr_review_max_adds'] != null ? { prReviewMaxAdds: r['pr_review_max_adds'] as number } : {}),
-        ...(r['ci_triage_on'] != null ? { ciTriageOn: r['ci_triage_on'] as boolean } : {}),
-        ...(r['monthly_cap_cents'] != null ? { monthlyCapCents: r['monthly_cap_cents'] as number } : {}),
-        ...(r['max_model_calls_per_run'] != null ? { maxModelCallsPerRun: r['max_model_calls_per_run'] as number } : {}),
-      });
-    for (const r of await sql`select installation_id, account_login from installations_map`)
-      this.installations.set(Number(r['installation_id']), String(r['account_login']).toLowerCase());
-    for (const r of await sql`select * from account_credentials`)
-      this.accountCred.set(String(r['account_login']).toLowerCase(), {
-        kind: r['kind'] as CredentialKind,
-        ciphertext: r['ciphertext'] as string,
-        lastFour: r['last_four'] as string,
-        updatedAt: new Date(r['updated_at'] as string),
-      });
-    for (const r of await sql`select * from account_codex_credentials`)
-      this.accountCodexCred.set(String(r['account_login']).toLowerCase(), {
-        kind: r['kind'] as string,
-        ciphertext: r['ciphertext'] as string,
-        lastFour: r['last_four'] as string,
-        ...(r['refreshed_at'] ? { refreshedAt: new Date(r['refreshed_at'] as string) } : {}),
-        ...(r['rejected_at'] ? { rejectedAt: new Date(r['rejected_at'] as string) } : {}),
-      });
-    for (const r of await sql`select * from account_fly`)
-      this.accountFly.set(String(r['account_login']).toLowerCase(), {
-        apiTokenCiphertext: r['api_token_ciphertext'] as string,
-        app: r['app'] as string,
-        image: r['image'] as string,
-        lastFour: r['last_four'] as string,
-      });
-    for (const r of await sql`select * from account_triggers`)
-      this.accountTriggers.set(String(r['account_login']).toLowerCase(), {
-        slugOn: (r['slug_on'] as boolean) ?? true,
-        slugs: parseSlugs(r['slugs'] as string | null) ?? [...DEFAULT_ACCOUNT_TRIGGERS.slugs],
-        autoBuild: (r['auto_build'] as boolean) ?? true,
-        labelingOn: (r['labeling_on'] as boolean) ?? true,
-      });
-    for (const r of await sql`select * from repo_settings`) {
-      const s: RepoSettings = {};
-      if (r['model_tier']) s.modelTier = r['model_tier'] as 'sonnet' | 'opus';
-      if (r['cred_ciphertext'])
-        s.credential = {
-          kind: r['cred_kind'] as CredentialKind,
-          ciphertext: r['cred_ciphertext'] as string,
-          lastFour: r['cred_last_four'] as string,
-          updatedAt: new Date(0),
-        };
-      if (r['fly_api_token_ciphertext'])
-        s.fly = {
-          apiTokenCiphertext: r['fly_api_token_ciphertext'] as string,
-          app: r['fly_app'] as string,
-          image: r['fly_image'] as string,
-          lastFour: r['fly_last_four'] as string,
-        };
-      if (r['env']) s.env = r['env'] as Record<string, string>;
-      const repoSlugs = parseSlugs(r['trigger_slugs'] as string | null);
-      if (repoSlugs) s.trigger = { slugs: repoSlugs };
-      if (r['auto_build'] != null) s.autoBuild = r['auto_build'] as boolean;
-      if (r['account_login']) s.accountLogin = r['account_login'] as string;
-      if (r['model']) s.model = r['model'] as string;
-      if (r['codex_model']) s.codexModel = r['codex_model'] as string;
-      if (r['lane'] === 'codex' || r['lane'] === 'claude') s.lane = r['lane'] as 'claude' | 'codex';
-      if (r['effort']) s.effort = r['effort'] as string;
-      if (r['enabled'] != null) s.enabled = r['enabled'] as boolean;
-      this.repoSettings.set(String(r['repo_full_name']).toLowerCase(), s);
-    }
+  /**
+   * Run read-modify-write steps on one key one at a time. Two console
+   * requests saving different fields of one account would otherwise both
+   * start from the same copy, and the second save would undo the first.
+   */
+  private serial<T>(key: string, step: () => Promise<T>): Promise<T> {
+    const prev = this.queues.get(key) ?? Promise.resolve();
+    const run = prev.then(step, step);
+    const tail = run.catch(() => {});
+    this.queues.set(key, tail);
+    void tail.then(() => {
+      if (this.queues.get(key) === tail) this.queues.delete(key);
+    });
+    return run;
+  }
+
+  /** Change an account's settings row: build the next row, store it, then adopt it. */
+  private updateAccount(login: string, change: (a: Account) => void): Promise<Account> {
+    const key = login.toLowerCase();
+    return this.serial(`account:${key}`, async () => {
+      const cur = this.accounts.get(key);
+      const next: Account = cur ? { ...cur } : { login: key, createdAt: this.now() };
+      change(next);
+      await this.repo.saveAccount(next);
+      this.accounts.set(key, next);
+      return next;
+    });
   }
 
   // --- installation accounts (created when the console or a webhook first meets one) ---
-  ensureAccount(login: string, opts: { email?: string } = {}): Account {
-    const key = login.toLowerCase();
-    const existing = this.accounts.get(key);
-    if (existing) {
-      if (opts.email && existing.email !== opts.email) {
-        existing.email = opts.email;
-        this.p((sql) => sql`update accounts set email = ${existing.email ?? null} where login = ${key}`);
-      }
-      return existing;
-    }
-    // Postgres remains authoritative for created_at (the insert below leaves it
-    // to `default now()`, and load() reads it back at boot), but the in-memory
-    // copy has to be a real instant in the meantime: it used to be the epoch,
-    // which made every account created since the last restart look like 1970 to
-    // anything reporting on it, and made the memory adapter unable to count a
-    // signup at all.
-    const acct: Account = { login, createdAt: this.now(), ...(opts.email ? { email: opts.email } : {}) };
-    this.accounts.set(key, acct);
-    this.p(
-      (sql) =>
-        sql`insert into accounts (login, email) values (${key}, ${opts.email ?? null}) on conflict (login) do update set email = coalesce(excluded.email, accounts.email)`,
-    );
-    return acct;
+  async ensureAccount(login: string, opts: { email?: string } = {}): Promise<Account> {
+    const existing = this.accounts.get(login.toLowerCase());
+    if (existing && (!opts.email || existing.email === opts.email)) return existing;
+    return this.updateAccount(login, (a) => {
+      if (opts.email) a.email = opts.email;
+    });
   }
   getAccount(login: string): Account | undefined {
     return this.accounts.get(login.toLowerCase());
   }
 
   // --- installation ownership ---
-  linkInstallation(installationId: number, accountLogin: string): void {
+  async linkInstallation(installationId: number, accountLogin: string): Promise<void> {
+    const key = accountLogin.toLowerCase();
     // Called on every webhook delivery, so an unchanged link writes nothing.
-    if (this.installations.get(installationId) === accountLogin.toLowerCase()) return;
-    this.installations.set(installationId, accountLogin.toLowerCase());
-    this.p(
-      (sql) =>
-        sql`insert into installations_map (installation_id, account_login) values (${installationId}, ${accountLogin.toLowerCase()}) on conflict (installation_id) do update set account_login = excluded.account_login`,
-    );
+    if (this.installations.get(installationId) === key) return;
+    await this.repo.linkInstallation(installationId, key);
+    this.installations.set(installationId, key);
   }
   accountForInstallation(installationId: number): string | undefined {
     return this.installations.get(installationId);
@@ -296,32 +140,27 @@ export class TenantStore {
   /**
    * Every installation an account owns. The inverse of accountForInstallation,
    * and the only way a console query learns which rows of the run ledger belong
-   * to the signed-in account: it turns "does this run belong to me" into a
+   * to the account it shows: it turns "does this run belong to me" into a
    * WHERE clause the database can answer, without changing who owns what.
    */
   installationsForAccount(accountLogin: string): number[] {
     const key = accountLogin.toLowerCase();
     const out: number[] = [];
-    // Both sides are lowercased: linkInstallation normalises on the way in, but
-    // a row hydrated from an older write may not be, and ownedBy compared both
-    // sides case-insensitively. Losing that would empty an account's whole
-    // scope rather than fail loudly.
-    for (const [id, login] of this.installations) if (login.toLowerCase() === key) out.push(id);
+    for (const [id, login] of this.installations) if (login === key) out.push(id);
     return out;
   }
 
   // --- account credential ---
-  setAccountCredential(login: string, kind: CredentialKind, plaintext: string): void {
+  async setAccountCredential(login: string, kind: CredentialKind, plaintext: string): Promise<void> {
+    const key = login.toLowerCase();
     const c = this.wrap(kind, plaintext);
-    this.accountCred.set(login.toLowerCase(), c);
-    this.p(
-      (sql) =>
-        sql`insert into account_credentials (account_login, kind, ciphertext, last_four) values (${login.toLowerCase()}, ${c.kind}, ${c.ciphertext}, ${c.lastFour}) on conflict (account_login) do update set kind = excluded.kind, ciphertext = excluded.ciphertext, last_four = excluded.last_four, updated_at = now()`,
-    );
+    await this.repo.saveCredential(key, c);
+    this.accountCred.set(key, c);
   }
-  clearAccountCredential(login: string): void {
-    this.accountCred.delete(login.toLowerCase());
-    this.p((sql) => sql`delete from account_credentials where account_login = ${login.toLowerCase()}`);
+  async clearAccountCredential(login: string): Promise<void> {
+    const key = login.toLowerCase();
+    await this.repo.saveCredential(key, null);
+    this.accountCred.delete(key);
   }
   accountCredentialInfo(login: string): { kind: CredentialKind; lastFour: string } | null {
     const c = this.accountCred.get(login.toLowerCase());
@@ -329,19 +168,22 @@ export class TenantStore {
   }
 
   // --- codex-lane credential (peer of the claude-lane account credential) ---
-  setCodexCredential(login: string, kind: string, plaintext: string): void {
+  async setCodexCredential(login: string, kind: string, plaintext: string): Promise<void> {
+    const key = login.toLowerCase();
     // Reconnecting clears any permanent-rejection latch: this is a brand new
     // chain, so past invalid_grant results say nothing about it.
-    const c = { kind, ciphertext: encryptSecret(plaintext, this.encKey), lastFour: '…' + plaintext.slice(-4) };
-    this.accountCodexCred.set(login.toLowerCase(), c);
-    this.p(
-      (sql) =>
-        sql`insert into account_codex_credentials (account_login, kind, ciphertext, last_four, refreshed_at, rejected_at) values (${login.toLowerCase()}, ${c.kind}, ${c.ciphertext}, ${c.lastFour}, null, null) on conflict (account_login) do update set kind = excluded.kind, ciphertext = excluded.ciphertext, last_four = excluded.last_four, refreshed_at = null, rejected_at = null, updated_at = now()`,
-    );
+    const c: CodexCredential = { kind, ciphertext: encryptSecret(plaintext, this.encKey), lastFour: '…' + plaintext.slice(-4) };
+    await this.serial(`codex:${key}`, async () => {
+      await this.repo.saveCodexCredential(key, c);
+      this.accountCodexCred.set(key, c);
+    });
   }
-  clearCodexCredential(login: string): void {
-    this.accountCodexCred.delete(login.toLowerCase());
-    this.p((sql) => sql`delete from account_codex_credentials where account_login = ${login.toLowerCase()}`);
+  async clearCodexCredential(login: string): Promise<void> {
+    const key = login.toLowerCase();
+    await this.serial(`codex:${key}`, async () => {
+      await this.repo.saveCodexCredential(key, null);
+      this.accountCodexCred.delete(key);
+    });
   }
   accountCodexCredentialInfo(login: string): { kind: string; lastFour: string } | null {
     const c = this.accountCodexCred.get(login.toLowerCase());
@@ -357,26 +199,32 @@ export class TenantStore {
   }
 
   /**
-   * Persist a rotated codex chain, but ONLY if the stored secret is still the
+   * Store a rotated codex chain, but ONLY if the stored secret is still the
    * one the caller started from (compare-and-swap). A refresh token rotates per
-   * use, so a blind write could clobber a newer chain another dispatch just
-   * obtained and strand the account. Returns false when the CAS failed, which
-   * means someone else refreshed first and the caller should re-read.
+   * use, so a blind write could clobber a newer chain another dispatch, or
+   * another instance, just obtained and strand the account. The check and the
+   * write are one atomic step in the repository. Resolves false when someone
+   * else refreshed first; the copy then holds their newer chain, so the
+   * caller's next read sees it.
    */
-  updateCodexSecretIfUnchanged(login: string, expectedSecret: string, nextSecret: string): boolean {
+  async updateCodexSecretIfUnchanged(login: string, expectedSecret: string, nextSecret: string): Promise<boolean> {
     const key = login.toLowerCase();
-    const c = this.accountCodexCred.get(key);
-    if (!c) return false;
-    if (decryptSecret(c.ciphertext, this.encKey) !== expectedSecret) return false;
-    c.ciphertext = encryptSecret(nextSecret, this.encKey);
-    c.lastFour = '…' + nextSecret.slice(-4);
-    c.refreshedAt = new Date();
-    delete c.rejectedAt; // a successful refresh clears any stale latch
-    this.p(
-      (sql) =>
-        sql`update account_codex_credentials set ciphertext = ${c.ciphertext}, last_four = ${c.lastFour}, refreshed_at = now(), rejected_at = null, updated_at = now() where account_login = ${key}`,
-    );
-    return true;
+    return this.serial(`codex:${key}`, async () => {
+      const r = await this.repo.swapCodexCredential(
+        key,
+        (stored) => decryptSecret(stored.ciphertext, this.encKey) === expectedSecret,
+        // A successful refresh clears any stale rejection latch.
+        (stored) => ({
+          kind: stored.kind,
+          ciphertext: encryptSecret(nextSecret, this.encKey),
+          lastFour: '…' + nextSecret.slice(-4),
+          refreshedAt: this.now(),
+        }),
+      );
+      if (r.stored) this.accountCodexCred.set(key, r.stored);
+      else this.accountCodexCred.delete(key);
+      return r.swapped;
+    });
   }
 
   /**
@@ -384,12 +232,15 @@ export class TenantStore {
    * an invalid_grant can never succeed later: recording it stops us retrying on
    * every run and lets the UI say "reconnect" instead of failing silently.
    */
-  markCodexRejected(login: string): void {
+  async markCodexRejected(login: string): Promise<void> {
     const key = login.toLowerCase();
-    const c = this.accountCodexCred.get(key);
-    if (!c) return;
-    c.rejectedAt = new Date();
-    this.p((sql) => sql`update account_codex_credentials set rejected_at = now() where account_login = ${key}`);
+    await this.serial(`codex:${key}`, async () => {
+      const c = this.accountCodexCred.get(key);
+      if (!c) return;
+      const at = this.now();
+      await this.repo.markCodexRejected(key, at);
+      this.accountCodexCred.set(key, { ...c, rejectedAt: at });
+    });
   }
 
   /** Whether the codex chain is latched as permanently rejected (needs reconnect). */
@@ -405,32 +256,26 @@ export class TenantStore {
     if (repo === 'codex' || repo === 'claude') return repo;
     return (login ? this.accounts.get(login.toLowerCase())?.defaultLane : undefined) === 'codex' ? 'codex' : 'claude';
   }
-  setDefaultLane(login: string, lane: 'claude' | 'codex'): void {
-    const key = login.toLowerCase();
-    const a = this.accounts.get(key);
-    if (a) a.defaultLane = lane;
-    this.p((sql) => sql`update accounts set default_lane = ${lane} where login = ${key}`);
+  async setDefaultLane(login: string, lane: 'claude' | 'codex'): Promise<void> {
+    await this.updateAccount(login, (a) => {
+      a.defaultLane = lane;
+    });
   }
-  setCodexDefaults(login: string, model: string | null, effort: string | null): void {
-    const key = login.toLowerCase();
-    const a = this.accounts.get(key);
-    if (a) {
+  async setCodexDefaults(login: string, model: string | null, effort: string | null): Promise<void> {
+    await this.updateAccount(login, (a) => {
       if (model) a.codexModel = model;
       else delete a.codexModel;
       if (effort) a.codexEffort = effort;
       else delete a.codexEffort;
-    }
-    this.p((sql) => sql`update accounts set codex_model = ${model || null}, codex_effort = ${effort || null} where login = ${key}`);
+    });
   }
   /**
    * Model id for a lane: repo override -> account per-lane default -> the
    * deployment default from the model catalog ('' on codex = let codex pick).
    *
-   * The per-repo `model` override is a single field whose options are the live
-   * Claude catalog, so it is a CLAUDE-lane override only. Applying it to codex
-   * handed a Claude id to `codex -m`, which rejects it and the run dies
-   * ("model unreachable"). Codex therefore resolves from the account's codex
-   * default; a per-repo codex model is a separate field (follow-up).
+   * Each lane reads only ITS OWN saved model, at both levels. A model chosen
+   * for one lane is never offered to the other, so switching lanes can never
+   * hand a Claude id to codex (or the reverse), which `codex -m` rejects.
    */
   resolveLaneModel(
     login: string | undefined,
@@ -440,9 +285,6 @@ export class TenantStore {
   ): string {
     const a = login ? this.accounts.get(login.toLowerCase()) : undefined;
     const repo = this.repoSettings.get(repoFullName.toLowerCase());
-    // Each lane reads only ITS OWN saved model, at both levels. A model chosen
-    // for one lane is never offered to the other, so switching lanes can never
-    // hand a Claude id to codex (or the reverse).
     return lane === 'codex'
       ? (repo?.codexModel ?? a?.codexModel ?? defaultModel('codex'))
       : (repo?.model ?? a?.defaultModel ?? platformDefault);
@@ -454,17 +296,16 @@ export class TenantStore {
   }
 
   // --- account Fly.io connection ---
-  setAccountFly(login: string, apiToken: string, app: string, image: string): void {
+  async setAccountFly(login: string, apiToken: string, app: string, image: string): Promise<void> {
+    const key = login.toLowerCase();
     const f: FlyConfig = { apiTokenCiphertext: encryptSecret(apiToken, this.encKey), app, image, lastFour: '…' + apiToken.slice(-4) };
-    this.accountFly.set(login.toLowerCase(), f);
-    this.p(
-      (sql) =>
-        sql`insert into account_fly (account_login, api_token_ciphertext, app, image, last_four) values (${login.toLowerCase()}, ${f.apiTokenCiphertext}, ${f.app}, ${f.image}, ${f.lastFour}) on conflict (account_login) do update set api_token_ciphertext = excluded.api_token_ciphertext, app = excluded.app, image = excluded.image, last_four = excluded.last_four, updated_at = now()`,
-    );
+    await this.repo.saveFly(key, f);
+    this.accountFly.set(key, f);
   }
-  clearAccountFly(login: string): void {
-    this.accountFly.delete(login.toLowerCase());
-    this.p((sql) => sql`delete from account_fly where account_login = ${login.toLowerCase()}`);
+  async clearAccountFly(login: string): Promise<void> {
+    const key = login.toLowerCase();
+    await this.repo.saveFly(key, null);
+    this.accountFly.delete(key);
   }
   accountFlyInfo(login: string): { app: string; image: string; lastFour: string } | null {
     const f = this.accountFly.get(login.toLowerCase());
@@ -496,45 +337,29 @@ export class TenantStore {
       .filter(([, s]) => s.accountLogin?.toLowerCase() === key)
       .map(([repo, settings]) => ({ repo, settings }));
   }
-  setRepoSettings(repoFullName: string, patch: Partial<RepoSettings>): void {
-    const cur = this.repoSettings.get(repoFullName.toLowerCase()) ?? {};
-    const next = { ...cur, ...patch };
-    this.repoSettings.set(repoFullName.toLowerCase(), next);
-    this.p(
-      (sql) => sql`
-      insert into repo_settings (repo_full_name, model_tier, cred_kind, cred_ciphertext, cred_last_four, fly_api_token_ciphertext, fly_app, fly_image, fly_last_four, env, trigger_slugs, auto_build, account_login, model, codex_model, lane, effort, enabled)
-      values (${repoFullName.toLowerCase()}, ${next.modelTier ?? null},
-        ${next.credential?.kind ?? null}, ${next.credential?.ciphertext ?? null}, ${next.credential?.lastFour ?? null},
-        ${next.fly?.apiTokenCiphertext ?? null}, ${next.fly?.app ?? null}, ${next.fly?.image ?? null}, ${next.fly?.lastFour ?? null},
-        ${next.env ? sql.json(next.env as never) : null},
-        ${next.trigger?.slugs ? JSON.stringify(next.trigger.slugs) : null}, ${next.autoBuild ?? null}, ${next.accountLogin ?? null}, ${next.model ?? null}, ${next.codexModel ?? null}, ${next.lane ?? null}, ${next.effort ?? null}, ${next.enabled ?? true})
-      on conflict (repo_full_name) do update set
-        model_tier = excluded.model_tier,
-        cred_kind = excluded.cred_kind, cred_ciphertext = excluded.cred_ciphertext, cred_last_four = excluded.cred_last_four,
-        fly_api_token_ciphertext = excluded.fly_api_token_ciphertext, fly_app = excluded.fly_app, fly_image = excluded.fly_image, fly_last_four = excluded.fly_last_four,
-        env = excluded.env,
-        trigger_slugs = excluded.trigger_slugs, auto_build = excluded.auto_build,
-        account_login = coalesce(excluded.account_login, repo_settings.account_login),
-        model = excluded.model, codex_model = excluded.codex_model, lane = excluded.lane, effort = excluded.effort, enabled = excluded.enabled`,
-    );
+  async setRepoSettings(repoFullName: string, patch: Partial<RepoSettings>): Promise<void> {
+    const key = repoFullName.toLowerCase();
+    await this.serial(`repo:${key}`, async () => {
+      const cur = this.repoSettings.get(key) ?? {};
+      // The stored row keeps the account it was first saved for when a patch names none.
+      const next: RepoSettings = {
+        ...cur,
+        ...patch,
+        ...(patch.accountLogin || !cur.accountLogin ? {} : { accountLogin: cur.accountLogin }),
+      };
+      await this.repo.saveRepoSettings(key, next);
+      this.repoSettings.set(key, next);
+    });
   }
 
   // --- account-level trigger defaults (with on/off switches) ---
   getAccountTriggers(login: string): AccountTriggers {
     return this.accountTriggers.get(login.toLowerCase()) ?? { ...DEFAULT_ACCOUNT_TRIGGERS };
   }
-  setAccountTriggers(login: string, t: AccountTriggers): void {
+  async setAccountTriggers(login: string, t: AccountTriggers): Promise<void> {
     const key = login.toLowerCase();
+    await this.repo.saveTriggers(key, t);
     this.accountTriggers.set(key, t);
-    this.p(
-      (sql) => sql`
-      insert into account_triggers (account_login, slug_on, slugs, auto_build, labeling_on)
-      values (${key}, ${t.slugOn}, ${JSON.stringify(t.slugs)}, ${t.autoBuild}, ${t.labelingOn})
-      on conflict (account_login) do update set
-        slug_on = excluded.slug_on, slugs = excluded.slugs,
-        auto_build = excluded.auto_build,
-        labeling_on = excluded.labeling_on, updated_at = now()`,
-    );
   }
 
   /**
@@ -581,32 +406,30 @@ export class TenantStore {
   getAccountModel(login: string): string | undefined {
     return this.accounts.get(login.toLowerCase())?.defaultModel;
   }
-  setAccountModel(login: string, model: string | null): void {
-    const key = login.toLowerCase();
-    const acct = this.ensureAccount(login);
-    if (model) acct.defaultModel = model;
-    else delete acct.defaultModel;
-    this.p((sql) => sql`update accounts set default_model = ${model || null} where login = ${key}`);
+  async setAccountModel(login: string, model: string | null): Promise<void> {
+    await this.updateAccount(login, (a) => {
+      if (model) a.defaultModel = model;
+      else delete a.defaultModel;
+    });
   }
   // --- PR review settings ---
   getPrReview(login: string): { on: boolean; maxAdds: number } {
     const a = this.accounts.get(login.toLowerCase());
     return { on: a?.prReviewOn ?? true, maxAdds: a?.prReviewMaxAdds ?? 7000 };
   }
-  setPrReview(login: string, on: boolean, maxAdds: number): void {
-    const key = login.toLowerCase();
-    const acct = this.ensureAccount(login);
-    acct.prReviewOn = on;
-    acct.prReviewMaxAdds = maxAdds;
-    this.p((sql) => sql`update accounts set pr_review_on = ${on}, pr_review_max_adds = ${maxAdds} where login = ${key}`);
+  async setPrReview(login: string, on: boolean, maxAdds: number): Promise<void> {
+    await this.updateAccount(login, (a) => {
+      a.prReviewOn = on;
+      a.prReviewMaxAdds = maxAdds;
+    });
   }
   getCiTriage(login: string): { on: boolean } {
     return { on: this.accounts.get(login.toLowerCase())?.ciTriageOn ?? true };
   }
-  setCiTriage(login: string, on: boolean): void {
-    const key = login.toLowerCase();
-    this.ensureAccount(login).ciTriageOn = on;
-    this.p((sql) => sql`update accounts set ci_triage_on = ${on} where login = ${key}`);
+  async setCiTriage(login: string, on: boolean): Promise<void> {
+    await this.updateAccount(login, (a) => {
+      a.ciTriageOn = on;
+    });
   }
   /** Resolve the account's budget: the account value if set, else the deployment
    * default. The monthly cap is the one figure an account owns. The per-run
@@ -625,18 +448,15 @@ export class TenantStore {
     };
   }
   /** Set the account's monthly cap. Undefined leaves it unchanged; null clears it back to the default. */
-  setBudget(login: string, b: { monthlyCapCents?: number | null }): void {
-    const key = login.toLowerCase();
-    const acct = this.ensureAccount(login);
-    if (b.monthlyCapCents !== undefined) {
-      if (b.monthlyCapCents === null) delete acct.monthlyCapCents;
-      else acct.monthlyCapCents = b.monthlyCapCents;
-    }
-    this.p((sql) => sql`update accounts set monthly_cap_cents = ${acct.monthlyCapCents ?? null} where login = ${key}`);
+  async setBudget(login: string, b: { monthlyCapCents?: number | null }): Promise<void> {
+    await this.updateAccount(login, (a) => {
+      if (b.monthlyCapCents === null) delete a.monthlyCapCents;
+      else if (b.monthlyCapCents !== undefined) a.monthlyCapCents = b.monthlyCapCents;
+    });
   }
 
-  setRepoCredential(repoFullName: string, kind: CredentialKind, plaintext: string): void {
-    this.setRepoSettings(repoFullName, { credential: this.wrap(kind, plaintext) });
+  async setRepoCredential(repoFullName: string, kind: CredentialKind, plaintext: string): Promise<void> {
+    await this.setRepoSettings(repoFullName, { credential: this.wrap(kind, plaintext) });
   }
 
   /**

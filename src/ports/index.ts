@@ -286,6 +286,161 @@ export interface AlertStore {
   markEmailed(id: string): Promise<void>;
 }
 
+// --- Installation accounts and their settings ------------------------------
+
+/** A stored model credential, encrypted with SECRET_KEY. */
+export interface StoredCredential {
+  kind: CredentialKind;
+  ciphertext: string;
+  /** For display, e.g. "…AAAA". */
+  lastFour: string;
+  updatedAt: Date;
+}
+
+/**
+ * The codex-lane credential. The ChatGPT subscription chain rotates its
+ * refresh token on every use: `refreshedAt` records the last rotation, and
+ * `rejectedAt` latches a permanent rejection so a spent chain is not retried.
+ */
+export interface CodexCredential {
+  kind: string;
+  ciphertext: string;
+  lastFour: string;
+  refreshedAt?: Date;
+  rejectedAt?: Date;
+}
+
+/** A connected Fly.io account: the API token (encrypted) and where runner machines start. */
+export interface FlyConfig {
+  apiTokenCiphertext: string;
+  app: string;
+  image: string;
+  lastFour: string;
+}
+
+/** Per-repository trigger overrides. Blank fields inherit the account default. */
+export interface TriggerOverride {
+  /** Title and body openings that start work on this repository. */
+  slugs?: string[];
+}
+
+/**
+ * An account's issue defaults. A configured slug on a NEW issue is the only
+ * thing that starts work on its own; `/build` is the human's half of the
+ * loop, not a trigger, so it is not configurable.
+ */
+export interface AccountTriggers {
+  /** Master switch for slug triggers. */
+  slugOn: boolean;
+  /** The slugs that start work. */
+  slugs: string[];
+  /** Implement the plan straight away. When false, the plan waits for a `/build` reply. */
+  autoBuild: boolean;
+  /** Apply triage labels when an issue opens. */
+  labelingOn: boolean;
+}
+
+export interface RepoSettings {
+  modelTier?: 'sonnet' | 'opus';
+  /** Optional repository credential (wins over the account's). */
+  credential?: StoredCredential;
+  /** Optional repository Fly runner (wins over the account's). */
+  fly?: FlyConfig;
+  /** Extra environment for this repository's runs. */
+  env?: Record<string, string>;
+  /** Trigger overrides (blank fields inherit the account defaults). */
+  trigger?: TriggerOverride;
+  /** Claude model id for this repository. */
+  model?: string;
+  /** Codex model id for this repository. Separate from `model` because a
+   * model only means anything on its own lane: mixing them hands a Claude id
+   * to `codex -m`, which rejects it. */
+  codexModel?: string;
+  /** Which model lane this repository uses (overrides the account default). */
+  lane?: 'claude' | 'codex';
+  /** Reasoning effort for the codex lane (low|medium|high); ignored for claude. */
+  effort?: string;
+  /** The installation account the repository belongs to (its owner). */
+  accountLogin?: string;
+  /** Master on/off for this repository. Undefined or true means enabled. */
+  enabled?: boolean;
+  /** Auto-build override. Undefined inherits the account default. */
+  autoBuild?: boolean;
+}
+
+/** An installation account: the user or organisation the App is installed on. */
+export interface Account {
+  login: string;
+  createdAt: Date;
+  /** Where alert mail goes. */
+  email?: string;
+  /** Default model id for the claude lane. */
+  defaultModel?: string;
+  /** Which model lane the account uses by default. */
+  defaultLane?: 'claude' | 'codex';
+  /** Default model id for the codex lane (empty means codex's own default). */
+  codexModel?: string;
+  /** Default reasoning effort for the codex lane (low|medium|high). */
+  codexEffort?: string;
+  /** Review new pull requests (default on). */
+  prReviewOn?: boolean;
+  /** Skip a review and ask to split when additions exceed this (default 7000). */
+  prReviewMaxAdds?: number;
+  /** Triage failed CI runs (default on). */
+  ciTriageOn?: boolean;
+  /** Monthly cap; undefined means the deployment default. */
+  monthlyCapCents?: number;
+  maxModelCallsPerRun?: number;
+}
+
+/** Everything a tenant repository holds, as read at boot. Logins and repository names are lowercase. */
+export interface TenantRows {
+  accounts: Account[];
+  installations: Array<{ installationId: number; accountLogin: string }>;
+  credentials: Array<{ login: string; credential: StoredCredential }>;
+  codexCredentials: Array<{ login: string; credential: CodexCredential }>;
+  fly: Array<{ login: string; fly: FlyConfig }>;
+  triggers: Array<{ login: string; triggers: AccountTriggers }>;
+  repos: Array<{ repo: string; settings: RepoSettings }>;
+}
+
+/**
+ * Where installation accounts and their settings are kept. Every write
+ * resolves once the change is stored and rejects when it is not, so a caller
+ * never reports a change that was lost. Logins and repository names arrive
+ * lowercased. `adapters/postgres/tenant.ts` and `adapters/memory/tenant.ts`
+ * are the implementations.
+ */
+export interface TenantRepository {
+  load(): Promise<TenantRows>;
+  /** Insert or replace an account's settings row (its creation time is kept). */
+  saveAccount(account: Account): Promise<void>;
+  linkInstallation(installationId: number, accountLogin: string): Promise<void>;
+  /** Store, or with null remove, an account's claude-lane credential. */
+  saveCredential(login: string, credential: StoredCredential | null): Promise<void>;
+  /** Store, or with null remove, an account's codex-lane credential. */
+  saveCodexCredential(login: string, credential: CodexCredential | null): Promise<void>;
+  /**
+   * Replace the codex credential only while the stored one still passes
+   * `isCurrent`, as one atomic step, so two writers holding the same rotating
+   * chain can never both win. `next` builds the replacement from the stored
+   * row. Resolves to whether it swapped and what is stored now: the new row,
+   * or the newer one that won.
+   */
+  swapCodexCredential(
+    login: string,
+    isCurrent: (stored: CodexCredential) => boolean,
+    next: (stored: CodexCredential) => CodexCredential,
+  ): Promise<{ swapped: boolean; stored: CodexCredential | null }>;
+  /** Latch a permanent rejection on the codex credential, leaving the rest of it alone. */
+  markCodexRejected(login: string, at: Date): Promise<void>;
+  /** Store, or with null remove, an account's Fly runner. */
+  saveFly(login: string, fly: FlyConfig | null): Promise<void>;
+  saveTriggers(login: string, triggers: AccountTriggers): Promise<void>;
+  /** Insert or replace one repository's settings. */
+  saveRepoSettings(repo: string, settings: RepoSettings): Promise<void>;
+}
+
 export interface IssueContext {
   number: number;
   title: string;

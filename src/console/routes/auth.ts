@@ -109,12 +109,12 @@ async function finishSignIn({ req, res, deps, url, secure }: BaseCtx): Promise<v
       return;
     }
     const isNewAccount = !deps.tenant.getAccount(account.login);
-    deps.tenant.ensureAccount(account.login);
+    await deps.tenant.ensureAccount(account.login);
     // Alert mail for a personal account goes to its owner's verified address.
     // An organisation has no single person to mail, so its alerts stay in the
     // console.
     const own = accounts.find((a) => a.login.toLowerCase() === login.toLowerCase());
-    if (own && email) deps.tenant.ensureAccount(own.login, { email });
+    if (own && email) await deps.tenant.ensureAccount(own.login, { email });
     // A destination captured at /auth/github (a deep link into the console)
     // wins. Otherwise an account nobody has opened before starts on the
     // guided setup, and anyone returning goes back to the overview.

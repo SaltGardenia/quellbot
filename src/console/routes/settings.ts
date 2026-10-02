@@ -31,19 +31,19 @@ async function ownedRepos(deps: DashboardDeps, account: string): Promise<Set<str
  * of them to drift apart. Each field is only written when the form carried
  * it, so a form offering a subset can never read as "clear the rest".
  */
-function saveModelDefaults({ res, deps, account, body }: SignedInCtx): void {
+async function saveModelDefaults({ res, deps, account, body }: SignedInCtx): Promise<void> {
   // Back to whichever page this was posted from, rather than always to
   // Connections: saving from Repositories used to bounce the user away.
   const back = safeAppPath(body['to']) ?? '/app/connections';
-  if (body['defaultLane'] !== undefined) deps.tenant.setDefaultLane(account, body['defaultLane'] === 'codex' ? 'codex' : 'claude');
-  if (body['model'] !== undefined) deps.tenant.setAccountModel(account, (body['model'] ?? '').trim() || null);
+  if (body['defaultLane'] !== undefined) await deps.tenant.setDefaultLane(account, body['defaultLane'] === 'codex' ? 'codex' : 'claude');
+  if (body['model'] !== undefined) await deps.tenant.setAccountModel(account, (body['model'] ?? '').trim() || null);
   if (body['codexModel'] !== undefined || body['codexEffort'] !== undefined) {
     // The store writes both codex fields at once, so a field the form did not
     // carry is written back as it is, never as a blank.
     const acct = deps.tenant.getAccount(account);
     const field = (key: string, current: string | undefined): string | null =>
       body[key] === undefined ? (current ?? null) : body[key]!.trim() || null;
-    deps.tenant.setCodexDefaults(account, field('codexModel', acct?.codexModel), field('codexEffort', acct?.codexEffort));
+    await deps.tenant.setCodexDefaults(account, field('codexModel', acct?.codexModel), field('codexEffort', acct?.codexEffort));
   }
   redirect(res, withParam(back, 'lane=ok'));
 }
@@ -97,11 +97,11 @@ async function saveRepo({ req, res, deps, account, body }: SignedInCtx): Promise
     }
     patch['env'] = Object.keys(env).length ? env : undefined;
   }
-  deps.tenant.setRepoSettings(repo, patch);
+  await deps.tenant.setRepoSettings(repo, patch);
   const repoSecret = body['repoSecret']?.trim();
   if (repoSecret) {
     const k = (body['repoKind'] === 'anthropic_api_key' ? 'anthropic_api_key' : 'claude_oauth_token') as CredentialKind;
-    deps.tenant.setRepoCredential(repo, k, repoSecret);
+    await deps.tenant.setRepoCredential(repo, k, repoSecret);
   }
   if (isXhr(req)) empty(res, 204);
   else redirect(res, '/app/repositories?repo=ok');
@@ -117,7 +117,7 @@ async function setRepoEnabled({ req, res, deps, account, body }: SignedInCtx): P
       else redirect(res, '/app/repositories');
       return;
     }
-    deps.tenant.setRepoSettings(repo, { enabled, accountLogin: account });
+    await deps.tenant.setRepoSettings(repo, { enabled, accountLogin: account });
   }
   if (isXhr(req)) empty(res, 204);
   else redirect(res, '/app/repositories');
@@ -131,24 +131,24 @@ async function setReposEnabled({ req, res, deps, account, body }: SignedInCtx): 
     .filter((r) => r.includes('/'));
   // Only ever toggle repos this account owns (App installed on them).
   const owned = await ownedRepos(deps, account);
-  for (const r of repos) if (owned.has(r.toLowerCase())) deps.tenant.setRepoSettings(r, { enabled, accountLogin: account });
+  for (const r of repos) if (owned.has(r.toLowerCase())) await deps.tenant.setRepoSettings(r, { enabled, accountLogin: account });
   if (isXhr(req)) empty(res, 204);
   else redirect(res, '/app/repositories');
 }
 
-function savePrReview({ res, deps, account, body }: SignedInCtx): void {
+async function savePrReview({ res, deps, account, body }: SignedInCtx): Promise<void> {
   const on = body['on'] === 'on';
   const maxAdds = Math.max(100, Number.parseInt(body['maxAdds'] ?? '', 10) || 7000);
-  deps.tenant.setPrReview(account, on, maxAdds);
+  await deps.tenant.setPrReview(account, on, maxAdds);
   redirect(res, '/app/triggers?saved=1');
 }
 
-function saveCiTriage({ res, deps, account, body }: SignedInCtx): void {
-  deps.tenant.setCiTriage(account, body['on'] === 'on');
+async function saveCiTriage({ res, deps, account, body }: SignedInCtx): Promise<void> {
+  await deps.tenant.setCiTriage(account, body['on'] === 'on');
   redirect(res, '/app/triggers?saved=1');
 }
 
-function saveBudget({ res, deps, account, body }: SignedInCtx): void {
+async function saveBudget({ res, deps, account, body }: SignedInCtx): Promise<void> {
   const toCents = (v?: string): number | null | undefined => {
     if (v === undefined) return undefined; // not on the form: leave unchanged
     const t = v.trim();
@@ -162,11 +162,11 @@ function saveBudget({ res, deps, account, body }: SignedInCtx): void {
   const patch: { monthlyCapCents?: number | null } = {};
   const m = toCents(body['monthlyCap']);
   if (m !== undefined) patch.monthlyCapCents = m;
-  deps.tenant.setBudget(account, patch);
+  await deps.tenant.setBudget(account, patch);
   redirect(res, '/app/usage?saved=1');
 }
 
-function saveTriggers({ res, deps, account, body }: SignedInCtx): void {
+async function saveTriggers({ res, deps, account, body }: SignedInCtx): Promise<void> {
   // The slug box is one-per-line. An empty list would silently disable
   // auto-triggering while the toggle still said "on", so it falls back to
   // the defaults; turning it off is what the toggle is for.
@@ -175,7 +175,7 @@ function saveTriggers({ res, deps, account, body }: SignedInCtx): void {
     .map((s) => s.trim())
     .filter(Boolean)
     .slice(0, 10);
-  deps.tenant.setAccountTriggers(account, {
+  await deps.tenant.setAccountTriggers(account, {
     slugOn: body['slugOn'] === 'on',
     slugs: slugs.length ? slugs : [...DEFAULT_ACCOUNT_TRIGGERS.slugs],
     autoBuild: body['autoBuild'] === 'on',

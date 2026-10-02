@@ -21,7 +21,7 @@ function baseRun(over: Partial<RunRow> = {}): RunRow {
   };
 }
 async function render(path: string, runs: RunRow[], run: RunDetail | null): Promise<string> {
-  const deps = makeDeps(withAccount(LOGIN), { runs });
+  const deps = makeDeps(await withAccount(LOGIN), { runs });
   deps.data = { ...fakeData(runs), run: async () => run };
   const res = fakeRes();
   await handleDashboard(fakeReq('GET', path, { login: LOGIN }), res, deps);

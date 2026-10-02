@@ -98,7 +98,7 @@ export function createReplyFeature(deps: FeatureDeps): ReplyFeature {
   async function reply(payload: WebhookPayload, place: ReplyPlace): Promise<void> {
     const commenter = payload.comment?.user?.login ?? '';
     if (!place.ready) return;
-    const t = webhookTarget(deps, payload, place.prNumber, { enabled: (tn, account) => tn.getPrReview(account).on });
+    const t = await webhookTarget(deps, payload, place.prNumber, { enabled: (tn, account) => tn.getPrReview(account).on });
     // Never reply to bots, ourselves included.
     if (!t || commenter.endsWith('[bot]')) return;
     const { owner, repo, repoFullName, installationId, accountLogin, subject: prNumber } = t;

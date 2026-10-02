@@ -18,9 +18,9 @@ import { fakeData, linkedAsset, testAccess } from './dashboard-harness.ts';
 const SECRET = 'test-session-secret';
 
 /** A store that holds the signed-in user's personal installation account. */
-function tenantWithAccount(login: string): TenantStore {
+async function tenantWithAccount(login: string): Promise<TenantStore> {
   const tenant = new TenantStore(SECRET);
-  tenant.ensureAccount(login);
+  await tenant.ensureAccount(login);
   return tenant;
 }
 
@@ -83,7 +83,7 @@ function makeDeps(tenant: TenantStore, ownedRepos: string[]): DashboardDeps {
 }
 
 test('POST /app/api/repo/enabled: a non-owner is rejected 403 and nothing is stored', async () => {
-  const tenant = tenantWithAccount('alice');
+  const tenant = await tenantWithAccount('alice');
   const deps = makeDeps(tenant, ['alice/ownedrepo']); // alice does NOT own someoneelse/repo
   const req = fakeReq('POST', '/app/api/repo/enabled', { login: 'alice', body: 'repo=someoneelse%2Frepo&enabled=false' });
   const res = fakeRes();
@@ -97,7 +97,7 @@ test('POST /app/api/repo/enabled: a non-owner is rejected 403 and nothing is sto
 });
 
 test('POST /app/api/repo/enabled: an owner can toggle their own repo', async () => {
-  const tenant = tenantWithAccount('alice');
+  const tenant = await tenantWithAccount('alice');
   const deps = makeDeps(tenant, ['alice/ownedrepo']);
   const req = fakeReq('POST', '/app/api/repo/enabled', { login: 'alice', body: 'repo=alice%2Fownedrepo&enabled=false' });
   const res = fakeRes();
@@ -114,7 +114,7 @@ test('GET /app/repositories: the repo list stays scrollable past the .card.p0 ov
   // (0,1,0) regardless of source order, silently clipping the list to max-height
   // with no way to scroll to the rest. The scroll rule must outrank it (e.g. via
   // the #repolist id) or repos past the fold become unreachable.
-  const tenant = tenantWithAccount('alice');
+  const tenant = await tenantWithAccount('alice');
   const deps = makeDeps(tenant, ['alice/ownedrepo']);
   deps.alerts = {
     unreadCount: async () => 0,

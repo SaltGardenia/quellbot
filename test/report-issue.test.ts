@@ -33,7 +33,7 @@ async function page(deps: DashboardDeps, path: string): Promise<string> {
 }
 
 test('report an issue: every console page links to the project issue tracker', async () => {
-  const deps = makeDeps(withAccount(LOGIN));
+  const deps = makeDeps(await withAccount(LOGIN));
   for (const path of PAGES) {
     const html = await page(deps, path);
     assert.ok(html.includes(`href="${DEFAULT_REPO_URL}/issues"`), `${path} links to GitHub Issues`);
@@ -43,7 +43,7 @@ test('report an issue: every console page links to the project issue tracker', a
 
 test('report an issue: the link follows the configured repository', async () => {
   const configured = 'https://github.com/acme/quellbot-fork';
-  const deps = { ...makeDeps(withAccount(LOGIN)), repoUrl: configured };
+  const deps = { ...makeDeps(await withAccount(LOGIN)), repoUrl: configured };
   for (const path of PAGES) {
     const html = await page(deps, path);
     assert.ok(html.includes(`href="${configured}/issues"`), `${path} links to the configured tracker`);
@@ -59,15 +59,15 @@ test('report an issue: QUELLBOT_REPO_URL sets the repository, with the upstream 
 });
 
 test('the profile page shows who is signed in and the way out, and nothing else to act on', async () => {
-  const html = await page(makeDeps(withAccount(LOGIN)), '/app/profile');
+  const html = await page(makeDeps(await withAccount(LOGIN)), '/app/profile');
   assert.ok(html.includes(`@${LOGIN}`), 'it names the signed-in user');
   assert.match(html, /href="\/auth\/logout"/, 'it offers sign-out');
   assert.doesNotMatch(html, /Delete (my )?account/i, 'there is no in-app account deletion');
 });
 
 test('the removed hosted-service routes are gone, and posting to them changes nothing', async () => {
-  const tenant = withAccount(LOGIN);
-  tenant.setAccountCredential(LOGIN, 'anthropic_api_key', 'sk-ant-secret-1234');
+  const tenant = await withAccount(LOGIN);
+  await tenant.setAccountCredential(LOGIN, 'anthropic_api_key', 'sk-ant-secret-1234');
   const deps = makeDeps(tenant);
   for (const path of ['/app/api/account/delete', '/app/api/feedback']) {
     const res = fakeRes();
@@ -79,7 +79,7 @@ test('the removed hosted-service routes are gone, and posting to them changes no
 
   // A fresh account with nothing connected: the old consent handler sent it to
   // the guided setup, so landing on /app shows the route is really gone.
-  const fresh = makeDeps(withAccount('newcomer'));
+  const fresh = makeDeps(await withAccount('newcomer'));
   const res = fakeRes();
   await handleDashboard(fakeReq('POST', '/app/consent', { login: 'newcomer', body: 'agree=yes' }), res, fresh);
   assert.equal(res.statusCode, 302);

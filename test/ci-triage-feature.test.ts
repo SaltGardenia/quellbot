@@ -59,7 +59,7 @@ test('ci triage: an account that turned triage off gets nothing', async () => {
   const github = new FakeRepoGitHub({ jobs: JOBS });
   const runners = new ScriptedRunners(() => ({ text: 'never' }));
   const w = featureWorld({ github, runners });
-  w.tenant.setCiTriage('acme', false);
+  await w.tenant.setCiTriage('acme', false);
 
   await createCiTriageFeature(w.deps).triage(failedRun);
 

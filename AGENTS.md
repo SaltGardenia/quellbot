@@ -115,8 +115,10 @@ dependency needs a maintainer's agreement first.
   (SMTP, Resend and the alert email), and `providers/` (calls to Anthropic,
   OpenAI and Fly: live model lists, credential checks, the Codex token
   refresh).
-- `src/tenant/`: accounts, repository settings, credentials, Codex token
-  refresh.
+- `src/tenant/`: installation accounts and their settings (`store.ts`, which
+  answers reads from a loaded copy and awaits every write through the
+  `TenantRepository` port, so a failed write rejects instead of being lost),
+  credentials and Codex token refresh.
 - `src/lanes/`: the two model lanes (claude, codex), the model catalog
   (`model-catalog.ts`, the one place model ids are named) and what the control
   plane knows about the Codex CLI.

@@ -46,7 +46,7 @@ async function checkInstall(deps: InstallStatusDeps, login: string): Promise<Ins
         installed: false,
         detail: `The App isn't installed on @${login} yet. Click Install above.`,
       };
-    tenant.linkInstallation(mine.id, mine.account.login);
+    await tenant.linkInstallation(mine.id, mine.account.login);
     const token = await github.installationToken(mine.id);
     const repos = await listInstallationRepos(token).catch(() => ({ repositories: [] }));
     // Order like GitHub: most recently pushed first, name as a stable tiebreak.

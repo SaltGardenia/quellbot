@@ -155,9 +155,9 @@ export function makeDeps(tenant: TenantStore, o: DepsOverrides = {}): DashboardD
 }
 
 /** A store holding `login`'s personal installation account, as the console leaves it. */
-export function withAccount(login: string): TenantStore {
+export async function withAccount(login: string): Promise<TenantStore> {
   const tenant = new TenantStore(SECRET);
-  tenant.ensureAccount(login);
+  await tenant.ensureAccount(login);
   return tenant;
 }
 

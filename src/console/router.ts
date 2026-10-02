@@ -112,9 +112,22 @@ async function handleApp(base: BaseCtx): Promise<void> {
   }
   // The installation account's settings row exists from the first time
   // someone who may manage it opens the console.
-  deps.tenant.ensureAccount(chosen.login);
+  await deps.tenant.ensureAccount(chosen.login);
 
   const route = findRoute(SIGNED_IN_ROUTES, req.method, path);
-  if (route) return route.handle({ ...app, user, account: chosen.login.toLowerCase(), accounts });
-  redirect(res, '/app');
+  if (!route) return redirect(res, '/app');
+  try {
+    await route.handle({ ...app, user, account: chosen.login.toLowerCase(), accounts });
+  } catch (err) {
+    // A change the store could not keep is reported as not saved, never
+    // answered with the redirect that means it was.
+    if (req.method !== 'POST' || res.headersSent) throw err;
+    deps.log?.(`could not save ${path} for @${chosen.login}: ${(err as Error).message}`);
+    if (isXhr(req)) return json(res, 503, { ok: false, detail: 'Not saved: the server could not store the change. Try again.' });
+    html(
+      res,
+      503,
+      minimalPage('Not saved', 'The server could not store that change, so nothing was saved. Go back and try again in a moment.', theme),
+    );
+  }
 }

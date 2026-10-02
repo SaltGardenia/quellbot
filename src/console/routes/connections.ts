@@ -96,7 +96,7 @@ const CREDENTIAL_FORMS: Array<{
   path: string;
   flash: string;
   kindOf: (v: string | undefined) => ConnectKind;
-  clear: (deps: DashboardDeps, account: string) => void;
+  clear: (deps: DashboardDeps, account: string) => Promise<void>;
 }> = [
   {
     path: '/app/api/credential',
@@ -119,7 +119,7 @@ function credentialRoute(form: (typeof CREDENTIAL_FORMS)[number]): Route<SignedI
     handle: async ({ res, deps, account, body }) => {
       const secret = (body['secret'] ?? '').trim();
       if (!secret) {
-        form.clear(deps, account);
+        await form.clear(deps, account);
         redirect(res, `/app/connections?${form.flash}=cleared`);
         return;
       }
@@ -141,7 +141,7 @@ async function saveFly({ res, deps, account, body }: SignedInCtx): Promise<void>
   const back = safeAppPath(body['to']) ?? '/app/connections';
   const apiToken = (body['apiToken'] ?? '').trim();
   if (!apiToken) {
-    deps.tenant.clearAccountFly(account);
+    await deps.tenant.clearAccountFly(account);
     redirect(res, withParam(back, 'fly=cleared'));
     return;
   }

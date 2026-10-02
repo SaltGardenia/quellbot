@@ -34,9 +34,9 @@ test('runner: the deployment runner serves an account that connected none', () =
   });
 });
 
-test('runner: an account connection wins over the deployment, and a repo override over both', () => {
+test('runner: an account connection wins over the deployment, and a repo override over both', async () => {
   const d = deps({ deploymentFly: { apiToken: 'dep', app: 'dep-app', image: 'dep-img' } });
-  d.tenant.setAccountFly('acme', 'acct-token', 'acct-app', 'acct-img');
+  await d.tenant.setAccountFly('acme', 'acct-token', 'acct-app', 'acct-img');
   const r = createRunners(d);
   assert.deepEqual(r.resolve('acme', 'acme/app'), {
     ok: true,

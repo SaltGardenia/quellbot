@@ -26,7 +26,7 @@ export function createReleaseNotesFeature(deps: FeatureDeps): ReleaseNotesFeatur
   const recordActivity = activityRecorder(deps.activity);
 
   async function draft(payload: WebhookPayload): Promise<void> {
-    const t = webhookTarget(deps, payload, payload.release?.tag_name ? payload.release : null);
+    const t = await webhookTarget(deps, payload, payload.release?.tag_name ? payload.release : null);
     if (!t) return;
     const { owner, repo, repoFullName, installationId, accountLogin, subject: rel } = t;
     const tag = rel.tag_name!;

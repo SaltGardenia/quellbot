@@ -5,6 +5,7 @@
 import postgres from 'postgres';
 import { MemoryActivityStore, MemoryAlertStore, MemoryGatewayTokenStore, MemoryRunStore } from '../adapters/memory/store.ts';
 import { PgActivityStore, PgAlertStore, PgGatewayTokenStore, PgRunStore } from '../adapters/postgres/stores.ts';
+import { PgTenantRepository } from '../adapters/postgres/tenant.ts';
 import { migrate } from '../db/migrate.ts';
 import type { ActivityStore, AlertStore, Clock, GatewayTokenStore, RunStore } from '../ports/index.ts';
 import { TenantStore } from '../tenant/store.ts';
@@ -57,7 +58,7 @@ export async function openPersistence(opts: {
     throw new MigrationFailed((e as Error).message);
   }
   log(`migrations: ${applied.length ? `applied ${applied.length}` : 'up to date'}`);
-  const tenant = new TenantStore(opts.secretKey, sql, () => clock.now());
+  const tenant = new TenantStore(opts.secretKey, new PgTenantRepository(sql), () => clock.now());
   await tenant.load();
   log('persistence: postgres');
   return {
