@@ -51,11 +51,8 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
   const planningNow = new Set<string>();
 
   async function handleTrigger(_event: string, source: TriggerSource, guidance: string | null, payload: WebhookPayload): Promise<void> {
-    // The account that owns this installation is the org or user it is
-    // installed on, so the installation is linked to the repo owner first.
     const t = webhookTarget(deps, payload, payload.issue?.number, {
       remember: true,
-      link: true,
       onSkip: (why, repoFullName) => {
         if (why === 'missing') log.warn('missing owner/repo/issue/installation or App creds; skipping');
         else log.info(`${repoFullName} is disabled; skipping`);

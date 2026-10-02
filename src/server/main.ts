@@ -31,6 +31,7 @@ import { credentialFromSecret } from '../tenant/credentials.ts';
 import { CodexWritebackSlots } from './codex-writeback.ts';
 import { ConnectTokenStore } from './connect-tokens.ts';
 import { createConsoleDeps } from './console-deps.ts';
+import { createAccess, githubDirectory } from './access.ts';
 import { MigrationFailed, openPersistence, type Persistence } from './persistence.ts';
 
 loadDotEnv('.env');
@@ -93,8 +94,29 @@ const startWork = createFeatures({
   budget: createBudgetGate({ tenant, credential, store, activity, clock, defaults: config.defaults }),
   notify: createNotifier({ alerts, mailer, tenant, clock, publicUrl: config.publicUrl }),
 });
-const dashboard = createConsoleDeps({ config, store, activity, alerts, tenant, credential, clock, repoNames, connectTokens, github });
+// Which GitHub accounts this instance serves, and who may manage each.
+const access = createAccess({ allowedOwners: config.allowedOwners, directory: githubDirectory(github), clock });
+const dashboard = createConsoleDeps({
+  config,
+  store,
+  activity,
+  alerts,
+  tenant,
+  credential,
+  clock,
+  repoNames,
+  connectTokens,
+  github,
+  access,
+});
 
+void access.servedOwners().then(
+  (owners) =>
+    log.info(
+      `serving accounts: ${owners.map((o) => `@${o}`).join(', ')}${config.allowedOwners ? '' : ' (the GitHub App owner, as ALLOWED_OWNERS is unset)'}`,
+    ),
+  () => {}, // access has logged why it could not tell
+);
 log.info(`alert email: ${mailer.summary}`);
 if (KNOWN_RUNNER_BACKENDS.includes(config.runnerBackend)) log.info(`runner: ${config.runnerBackend}`);
 if (config.runnerBackend === 'docker') {
@@ -123,6 +145,7 @@ const server = createHttpServer({
       store,
       rateLimited,
       start: startWork,
+      servesOwner: (owner) => access.servesOwner(owner),
       routing: {
         botHandle: config.botHandle,
         defaultSlugs: DEFAULT_CONFIG.trigger.slugs,

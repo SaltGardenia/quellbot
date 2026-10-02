@@ -737,6 +737,37 @@ export interface InstallationClients {
   forRepo(installationId: number, owner: string, repo: string): Promise<{ github: RepoGitHub; token: string }>;
 }
 
+/**
+ * A GitHub user or organisation that installed the App, and so owns a set of
+ * settings on this instance: credentials, runner, lanes, triggers, budgets
+ * and repository settings. Keyed by its login, lowercased.
+ */
+export interface InstallationAccount {
+  login: string;
+  type: 'User' | 'Organization';
+  /** The App installation on this account; absent until the App is installed. */
+  installationId?: number;
+}
+
+/**
+ * Who this instance serves. An instance serves a fixed set of owners
+ * (ALLOWED_OWNERS, or the account that owns the App), and anyone who belongs
+ * to one of those accounts may manage it in the console.
+ */
+export interface InstanceAccess {
+  /** The served owners, lowercased. Rejects while they cannot be known. */
+  servedOwners(): Promise<readonly string[]>;
+  /** Whether installations owned by `owner` are served. Fails closed. */
+  servesOwner(owner: string): Promise<boolean>;
+  /**
+   * The served accounts `user` may manage: their own personal account, and
+   * each organisation they are a member of. Empty means no access.
+   */
+  accountsFor(user: string): Promise<InstallationAccount[]>;
+  /** Drop what is cached about `user`, so the next check asks GitHub again. */
+  forget(user: string): void;
+}
+
 /** One outgoing email. */
 export interface MailMessage {
   to: string;

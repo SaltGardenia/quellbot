@@ -13,15 +13,11 @@ import { handleDashboard } from '../src/console/router.ts';
 import type { DashboardDeps, InstallStatus } from '../src/console/types.ts';
 import { TenantStore } from '../src/tenant/store.ts';
 import { sessionCookieValue } from '../src/console/session.ts';
-import { fakeData, linkedAsset } from './dashboard-harness.ts';
+import { fakeData, linkedAsset, testAccess } from './dashboard-harness.ts';
 
 const SECRET = 'test-session-secret';
 
-/**
- * A store that holds the signed-in user's account. Without it the session is
- * refused before any handler runs, and the ownership assertions below would
- * pass for the wrong reason.
- */
+/** A store that holds the signed-in user's personal installation account. */
 function tenantWithAccount(login: string): TenantStore {
   const tenant = new TenantStore(SECRET);
   tenant.ensureAccount(login);
@@ -68,6 +64,7 @@ function fakeRes(): ServerResponse & { statusCode: number; ended: boolean; body:
 function makeDeps(tenant: TenantStore, ownedRepos: string[]): DashboardDeps {
   return {
     tenant,
+    access: testAccess(),
     sessionSecret: SECRET,
     publicUrl: 'http://localhost',
     installUrl: 'http://localhost/install',

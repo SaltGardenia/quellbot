@@ -4,7 +4,15 @@
  */
 import type { ServerConfig } from '../config/server-env.ts';
 import { hasDeploymentRunner } from '../config/server-env.ts';
-import type { ActivityStore, AlertStore, Clock, CredentialProvider, InstallationClients, RunStore } from '../ports/index.ts';
+import type {
+  ActivityStore,
+  AlertStore,
+  Clock,
+  CredentialProvider,
+  InstallationClients,
+  InstanceAccess,
+  RunStore,
+} from '../ports/index.ts';
 import { logger } from '../shared/log.ts';
 import { listCodexModels, listModels } from '../adapters/providers/models.ts';
 import type { TenantStore } from '../tenant/store.ts';
@@ -36,6 +44,7 @@ export interface ConsoleWiring {
   repoNames: Map<string, string>;
   connectTokens: ConnectTokenStore;
   github: InstallationClients;
+  access: InstanceAccess;
 }
 
 export function createConsoleDeps(w: ConsoleWiring): DashboardDeps {
@@ -53,6 +62,7 @@ export function createConsoleDeps(w: ConsoleWiring): DashboardDeps {
   });
   return {
     tenant,
+    access: w.access,
     alerts: w.alerts,
     data,
     clientId: config.oauth.clientId,

@@ -1,5 +1,6 @@
 import type { DashboardDeps } from '../types.ts';
-import { HEAD } from '../layout.ts';
+import { HEAD, minimalPage } from '../layout.ts';
+import { escapeHtml } from '../format.ts';
 import { icon, LOGO_LOCKUP } from '../components.ts';
 
 /** One row of a NumberedSteps list; `last` drops the connecting stem. */
@@ -11,7 +12,7 @@ export function signinPage(deps: DashboardDeps, theme: 'dark' | 'light', next: s
   const misconfigured = !deps.clientId || !deps.clientSecret;
   const ghHref = `/auth/github${next ? `?next=${encodeURIComponent(next)}` : ''}`;
   const left = `<h1>Sign in to quellbot</h1>
-    <p class="lead">Signing in with GitHub creates your account. No password, no invitation to wait for.</p>
+    <p class="lead">Sign in with your GitHub account. Anyone in a GitHub account or organisation this quellbot serves can manage it; there is no password and no separate invitation.</p>
     ${
       misconfigured
         ? `<div class="card bad-note">This deployment hasn't finished OAuth setup yet - an operator must set the GitHub App client secret.</div>`
@@ -47,4 +48,17 @@ export function signinPage(deps: DashboardDeps, theme: 'dark' | 'light', next: s
     </div>
   </div>
 </div></body></html>`;
+}
+
+/**
+ * What someone sees when they signed in with GitHub but belong to no account
+ * this instance serves. No session is kept for them.
+ */
+export function noAccessPage(user: string, theme: 'dark' | 'light'): string {
+  return minimalPage(
+    'No access to this quellbot',
+    `You signed in as <b>@${escapeHtml(user)}</b>, which is not a member of any GitHub account or organisation this quellbot serves. Ask whoever runs it to add your organisation to <code>ALLOWED_OWNERS</code> and install the GitHub App there, or <a href="/auth/logout">sign out</a> and sign in as another GitHub account.`,
+    theme,
+    false,
+  );
 }

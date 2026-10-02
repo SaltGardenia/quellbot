@@ -80,7 +80,8 @@ dependency needs a maintainer's agreement first.
 ## Layout
 
 - `src/server/`: the composition root (`main.ts`: settings, stores, wiring,
-  listen), the console wiring (`console-deps.ts`), persistence, and the small
+  listen), the console wiring (`console-deps.ts`), who the instance serves and
+  who may manage each account (`access.ts`), persistence, and the small
   in-memory token stores.
 - `src/http/`: the HTTP server and its route table; `routes/` holds the
   webhook, runner-callback, connect, health and console routes.

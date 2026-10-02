@@ -30,7 +30,7 @@ export function shell(o: {
   alerts: Alert[];
 }): string {
   const { ctx, snap } = o;
-  const { login, theme } = ctx;
+  const { account: login, theme } = ctx;
   // "Get started" leads the nav until the account can actually run something:
   // a model, a runner, and at least one run. Cheap tenant reads only; the live
   // GitHub install check stays on the setup page itself.
@@ -68,10 +68,13 @@ export function shell(o: {
             : `<div class="track"><span style="width:${spendPct}%" class="fill-accent"></span></div><div class="spendfoot">${spendPct}% of ${money(snap.monthlyCapCents)} monthly cap</div>`
         }
       </div>
+      ${accountSwitcher(ctx)}
       <div class="acct">
         <a class="acct-link" href="/app/profile">
           <span class="avatar">${escapeHtml(initials(login))}</span>
-          <span class="acct-id"><span class="acct-login block">@${escapeHtml(login)}</span></span>
+          <span class="acct-id"><span class="acct-login block">@${escapeHtml(login)}</span>${
+            ctx.user.toLowerCase() === login.toLowerCase() ? '' : `<span class="acct-as block">as @${escapeHtml(ctx.user)}</span>`
+          }</span>
         </a>
         <a href="/auth/logout" class="signout">Sign out</a>
       </div>
@@ -110,7 +113,24 @@ export function shell(o: {
 </body></html>`;
 }
 
-export function minimalPage(title: string, body: string, theme: 'dark' | 'light'): string {
+/**
+ * A picker between the accounts the person signed in may manage, shown only
+ * when there is more than one. Choosing one posts at once; without script the
+ * button does it.
+ */
+function accountSwitcher(ctx: Ctx): string {
+  if (ctx.accounts.length < 2) return '';
+  const options = ctx.accounts
+    .map((a) => {
+      const on = a.login.toLowerCase() === ctx.account.toLowerCase();
+      return `<option value="${escapeAttr(a.login)}"${on ? ' selected' : ''}>@${escapeHtml(a.login)}${a.type === 'Organization' ? ' (organisation)' : ''}</option>`;
+    })
+    .join('');
+  return `<form class="acctswitch" method="POST" action="/app/api/account"><label class="faint sm" for="acctswitch">Account</label><select id="acctswitch" name="account" onchange="this.form.submit()">${options}</select><noscript><button class="btn btns sm" type="submit">Switch</button></noscript></form>`;
+}
+
+/** A bare page with a title and a message. `backLink` false drops the link back to the console. */
+export function minimalPage(title: string, body: string, theme: 'dark' | 'light', backLink = true): string {
   return `<!doctype html><html lang="en" data-theme="${theme}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)} · quellbot</title>${HEAD}</head><body>
-<div class="signin"><div class="signin-left"><div class="signin-brand">${LOGO_LOCKUP(23, true)}</div><div class="signin-card"><h1>${escapeHtml(title)}</h1><p class="lead">${body}</p><p class="dim sm mt14"><a href="/app">Back to the console</a></p></div></div><div class="signin-right"><div class="glow"></div></div></div></body></html>`;
+<div class="signin"><div class="signin-left"><div class="signin-brand">${LOGO_LOCKUP(23, true)}</div><div class="signin-card"><h1>${escapeHtml(title)}</h1><p class="lead">${body}</p>${backLink ? '<p class="dim sm mt14"><a href="/app">Back to the console</a></p>' : ''}</div></div><div class="signin-right"><div class="glow"></div></div></div></body></html>`;
 }

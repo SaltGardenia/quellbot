@@ -7,6 +7,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { DashboardData, DashboardDeps, InstallStatus, RunRow, RunsPage, Snapshot } from '../src/console/types.ts';
 import { ZERO_COUNTS, ZERO_USAGE } from '../src/domain/feed.ts';
 import { TenantStore } from '../src/tenant/store.ts';
+import type { InstallationAccount, InstanceAccess } from '../src/ports/index.ts';
 import { sessionCookieValue } from '../src/console/session.ts';
 import { handleDashboard } from '../src/console/router.ts';
 
@@ -63,7 +64,24 @@ export function fakeRes(): TestRes {
   return res as unknown as TestRes;
 }
 
+/**
+ * Access as a test wants it: by default every person manages exactly their
+ * own personal account, the shape of a single-user instance. `accounts`
+ * answers instead when a test needs organisations or no access at all.
+ */
+export function testAccess(accounts?: (user: string) => InstallationAccount[]): InstanceAccess {
+  const of = accounts ?? ((user: string) => [{ login: user.toLowerCase(), type: 'User' as const }]);
+  return {
+    servedOwners: async () => [],
+    servesOwner: async () => true,
+    accountsFor: async (user) => of(user),
+    forget: () => {},
+  };
+}
+
 export interface DepsOverrides {
+  /** Which accounts a person may manage; see testAccess. */
+  accounts?: (user: string) => InstallationAccount[];
   install?: InstallStatus;
   /** Rows the fake feed serves: the Overview's recent list and the Runs page. */
   runs?: RunRow[];
@@ -119,6 +137,7 @@ export function makeDeps(tenant: TenantStore, o: DepsOverrides = {}): DashboardD
   const install = o.install ?? { installed: true, repos: [], detail: '' };
   return {
     tenant,
+    access: testAccess(o.accounts),
     sessionSecret: SECRET,
     publicUrl: 'http://localhost',
     installUrl: 'http://localhost/install',
@@ -135,7 +154,7 @@ export function makeDeps(tenant: TenantStore, o: DepsOverrides = {}): DashboardD
   };
 }
 
-/** A store holding `login`'s account, as sign-in leaves it. */
+/** A store holding `login`'s personal installation account, as the console leaves it. */
 export function withAccount(login: string): TenantStore {
   const tenant = new TenantStore(SECRET);
   tenant.ensureAccount(login);

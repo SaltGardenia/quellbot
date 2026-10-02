@@ -49,6 +49,9 @@ svg[data-icon][data-fill]{fill:currentColor;stroke:none;stroke-width:0}
 .acct-link{display:flex;align-items:center;gap:9px;flex:1;min-width:0;color:inherit}
 .acct-id{min-width:0;flex:1}
 .acct-login{font-size:13px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.acct-as{font-size:11.5px;color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.acctswitch{display:flex;flex-direction:column;gap:5px;padding-top:11px}
+.acctswitch select{width:100%}
 .signout{flex:none;font-size:12.5px;color:var(--faint);cursor:pointer}
 .signout:hover{color:var(--ink)}
 .helprow{display:flex;gap:8px;align-items:center;font-size:11.5px;color:var(--faint);padding-left:2px}
@@ -650,7 +653,7 @@ details>summary::-webkit-details-marker{display:none}
 @media(max-width:860px){
   .app{flex-direction:column}
   .side{position:static;height:auto;width:auto;flex-direction:row;align-items:center;gap:8px;overflow-x:auto;border-right:none;border-bottom:1px solid var(--line);padding:12px 14px}
-  .side-logo{padding:0 6px 0 2px}.spendcard,.helprow,.acct-id{display:none}.side-foot{margin-left:auto;flex:none}.acct{border-top:none;padding-top:0;gap:10px}
+  .side-logo{padding:0 6px 0 2px}.spendcard,.helprow,.acct-id,.acctswitch{display:none}.side-foot{margin-left:auto;flex:none}.acct{border-top:none;padding-top:0;gap:10px}
   .nav{flex-direction:row;gap:4px}.navlink span:not(.navbadge),.navsect{display:none}.navlink{padding:9px}
   .navbadge{margin-left:6px;padding:2px 5px}
   main{padding:22px 18px 70px}.topbar{padding:14px 18px;flex-wrap:wrap;row-gap:10px}.topbar .searchbox{display:none}.popover{right:18px;left:18px;width:auto}

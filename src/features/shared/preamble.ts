@@ -13,7 +13,10 @@ export interface WebhookTarget<S> {
   repoFullName: string;
   repoId: bigint;
   installationId: number;
-  /** The account that owns the installation (the repo owner until linked). */
+  /**
+   * The installation account: the user or organisation the App is installed
+   * on, lowercased. Its settings decide what this delivery does.
+   */
   accountLogin: string;
   /** What this feature acts on: an issue or PR number, a release, a workflow run. */
   subject: S;
@@ -27,8 +30,6 @@ export interface WebhookTarget<S> {
 export interface PreambleOptions {
   /** Keep the repo id -> name cache warm, so the console can link this repo. */
   remember?: boolean;
-  /** Link the installation to the repo owner before resolving the account. */
-  link?: boolean;
   /** The account-level switch for this feature. */
   enabled?: (tenant: TenantStore, accountLogin: string) => boolean;
   /** Told when the delivery is skipped: it lacks what the feature needs, or the repo is switched off. */
@@ -60,8 +61,11 @@ export function webhookTarget<S>(
     deps.repoNames.set(String(payload.repository?.id ?? 0), repoFullName);
     void deps.store.rememberRepoName(repoId, repoFullName);
   }
-  if (opts.link) deps.tenant.linkInstallation(installationId, owner);
-  const accountLogin = deps.tenant.accountForInstallation(installationId) ?? owner;
+  // Every repository an installation can see belongs to the installation's
+  // account, so the repository owner IS the installation account. Recording
+  // the link lets the console find this installation's runs.
+  const accountLogin = owner.toLowerCase();
+  deps.tenant.linkInstallation(installationId, accountLogin);
   if (opts.enabled && !opts.enabled(deps.tenant, accountLogin)) return null;
   if (!deps.tenant.isRepoEnabled(repoFullName)) {
     opts.onSkip?.('repo_disabled', repoFullName);

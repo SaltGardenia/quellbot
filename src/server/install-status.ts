@@ -15,7 +15,8 @@ export interface InstallStatusDeps {
 }
 
 /**
- * A live check that the App is installed for a user's account.
+ * A live check that the App is installed on an installation account (a user
+ * or an organisation), and which repositories it can see.
  *
  * Every console page that needs the install state asks for it, and each check
  * costs three GitHub calls; a short memo keeps a page-refresh storm from
@@ -43,9 +44,9 @@ async function checkInstall(deps: InstallStatusDeps, login: string): Promise<Ins
     if (!mine)
       return {
         installed: false,
-        detail: `The App isn't installed on @${login} yet. Click Install above. Note: quellbot currently binds to the account you sign in as; team/org installs are not yet reflected here.`,
+        detail: `The App isn't installed on @${login} yet. Click Install above.`,
       };
-    tenant.linkInstallation(mine.id, login);
+    tenant.linkInstallation(mine.id, mine.account.login);
     const token = await github.installationToken(mine.id);
     const repos = await listInstallationRepos(token).catch(() => ({ repositories: [] }));
     // Order like GitHub: most recently pushed first, name as a stable tiebreak.

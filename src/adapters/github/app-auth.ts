@@ -40,11 +40,14 @@ export interface AppInfo {
   id: number;
   slug: string;
   name: string;
+  /** The user or organisation that owns the App registration. */
+  owner?: { login: string; type?: string } | null;
 }
 
 export interface Installation {
   id: number;
-  account: { login: string };
+  /** The user or organisation the App is installed on. `type` is `User` or `Organization`. */
+  account: { login: string; type?: string };
   repository_selection: 'all' | 'selected';
 }
 
@@ -94,6 +97,29 @@ export async function listInstallationRepos(installationToken: string): Promise<
     if (batch.length < 100 || repositories.length >= (r.total_count ?? repositories.length)) break;
   }
   return { repositories };
+}
+
+/**
+ * Whether `user` is a member of `org`, asked with that organisation's
+ * installation token. GitHub answers 204 for a member and 404 for anyone else.
+ * Any other answer throws: most often the App lacks the organisation
+ * "Members: read" permission, and guessing either way would be wrong.
+ */
+export async function isOrgMember(installationToken: string, org: string, user: string): Promise<boolean> {
+  const res = await fetch(`https://api.github.com/orgs/${encodeURIComponent(org)}/members/${encodeURIComponent(user)}`, {
+    headers: {
+      Authorization: `Bearer ${installationToken}`,
+      Accept: 'application/vnd.github+json',
+      'User-Agent': 'quellbot',
+      'X-GitHub-Api-Version': '2022-11-28',
+    },
+    redirect: 'manual',
+    signal: AbortSignal.timeout(15_000),
+  });
+  await res.body?.cancel();
+  if (res.status === 204) return true;
+  if (res.status === 404 || res.status === 302) return false;
+  throw new Error(`GitHub GET /orgs/${org}/members/${user} -> ${res.status}`);
 }
 
 /** Read the App private key from the path in the deployment env. */

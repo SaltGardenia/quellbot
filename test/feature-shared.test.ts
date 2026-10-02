@@ -48,10 +48,11 @@ test('preamble: resolves the target, keeps the repo name, and honours the switch
   assert.equal(webhookTarget(w.deps, payload, 3), null, 'repo off');
 });
 
-test('preamble: a linked installation resolves to its account, not the repo owner', () => {
+test('preamble: settings belong to the account the App is installed on, whoever was linked before', () => {
   const w = featureWorld();
-  w.tenant.linkInstallation(1, 'acme-org');
-  assert.equal(webhookTarget(w.deps, { repository: REPO, installation: INSTALLATION }, 3)?.accountLogin, 'acme-org');
+  w.tenant.linkInstallation(INSTALLATION.id, 'someone-who-signed-in');
+  assert.equal(webhookTarget(w.deps, { repository: REPO, installation: INSTALLATION }, 3)?.accountLogin, 'acme');
+  assert.equal(w.tenant.accountForInstallation(INSTALLATION.id), 'acme', 'the installation now points at its owner');
 });
 
 test('verdict: an open earlier finding holds an otherwise clean re-review at comment', () => {

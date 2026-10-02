@@ -17,18 +17,25 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { DashboardDeps } from './types.ts';
 import type { AppCtx, BaseCtx, Route, SignedInCtx } from './http.ts';
-import { findRoute, html, isXhr, json, readBody, redirect, safeAppPath, sameOrigin, themeCookie } from './http.ts';
-import { sessionLogin } from './session.ts';
+import { cookies, findRoute, html, isXhr, json, readBody, redirect, safeAppPath, sameOrigin, themeCookie } from './http.ts';
+import { ACCOUNT_COOKIE, chooseAccount, sessionLogin } from './session.ts';
 import { minimalPage } from './layout.ts';
-import { signinPage } from './views/signin.ts';
+import { noAccessPage, signinPage } from './views/signin.ts';
 import { SITE_ROUTES } from './routes/auth.ts';
 import { CONNECTION_ROUTES } from './routes/connections.ts';
 import { SETTINGS_ROUTES } from './routes/settings.ts';
 import { ALERT_ROUTES } from './routes/alerts.ts';
+import { ACCOUNT_ROUTES } from './routes/account.ts';
 import { OPEN_ROUTES, PAGE_ROUTES } from './routes/pages.ts';
 
-/** Every route that needs a signed-in account, in match order. */
-const SIGNED_IN_ROUTES: ReadonlyArray<Route<SignedInCtx>> = [...CONNECTION_ROUTES, ...SETTINGS_ROUTES, ...ALERT_ROUTES, ...PAGE_ROUTES];
+/** Every route that needs someone signed in, in match order. */
+const SIGNED_IN_ROUTES: ReadonlyArray<Route<SignedInCtx>> = [
+  ...ACCOUNT_ROUTES,
+  ...CONNECTION_ROUTES,
+  ...SETTINGS_ROUTES,
+  ...ALERT_ROUTES,
+  ...PAGE_ROUTES,
+];
 
 /**
  * Handle a console request. Returns false when the path is not the console's,
@@ -79,16 +86,13 @@ async function handleApp(base: BaseCtx): Promise<void> {
   const open = findRoute(OPEN_ROUTES, req.method, path);
   if (open) return open.handle(app);
 
-  // The account must still EXIST. A session cookie is self-contained, so it
-  // stays valid for its whole TTL after the rows behind it are gone (an
-  // operator removed the account from the database), and a handler that
-  // writes through ensureAccount would recreate it with no OAuth round trip.
-  // Requiring the account is safe because the callback creates it before it
-  // ever issues a cookie.
-  const sessionUser = sessionLogin(req, deps.sessionSecret);
-  const account = sessionUser ? deps.tenant.getAccount(sessionUser) : undefined;
-  const login = sessionUser && account ? sessionUser : null;
-  if (!login) {
+  // A session names a person, not an account. What they may manage is asked
+  // of GitHub on every request (remembered for a few minutes): the served
+  // accounts they own or belong to. Someone who has left the organisation, or
+  // whose account this instance stopped serving, loses access within minutes
+  // even though their cookie is still inside its seven days.
+  const user = sessionLogin(req, deps.sessionSecret);
+  if (!user) {
     // A fetch caller cannot do anything with a page of sign-in HTML, and a
     // 200 carrying it reads as success.
     if (isXhr(req)) return json(res, 401, { ok: false, detail: 'Your session has ended. Reload the page and sign in again.' });
@@ -99,8 +103,18 @@ async function handleApp(base: BaseCtx): Promise<void> {
     html(res, 200, signinPage(deps, theme, wanted));
     return;
   }
+  const accounts = await deps.access.accountsFor(user).catch(() => []);
+  const chosen = chooseAccount(accounts, cookies(req)[ACCOUNT_COOKIE], user);
+  if (!chosen) {
+    if (isXhr(req)) return json(res, 403, { ok: false, detail: 'You are not a member of an account this quellbot serves.' });
+    html(res, 403, noAccessPage(user, theme));
+    return;
+  }
+  // The installation account's settings row exists from the first time
+  // someone who may manage it opens the console.
+  deps.tenant.ensureAccount(chosen.login);
 
   const route = findRoute(SIGNED_IN_ROUTES, req.method, path);
-  if (route) return route.handle({ ...app, login });
+  if (route) return route.handle({ ...app, user, account: chosen.login.toLowerCase(), accounts });
   redirect(res, '/app');
 }

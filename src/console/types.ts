@@ -3,7 +3,7 @@
  * provider (`data.ts`) builds these; the views only read them.
  */
 import type { TenantStore } from '../tenant/store.ts';
-import type { AlertStore } from '../ports/index.ts';
+import type { AlertStore, InstallationAccount, InstanceAccess } from '../ports/index.ts';
 import type { FeedCounts, FeedFilter, FeedUsage } from '../domain/feed.ts';
 import type { ModelInfo } from '../adapters/providers/models.ts';
 import type { PrState } from '../domain/types.ts';
@@ -106,6 +106,8 @@ export interface DashboardData {
 
 export interface DashboardDeps {
   tenant: TenantStore;
+  /** Which accounts this instance serves and who may manage each. */
+  access: InstanceAccess;
   data: DashboardData;
   alerts: AlertStore;
   clientId: string;
@@ -145,7 +147,12 @@ export type View = 'overview' | 'setup' | 'runs' | 'run' | 'repos' | 'conn' | 't
 
 /** What every page renderer is handed. */
 export interface Ctx {
-  login: string;
+  /** The installation account the page shows. */
+  account: string;
+  /** The person signed in. */
+  user: string;
+  /** Every account that person may manage. */
+  accounts: readonly InstallationAccount[];
   theme: 'dark' | 'light';
   deps: DashboardDeps;
   url: URL;

@@ -5,9 +5,9 @@
 import type { BaseCtx, Route } from '../http.ts';
 import { cookie, cookies, html, redirect, safeAppPath, themeCookie } from '../http.ts';
 import { generateToken, timingSafeEqualStr } from '../../shared/crypto.ts';
-import { SESSION_COOKIE, sessionCookieValue } from '../session.ts';
+import { ACCOUNT_COOKIE, chooseAccount, SESSION_COOKIE, sessionCookieValue } from '../session.ts';
 import { minimalPage } from '../layout.ts';
-import { signinPage } from '../views/signin.ts';
+import { noAccessPage, signinPage } from '../views/signin.ts';
 
 const STATE = 'qb_state';
 /** Where to land after sign-in; set by /auth/github?next=, honored once. */
@@ -97,11 +97,27 @@ async function finishSignIn({ req, res, deps, url, secure }: BaseCtx): Promise<v
     const login = user.login;
     const email = await primaryVerifiedEmail(tok.access_token, user.email ?? null);
 
-    const isNewAccount = !deps.tenant.getAccount(login);
-    deps.tenant.ensureAccount(login, email ? { email } : {});
+    // Who may sign in is decided now, with a fresh answer from GitHub: someone
+    // who belongs to no account this instance serves gets a clear page and no
+    // session at all.
+    deps.access.forget(login);
+    const accounts = await deps.access.accountsFor(login);
+    const account = chooseAccount(accounts, jar[ACCOUNT_COOKIE], login);
+    if (!account) {
+      deps.log?.(`sign-in refused: @${login} is not a member of an account this instance serves`);
+      html(res, 403, noAccessPage(login, themeCookie(req)));
+      return;
+    }
+    const isNewAccount = !deps.tenant.getAccount(account.login);
+    deps.tenant.ensureAccount(account.login);
+    // Alert mail for a personal account goes to its owner's verified address.
+    // An organisation has no single person to mail, so its alerts stay in the
+    // console.
+    const own = accounts.find((a) => a.login.toLowerCase() === login.toLowerCase());
+    if (own && email) deps.tenant.ensureAccount(own.login, { email });
     // A destination captured at /auth/github (a deep link into the console)
-    // wins. Otherwise a brand-new account starts on the guided setup, and
-    // anyone returning goes back to the overview.
+    // wins. Otherwise an account nobody has opened before starts on the
+    // guided setup, and anyone returning goes back to the overview.
     const next = safeAppPath(jar[NEXT]);
     redirect(res, next ?? (isNewAccount ? '/app/setup' : '/app'), [
       cookie(SESSION_COOKIE, sessionCookieValue(login, deps.sessionSecret), 604800, secure),

@@ -18,7 +18,7 @@ export interface WebhookPayload {
   };
   sender?: { login?: string };
   repository?: { name?: string; owner?: { login?: string; type?: string }; id?: number; private?: boolean };
-  installation?: { id?: number };
+  installation?: { id?: number; account?: { login?: string } };
   number?: number;
   workflow_run?: {
     id?: number;

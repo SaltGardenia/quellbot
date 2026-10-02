@@ -11,8 +11,8 @@ import { renderConsole } from '../render.ts';
 function page(path: string, view: View): Route<SignedInCtx> {
   return {
     path,
-    handle: async ({ res, deps, url, login, theme }) => {
-      html(res, 200, await renderConsole(view, { login, theme, deps, url, runId: null }));
+    handle: async ({ res, deps, url, account, user, accounts, theme }) => {
+      html(res, 200, await renderConsole(view, { account, user, accounts, theme, deps, url, runId: null }));
     },
   };
 }
@@ -24,9 +24,9 @@ export const PAGE_ROUTES: ReadonlyArray<Route<SignedInCtx>> = [
   {
     path: '/app/run/',
     prefix: true,
-    handle: async ({ res, deps, url, path, login, theme }) => {
+    handle: async ({ res, deps, url, path, account, user, accounts, theme }) => {
       const runId = decodeURIComponent(path.slice('/app/run/'.length));
-      html(res, 200, await renderConsole('run', { login, theme, deps, url, runId }));
+      html(res, 200, await renderConsole('run', { account, user, accounts, theme, deps, url, runId }));
     },
   },
   page('/app/repositories', 'repos'),

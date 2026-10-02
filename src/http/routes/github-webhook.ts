@@ -24,6 +24,11 @@ export interface GithubWebhookDeps {
   /** Start one piece of routed work. Must not throw; the work runs in the background. */
   start: (work: WebhookWork) => void;
   rateLimited: RateGuard;
+  /**
+   * Whether this instance serves installations owned by a login. A delivery
+   * for any other owner is answered and logged, and starts nothing.
+   */
+  servesOwner: (owner: string) => Promise<boolean>;
   logError?: (m: string, err: unknown) => void;
 }
 
@@ -69,9 +74,26 @@ export function githubWebhookRoute(deps: GithubWebhookDeps): Route {
       return json(res, 202, { status: 'unparseable' });
     }
 
+    const owner = installationOwner(payload);
+    if (owner && !(await deps.servesOwner(owner))) {
+      webhookLog.warn(
+        `ignored a ${headers.event ?? 'webhook'} delivery for @${owner}: not an account this instance serves (ALLOWED_OWNERS)`,
+      );
+      return json(res, 202, { status: 'ignored_owner' });
+    }
+
     // Acknowledge fast; the work runs in the background.
     const routed = routeWebhook(headers.event, payload, deps.routing);
     json(res, 202, routed.response);
     for (const work of routed.work) deps.start(work);
   }
+}
+
+/**
+ * The account a delivery's installation belongs to. Every repository an
+ * installation can see is owned by the installation's account, so a
+ * repository event names it as the repository owner.
+ */
+export function installationOwner(payload: WebhookPayload): string | undefined {
+  return payload.installation?.account?.login ?? payload.repository?.owner?.login;
 }

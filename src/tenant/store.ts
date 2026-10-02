@@ -1,6 +1,8 @@
 /**
- * Accounts and their settings: model and runner credentials, triggers, budgets
- * and per-repository overrides. Reads are in memory; with a database every
+ * Installation accounts and their settings: model and runner credentials,
+ * triggers, budgets and per-repository overrides. An installation account is
+ * the GitHub user or organisation the App is installed on, keyed by its login
+ * lowercased; everyone who may manage it shares the same settings. Reads are in memory; with a database every
  * write is mirrored to Postgres and `load()` hydrates the maps at boot.
  * Credentials are stored encrypted (AES-256-GCM); the plaintext exists only
  * transiently, in the runner a run is handed to.
@@ -98,7 +100,7 @@ export interface RepoSettings {
   lane?: 'claude' | 'codex';
   /** Reasoning effort for the codex lane (low|medium|high); ignored for claude. */
   effort?: string;
-  /** The account that owns/configured this repo (for dashboard listing). */
+  /** The installation account the repository belongs to (its owner). */
   accountLogin?: string;
   /** Master on/off for this repo. Undefined or true = enabled. */
   enabled?: boolean;
@@ -106,6 +108,7 @@ export interface RepoSettings {
   autoBuild?: boolean;
 }
 
+/** An installation account: the user or organisation the App is installed on. */
 export interface Account {
   login: string;
   createdAt: Date;
@@ -248,7 +251,7 @@ export class TenantStore {
     }
   }
 
-  // --- accounts (created on first successful sign-in) ---
+  // --- installation accounts (created when the console or a webhook first meets one) ---
   ensureAccount(login: string, opts: { email?: string } = {}): Account {
     const key = login.toLowerCase();
     const existing = this.accounts.get(key);
@@ -279,6 +282,8 @@ export class TenantStore {
 
   // --- installation ownership ---
   linkInstallation(installationId: number, accountLogin: string): void {
+    // Called on every webhook delivery, so an unchanged link writes nothing.
+    if (this.installations.get(installationId) === accountLogin.toLowerCase()) return;
     this.installations.set(installationId, accountLogin.toLowerCase());
     this.p(
       (sql) =>

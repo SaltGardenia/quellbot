@@ -19,8 +19,8 @@ import { resolveFreshCodexCredential } from '../../tenant/codex-refresh.ts';
  * the refresh token keeps the connection alive, so reading it reported healthy
  * connections as expired.
  */
-async function testStoredChatgpt(tenant: TenantStore, login: string): Promise<{ ok: boolean; detail: string }> {
-  const r = await resolveFreshCodexCredential(tenant, login);
+async function testStoredChatgpt(tenant: TenantStore, account: string): Promise<{ ok: boolean; detail: string }> {
+  const r = await resolveFreshCodexCredential(tenant, account);
   if (r.status === 'none') return { ok: false, detail: 'No ChatGPT connection is stored for this account.' };
   if (r.status === 'rejected') {
     return { ok: false, detail: `${r.detail} Get a fresh connect command above and run it to reconnect.` };
@@ -42,12 +42,12 @@ async function testStoredChatgpt(tenant: TenantStore, login: string): Promise<{ 
 // saving, nothing is stored); with no typed value it falls back to the saved
 // credential. GitHub is always the live install check.
 
-async function testGithub({ res, deps, login }: SignedInCtx): Promise<void> {
-  const s = await deps.verifyInstall(login);
+async function testGithub({ res, deps, account }: SignedInCtx): Promise<void> {
+  const s = await deps.verifyInstall(account);
   json(res, 200, { ok: s.installed, detail: s.detail, repoCount: s.repoCount ?? 0 });
 }
 
-async function testClaude({ req, res, deps, login, body }: SignedInCtx): Promise<void> {
+async function testClaude({ req, res, deps, account, body }: SignedInCtx): Promise<void> {
   let kind: CredentialKind = 'claude_oauth_token';
   let secret = '';
   if (req.method === 'POST') {
@@ -55,12 +55,12 @@ async function testClaude({ req, res, deps, login, body }: SignedInCtx): Promise
     kind = body['kind'] === 'anthropic_api_key' ? 'anthropic_api_key' : 'claude_oauth_token';
   }
   if (secret) return json(res, 200, await verifyClaudeCredential(kind, secret));
-  const c = deps.tenant.resolveCredential(login, '');
+  const c = deps.tenant.resolveCredential(account, '');
   if (!c) return json(res, 200, { ok: false, detail: 'Enter a token above, or connect one, then test.' });
   json(res, 200, await verifyClaudeCredential(c.kind, c.secret));
 }
 
-async function testFly({ req, res, deps, login, body }: SignedInCtx): Promise<void> {
+async function testFly({ req, res, deps, account, body }: SignedInCtx): Promise<void> {
   let apiToken = '',
     app = '';
   if (req.method === 'POST') {
@@ -68,12 +68,12 @@ async function testFly({ req, res, deps, login, body }: SignedInCtx): Promise<vo
     app = (body['app'] ?? '').trim();
   }
   if (apiToken) return json(res, 200, await verifyFly(apiToken, app || undefined));
-  const f = deps.tenant.resolveFly(login, '');
+  const f = deps.tenant.resolveFly(account, '');
   if (!f) return json(res, 200, { ok: false, detail: 'Enter a token above, or connect one, then test.' });
   json(res, 200, await verifyFly(f.apiToken, f.app));
 }
 
-async function testCodex({ req, res, deps, login, body }: SignedInCtx): Promise<void> {
+async function testCodex({ req, res, deps, account, body }: SignedInCtx): Promise<void> {
   let kind: 'openai_api_key' | 'chatgpt_token' = 'openai_api_key';
   let secret = '';
   if (req.method === 'POST') {
@@ -81,9 +81,9 @@ async function testCodex({ req, res, deps, login, body }: SignedInCtx): Promise<
     kind = body['kind'] === 'chatgpt_token' ? 'chatgpt_token' : 'openai_api_key';
   }
   if (secret) return json(res, 200, await verifyCodexCredential(kind, secret));
-  const c = deps.tenant.resolveCodexCredential(login);
+  const c = deps.tenant.resolveCodexCredential(account);
   if (!c) return json(res, 200, { ok: false, detail: 'Enter a key or token above, or connect one, then test.' });
-  if (c.kind === 'chatgpt_token') return json(res, 200, await testStoredChatgpt(deps.tenant, login));
+  if (c.kind === 'chatgpt_token') return json(res, 200, await testStoredChatgpt(deps.tenant, account));
   json(res, 200, await verifyCodexCredential('openai_api_key', c.secret));
 }
 
@@ -96,19 +96,19 @@ const CREDENTIAL_FORMS: Array<{
   path: string;
   flash: string;
   kindOf: (v: string | undefined) => ConnectKind;
-  clear: (deps: DashboardDeps, login: string) => void;
+  clear: (deps: DashboardDeps, account: string) => void;
 }> = [
   {
     path: '/app/api/credential',
     flash: 'claude',
     kindOf: (v) => (v === 'anthropic_api_key' ? 'claude_api_key' : 'claude_oauth'),
-    clear: (deps, login) => deps.tenant.clearAccountCredential(login),
+    clear: (deps, account) => deps.tenant.clearAccountCredential(account),
   },
   {
     path: '/app/api/codex',
     flash: 'codex',
     kindOf: (v) => (v === 'chatgpt_token' ? 'codex_chatgpt' : 'codex_api_key'),
-    clear: (deps, login) => deps.tenant.clearCodexCredential(login),
+    clear: (deps, account) => deps.tenant.clearCodexCredential(account),
   },
 ];
 
@@ -116,38 +116,38 @@ function credentialRoute(form: (typeof CREDENTIAL_FORMS)[number]): Route<SignedI
   return {
     method: 'POST',
     path: form.path,
-    handle: async ({ res, deps, login, body }) => {
+    handle: async ({ res, deps, account, body }) => {
       const secret = (body['secret'] ?? '').trim();
       if (!secret) {
-        form.clear(deps, login);
+        form.clear(deps, account);
         redirect(res, `/app/connections?${form.flash}=cleared`);
         return;
       }
-      const v = await connectCredential(deps.tenant, login, form.kindOf(body['kind']), secret);
+      const v = await connectCredential(deps.tenant, account, form.kindOf(body['kind']), secret);
       redirect(res, `/app/connections?${form.flash}=${v.ok ? 'ok' : 'bad'}&msg=${encodeURIComponent(v.detail)}`);
     },
   };
 }
 
-function mintConnectCode({ res, deps, login, body }: SignedInCtx): void {
-  const { code } = deps.createConnectCode(login);
+function mintConnectCode({ res, deps, account, body }: SignedInCtx): void {
+  const { code } = deps.createConnectCode(account);
   // The Get started page mints codes too and needs the reply on itself.
   const back = safeAppPath(body['to']) ?? '/app/connections';
   redirect(res, withParam(back, `code=${encodeURIComponent(code)}`));
 }
 
-async function saveFly({ res, deps, login, body }: SignedInCtx): Promise<void> {
+async function saveFly({ res, deps, account, body }: SignedInCtx): Promise<void> {
   // The Get started page pastes tokens too and needs the reply on itself.
   const back = safeAppPath(body['to']) ?? '/app/connections';
   const apiToken = (body['apiToken'] ?? '').trim();
   if (!apiToken) {
-    deps.tenant.clearAccountFly(login);
+    deps.tenant.clearAccountFly(account);
     redirect(res, withParam(back, 'fly=cleared'));
     return;
   }
   // Same verify-then-store path as the CLI, so the browser and the terminal
   // agree on the per-account sandbox app name (Fly app names are global).
-  const v = await connectCredential(deps.tenant, login, 'fly', apiToken, {
+  const v = await connectCredential(deps.tenant, account, 'fly', apiToken, {
     app: (body['app'] ?? '').trim(),
     image: (body['image'] ?? '').trim(),
     defaultImage: deps.flyDefaults.image,

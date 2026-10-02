@@ -9,7 +9,9 @@ function ctx(lanes: { claude: boolean; codex: boolean }, urlStr = 'http://x/app/
   const tenant = new TenantStore('k');
   tenant.ensureAccount('acme');
   return {
-    login: 'acme',
+    account: 'acme',
+    user: 'acme',
+    accounts: [{ login: 'acme', type: 'User' as const }],
     theme: 'dark' as const,
     url: new URL(urlStr),
     deps: {

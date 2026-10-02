@@ -46,7 +46,7 @@ Alert email is optional and off by default. quellbot sends no other email: no we
 
 ### Where it goes
 
-The email goes to the verified primary address of the GitHub account the alert belongs to, which GitHub shares when that person signs in to the console (quellbot asks for the `user:email` scope for exactly this). The **Profile** page shows the address under "Email alerts". If there is no address there, sign out and in again; a GitHub account with no verified address cannot receive alerts.
+For a personal account, the email goes to the owner's verified primary GitHub address, which GitHub shares when they sign in to the console (quellbot asks for the `user:email` scope for exactly this). The **Profile** page shows the address under "Email alerts". If there is no address there, sign out and in again; a GitHub account with no verified address cannot receive alerts. An organisation has no single person to mail, so its alerts are shown in the console only.
 
 ### Set it up
 

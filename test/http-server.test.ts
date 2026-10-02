@@ -37,6 +37,7 @@ async function world(publicUrl = 'http://localhost') {
         store,
         rateLimited,
         start: (w) => started.push(w),
+        servesOwner: async (owner) => owner.toLowerCase() === 'acme',
         routing: { botHandle: 'quellbot', defaultSlugs: ['fix:'], triggers: () => ({ slugs: ['fix:'], slugTriggerEnabled: true }) },
       }),
       ...runnerCallbackRoutes({
@@ -96,6 +97,28 @@ test('http: a signed delivery is answered 202 and its work started exactly once'
     const replay = await deliver(w.base, body, headers);
     assert.deepEqual(await replay.json(), { status: 'duplicate_delivery' });
     assert.equal(w.started.length, 2, 'a replayed delivery starts nothing');
+  } finally {
+    w.server.close();
+  }
+});
+
+test('http: a delivery for an account this instance does not serve starts nothing', async () => {
+  const w = await world();
+  try {
+    const body = JSON.stringify({
+      action: 'opened',
+      installation: { id: 9, account: { login: 'Stranger' } },
+      repository: { name: 'app', owner: { login: 'Stranger' }, id: 2 },
+      issue: { number: 4, title: 'fix: crash' },
+    });
+    const res = await deliver(w.base, body, {
+      'x-hub-signature-256': sign(body),
+      'x-github-event': 'issues',
+      'x-github-delivery': 'd-stranger',
+    });
+    assert.equal(res.status, 202);
+    assert.deepEqual(await res.json(), { status: 'ignored_owner' });
+    assert.equal(w.started.length, 0);
   } finally {
     w.server.close();
   }

@@ -176,8 +176,6 @@ The full spec, plan, data model, and interface contracts live in
 - **Stricter isolation**: keep an API key off the runner behind a metering
   proxy, and gate-before-push via a returned bundle rather than a quarantine
   branch.
-- **Org / team installs** reflected in the dashboard (today it binds to the
-  account you sign in as).
 
 ## License
 

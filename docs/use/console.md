@@ -29,10 +29,23 @@ sequenceDiagram
   CP-->>You: Connected
 ```
 
-Sign-in uses the GitHub OAuth app configured on the server (see [Create the GitHub App](/deploy/github-app)). Anyone with a GitHub account who can reach the console can sign in, and each person sees and changes only the settings of their own GitHub login. quellbot only ever acts on repositories where your GitHub App is installed, so keep the App installable only on your own account or organization unless you mean to share your instance.
+Sign-in uses the GitHub OAuth app configured on the server (see [Create the GitHub App](/deploy/github-app)).
 
-::: info Settings belong to the account the App is installed on
-quellbot keeps settings for the GitHub account that owns the installation, and the console shows the installation on the account you sign in as. An installation on an organization is not yet shown in the console; those repositories run with the server's own runner and model credential, set in the [environment](/configure/environment). See [Known limitations](/understand/limitations).
+### Who can sign in, and what they manage
+
+Settings belong to an **installation account**: the GitHub organisation or user the App is installed on. Its model credentials, runner, lanes, triggers, budget and repository settings are shared by everyone who manages it, and its runs, spend and alerts are visible to all of them.
+
+Your instance serves the accounts listed in `ALLOWED_OWNERS` on the server, or, when that is unset, only the account that owns the GitHub App (see [Who your instance serves](/deploy/github-app#who-your-instance-serves)). A person may sign in when they belong to one of those accounts:
+
+- **An organisation**: any member of the organisation, once the App is installed there. quellbot asks GitHub whether the person is a member, which needs the App's organisation permission **Members: read**.
+- **A personal account**: the person who owns it. They can sign in before installing the App, so the guided setup can walk them through it.
+
+Anyone else who signs in with GitHub gets a page saying they have no access, and no session. Membership is checked again every few minutes, so someone removed from the organisation loses access without waiting for their session to end.
+
+If you belong to more than one served account, for example your own and your organisation's, an **Account** picker in the sidebar switches between them (on a phone, use **Profile**). Each account is separate: switching shows that account's settings, runs and alerts, never a mix.
+
+::: info An installation on an account the instance does not serve does nothing
+GitHub lets anyone with access install your App on their account unless you made it private. Deliveries from an installation whose owner is not served are acknowledged, logged with the owner's login, and ignored: nothing is reviewed, built or labelled there.
 :::
 
 A connect code can be used up to three times within its 10 minutes, so one code connects Claude, Codex and Fly in one sitting. The credential is minted on your machine, verified against the provider before it is saved, and stored encrypted with the server's `SECRET_KEY`. See [The connect CLI](/connect/cli).
@@ -52,11 +65,11 @@ The sidebar has these screens, in this order:
 | [Triggers](#triggers) | What starts work, and which automatic features are on |
 | [Alerts](#alerts) | Dead credentials, budget caps, rate limits and failed runs |
 
-Your account at the bottom of the sidebar opens **Profile**, with your login, the deployment's address and the email alerts go to. The console has a light and a dark theme, and a search box at the top that searches runs and repositories.
+The account you are managing, at the bottom of the sidebar, opens **Profile**: the account, who you are signed in as, the deployment's address, the email alerts go to, and the other accounts you can switch to. The console has a light and a dark theme, and a search box at the top that searches runs and repositories.
 
 ### Get started
 
-A new account lands here after its first sign-in. It walks through four steps, one at a time, each collapsing to a check mark when it is done:
+An account nobody has opened before lands here after sign-in. It walks through four steps, one at a time, each collapsing to a check mark when it is done:
 
 1. **Install the GitHub App** on the repositories quellbot may work in.
 2. **Connect a model**: Claude or Codex, with the connect command or by pasting a key on Connections.
@@ -137,16 +150,16 @@ Health events for your account, newest first, each with the repository and time:
 | **Rate limited** | A run hit the provider's rate or usage limit |
 | **Run failed** | A run was stopped by the per-run safety limit |
 
-Dismiss them one by one or all at once. When the server can send email, **Token invalid** and **Budget cap** alerts are also emailed to your GitHub account's verified primary address, at most once a day each. See [Budgets and alerts](/use/budgets).
+Dismiss them one by one or all at once; dismissing an alert dismisses it for everyone who manages the account. When the server can send email, **Token invalid** and **Budget cap** alerts on a personal account are also emailed to its owner's verified primary GitHub address, at most once a day each. An organisation has no single person to mail, so its alerts stay in the console. See [Budgets and alerts](/use/budgets).
 
 ## What the console never does
 
 - Show a credential back to you. After saving, it only shows the kind and the last four characters.
-- Let one account see another account's settings, runs or alerts.
+- Let one account see another account's settings, runs or alerts, even to someone who manages both: the console shows one account at a time.
 - Trigger work on its own. Runs start from GitHub, never from a button in the console.
 
 ::: check
-1. Open `https://<your server>/app` and sign in with GitHub. A new account lands on **Get started**.
+1. Open `https://<your server>/app` and sign in with GitHub as a member of a served account. An account nobody has opened before lands on **Get started**.
 2. Complete the four steps. Each collapses to a check mark, and the **Overview** banner disappears.
 3. Comment `/build` on an issue. Within seconds it appears under **Runs** as active, and the **Overview** tile counts it in flight.
 :::
@@ -156,7 +169,11 @@ Dismiss them one by one or all at once. When the server can send email, **Token 
 
 **"Sign-in failed. GitHub did not complete the sign-in."** The OAuth callback failed. Check that the OAuth app's callback URL is `https://<your server>/auth/github/callback`, matching `PUBLIC_URL` exactly, and that the client secret is current.
 
-**No repositories are listed, or "The App isn't installed on @you yet."** Install the GitHub App on your account from the **Get started** page or **Connections, GitHub App**. Installations on an organization are not shown in the console yet (see the note above).
+**"No access to this quellbot."** You signed in as a GitHub account that is not a member of any account the instance serves. Ask whoever runs it to add your organisation (or your login) to `ALLOWED_OWNERS` and to install the App there. For an organisation that is already listed, check that the App is installed on it and has the organisation permission **Members: read**; without it the server log says it could not check membership.
+
+**No repositories are listed, or "The App isn't installed on @you yet."** Install the GitHub App on the account from the **Get started** page or **Connections, GitHub App**.
+
+**An organisation you belong to is missing from the Account picker.** It is not in `ALLOWED_OWNERS`, the App is not installed on it, or the App lacks **Members: read**. Membership is remembered for five minutes, so sign out and in again after fixing it.
 
 **"This deployment has no GitHub App configured."** The server is missing `GITHUB_APP_ID` or the App's private key.
 

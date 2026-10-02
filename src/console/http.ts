@@ -4,6 +4,7 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { DashboardDeps } from './types.ts';
+import type { InstallationAccount } from '../ports/index.ts';
 import { readCappedBody } from '../http/body.ts';
 
 /** What every console route is handed. */
@@ -32,9 +33,14 @@ export interface AppCtx extends BaseCtx {
   body: Record<string, string>;
 }
 
-/** A request from a signed-in account that still exists. */
+/** A request from someone signed in, acting on one installation account. */
 export interface SignedInCtx extends AppCtx {
-  login: string;
+  /** The GitHub login of the person signed in. */
+  user: string;
+  /** The installation account this request reads and changes, lowercased. */
+  account: string;
+  /** Every account this person may manage, for the account switcher. */
+  accounts: readonly InstallationAccount[];
 }
 
 /** One entry in a route table. No method means any method. */

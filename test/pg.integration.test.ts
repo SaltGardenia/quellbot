@@ -530,10 +530,10 @@ test('postgres migrations: a fresh database gets the whole schema in one boot', 
   const { TenantStore } = await import('../src/tenant/store.ts');
   await inScratchSchema('fresh', async (sql, schema) => {
     assert.deepEqual(await migrate(sql), {
-      applied: ['0001_initial', '0002_drop_hosted_account_state', '0003_drop_lifecycle_email_columns'],
+      applied: ['0001_initial', '0002_drop_hosted_account_state', '0003_drop_lifecycle_email_columns', '0004_installation_accounts'],
       fromLegacy: false,
     });
-    assert.deepEqual(await recorded(sql), [1, 2, 3]);
+    assert.deepEqual(await recorded(sql), [1, 2, 3, 4]);
 
     const s = await shape(sql, schema);
     // The first-boot bug: repo_settings.lane/effort were altered in before the
@@ -577,8 +577,9 @@ test('postgres migrations: two instances booting at once apply each migration ex
       '0001_initial',
       '0002_drop_hosted_account_state',
       '0003_drop_lifecycle_email_columns',
+      '0004_installation_accounts',
     ]);
-    assert.deepEqual(await recorded(sql), [1, 2, 3]);
+    assert.deepEqual(await recorded(sql), [1, 2, 3, 4]);
   });
 });
 
@@ -592,7 +593,10 @@ test('postgres migrations: an instance already at 0002 drops the lifecycle email
     await sql`insert into accounts (login, email, monthly_cap_cents, welcome_email_at, first_result_email_at) values ('alice', 'a@example.com', 4000, now(), now())`;
     await sql`insert into alerts (account, type, message, email_sent_at) values ('alice', 'budget_cap_reached', 'm', now())`;
 
-    assert.deepEqual(await migrate(sql), { applied: ['0003_drop_lifecycle_email_columns'], fromLegacy: false });
+    assert.deepEqual(await migrate(sql), {
+      applied: ['0003_drop_lifecycle_email_columns', '0004_installation_accounts'],
+      fromLegacy: false,
+    });
     const s = await shape(sql, schema);
     assert.ok(!s.some((l) => /^col accounts\.(welcome_email_at|first_result_email_at) /.test(l)));
 
@@ -656,10 +660,16 @@ test('postgres migrations: a database from the old schema.sql converges to the f
       await sql`insert into gateway_tokens (token_hash, run_id, budget_cents, expires_at) values ('\\x01', ${doraRun!['id']}, 10, now())`;
 
       assert.deepEqual(await migrate(sql), {
-        applied: ['legacy-baseline', '0001_initial', '0002_drop_hosted_account_state', '0003_drop_lifecycle_email_columns'],
+        applied: [
+          'legacy-baseline',
+          '0001_initial',
+          '0002_drop_hosted_account_state',
+          '0003_drop_lifecycle_email_columns',
+          '0004_installation_accounts',
+        ],
         fromLegacy: true,
       });
-      assert.deepEqual(await recorded(sql), [0, 1, 2, 3]);
+      assert.deepEqual(await recorded(sql), [0, 1, 2, 3, 4]);
       assert.deepEqual(await shape(sql, schema), fresh);
 
       // Kept columns keep their data.
@@ -715,4 +725,127 @@ test('postgres migrations: a database from the old schema.sql converges to the f
       assert.deepEqual((await migrate(sql)).applied, [], 'a second boot is a no-op');
     });
   }
+});
+
+/**
+ * The live instance this release upgrades: three people, each with a
+ * personal install and their own settings, on the schema 0003 left. Each
+ * install keeps its data under its own installation account; nothing leaks
+ * between them; the spellings older releases left behind are folded into one.
+ */
+test('postgres migrations: per-login settings carry over to their installation accounts', opts, async () => {
+  const { migrate, runMigrations, loadMigrations, loadLegacyBaseline, pgMigrationClient } = await import('../src/db/migrate.ts');
+  const { TenantStore } = await import('../src/tenant/store.ts');
+  const { encryptSecret } = await import('../src/shared/crypto.ts');
+  await inScratchSchema('instacct', async (sql) => {
+    const upTo3 = loadMigrations().filter((m) => m.version <= 3);
+    await runMigrations(pgMigrationClient(sql), upTo3, loadLegacyBaseline());
+    const enc = (v: string) => encryptSecret(v, 'enc-key');
+
+    // abdulmunimjemal: a personal install with every kind of setting.
+    await sql`insert into accounts (login, email, default_lane, monthly_cap_cents, pr_review_on) values ('abdulmunimjemal', 'a@example.com', 'codex', 3000, false)`;
+    await sql`insert into installations_map (installation_id, account_login) values (101, 'abdulmunimjemal')`;
+    await sql`insert into account_credentials (account_login, kind, ciphertext, last_four) values ('abdulmunimjemal', 'anthropic_api_key', ${enc('sk-ant-aaaa')}, '…aaaa')`;
+    await sql`insert into account_codex_credentials (account_login, kind, ciphertext, last_four) values ('abdulmunimjemal', 'openai_api_key', ${enc('sk-oa-bbbb')}, '…bbbb')`;
+    await sql`insert into account_fly (account_login, api_token_ciphertext, app, image, last_four) values ('abdulmunimjemal', ${enc('fly-cccc')}, 'qb-a', 'img-a', '…cccc')`;
+    await sql`insert into account_triggers (account_login, slug_on, slugs) values ('abdulmunimjemal', true, '["go:"]')`;
+    await sql`insert into repo_settings (repo_full_name, account_login, lane) values ('abdulmunimjemal/quellbot', 'abdulmunimjemal', 'claude')`;
+    await sql`insert into alerts (account, type, message) values ('abdulmunimjemal', 'credential_invalid', 'm')`;
+    await sql`insert into activity (account, repo, kind, ref, model, note) values ('abdulmunimjemal', 'abdulmunimjemal/quellbot', 'review', 'r', 'm', 'n')`;
+
+    // abdulmunimjundurahman: written by an older release in GitHub's own
+    // casing, and with a stale second spelling of its credential.
+    await sql`insert into accounts (login, email, created_at) values ('AbdulmunimJundurahman', 'b@example.com', now() - interval '30 days')`;
+    await sql`insert into installations_map (installation_id, account_login) values (102, 'AbdulmunimJundurahman')`;
+    await sql`insert into account_credentials (account_login, kind, ciphertext, last_four, updated_at) values
+      ('AbdulmunimJundurahman', 'anthropic_api_key', ${enc('sk-ant-old1')}, '…old1', now() - interval '10 days'),
+      ('abdulmunimjundurahman', 'claude_oauth_token', ${enc('oauth-new2')}, '…new2', now())`;
+    await sql`insert into repo_settings (repo_full_name, account_login, enabled) values ('abdulmunimjundurahman/site', 'AbdulmunimJundurahman', false)`;
+    await sql`insert into alerts (account, type, message) values ('AbdulmunimJundurahman', 'budget_cap_reached', 'm')`;
+
+    // octo-teammate: settings only, and one repository that was saved while
+    // signed in as somebody else.
+    await sql`insert into accounts (login, codex_model) values ('octo-teammate', 'gpt-5-codex')`;
+    await sql`insert into installations_map (installation_id, account_login) values (103, 'octo-teammate')`;
+    await sql`insert into account_fly (account_login, api_token_ciphertext, app, image, last_four) values ('octo-teammate', ${enc('fly-dddd')}, 'qb-i', 'img-i', '…dddd')`;
+    await sql`insert into repo_settings (repo_full_name, account_login, model) values ('octo-teammate/app', 'abdulmunimjemal', 'claude-opus-5')`;
+
+    // An organisation install that only webhooks ever saw: no accounts row.
+    await sql`insert into installations_map (installation_id, account_login) values (104, 'Acme')`;
+
+    assert.deepEqual((await migrate(sql)).applied, ['0004_installation_accounts']);
+
+    const logins = (await sql`select login from accounts order by login`).map((r) => r['login']);
+    assert.deepEqual(logins, ['abdulmunimjemal', 'abdulmunimjundurahman', 'acme', 'octo-teammate']);
+    assert.deepEqual(
+      (await sql`select installation_id, account_login from installations_map order by installation_id`).map((r) => [
+        Number(r['installation_id']),
+        r['account_login'],
+      ]),
+      [
+        [101, 'abdulmunimjemal'],
+        [102, 'abdulmunimjundurahman'],
+        [103, 'octo-teammate'],
+        [104, 'acme'],
+      ],
+    );
+
+    const t = new TenantStore('enc-key', sql);
+    await t.load();
+    // Each installation resolves to its own account, with its own settings.
+    assert.equal(t.accountForInstallation(101), 'abdulmunimjemal');
+    assert.equal(t.accountForInstallation(102), 'abdulmunimjundurahman');
+    assert.equal(t.accountForInstallation(103), 'octo-teammate');
+    assert.equal(t.accountForInstallation(104), 'acme');
+
+    assert.equal(t.resolveCredential('abdulmunimjemal', 'abdulmunimjemal/quellbot')?.secret, 'sk-ant-aaaa');
+    assert.equal(t.resolveCodexCredential('abdulmunimjemal')?.secret, 'sk-oa-bbbb');
+    assert.equal(t.resolveFly('abdulmunimjemal', 'abdulmunimjemal/quellbot')?.app, 'qb-a');
+    assert.deepEqual(t.getAccountTriggers('abdulmunimjemal').slugs, ['go:']);
+    assert.equal(t.getLane('abdulmunimjemal', 'abdulmunimjemal/other'), 'codex');
+    assert.equal(t.getPrReview('abdulmunimjemal').on, false);
+    assert.equal(t.getBudget('abdulmunimjemal', { monthlyCapCents: 1, maxModelCallsPerRun: 1 }).monthlyCapCents, 3000);
+    assert.equal(t.getAccount('abdulmunimjemal')?.email, 'a@example.com');
+
+    assert.equal(t.getAccount('abdulmunimjundurahman')?.email, 'b@example.com', 'the old spelling became the account');
+    assert.deepEqual(t.resolveCredential('abdulmunimjundurahman', 'x/y'), {
+      secret: 'oauth-new2',
+      kind: 'claude_oauth_token',
+      source: 'account',
+    });
+    assert.equal(
+      (await sql`select count(*)::int as n from account_credentials where lower(account_login) = 'abdulmunimjundurahman'`)[0]!['n'],
+      1,
+      'the stale spelling is gone',
+    );
+    assert.equal(t.isRepoEnabled('abdulmunimjundurahman/site'), false);
+    assert.deepEqual(
+      t.listRepoSettingsForAccount('abdulmunimjundurahman').map((r) => r.repo),
+      ['abdulmunimjundurahman/site'],
+    );
+
+    assert.equal(t.resolveFly('octo-teammate', 'octo-teammate/app')?.app, 'qb-i');
+    assert.equal(t.resolveLaneModel('octo-teammate', 'x/y', 'codex'), 'gpt-5-codex');
+    assert.deepEqual(
+      t.listRepoSettingsForAccount('octo-teammate').map((r) => r.repo),
+      ['octo-teammate/app'],
+      'a repository belongs to its owner, whoever saved it',
+    );
+    assert.deepEqual(
+      t.listRepoSettingsForAccount('abdulmunimjemal').map((r) => r.repo),
+      ['abdulmunimjemal/quellbot'],
+    );
+
+    // Nothing leaked across accounts.
+    assert.equal(t.resolveCredential('octo-teammate', 'x/y'), null);
+    assert.equal(t.resolveFly('abdulmunimjundurahman', 'x/y'), null);
+    assert.equal(t.resolveCodexCredential('acme'), null);
+
+    assert.equal(
+      (await sql`select count(*)::int as n from alerts where account = 'abdulmunimjundurahman'`)[0]!['n'],
+      1,
+      'alerts follow the account',
+    );
+    assert.deepEqual((await migrate(sql)).applied, [], 'a second boot is a no-op');
+  });
 });

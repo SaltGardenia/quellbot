@@ -74,6 +74,11 @@ export interface ServerConfig {
   /** Fly infra rate (USD/sec). Undefined means the library default; 0 leaves infra cost out. */
   flyRate: number | undefined;
   oauth: { clientId: string; clientSecret: string };
+  /**
+   * ALLOWED_OWNERS: the GitHub users and organisations this instance serves,
+   * lowercased. Undefined means only the account that owns the GitHub App.
+   */
+  allowedOwners: string[] | undefined;
   installUrl: string;
   /** What the console pre-fills in the Fly connection form. */
   consoleFlyDefaults: { app: string; image: string };
@@ -103,6 +108,22 @@ export const KNOWN_RUNNER_BACKENDS: readonly string[] = ['fly-machines', 'docker
 function positive(raw: string | undefined, fallback: number): number {
   const n = raw === undefined || raw.trim() === '' ? Number.NaN : Number(raw);
   return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
+/**
+ * A comma-separated list of GitHub logins, lowercased and without repeats.
+ * Blank, or only commas and spaces, reads as unset.
+ */
+export function parseOwnerList(raw: string | undefined): string[] | undefined {
+  const list = [
+    ...new Set(
+      (raw ?? '')
+        .split(',')
+        .map((s) => s.trim().replace(/^@/, '').toLowerCase())
+        .filter(Boolean),
+    ),
+  ];
+  return list.length ? list : undefined;
 }
 
 /** The Docker runner's settings from the environment. */
@@ -165,6 +186,7 @@ export function readServerConfig(env: Source, readKey: (path: string) => string 
       clientId: env['GITHUB_OAUTH_CLIENT_ID'] ?? env['GITHUB_APP_CLIENT_ID'] ?? '',
       clientSecret: env['GITHUB_OAUTH_CLIENT_SECRET'] ?? '',
     },
+    allowedOwners: parseOwnerList(env['ALLOWED_OWNERS']),
     installUrl: env['INSTALL_URL'] ?? `https://github.com/apps/${appSlug}/installations/new`,
     consoleFlyDefaults: {
       app: env['DEFAULT_SANDBOX_APP'] ?? env['FLY_SANDBOX_APP'] ?? 'quellbot-sandbox',

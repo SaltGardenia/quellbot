@@ -4,17 +4,17 @@
 import type { Route, SignedInCtx } from '../http.ts';
 import { redirect, safeAppPath } from '../http.ts';
 
-async function dismiss({ res, deps, login, body }: SignedInCtx): Promise<void> {
+async function dismiss({ res, deps, account, body }: SignedInCtx): Promise<void> {
   const id = (body['id'] ?? '').trim();
-  if (id) await deps.alerts.dismiss(login, id); // account-scoped inside the store
+  if (id) await deps.alerts.dismiss(account, id); // account-scoped inside the store
   redirect(res, '/app/alerts');
 }
 
-async function dismissAll({ res, deps, login, body }: SignedInCtx): Promise<void> {
+async function dismissAll({ res, deps, account, body }: SignedInCtx): Promise<void> {
   // The store has no bulk dismiss, so this walks the account's own list.
   // `dismiss` is account-scoped inside the store, so nothing else is touched.
-  const open = await deps.alerts.list(login);
-  for (const a of open) if (!a.readAt) await deps.alerts.dismiss(login, a.id);
+  const open = await deps.alerts.list(account);
+  for (const a of open) if (!a.readAt) await deps.alerts.dismiss(account, a.id);
   redirect(res, safeAppPath(body['next']) ?? '/app/alerts');
 }
 
