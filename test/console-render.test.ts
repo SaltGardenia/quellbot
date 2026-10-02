@@ -144,3 +144,9 @@ test('render: the console draws its own checkboxes, and the controls that draw t
   // Triggers becomes a square.
   assert.match(css, /\.toggle input\[type="checkbox"\]\{/, 'the switch out-ranks the generic rule');
 });
+
+test('repositories: the run env field keeps one variable per line', async () => {
+  const html = await renderConsole('repos', ctx({ claude: true, codex: false }, 'http://x/app/repositories') as never);
+  assert.match(html, /<textarea[^>]*\bid="f_env"/, 'the env field is a multi-line textarea');
+  assert.doesNotMatch(html, /<input[^>]*\bid="f_env"/, 'a single-line input would merge the variables');
+});

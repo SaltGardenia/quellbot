@@ -244,7 +244,7 @@ export function viewRepos(
         </div>
         <div class="sectlabel mt18">Advanced</div>
         <div class="row2">
-          <div class="field"><label for="f_env">Extra run env</label><input name="env" id="f_env" placeholder="NODE_ENV=test" class="mono"><div class="hint">KEY=value, one per line.</div></div>
+          <div class="field"><label for="f_env">Extra run env</label><textarea name="env" id="f_env" rows="3" placeholder="NODE_ENV=test" class="mono"></textarea><div class="hint">KEY=value, one per line.</div></div>
           <div class="field" id="fw_effort" hidden><label for="f_effort">Codex effort</label><select name="effort" id="f_effort"><option value="">Inherit</option>${laneEfforts(
             'codex',
           )
