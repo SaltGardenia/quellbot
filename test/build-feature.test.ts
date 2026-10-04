@@ -147,3 +147,22 @@ test('build: someone without write access starts nothing, not even a plan', asyn
   assert.deepEqual(github.commentsOn(7), []);
   assert.equal((await w.store.listRuns(10)).length, 0);
 });
+
+test('build: an issue author without write access starts nothing, even where the repo set the retired allowAuthorTrigger', async () => {
+  const github = new FakeRepoGitHub({
+    permissions: { 'drive-by': 'read' },
+    rawConfig: { version: 1, trigger: { allowAuthorTrigger: true } },
+  });
+  const runners = new ScriptedRunners(() => ({ text: 'never' }), new FakeRunner(fixed()));
+  const w = featureWorld({ github, runners });
+
+  await createBuildFeature(w.deps).handleTrigger('issues', 'slug_pattern', null, {
+    ...slugPayload(),
+    sender: { login: 'drive-by' },
+    issue: { ...ISSUE, user: { login: 'drive-by' } },
+  });
+
+  assert.equal(runners.prompts.length, 0, 'no plan is paid for');
+  assert.deepEqual(github.commentsOn(7), []);
+  assert.equal((await w.store.listRuns(10)).length, 0);
+});

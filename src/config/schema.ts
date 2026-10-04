@@ -16,7 +16,6 @@ export interface RepoConfig {
     slugs: string[];
     /** Master switch: false means nothing auto-starts and only commands work. */
     slugTriggerEnabled: boolean;
-    allowAuthorTrigger: boolean;
     strictLabelCheck: boolean;
   };
   issues: {
@@ -66,7 +65,6 @@ export const DEFAULT_CONFIG: RepoConfig = {
   trigger: {
     slugs: ['quell:', 'build:', 'fix:'],
     slugTriggerEnabled: true,
-    allowAuthorTrigger: false,
     strictLabelCheck: false,
   },
   issues: {
@@ -157,6 +155,15 @@ export function validateConfig(input: unknown): ValidationResult {
           'no longer does anything and is ignored. The fix-me label and the /fix command were replaced by the slug list plus the /plan and /build commands. Remove this key: it will become an error in a future release.',
         );
     }
+    // allowAuthorTrigger let an issue author without write access start a
+    // run. That broke the one rule every run rests on (only someone with write
+    // access starts work, and spends the team's budget), so it is gone. Ignored
+    // with a warning rather than rejected, for the same reason as above.
+    if (t['allowAuthorTrigger'] !== undefined)
+      warn(
+        'trigger.allowAuthorTrigger',
+        'no longer does anything and is ignored: only people with write access can start a run. A maintainer can start one on any issue by replying /build. Remove this key: it will become an error in a future release.',
+      );
     const slugs = stringArray(t, 'slugs', 'trigger', 10);
     if (slugs instanceof ConfigError) return { ok: false, error: slugs };
     if (t['slugs'] !== undefined) {
@@ -167,7 +174,7 @@ export function validateConfig(input: unknown): ValidationResult {
       if (slugs.some((s) => s.trim().length === 0)) return fail('trigger.slugs', 'entries must not be blank');
       cfg.trigger.slugs = slugs;
     }
-    for (const b of ['slugTriggerEnabled', 'allowAuthorTrigger', 'strictLabelCheck'] as const) {
+    for (const b of ['slugTriggerEnabled', 'strictLabelCheck'] as const) {
       if (t[b] !== undefined) {
         if (typeof t[b] !== 'boolean') return fail(`trigger.${b}`, 'must be a boolean');
         cfg.trigger[b] = t[b];

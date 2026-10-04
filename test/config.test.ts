@@ -62,6 +62,18 @@ test('config: a retired trigger key is ignored with a warning, never fatal', () 
   assert.deepEqual(r.warnings.map((w) => w.path).sort(), ['trigger.command', 'trigger.label']);
 });
 
+test('config: allowAuthorTrigger is retired: ignored with a warning, and it grants nothing', () => {
+  const r = validateConfig({ version: 1, trigger: { allowAuthorTrigger: true }, run: { budgetCents: 250 } });
+  assert.ok(r.ok);
+  assert.equal(r.config.run.budgetCents, 250, 'the rest of the config still applies');
+  assert.deepEqual(
+    r.warnings.map((w) => w.path),
+    ['trigger.allowAuthorTrigger'],
+  );
+  assert.match(r.warnings[0]!.message, /only people with write access can start a run/);
+  assert.equal('allowAuthorTrigger' in r.config.trigger, false);
+});
+
 test('config: custom slugs accepted; an empty list is rejected as ambiguous', () => {
   const r = validateConfig({ version: 1, trigger: { slugs: ['bug:', 'fix:'] } });
   assert.ok(r.ok);

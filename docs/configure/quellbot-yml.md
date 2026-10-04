@@ -29,7 +29,6 @@ trigger:
     - "build:"
     - "fix:"
   slugTriggerEnabled: true
-  allowAuthorTrigger: false
   strictLabelCheck: false
 issues:
   autoBuild: true
@@ -73,12 +72,6 @@ What starts work on its own when a new issue is opened.
 
 Openings that start work when a NEW issue is opened: matched as a title prefix or at the start of any body line. This is the ONLY thing that starts work on its own. Set trigger.slugTriggerEnabled to false to turn it off; an empty list is rejected.
 
-### `trigger.allowAuthorTrigger`
-
-<div class="qb-key"><span><b>Type</b><code>true</code> or <code>false</code></span><span><b>Default</b><code>false</code></span></div>
-
-Extend title-pattern triggering to issue authors WITHOUT write access. Off by default: enabling lets any user start (budgeted, sandboxed, policy-gated) runs by opening an issue.
-
 ### `trigger.strictLabelCheck`
 
 <div class="qb-key"><span><b>Type</b><code>true</code> or <code>false</code></span><span><b>Default</b><code>false</code></span></div>
@@ -102,6 +95,12 @@ Retired and ignored, with a warning: the fix-me label and the /fix command were 
 <div class="qb-key"><span><b>Type</b>string</span><span><b>Limits</b>matches <code>^/[a-z][a-z0-9-]{0,20}$</code></span></div>
 
 Retired and ignored, with a warning: the fix-me label and the /fix command were replaced by trigger.slugs plus the /plan and /build commands. This key will become an error in a future release.
+
+### `trigger.allowAuthorTrigger` <Badge type="warning" text="deprecated" />
+
+<div class="qb-key"><span><b>Type</b><code>true</code> or <code>false</code></span></div>
+
+Retired and ignored, with a warning: only people with write access can start a run, and a maintainer can start one on any issue by replying /build. This key will become an error in a future release.
 
 ### `trigger.removeLabelOnPr` <Badge type="warning" text="deprecated" />
 

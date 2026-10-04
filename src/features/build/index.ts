@@ -162,21 +162,18 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
       // issues titled "fix: ..." and make the account pay to plan them before the
       // refusal lands. evaluateTrigger still re-checks for the build itself.
       //
-      // Mirrors the rule in orchestrator/trigger.ts exactly, including
-      // allowAuthorTrigger, which lets a repo opt into slug triggers from issue
-      // authors who do not have write access.
+      // The same rule as orchestrator/trigger.ts, with no exception: an issue
+      // author without write access starts nothing, not even a plan.
       const planActorOk = await github
         .resolveActorPermission(repoId, actorLogin)
         .then(canTrigger)
         .catch(() => false); // fail CLOSED: an unreadable permission is not permission
-      const rawRepoConfig = await github.fetchConfig(repoId, defaultBranch).catch(() => null);
-      const validated = validateConfig(rawRepoConfig ?? { version: 1 });
-      const authorSelfTrigger = source === 'slug_pattern' && actorLogin === (payload.issue?.user?.login ?? '');
-      const allowAuthor = validated.ok && validated.config.trigger.allowAuthorTrigger;
-      if (!planActorOk && !(authorSelfTrigger && allowAuthor)) {
+      if (!planActorOk) {
         log.info(`${repoFullName}#${issueNumber}: @${actorLogin} lacks write access; nothing started`);
         return;
       }
+      const rawRepoConfig = await github.fetchConfig(repoId, defaultBranch).catch(() => null);
+      const validated = validateConfig(rawRepoConfig ?? { version: 1 });
       if (validated.ok && validated.warnings.length) {
         for (const w of validated.warnings) log.warn(`${repoFullName} quellbot.yml: ${w.path} ${w.message}`);
       }

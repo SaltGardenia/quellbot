@@ -151,5 +151,5 @@ Each command is at least one model call on your credential, and counts toward th
 
 **A mention gets no answer.** Check the handle: it must match your App's slug (or `BOT_HANDLE`) exactly. More in [Replies](/use/replies).
 
-**Someone without write access commented `/build` and nothing happened.** That is by design. Ask a maintainer to comment `/build`, or let issue authors start runs with [`trigger.allowAuthorTrigger`](/configure/quellbot-yml#trigger-allowauthortrigger), which applies to slugs on the issues they open.
+**Someone without write access commented `/build` and nothing happened.** That is by design: only someone with write, maintain or admin access can start a run, because a run spends the team's model budget. Ask a maintainer to comment `/build`.
 :::

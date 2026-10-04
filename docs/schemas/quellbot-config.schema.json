@@ -49,7 +49,8 @@
         "allowAuthorTrigger": {
           "type": "boolean",
           "default": false,
-          "description": "Extend title-pattern triggering to issue authors WITHOUT write access. Off by default: enabling lets any user start (budgeted, sandboxed, policy-gated) runs by opening an issue."
+          "deprecated": true,
+          "description": "Retired and ignored, with a warning: only people with write access can start a run, and a maintainer can start one on any issue by replying /build. This key will become an error in a future release."
         },
         "removeLabelOnPr": {
           "type": "boolean",

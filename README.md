@@ -110,7 +110,6 @@ version: 1
 trigger:
   slugs: ["quell:", "build:", "fix:"]   # a NEW issue starting with one of these auto-starts
   slugTriggerEnabled: true # false: nothing auto-starts; /plan and /build still work
-  allowAuthorTrigger: false
 issues:
   autoBuild: true             # false: post the plan and wait for a /build reply
   labeling:

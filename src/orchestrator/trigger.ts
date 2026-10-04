@@ -121,12 +121,10 @@ export async function evaluateTrigger(input: TriggerInput, deps: TriggerDeps): P
     config = result.config;
   }
 
-  // For slug triggers, the actor is the issue author; author-without-write is
-  // allowed only when the repo opted in.
+  // For slug triggers, the actor is the issue author. Whoever it is, only
+  // write, maintain or admin permission starts a run: there is no exception.
   const permission = await github.resolveActorPermission(input.repoId, input.actorLogin);
-  const authorSelfTrigger = input.source === 'slug_pattern' && input.actorLogin === issue.authorLogin;
-  const permitted = canTrigger(permission) || (authorSelfTrigger && config.trigger.allowAuthorTrigger);
-  if (!permitted) {
+  if (!canTrigger(permission)) {
     await record('refused_permission', { actorPermission: permission });
     await store.bumpCounter('unauthorized_triggers');
     return {

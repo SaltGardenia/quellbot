@@ -69,7 +69,7 @@ Steps to reproduce are below.
 quell: make the importer accept an empty file      <- a body line starts with one
 ```
 
-The person who opens the issue is the one whose permission counts. If they only have read access, nothing starts and nothing is posted, unless the repository sets [`trigger.allowAuthorTrigger`](/configure/quellbot-yml#trigger-allowauthortrigger), which lets any issue author start a run.
+The person who opens the issue is the one whose permission counts. If they only have read access, nothing starts and nothing is posted, and no setting changes that: a run spends your team's model budget and runs an agent on your code, so only someone with write, maintain or admin access can start one. When an outside contributor opens a good issue, a maintainer starts the work by replying `/build`.
 
 ### `/build`
 
@@ -274,8 +274,6 @@ A repository tunes the rest with [`.github/quellbot.yml`](/configure/quellbot-ym
 
 ```yaml [.github/quellbot.yml]
 version: 1
-trigger:
-  allowAuthorTrigger: false   # true lets issue authors without write access start runs
 run:
   baseBranch: develop         # open pull requests against this branch
   timeoutMinutes: 20          # stop the runner machine after this long (2 to 30)

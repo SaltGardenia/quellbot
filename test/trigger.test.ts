@@ -128,17 +128,18 @@ test('trigger: second trigger while active is coalesced', async () => {
   assert.equal(second.verdict, 'coalesced');
 });
 
-test('trigger: slug by non-write author refused unless allowAuthorTrigger', async () => {
+test('trigger: a slug by an author without write access is refused, whatever the repo config says', async () => {
   const authorIssue: IssueContext = { ...OPEN_ISSUE, authorLogin: 'reporter' };
   const gh = new FakeGitHub({ permissions: { reporter: 'read' }, issue: authorIssue, rawConfig: null });
   const off = await evaluateTrigger(baseInput({ source: 'slug_pattern', actorLogin: 'reporter' }), deps(gh));
   assert.equal(off.verdict, 'refused_permission');
 
+  // The retired opt-in no longer opens a way around the permission check.
   const ghOptIn = new FakeGitHub({
     permissions: { reporter: 'read' },
     issue: authorIssue,
     rawConfig: { version: 1, trigger: { allowAuthorTrigger: true } },
   });
   const on = await evaluateTrigger(baseInput({ source: 'slug_pattern', actorLogin: 'reporter' }), deps(ghOptIn));
-  assert.equal(on.verdict, 'accepted');
+  assert.equal(on.verdict, 'refused_permission');
 });
