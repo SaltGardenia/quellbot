@@ -145,7 +145,7 @@ export function viewRunDetail(r: RunDetail): string {
 /** The six visible states of a run, as a vertical pipeline. */
 const PIPE_STEPS: Array<[string, string]> = [
   ['Triggered', 'Issue matched a trigger word'],
-  ['Workspace staged', 'Cloned with a short-lived installation token'],
+  ['Workspace staged', 'Cloned with a short-lived, read-only token'],
   ['Agent working', 'The lane CLI in an isolated sandbox'],
   ['Policy gate', 'Deterministic checks on the diff'],
   ['Branch pushed', 'Pushed to your repo for you; the machine never gets push access'],

@@ -214,14 +214,15 @@ more detail.
 2. Only someone with write, maintain or admin permission on the repository can
    trigger a run.
 3. A runner carries only the user's own model credential, on the user's own
-   infrastructure, plus a short-lived clone token. Egress is meant to be
+   infrastructure, plus a short-lived, read-only clone token for the one
+   repository it works on. Egress is meant to be
    deny-by-default; that lockdown is not built yet (see
    [#127](https://github.com/abdulmunimjemal/quellbot/issues/127)), so never
    add anything that relies on the sandbox being offline.
 4. Every push goes through the policy gate. The hard-deny paths (workflows,
-   CODEOWNERS, submodules and the like) are not configurable. Today a fix run
-   pushes its quarantine branch before the gate decides whether it becomes a
-   pull request; do not widen that gap.
+   CODEOWNERS, submodules and the like) are not configurable. A runner cannot
+   push: it hands its files back, and the control plane gates them before it
+   moves any branch. Never give a runner a token that can write.
 5. The per-run budget is a hard stop. The monthly cap is a soft stop that holds
    new work of every kind: fix, build, review, CI triage and reply.
 6. quellbot never pushes to a default branch, never merges, and never edits

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { matchAny } from '../src/domain/glob.ts';
-import { runPolicyGate, HARD_DENY, type FileChange, type PolicyLimits } from '../src/domain/policy.ts';
+import { runPolicyGate, HARD_DENY, isPublishableBranch, type FileChange, type PolicyLimits } from '../src/domain/policy.ts';
 
 const LIMITS: PolicyLimits = {
   maxChangedFiles: 40,
@@ -78,4 +78,14 @@ test('policy: secret scan flags added lines (content never recorded)', () => {
   assert.ok(reason);
   // the reason carries only path + line, never the secret itself
   assert.deepEqual(Object.keys(reason!).sort(), ['line', 'path', 'rule']);
+});
+
+test('policy: a gated fix is published only on a quellbot branch, never the default branch', () => {
+  assert.equal(isPublishableBranch('quellbot/issue-7', 'main'), true);
+  assert.equal(isPublishableBranch('main', 'main'), false);
+  assert.equal(isPublishableBranch('master', 'main'), false, 'any branch outside quellbot/ is refused');
+  assert.equal(isPublishableBranch('quellbot/issue-7', 'quellbot/issue-7'), false, 'even a default branch named like ours');
+  assert.equal(isPublishableBranch('quellbot/../main', 'main'), false);
+  assert.equal(isPublishableBranch('quellbot/', 'main'), false);
+  assert.equal(isPublishableBranch('quellbot/a/b', 'main'), false);
 });

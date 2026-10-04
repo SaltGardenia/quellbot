@@ -69,9 +69,12 @@ test('build: a slug trigger posts a plan, then runs the fix and opens a pull req
   assert.ok(plan, 'a plan comment was posted');
   assert.ok(plan.includes('Guard empty input'));
   assert.ok(plan.includes('Implementing this now'));
-  // The fix ran on the resolved runner, with the installation token to clone.
+  // The fix ran on the resolved runner. The plan and the fix both cloned with
+  // the read-only token for this one repository, never the control plane's
+  // own installation token.
   assert.equal(runners.fixRuns.length, 1);
-  assert.equal(runners.fixRuns[0]!.cloneToken, 'installation-token');
+  assert.equal(runners.prompts[0]!.clone?.cloneToken, 'clone-token:app');
+  assert.equal(runners.fixRuns[0]!.cloneToken, 'clone-token:app');
   // And ended in one pull request and a finished run.
   assert.equal(github.prs.length, 1);
   assert.ok(github.prs[0]!.body.includes('Fixes #7'));

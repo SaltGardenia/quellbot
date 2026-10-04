@@ -140,7 +140,7 @@ The newest plan comment on the issue is the one `/build` uses. A plan pasted int
 
 ## The run
 
-The agent doing the work is the real Claude Code CLI or the real Codex CLI, the same tools you use at your desk, run headless in the runner with your credential. It clones the repository with a short-lived GitHub App installation token that expires within the hour, follows the plan, runs your tests, reviews its own diff and commits. What changes compared with your desk is where it runs and what it can see: one repository, no personal setup, and a machine that is destroyed afterwards.
+The agent doing the work is the real Claude Code CLI or the real Codex CLI, the same tools you use at your desk, run headless in the runner with your credential. It clones the repository with a short-lived, read-only GitHub token that works for this one repository and expires within the hour, follows the plan, runs your tests and reviews its own diff. It cannot push: it hands the changed files back to quellbot, which runs the policy gate on them and only then writes them to the `quellbot/issue-N` branch. What changes compared with your desk is where it runs and what it can see: one repository, no personal setup, and a machine that is destroyed afterwards.
 
 When the build is accepted, quellbot posts one progress comment and edits it in place as the run moves on, so the issue never fills up with status messages:
 

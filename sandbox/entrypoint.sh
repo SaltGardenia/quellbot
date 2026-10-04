@@ -3,7 +3,8 @@
 # Machine, or a Docker container with the Docker runner.
 #
 # MODE selects the flow (default "fix"):
-#   fix     - clone the repo, run the agent, push a fix branch (inputs below).
+#   fix     - clone the repo, run the agent, hand the changed files back to the
+#             control plane (inputs below). Nothing is pushed from here.
 #   prompt  - review / CI triage / reply: fetch a prompt from the control plane
 #             (TASK_URL), run the lane CLI on it, POST the result to RESULT_URL.
 #             No clone, no push. Model auth comes in via env like the fix flow.
@@ -11,12 +12,12 @@
 # Fix-mode inputs (env, set at sandbox-create time by the control plane):
 #   REPO            owner/repo
 #   BASE_BRANCH     branch to clone
-#   RESULT_BRANCH   branch to push the fix to (a quarantine branch)
+#   RESULT_URL      where to POST the changed files (carries a per-run token)
 #   ISSUE_NUMBER, ISSUE_TITLE, ISSUE_BODY
 #   GUIDANCE        what a maintainer with write access typed after /build
 #   PLAN            the plan to follow (an earlier model step's output: data)
 #   MODEL           model id to pin (e.g. claude-sonnet-5; empty on codex = codex default)
-#   CLONE_TOKEN     short-lived GitHub installation token (clone + push)
+#   CLONE_TOKEN     short-lived, read-only GitHub token for this one repository
 #   LANE            model lane: claude (default) or codex
 #   EFFORT          codex reasoning effort (low|medium|high); codex lane only
 #   Model auth (claude lane), one of:
@@ -25,10 +26,12 @@
 #   Model auth (codex lane):
 #     CODEX_AUTH_KIND (openai_api_key|chatgpt_token) + CODEX_AUTH_SECRET
 #
-# Output: pushes the committed fix to RESULT_BRANCH and prints a final marker
+# Output: POSTs the changed files to RESULT_URL as JSON, then prints a final
+# marker
 #   QUELLBOT_RESULT=<fixed|no_fix|error>
-# The control plane fetches the branch diff, runs the policy gate, then opens
-# the PR (or deletes the branch on failure).
+# The clone token cannot push. The control plane writes the files as a commit
+# that no branch points at, runs the policy gate on its diff, and only if the
+# gate passes points the run's branch at it and opens the pull request.
 set -uo pipefail
 
 fail() { echo "QUELLBOT_RESULT=error"; echo "reason: $1" >&2; exit 1; }
@@ -165,7 +168,7 @@ if [ "${MODE:-fix}" = "prompt" ] || [ "${MODE:-fix}" = "plan" ]; then
   exit 0
 fi
 
-: "${REPO:?}" "${BASE_BRANCH:?}" "${RESULT_BRANCH:?}" "${ISSUE_NUMBER:?}" "${CLONE_TOKEN:?}"
+: "${REPO:?}" "${BASE_BRANCH:?}" "${RESULT_URL:?}" "${ISSUE_NUMBER:?}" "${CLONE_TOKEN:?}"
 LANE="${LANE:-claude}"
 # MODEL may be empty on the codex lane (codex picks its own default); claude requires it.
 [ "$LANE" = "codex" ] || : "${MODEL:?}"
@@ -179,6 +182,8 @@ PLAN="${PLAN:-}"
 REMOTE="https://x-access-token:${CLONE_TOKEN}@github.com/${REPO}.git"
 git clone --depth 1 --branch "$BASE_BRANCH" "$REMOTE" /work/repo 2>/dev/null || fail "clone failed"
 cd /work/repo
+# What the change is measured against, even if the agent commits on its own.
+BASE_SHA="$(git rev-parse HEAD)"
 
 # The claude sandbox image ships a 'verifier' subagent; codex reviews its own diff.
 VERIFY_LINE="use the 'verifier' subagent to review your git diff, and address anything it flags."
@@ -258,15 +263,39 @@ else
     || fail "agent run failed"
 fi
 
-if [ -z "$(git status --porcelain)" ]; then
+# Hand the change back as files: every path that differs from the base
+# commit, with its git mode and its content (base64), or a deletion. The
+# control plane validates this, so a malformed upload is refused rather than
+# guessed at.
+post_fix() { # $1 = file holding the JSON body
+  curl -fsS --max-time 120 -X POST -H 'Content-Type: application/json' \
+    --data-binary @"$1" "$RESULT_URL" >/dev/null 2>&1
+}
+UPLOAD=/work/upload
+mkdir -p "$UPLOAD"
+: > "$UPLOAD/files.jsonl"
+git add -A
+while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
+  # meta is ":<old mode> <new mode> <old sha> <new sha> <status>"
+  read -r old_mode new_mode _ new_sha status <<<"${meta#:}"
+  if [ "$status" = "D" ]; then
+    jq -nc --arg p "$path" --arg m "$old_mode" '{path:$p, deleted:true, mode:$m}'
+  elif [ "$new_mode" = "160000" ]; then
+    jq -nc --arg p "$path" --arg s "$new_sha" '{path:$p, deleted:false, mode:"160000", sha:$s}'
+  else
+    git cat-file blob "$new_sha" | base64 | tr -d '\n' > "$UPLOAD/blob" || fail "could not read ${path}"
+    jq -nc --arg p "$path" --arg m "$new_mode" --rawfile c "$UPLOAD/blob" '{path:$p, deleted:false, mode:$m, content:$c}'
+  fi >> "$UPLOAD/files.jsonl" || fail "could not describe ${path}"
+done < <(git diff --cached --raw -z --no-renames --no-abbrev "$BASE_SHA")
+
+if [ ! -s "$UPLOAD/files.jsonl" ]; then
+  printf '{"outcome":"no_fix"}' > "$UPLOAD/upload.json"
+  post_fix "$UPLOAD/upload.json" || fail "could not report the result"
   echo "QUELLBOT_RESULT=no_fix"
   exit 0
 fi
 
-git config user.name "quellbot"
-git config user.email "quellbot@users.noreply.github.com"
-git add -A
-git commit -q -m "fix: resolve issue #${ISSUE_NUMBER}"
-git push --force "$REMOTE" "HEAD:refs/heads/${RESULT_BRANCH}" 2>/dev/null || fail "push failed"
+jq -sc '{outcome:"fixed", files:.}' "$UPLOAD/files.jsonl" > "$UPLOAD/upload.json" || fail "could not build the upload"
+post_fix "$UPLOAD/upload.json" || fail "could not hand the change back"
 
 echo "QUELLBOT_RESULT=fixed"

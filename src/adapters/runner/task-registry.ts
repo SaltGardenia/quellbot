@@ -1,19 +1,20 @@
 /**
- * The in-flight prompt tasks a runner sandbox fetches and answers.
+ * The in-flight tasks a runner sandbox fetches and answers.
  *
  * A prompt run registers its task here, starts a sandbox, and waits. The
  * sandbox fetches the prompt from the task callback and posts the answer to
  * the result callback (see `http/routes/runner-callbacks.ts`); the credential
- * goes into the sandbox env, never over a callback.
+ * goes into the sandbox env, never over a callback. A fix run registers a
+ * slot the same way, and its sandbox posts the files it changed to it.
  *
  * Why in memory is safe: the control plane runs as a single always-on
  * instance, so the sandbox's callback always reaches the instance that is
  * awaiting it. If the instance restarts mid-task the waiter is lost and the
- * call returns null, which every prompt feature already treats as a soft
- * failure.
+ * call returns null, which every caller already treats as a soft failure.
  */
 import { generateToken, timingSafeEqualStr } from '../../shared/crypto.ts';
 import type { LaneId } from '../../lanes/index.ts';
+import type { FixUpload } from '../../ports/index.ts';
 
 export interface RunnerTaskPayload {
   lane: LaneId;
@@ -29,65 +30,101 @@ export interface RunnerTaskResult {
   usage?: { inputTokens: number; outputTokens: number };
 }
 
-interface Pending {
+interface Pending<P, R> {
   token: string;
-  payload: RunnerTaskPayload;
-  settle: (r: RunnerTaskResult | null) => void;
+  payload: P;
+  settle: (r: R | null) => void;
   timer: ReturnType<typeof setTimeout>;
 }
 
 /**
- * In-memory registry of in-flight runner prompt tasks. Both the task id and its
- * token are unguessable; the token gates both fetch (read the prompt) and submit
- * (write the result), checked in constant time.
+ * Slots a sandbox answers through. Both the id and its token are unguessable;
+ * the token gates every read and write, checked in constant time.
  */
-export class RunnerTaskRegistry {
-  private readonly tasks = new Map<string, Pending>();
+class CallbackSlots<P, R> {
+  private readonly pending = new Map<string, Pending<P, R>>();
 
-  /** Register a task; returns its id/token and a promise that settles when the
-   * machine POSTs a result (or null on timeout / cancel). */
-  create(payload: RunnerTaskPayload, timeoutMs: number): { id: string; token: string; wait: Promise<RunnerTaskResult | null> } {
+  create(payload: P, timeoutMs: number): { id: string; token: string; wait: Promise<R | null> } {
     const id = generateToken();
     const token = generateToken();
-    let settle!: (r: RunnerTaskResult | null) => void;
-    const wait = new Promise<RunnerTaskResult | null>((resolve) => {
+    let settle!: (r: R | null) => void;
+    const wait = new Promise<R | null>((resolve) => {
       settle = resolve;
     });
     const timer = setTimeout(() => this.finish(id, null), timeoutMs);
-    this.tasks.set(id, { token, payload, settle, timer });
+    this.pending.set(id, { token, payload, settle, timer });
     return { id, token, wait };
   }
 
-  /** The machine fetches its prompt (GET). Returns null on unknown id / bad token. */
-  fetch(id: string, token: string): RunnerTaskPayload | null {
-    const t = this.tasks.get(id);
+  payload(id: string, token: string): P | null {
+    const t = this.pending.get(id);
     if (!t || !timingSafeEqualStr(token, t.token)) return null;
     return t.payload;
   }
 
-  /** The machine posts its result (POST). Returns false on unknown id / bad token. */
-  submit(id: string, token: string, result: RunnerTaskResult): boolean {
-    const t = this.tasks.get(id);
+  submit(id: string, token: string, result: R): boolean {
+    const t = this.pending.get(id);
     if (!t || !timingSafeEqualStr(token, t.token)) return false;
     this.finish(id, result);
     return true;
   }
 
-  /** Abandon a task (e.g. dispatch failed); settle its waiter with null. */
-  cancel(id: string): void {
-    this.finish(id, null);
-  }
-
-  /** Number of in-flight tasks (for tests / ops). */
-  get size(): number {
-    return this.tasks.size;
-  }
-
-  private finish(id: string, result: RunnerTaskResult | null): void {
-    const t = this.tasks.get(id);
+  finish(id: string, result: R | null): void {
+    const t = this.pending.get(id);
     if (!t) return;
     clearTimeout(t.timer);
-    this.tasks.delete(id);
+    this.pending.delete(id);
     t.settle(result);
+  }
+
+  get size(): number {
+    return this.pending.size;
+  }
+}
+
+/** In-memory registry of the prompt tasks and fix results runners are working on. */
+export class RunnerTaskRegistry {
+  private readonly prompts = new CallbackSlots<RunnerTaskPayload, RunnerTaskResult>();
+  private readonly fixes = new CallbackSlots<null, FixUpload>();
+
+  /** Register a prompt task; returns its id/token and a promise that settles when the
+   * machine POSTs a result (or null on timeout / cancel). */
+  create(payload: RunnerTaskPayload, timeoutMs: number): { id: string; token: string; wait: Promise<RunnerTaskResult | null> } {
+    return this.prompts.create(payload, timeoutMs);
+  }
+
+  /** The machine fetches its prompt (GET). Returns null on unknown id / bad token. */
+  fetch(id: string, token: string): RunnerTaskPayload | null {
+    return this.prompts.payload(id, token);
+  }
+
+  /** The machine posts its result (POST). Returns false on unknown id / bad token. */
+  submit(id: string, token: string, result: RunnerTaskResult): boolean {
+    return this.prompts.submit(id, token, result);
+  }
+
+  /** Abandon a prompt task (e.g. dispatch failed); settle its waiter with null. */
+  cancel(id: string): void {
+    this.prompts.finish(id, null);
+  }
+
+  /** Register a slot for a fix run's result; settles when the machine posts its files. */
+  createFix(timeoutMs: number): { id: string; token: string; wait: Promise<FixUpload | null> } {
+    return this.fixes.create(null, timeoutMs);
+  }
+
+  /** The machine posts the files it changed. Returns false on unknown id / bad token. */
+  submitFix(id: string, token: string, upload: FixUpload): boolean {
+    return this.fixes.submit(id, token, upload);
+  }
+
+  /** Close a fix slot; a waiter that got nothing settles with null. */
+  cancelFix(id: string): void {
+    this.fixes.finish(id, null);
+  }
+
+  /** Number of in-flight tasks and fix slots (for tests / ops). */
+  get size(): number {
+    return this.prompts.size + this.fixes.size;
   }
 }

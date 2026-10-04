@@ -84,7 +84,7 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
     const placement = runners.resolve(accountLogin, repoFullName);
 
     try {
-      const { github, token } = await deps.github.forRepo(installationId, owner, repo);
+      const { github } = await deps.github.forRepo(installationId, owner, repo);
 
       // The codex lane needs a connected Codex account; refuse clearly rather than
       // silently falling back to a lane the user did not choose.
@@ -153,16 +153,6 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
         log.info(`${owner}/${repo}#${issueNumber} refused: no runner (RUNNER_BACKEND=${config.runnerBackend})`);
         return;
       }
-      const runner: RunnerBackend = runners.fixRunner(placement, {
-        accountLogin,
-        lane: runLane,
-        effort: runEffort,
-        cred: { kind: modelKind, secret: modelToken },
-        cloneToken: token,
-        github,
-        extraEnv: repoSettings.env,
-      });
-
       const defaultBranch = await github.getDefaultBranch(repoId);
       log.info(`${owner}/${repo}#${issueNumber} via ${source} by @${actorLogin}`);
 
@@ -191,6 +181,12 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
         for (const w of validated.warnings) log.warn(`${repoFullName} quellbot.yml: ${w.path} ${w.message}`);
       }
 
+      // What a runner clones with: read-only, for this repository alone, and
+      // never the control plane's own token. Minted once, on first use, and
+      // only after the actor has passed the check above.
+      let minted: Promise<string> | null = null;
+      const cloneToken = (): Promise<string> => (minted ??= deps.github.cloneToken(installationId, repo));
+
       // --- plan, then build ------------------------------------------------
       const existingComments = await github.listIssueComments(issueNumber).catch(() => []);
       const existingPlan = findPlan(existingComments, (c) => isQuellbotComment(c, botHandle));
@@ -217,7 +213,7 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
           model: planModel,
           effort: runEffort,
           baseBranch: defaultBranch,
-          cloneToken: token,
+          cloneToken: await cloneToken(),
           issue: { number: issueNumber, title: payload.issue?.title ?? '', body: payload.issue?.body },
           guidance,
           conventions,
@@ -322,6 +318,16 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
         if (decision.verdict === 'coalesced') await replyAlreadyRunning(github, issueNumber, publicUrl);
         return;
       }
+
+      const runner: RunnerBackend = runners.fixRunner(placement, {
+        accountLogin,
+        lane: runLane,
+        effort: runEffort,
+        cred: { kind: modelKind, secret: modelToken },
+        cloneToken: await cloneToken(),
+        github,
+        extraEnv: repoSettings.env,
+      });
 
       // Acknowledge before the machine exists: creating and booting an ephemeral
       // Fly machine takes seconds, and until this lands the issue looks untouched.

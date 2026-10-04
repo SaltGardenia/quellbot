@@ -54,11 +54,11 @@ function fixedResult(over: Partial<RunResult> = {}): RunResult {
   };
 }
 
-async function harness(runner: FakeRunner) {
+async function harness(runner: FakeRunner, opts: { defaultBranch?: string } = {}) {
   const clock = new FixedClock(new Date('2026-08-17T12:00:00Z'));
   const store = new MemoryRunStore(clock);
   const gatewayTokens = new MemoryGatewayTokenStore();
-  const github = new FakeGitHub({ permissions: { maintainer: 'write' }, issue: ISSUE, rawConfig: null });
+  const github = new FakeGitHub({ permissions: { maintainer: 'write' }, issue: ISSUE, rawConfig: null, ...opts });
   const credential = new StaticCredential(true, 'claude_oauth_token');
 
   const decision = await evaluateTrigger(
@@ -117,7 +117,25 @@ test('e2e: workflow-touching diff is blocked, no PR', async () => {
   const { terminal, github, store } = await harness(new FakeRunner(malicious));
   assert.equal(terminal.status, 'policy_blocked');
   assert.equal(github.prs.length, 0);
+  assert.equal(github.pushed.length, 0, 'a blocked change is never written to a branch');
   assert.equal(store.counters.get('policy_blocks'), 1);
+});
+
+test('e2e: a change refused on sight, with nothing staged, is a policy block rather than an error', async () => {
+  // A workflow edit or a symlink is never staged, so the result has changes
+  // for the gate but nothing to publish.
+  const refused = fixedResult({ changes: [fileChange('link', { isSymlink: true })], bundlePath: null });
+  const { terminal, github } = await harness(new FakeRunner(refused));
+  assert.equal(terminal.status, 'policy_blocked');
+  assert.equal(github.pushed.length, 0);
+});
+
+test('e2e: the fix is never published on the default branch, whatever it is called', async () => {
+  const { terminal, github } = await harness(new FakeRunner(fixedResult()), { defaultBranch: 'quellbot/issue-7' });
+  assert.equal(terminal.status, 'error');
+  assert.equal(terminal.errorCode, 'unsafe_branch');
+  assert.equal(github.pushed.length, 0);
+  assert.equal(github.prs.length, 0);
 });
 
 test('e2e: unverifiable issue ends as honest no_fix, no PR', async () => {

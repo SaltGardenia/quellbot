@@ -1,8 +1,8 @@
 /**
  * GitHub App authentication with node built-ins only (no Octokit dependency):
  * mint the App JWT (RS256), exchange it for a per-installation access token,
- * and enumerate installations. This is the least-privilege token path:
- * installation tokens are minted per run and scoped to the repo.
+ * and enumerate installations. A token a runner receives is minted per run,
+ * for the one repository it works on, with read-only access.
  */
 import { createSign } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -20,7 +20,7 @@ export function mintAppJwt(appId: string, privateKeyPem: string, nowSec: number)
   return `${signingInput}.${signature}`;
 }
 
-async function ghApi<T>(path: string, bearer: string, method = 'GET'): Promise<T> {
+async function ghApi<T>(path: string, bearer: string, method = 'GET', body?: unknown): Promise<T> {
   const res = await fetch(`https://api.github.com${path}`, {
     method,
     headers: {
@@ -28,7 +28,9 @@ async function ghApi<T>(path: string, bearer: string, method = 'GET'): Promise<T
       Accept: 'application/vnd.github+json',
       'User-Agent': 'quellbot',
       'X-GitHub-Api-Version': '2022-11-28',
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
     },
+    ...(body ? { body: JSON.stringify(body) } : {}),
     signal: AbortSignal.timeout(15_000),
   });
   const text = await res.text();
@@ -79,8 +81,24 @@ export async function listInstallations(jwt: string): Promise<Installation[]> {
   return all;
 }
 
-export function createInstallationToken(jwt: string, installationId: number): Promise<InstallationToken> {
-  return ghApi<InstallationToken>(`/app/installations/${installationId}/access_tokens`, jwt, 'POST');
+/**
+ * Narrows an installation token below the App's own permissions. GitHub
+ * accepts repository names (without the owner) and a permission map; both
+ * can only take away from what the installation grants, never add to it.
+ */
+export interface TokenScope {
+  repositories: string[];
+  permissions: Record<string, 'read' | 'write'>;
+}
+
+/**
+ * An installation access token. Without a scope it carries every permission
+ * the App has, on every repository in the installation: that is the control
+ * plane's own token and never leaves it. A token that goes to a runner is
+ * always minted with a scope.
+ */
+export function createInstallationToken(jwt: string, installationId: number, scope?: TokenScope): Promise<InstallationToken> {
+  return ghApi<InstallationToken>(`/app/installations/${installationId}/access_tokens`, jwt, 'POST', scope);
 }
 
 export async function listInstallationRepos(installationToken: string): Promise<{ repositories: InstalledRepo[] }> {

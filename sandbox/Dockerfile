@@ -1,7 +1,8 @@
 # The quellbot sandbox image. One throwaway sandbox per run (an ephemeral Fly
 # Machine, or a Docker container with the Docker runner) is created from this
-# image, clones the target repo, runs the agent inside, and pushes the fix to a
-# quarantine branch. The image carries the toolchain; all per-run inputs (task,
+# image, clones the target repo with a read-only token, runs the agent inside,
+# and hands the changed files back to the control plane, which gates them
+# before anything reaches a branch. The image carries the toolchain; all per-run inputs (task,
 # tokens) arrive as environment variables at create time. It runs as the
 # non-root `runner` user, which the Docker runner relies on.
 #

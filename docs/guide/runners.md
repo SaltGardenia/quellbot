@@ -12,7 +12,7 @@ runs on quellbot's servers instead.
 
 ```mermaid
 flowchart TB
-  F1[Create ephemeral Machine<br/>in YOUR Fly account] --> F2[Clone + agent + push] --> F3[Machine auto-destroys]
+  F1[Create ephemeral Machine<br/>in YOUR Fly account] --> F2[Clone + agent +<br/>hand the change back] --> F3[Machine auto-destroys]
 ```
 
 ## Why it works this way

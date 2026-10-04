@@ -63,6 +63,21 @@ export const HARD_DENY: readonly string[] = [
   '.git/**',
 ];
 
+/** The branch a fix for this issue is published on. */
+export function fixBranch(issueNumber: number): string {
+  return `quellbot/issue-${issueNumber}`;
+}
+
+/**
+ * Whether a gated result may be published on `branch`: only a branch under
+ * `quellbot/`, and never the repository's default branch, whatever it is
+ * called. The control plane is the only writer of branches, and this is the
+ * check it makes before it moves one.
+ */
+export function isPublishableBranch(branch: string, defaultBranch: string): boolean {
+  return /^quellbot\/[A-Za-z0-9._-]+$/.test(branch) && !branch.includes('..') && branch !== defaultBranch;
+}
+
 /** Secret-shaped patterns scanned over added lines. */
 const SECRET_PATTERNS: readonly RegExp[] = [
   /sk-ant-(?:oat01|api\d\d)-[A-Za-z0-9_-]{10,}/,

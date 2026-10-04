@@ -10,7 +10,7 @@ covered by tests.
 |---|---|
 | 1 | Unsigned / badly-signed webhooks are rejected with no side effects |
 | 2 | Only users with write/maintain/admin permission can trigger a run |
-| 3 | A runner carries only your own credential on your own infra, plus a scoped clone token, with deny-by-default egress; executing work runs in an ephemeral machine |
+| 3 | A runner carries only your own credential on your own infra, plus a read-only clone token for the one repository it works on, with deny-by-default egress; executing work runs in an ephemeral machine |
 | 4 | Diffs touching `.github/workflows/**` are blocked (and the App lacks the `workflows` permission) |
 | 5 | Runs stop at a hard per-run cost ceiling set by the deployment, and the monthly cap holds new work of every kind |
 | 6 | quellbot never pushes to a default branch and never merges |
@@ -35,8 +35,12 @@ flowchart TB
   Y -- no --> OK[Allow → open PR]
 ```
 
-A blocked diff never becomes a PR; on the remote runners the pushed branch is
-deleted.
+A blocked diff never becomes a PR, and never reaches a branch. The runner holds
+no token that can push: it hands the changed files back, the control plane
+writes them as a commit that no branch points at, runs the gate on that
+commit's diff, and only moves the `quellbot/issue-N` branch to it when the gate
+passes. Workflow files, symlinks and submodules are not even written into that
+commit; the gate refuses them on sight.
 
 ## Where your credential lives
 

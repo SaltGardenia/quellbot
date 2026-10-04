@@ -17,7 +17,7 @@ import type { FixTask, RunTask } from '../src/ports/index.ts';
 import { CodexWritebackSlots } from '../src/server/codex-writeback.ts';
 import { TenantStore } from '../src/tenant/store.ts';
 import { FakeDockerEngine, type ContainerScript } from './fake-docker-engine.ts';
-import { answering, callbackServer } from './runner-harness.ts';
+import { answering, callbackServer, handingBack, uploaded } from './runner-harness.ts';
 
 const IMAGE = 'ghcr.io/example/quellbot-sandbox:test';
 const OAUTH = 'sk-ant-oat01-ABCDEFGHIJKLMNOP_secret';
@@ -100,7 +100,7 @@ test('docker: a pull names the tag, or the digest as is, and latest when there i
 test('docker: a fix container is locked down, sized, on its own network, and removed afterwards', async () => {
   const e = await engine();
   try {
-    assert.deepEqual(await runner(e).startFix(fix()), { exited: true });
+    assert.deepEqual(await runner(e).startFix(fix()), { exited: true, upload: null });
     const create = e.requests.find((r) => r.method === 'POST' && r.path.startsWith('/containers/create'))!;
     const cfg = JSON.parse(create.body) as {
       Image: string;
@@ -172,7 +172,7 @@ test('docker: a missing image is pulled once; one that cannot be pulled fails th
   e.images.clear();
   try {
     e.pullable.set(IMAGE, { User: 'runner' });
-    assert.deepEqual(await runner(e).startFix(fix()), { exited: true });
+    assert.deepEqual(await runner(e).startFix(fix()), { exited: true, upload: null });
     assert.equal(e.requests.filter((r) => r.path.startsWith('/images/create')).length, 1);
     await runner(e).startFix(fix());
     assert.equal(e.requests.filter((r) => r.path.startsWith('/images/create')).length, 1, 'no second pull');
@@ -308,16 +308,17 @@ test('docker: RUNNER_BACKEND=docker runs every account on the host, whatever Fly
   assert.deepEqual(broken.resolve('acme', 'acme/app'), { ok: false, reason: 'not_connected' });
 });
 
-test('docker: a build runs end to end: plan over the callbacks, then a fix read back from its branch', async () => {
+test('docker: a build runs end to end: plan over the callbacks, then a fix handed back and staged', async () => {
   const cb = await callbackServer();
-  let pushedHead: string | null = null;
+  const spec = (env: Record<string, string>) => ({ image: IMAGE, env, resources: { cpus: 1, memoryMb: 1 }, timeoutMs: 1, label: '' });
   const e = await engine(async (env) => {
+    assert.equal(env['CLONE_TOKEN'], CLONE);
     if (env['MODE'] === 'plan') {
-      assert.equal(env['CLONE_TOKEN'], CLONE);
-      await answering('1. Guard the empty input.')({ image: IMAGE, env, resources: { cpus: 1, memoryMb: 1 }, timeoutMs: 1, label: '' });
+      await answering('1. Guard the empty input.')(spec(env));
       return { exitCode: 0 };
     }
-    pushedHead = 'fix-sha'; // what the entrypoint's `git push` leaves on GitHub
+    // What the entrypoint does once the agent is done: post the files back.
+    await handingBack({ outcome: 'fixed', files: [uploaded('src/parse.ts', 'x\n')] })(spec(env));
     return { exitCode: 0, output: 'QUELLBOT_RESULT=fixed\n' };
   });
   try {
@@ -340,20 +341,26 @@ test('docker: a build runs end to end: plan over the callbacks, then a fix read 
 
     const placement = runners.resolve('acme', 'acme/app');
     assert.ok(placement.ok);
+    const staged: string[][] = [];
     const github = {
-      branchHead: async () => pushedHead,
-      compareChanges: async () => [
-        {
-          path: 'src/parse.ts',
-          additions: 1,
-          deletions: 0,
-          addedLines: ['x'],
-          isBinary: false,
-          newSize: 1,
-          isSymlink: false,
-          isSubmodule: false,
-        },
-      ],
+      stageCommit: async (input: { files: Array<{ path: string }> }) => {
+        staged.push(input.files.map((f) => f.path));
+        return {
+          sha: 'f'.repeat(40),
+          changes: [
+            {
+              path: 'src/parse.ts',
+              additions: 1,
+              deletions: 0,
+              addedLines: ['x'],
+              isBinary: false,
+              newSize: 1,
+              isSymlink: false,
+              isSubmodule: false,
+            },
+          ],
+        };
+      },
     } as never;
     const backend = runners.fixRunner(placement, {
       accountLogin: 'acme',
@@ -364,6 +371,8 @@ test('docker: a build runs end to end: plan over the callbacks, then a fix read 
     });
     const result = await backend.execute(runTask(), { deadline: new Date(Date.now() + 5_000), gatewayToken: 'g' });
     assert.equal(result.outcome, 'fixed');
+    assert.deepEqual(staged, [['src/parse.ts']]);
+    assert.equal(result.bundlePath, `commit://${'f'.repeat(40)}`);
     assert.match(JSON.stringify(result.report), /a throwaway Docker container/);
     assert.equal(e.containers.size, 0);
   } finally {

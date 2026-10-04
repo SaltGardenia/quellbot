@@ -22,7 +22,20 @@ export function createInstallationClients(opts: { appId: string | undefined; pri
     installationToken,
     async forRepo(installationId, owner, repo) {
       const token = await installationToken(installationId);
-      return { github: new RestGitHubClient({ owner, repo, token }), token };
+      return { github: new RestGitHubClient({ owner, repo, token }) };
+    },
+    async cloneToken(installationId, repo) {
+      return (await createInstallationToken(appJwt(), installationId, cloneTokenScope(repo))).token;
     },
   };
+}
+
+/**
+ * What a runner's token may do: read the code of the one repository it works
+ * on. The change a runner makes comes back to the control plane, which gates
+ * it and writes it to GitHub with its own token, so the runner's token cannot
+ * push, open a pull request, or reach any other repository.
+ */
+export function cloneTokenScope(repo: string): { repositories: string[]; permissions: { contents: 'read' } } {
+  return { repositories: [repo], permissions: { contents: 'read' } };
 }

@@ -474,15 +474,15 @@ export interface GitHubClient {
     title: string;
     body: string;
   }): Promise<{ number: number; url: string }>;
-  /** Push the run's branch from a prepared workspace/bundle. */
+  /**
+   * Point the run's branch at the result the policy gate passed. Called only
+   * after the gate, and only for a quellbot branch: never a default branch.
+   */
   pushBranch(input: { repoId: bigint; branch: string; bundlePath: string; baseSha: string }): Promise<{ headSha: string }>;
   getDefaultBranch(repoId: bigint): Promise<string>;
   /** Head SHA of a branch (null if absent). Used to pin the run's base SHA so
    * the remote compare/diff works. Optional (fakes may omit it). */
   getBranchSha?(repoId: bigint, branch: string): Promise<string | null>;
-  /** Delete a branch (best-effort cleanup when a policy gate blocks a run
-   * whose runner already pushed its quarantine branch). Optional. */
-  deleteBranch?(repoId: bigint, branch: string): Promise<void>;
 }
 
 /** A pull request as the review, reply and CI paths read it. */
@@ -623,12 +623,24 @@ export interface RepoGitHub extends GitHubClient {
   /** Create a label if it is missing; losing a creation race is not an error. */
   ensureLabel(name: string, color: string, description: string): Promise<void>;
 
-  // --- what a runner pushed ---
+  // --- what a fix run produced ---
   /** Head SHA of a branch, or null if it does not exist. */
   branchHead(branch: string): Promise<string | null>;
   /** Diff base...head parsed into policy-gate file changes. */
   compareChanges(base: string, head: string): Promise<FileChange[]>;
+  /**
+   * Write a fix run's files as one commit on top of `base`, with no branch
+   * pointing at it, and return the commit and its diff for the policy gate.
+   * Until a branch is pointed at it the commit is unreachable: nothing can
+   * build it, open it as a pull request, or merge it.
+   */
+  stageCommit(input: { base: string; files: readonly StagedFile[]; message: string }): Promise<{ sha: string; changes: FileChange[] }>;
 }
+
+/** A fix-run file the control plane writes into a staged commit: a regular file, or a deletion. */
+export type StagedFile =
+  | { path: string; deleted: true; mode: FixFileMode }
+  | { path: string; deleted: false; mode: '100644' | '100755'; content: Buffer };
 
 /** A model credential: whether it is usable, what kind it is, and its value. */
 export interface CredentialProvider {
@@ -665,6 +677,11 @@ export interface RunResult {
   outcome: 'fixed' | 'no_fix' | 'crashed';
   report: unknown;
   changes: readonly FileChange[];
+  /**
+   * Where the gated result lives until it is published: `commit://<sha>` for
+   * a staged commit no branch points at yet. Null when there is nothing to
+   * publish.
+   */
   bundlePath: string | null;
   usage: TokenUsage;
 }
@@ -682,8 +699,8 @@ export interface RunnerBackend {
 // the control plane starts a sandbox from the sandbox image with the task
 // inputs in its environment; a prompt run fetches its prompt from TASK_URL and
 // posts its answer to RESULT_URL, both gated by a short-lived per-run token; a
-// fix run pushes a quarantine branch that the control plane inspects and
-// gates; a codex run on a ChatGPT sign-in returns its rotated chain to
+// fix run posts the files it changed to its RESULT_URL, and the control plane
+// gates them before anything is written to a branch; a codex run on a ChatGPT sign-in returns its rotated chain to
 // CODEX_WRITEBACK_URL. The only thing a backend decides is how a sandbox
 // starts, stops and is cleaned up.
 
@@ -742,22 +759,39 @@ export interface RunnerModelAuth {
   effort?: string | undefined;
 }
 
-/** A build: clone the repository, run the agent, push a quarantine branch. */
+/** A build: clone the repository, run the agent, hand the changed files back. */
 export interface FixTask extends RunnerModelAuth {
   accountLogin: string;
   run: RunTask;
-  /** The installation token the sandbox clones and pushes with. */
+  /** The read-only token the sandbox clones with. It cannot push. */
   cloneToken: string;
   /** Per-repository environment from the console. Never overrides a run input. */
   extraEnv?: Record<string, string> | undefined;
   deadline: Date;
 }
 
+/** A git file mode: a regular file, an executable, a symlink, a submodule. */
+export type FixFileMode = '100644' | '100755' | '120000' | '160000';
+
 /**
- * How a fix sandbox ended. The result itself is the branch it pushed, which
- * the control plane reads back and runs through the policy gate.
+ * One file a fix run changed, as the sandbox reported it. Untrusted: the
+ * control plane validates the shape, and the policy gate judges the content.
  */
-export type FixExit = { exited: true } | { exited: false; error: string };
+export type FixFile =
+  | { path: string; deleted: true; mode: FixFileMode }
+  | { path: string; deleted: false; mode: '100644' | '100755'; content: Buffer }
+  | { path: string; deleted: false; mode: '120000'; content: Buffer }
+  | { path: string; deleted: false; mode: '160000'; sha: string };
+
+/** What a fix sandbox handed back: the files it changed, or that it changed nothing. */
+export type FixUpload = { outcome: 'fixed'; files: FixFile[] } | { outcome: 'no_fix' };
+
+/**
+ * How a fix sandbox ended. The result is the upload it posted, or null when
+ * it exited without posting one. Nothing reaches GitHub until the control
+ * plane has gated it.
+ */
+export type FixExit = { exited: true; upload: FixUpload | null } | { exited: false; error: string };
 
 /** A prompt run: plan, review, reply, CI triage, release notes, labels. */
 export interface PromptTask extends RunnerModelAuth {
@@ -838,9 +872,9 @@ export interface FixRunInput {
   lane: LaneId;
   effort?: string | undefined;
   cred: EngineCred;
-  /** The installation token the sandbox clones and pushes with. */
+  /** The read-only token the sandbox clones with. */
   cloneToken: string;
-  /** The control plane's client, to inspect the branch the runner pushed. */
+  /** The control plane's client, to stage the runner's change as a commit. */
   github: RepoGitHub;
   /** Per-repo environment from the console. */
   extraEnv?: Record<string, string> | undefined;
@@ -883,13 +917,20 @@ export interface InstallationClients {
   readonly configured: boolean;
   /** A fresh App JWT. Throws when the App is not configured. */
   appJwt(): string;
-  /** A fresh installation access token, scoped to that installation's repositories. */
-  installationToken(installationId: number): Promise<string>;
   /**
-   * A client for one repository, authenticated as the installation, with the
-   * token it was built from (a run clones with it).
+   * A fresh installation access token with every permission the App has, on
+   * every repository of the installation. The control plane's own; it never
+   * goes to a runner.
    */
-  forRepo(installationId: number, owner: string, repo: string): Promise<{ github: RepoGitHub; token: string }>;
+  installationToken(installationId: number): Promise<string>;
+  /** A client for one repository, authenticated as the installation. */
+  forRepo(installationId: number, owner: string, repo: string): Promise<{ github: RepoGitHub }>;
+  /**
+   * The token a runner clones with: read-only (`contents: read`) and valid
+   * for this one repository only (`repo` is the name without the owner). A
+   * runner never holds a token that can write.
+   */
+  cloneToken(installationId: number, repo: string): Promise<string>;
 }
 
 /**

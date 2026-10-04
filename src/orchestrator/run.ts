@@ -2,7 +2,8 @@
  * The run lifecycle. Drives a single run from `preparing`
  * through to a terminal state, coordinating the ports. Push authority and the
  * policy gate live here on the control plane; the sandbox only ever returns
- * data to be validated.
+ * data to be validated, and holds no token that could write it anywhere. The
+ * run's branch is moved only after the gate has passed the change.
  *
  * Every exit path - success, no-fix, policy block, crash - routes through
  * `finish`, so a run always reaches a terminal status, always edits the
@@ -21,7 +22,7 @@ import type {
 } from '../ports/index.ts';
 import type { RepoConfig } from '../config/schema.ts';
 import type { RunStatus } from '../domain/types.ts';
-import { runPolicyGate, type PolicyLimits } from '../domain/policy.ts';
+import { fixBranch, isPublishableBranch, runPolicyGate, type PolicyLimits } from '../domain/policy.ts';
 import { renderPrBody, renderProgressComment, type RunReport } from './render.ts';
 import { HARD_CAPS } from '../config/resolve.ts';
 
@@ -185,9 +186,8 @@ export async function executeRun(input: ExecuteInput, deps: RunDeps): Promise<Ru
     }
 
     // outcome === 'fixed'. Guard on the agent result while still `running`
-    // (these terminal transitions are only legal from `running`): a
-    // low-confidence "fix" never becomes a PR, and a fix with no
-    // changes to push is an error, not a policy question.
+    // (this terminal transition is only legal from `running`): a
+    // low-confidence "fix" never becomes a PR.
     if (report.confidence === 'low') {
       return finish(
         'no_fix',
@@ -198,24 +198,12 @@ export async function executeRun(input: ExecuteInput, deps: RunDeps): Promise<Ru
         },
       );
     }
-    if (!result.bundlePath) {
-      return finish(
-        'error',
-        { errorCode: 'no_bundle' },
-        { reason: 'no_bundle', detail: 'The agent reported a fix but produced no changes to push.' },
-      );
-    }
-
-    // 3. policy_check.
+    // 3. policy_check. Nothing has been written to a branch yet: a blocked
+    // change leaves at most a commit that nothing points at.
     run = await store.transitionRun(run.id, 'policy_check', { subPhase: 'verifying' });
     const verdict = runPolicyGate(result.changes, policyLimits(input.config));
     if (!verdict.pass) {
       await store.bumpCounter('policy_blocks');
-      // The runner already pushed its quarantine branch, so remove it: no
-      // blocked change may linger.
-      if (github.deleteBranch) {
-        await github.deleteBranch(run.repoId, run.branchName ?? `quellbot/issue-${run.issueNumber}`).catch(() => {});
-      }
       return finish(
         'policy_blocked',
         { policyVerdict: verdict, report: result.report },
@@ -226,6 +214,24 @@ export async function executeRun(input: ExecuteInput, deps: RunDeps): Promise<Ru
       );
     }
 
+    // A change the gate passed but that left nothing to publish (for example
+    // an empty upload) is an error, not a pull request.
+    if (!result.bundlePath) {
+      return finish(
+        'error',
+        { errorCode: 'no_bundle' },
+        { reason: 'no_bundle', detail: 'The agent reported a fix but produced no changes to push.' },
+      );
+    }
+    const branch = run.branchName ?? fixBranch(run.issueNumber);
+    if (!isPublishableBranch(branch, defaultBranch) || branch === baseBranch) {
+      return finish(
+        'error',
+        { errorCode: 'unsafe_branch' },
+        { reason: 'unsafe_branch', detail: `Refused to publish to \`${branch}\`: quellbot only writes to its own branches.` },
+      );
+    }
+
     // Re-read the run's cost, which may have been added to while it ran, so
     // the PR reports the real number, not the pre-run zero.
     const metered = await store.getRun(run.id);
@@ -233,7 +239,6 @@ export async function executeRun(input: ExecuteInput, deps: RunDeps): Promise<Ru
 
     // 4. publishing.
     run = await store.transitionRun(run.id, 'publishing', { policyVerdict: verdict });
-    const branch = run.branchName ?? `quellbot/issue-${run.issueNumber}`;
     const { headSha } = await github.pushBranch({ repoId: run.repoId, branch, bundlePath: result.bundlePath, baseSha });
     const pr = await github.openPullRequest({
       repoId: run.repoId,

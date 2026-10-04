@@ -138,11 +138,11 @@ Model lane**, **Repositories → Configure**).
 GitHub --webhook--> [ingest: verify + dedup + route] --> [trigger evaluation]
                                                               |
                                                          [run lifecycle]
-   clone (installation token) -> stage workspace -> [ YOUR machine: agent + your cred ]
-                                                              |  git bundle + report
-                            [policy gate] -> push branch -> open PR   |
-                                   ^                                  |
-                                   +------ changes + cost report -----+
+   clone (read-only token, one repo) -> [ YOUR machine: agent + your cred ]
+                                                              |  changed files
+             stage unreferenced commit <----------------------+
+                         |
+            [policy gate] -> point quellbot/issue-N at it -> open PR
 ```
 
 Layout:
@@ -180,8 +180,7 @@ The full spec, plan, data model, and interface contracts live in
   `instructions`/`ignore` in the Repositories → Configure modal, not only in
   `.github/quellbot.yml`.
 - **Stricter isolation**: keep an API key off the runner behind a metering
-  proxy, and gate-before-push via a returned bundle rather than a quarantine
-  branch.
+  proxy.
 
 ## License
 

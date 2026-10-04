@@ -87,7 +87,9 @@ export function fakeInstallations(github: FakeRepoGitHub, configured = true): In
     configured,
     appJwt: () => 'app-jwt',
     installationToken: async () => 'installation-token',
-    forRepo: async () => ({ github, token: 'installation-token' }),
+    forRepo: async () => ({ github }),
+    // Names the repository it is scoped to, so a test can see which one.
+    cloneToken: async (_installationId, repo) => `clone-token:${repo}`,
   };
 }
 

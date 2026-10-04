@@ -1,10 +1,11 @@
 /**
  * The runner callbacks. An ephemeral runner machine fetches its prompt, posts
- * back the result, and returns a rotated ChatGPT sign-in when its run refreshed
- * one. Auth is the per-task or per-slot token in the query string
+ * back the result (or, for a fix, the files it changed), and returns a rotated
+ * ChatGPT sign-in when its run refreshed one. Auth is the per-task or per-slot token in the query string
  * (unguessable, checked in constant time); there is no session or cookie, and
  * the prompt carries no credential.
  */
+import { FIX_UPLOAD_MAX_BYTES, parseFixUpload } from '../../adapters/runner/fix-upload.ts';
 import type { RunnerTaskRegistry } from '../../adapters/runner/task-registry.ts';
 import type { CodexWritebackSlots } from '../../server/codex-writeback.ts';
 import { normalizeCodexAuthJson } from '../../lanes/codex-cli.ts';
@@ -24,6 +25,7 @@ export interface RunnerCallbackDeps {
 
 const TASK = '/runner/task/';
 const RESULT = '/runner/result/';
+const FIX = '/runner/fix/';
 const CODEX_AUTH = '/runner/codex-auth/';
 
 export function runnerCallbackRoutes(deps: RunnerCallbackDeps): Route[] {
@@ -70,6 +72,25 @@ export function runnerCallbackRoutes(deps: RunnerCallbackDeps): Route[] {
                 : {}),
             };
             const ok = deps.runnerTasks.submit(id, token, result);
+            return json(res, ok ? 200 : 404, { ok });
+          })
+          .catch(() => json(res, 400, { error: 'bad_body' }));
+      },
+    },
+    {
+      // A fix machine posts the files it changed. Only the shape is checked
+      // here; the policy gate judges the content before anything reaches a
+      // branch.
+      matches: (req, { path }) => req.method === 'POST' && path.startsWith(FIX),
+      handle(req, res, { path, url }) {
+        if (deps.rateLimited(req, res, 'runner')) return;
+        const id = path.slice(FIX.length);
+        const token = queryToken(url);
+        readTextBody(req, FIX_UPLOAD_MAX_BYTES)
+          .then((raw) => {
+            const upload = parseFixUpload(raw);
+            if (!upload) return json(res, 400, { error: 'bad_upload' });
+            const ok = deps.runnerTasks.submitFix(id, token, upload);
             return json(res, ok ? 200 : 404, { ok });
           })
           .catch(() => json(res, 400, { error: 'bad_body' }));

@@ -52,10 +52,12 @@ The main threats, and the answer to each:
   a pull request: before one is opened, the control plane runs a deterministic
   policy gate (not model judgment) that blocks changes to workflows,
   CODEOWNERS, submodules and other hard-denied paths, secret-shaped strings,
-  symlinks and oversized diffs. A blocked change never becomes a pull request,
-  and its branch is deleted. The gate limits proposed changes only. It does not
-  contain an injected agent inside the runner or protect the credentials the
-  runner holds; see Known limitations.
+  symlinks and oversized diffs. The runner cannot push: it hands the changed
+  files back, and the control plane gates them before any branch moves, so a
+  blocked change never becomes a pull request and never reaches a branch. The
+  gate limits proposed changes only. It does not contain an injected agent
+  inside the runner or protect the credentials the runner holds; see Known
+  limitations.
 - **Changes nobody approved.** quellbot never pushes to a default branch and
   never merges. Its work arrives as a pull request or a comment that a person
   decides on.
@@ -78,6 +80,10 @@ The main threats, and the answer to each:
 - The credential itself is passed to the runner as an environment variable,
   because the Claude Code or Codex CLI inside it needs it to call the model.
   The runner is destroyed when the run ends.
+- The GitHub token a runner gets is minted per run for the one repository it
+  works on, with read access to its contents and nothing else, and expires
+  within an hour. It cannot push, open a pull request or reach another
+  repository. The control plane's own installation token never leaves it.
 - Secret-shaped strings are redacted from logs.
 
 ## Known limitations
@@ -89,19 +95,22 @@ These are real gaps today. We would rather you know them than find out later.
   nowhere to send what it can read. That is **not built yet**: the runner image
   (`sandbox/Dockerfile`) installs no firewall rules, and a runner can reach any
   host on the internet. An agent that follows injected instructions could send
-  out the model credential or the clone token available in its environment.
+  out the model credential in its environment, or the code of the repository
+  it cloned (its clone token is read-only and covers that repository alone).
   The lockdown is tracked in
   [#127](https://github.com/abdulmunimjemal/quellbot/issues/127). Until it
   lands, only enable quellbot on repositories whose issues and pull requests
   come from people you trust, and prefer an API key with a spend limit that you
   can rotate, or a dedicated subscription, over a personal account.
-- **The clone token is broader than one repository.** A fix run pushes its
-  result to a quarantine branch from inside the runner, using a GitHub App
-  installation token. The token expires within an hour, but it carries the
-  App's permissions on every repository in the installation, not just the one
-  being worked on. The policy gate runs before the pull request is opened, not
-  before that push. Install the App only on the repositories that need it, and
-  protect your default branches.
+- **A blocked change can leave an unreferenced commit behind.** To gate a fix
+  on GitHub's own diff, the control plane writes the runner's files as a commit
+  that no branch points at, and gates that. Workflow files, other hard-denied
+  paths, symlinks and submodules are refused before anything is written, but a
+  change blocked for another reason (a secret-shaped string, too many lines)
+  stays in the repository as an unreachable object until GitHub
+  garbage-collects it. Nothing links to it and its id is never posted, but
+  anyone with read access who learns the id can fetch it. If the agent wrote a
+  real secret into such a change, rotate that secret.
 - **Runner machines are yours to secure.** A Docker runner shares its host with
   whatever else runs there. Give it a host, or at least a Docker daemon, that
   holds nothing else of value.
@@ -117,21 +126,21 @@ so and the gap is described under Known limitations above.
    call.
 2. Only an actor with write, maintain or admin permission can trigger a run.
 3. A runner carries only the user's own credential, on the user's own
-   infrastructure, plus a short-lived clone token, with deny-by-default egress.
+   infrastructure, plus a short-lived, read-only clone token for the one
+   repository it works on, with deny-by-default egress.
    Work that executes repository code runs in an ephemeral machine that is
    destroyed after the run. (The egress part is not built yet; see Known
    limitations.)
 4. All pushes go through the policy gate, and the hard-deny paths are not
-   configurable. (Not fully met today: a fix run pushes its quarantine branch
-   from the runner before the gate runs, and the gate then decides whether
-   that branch becomes a pull request or is deleted. See Known limitations.)
+   configurable. A runner cannot push at all; only the control plane moves a
+   branch, and only after the gate has passed the change.
 5. Budget: the per-run bound is a hard stop; the monthly cap is a soft stop
    that holds new work of every kind (fix, build, review, CI triage, reply).
 6. quellbot never pushes to a default branch, never merges, and never edits
    `.github/workflows/**`. The App does not request the `workflows`
-   permission. (quellbot's own code never does these things, but the token a
-   runner holds could push to an unprotected default branch if an injected
-   agent misused it. Protect your default branches.)
+   permission. The control plane only ever moves a branch under `quellbot/`,
+   never the default branch, and the token a runner holds is read-only, so an
+   injected agent cannot push anywhere.
 7. Replayed webhook deliveries produce exactly one run.
 8. The control plane runs no model or CLI compute. If no runner is available,
    the feature is off for that account; there is no in-process fallback.

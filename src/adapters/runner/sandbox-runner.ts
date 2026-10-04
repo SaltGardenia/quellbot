@@ -10,6 +10,8 @@
  *   configured variables can never replace them;
  * - the prompt task: registered here with a short-lived per-run token, fetched
  *   by the sandbox from TASK_URL, answered to RESULT_URL;
+ * - the fix result: a slot with its own short-lived token, which the sandbox
+ *   posts the files it changed to (it holds no token that could push them);
  * - the codex writeback slot, so a ChatGPT sign-in the run rotates comes back;
  * - watching the sandbox, so one that dies without answering fails fast, and
  *   removing it however the run ended.
@@ -42,11 +44,6 @@ const CLAUDE_PROMPT_TIMEOUT_MS = 280_000;
 /** Room for the sandbox to boot and call back, beyond the model's own budget. */
 const PROMPT_ALLOWANCE_MS = 45_000;
 
-/** The quarantine branch a fix for this issue is pushed to. */
-export function fixBranch(issueNumber: number): string {
-  return `quellbot/issue-${issueNumber}`;
-}
-
 /** The env carrying the lane and the credential, the same for fix and prompt runs. */
 export function modelAuthEnv(auth: Pick<RunnerModelAuth, 'lane' | 'cred'>): Record<string, string> {
   const { lane, cred } = auth;
@@ -64,9 +61,8 @@ export interface SandboxRunnerOptions {
   codexWriteback: Pick<CodexWritebackSlots, 'create'>;
   /**
    * The base URL a sandbox reaches the control plane at, or null when there is
-   * none it can use. Without one a fix still runs (it reports back by pushing
-   * a branch) but cannot return a rotated codex sign-in, and a prompt run
-   * cannot run at all.
+   * none it can use. Without one no run can start: a prompt run fetches its
+   * prompt and answers over it, and a fix run hands its change back over it.
    */
   callbackBase: string | null;
   resources?: SandboxResources | undefined;
@@ -105,14 +101,19 @@ export class SandboxRunner implements Runner {
 
   async startFix(task: FixTask): Promise<FixExit> {
     const { run } = task;
+    if (!this.base) return { exited: false, error: 'the sandbox has no callback URL to hand its change back to' };
+    const timeoutMs = Math.max(1_000, task.deadline.getTime() - Date.now());
+    // The slot outlives the sandbox's own wall clock slightly, so a result
+    // posted at the last moment still lands before the slot is closed.
+    const slot = this.opts.tasks.createFix(timeoutMs + PROMPT_ALLOWANCE_MS);
     const env: Record<string, string> = {
       // Tenant-supplied env goes FIRST so the fixed run vars below always win:
       // a repo's configured env can never overwrite CLONE_TOKEN, REPO,
-      // BASE_BRANCH, the model token or the writeback URL.
+      // BASE_BRANCH, RESULT_URL, the model token or the writeback URL.
       ...(task.extraEnv ?? {}),
       REPO: run.repoFullName,
       BASE_BRANCH: run.baseBranch,
-      RESULT_BRANCH: fixBranch(run.issue.number),
+      RESULT_URL: `${this.base}/runner/fix/${slot.id}?token=${slot.token}`,
       ISSUE_NUMBER: String(run.issue.number),
       ISSUE_TITLE: run.issue.title,
       ISSUE_BODY: run.issue.body ?? '',
@@ -125,17 +126,26 @@ export class SandboxRunner implements Runner {
       ...this.writebackEnv(task.accountLogin, task),
     };
     // A start failure throws to the caller, which records the run as failed.
-    const sandbox = await this.opts.backend.start({
-      image: this.opts.image,
-      env,
-      resources: this.resources,
-      timeoutMs: Math.max(1_000, task.deadline.getTime() - Date.now()),
-      label: `${run.repoFullName}#${run.issue.number}`,
-    });
+    let sandbox: SandboxHandle;
+    try {
+      sandbox = await this.opts.backend.start({
+        image: this.opts.image,
+        env,
+        resources: this.resources,
+        timeoutMs,
+        label: `${run.repoFullName}#${run.issue.number}`,
+      });
+    } catch (err) {
+      this.opts.tasks.cancelFix(slot.id);
+      throw err;
+    }
     try {
       await sandbox.waitForExit(task.deadline);
-      return { exited: true };
+      // The sandbox posts before it exits; a slot still open now got nothing.
+      this.opts.tasks.cancelFix(slot.id);
+      return { exited: true, upload: await slot.wait };
     } catch (err) {
+      this.opts.tasks.cancelFix(slot.id);
       const error = (err as Error).message.slice(0, 200);
       this.log(`${this.opts.backend.name}: ${error}`);
       return { exited: false, error };

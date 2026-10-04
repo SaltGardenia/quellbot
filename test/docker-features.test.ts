@@ -24,7 +24,7 @@ import type { WebhookPayload } from '../src/webhooks/payload.ts';
 import { FakeDockerEngine } from './fake-docker-engine.ts';
 import { featureWorld, INSTALLATION, REPO, settle } from './feature-world.ts';
 import { FakeRepoGitHub } from './helpers.ts';
-import { callbackServer, type CallbackServer } from './runner-harness.ts';
+import { callbackServer, type CallbackServer, uploaded } from './runner-harness.ts';
 
 const IMAGE = 'ghcr.io/example/quellbot-sandbox:test';
 
@@ -39,15 +39,18 @@ interface DockerWorld {
 
 /**
  * Runners on RUNNER_BACKEND=docker. A prompt container answers with `answer`;
- * a fix container (no TASK_URL) runs `onFix`, standing in for the agent and
- * its push.
+ * a fix container (no TASK_URL) hands back what `onFix` returns, standing in
+ * for the agent and its upload.
  */
-async function dockerRunners(answer: (task: RunnerTaskPayload) => string, onFix: () => void = () => {}): Promise<DockerWorld> {
+async function dockerRunners(
+  answer: (task: RunnerTaskPayload) => string,
+  onFix: () => unknown = () => ({ outcome: 'no_fix' }),
+): Promise<DockerWorld> {
   const cb = await callbackServer();
   const tasks: DockerWorld['tasks'] = [];
   const engine = await new FakeDockerEngine(async (env) => {
     if (!env['TASK_URL']) {
-      onFix();
+      await fetch(env['RESULT_URL']!, { method: 'POST', body: JSON.stringify(onFix()) });
       return { exitCode: 0, output: 'QUELLBOT_RESULT=fixed\n' };
     }
     const task = (await (await fetch(env['TASK_URL'])).json()) as RunnerTaskPayload;
@@ -297,11 +300,12 @@ test('docker features: an issue is planned and built into a pull request', async
     isSymlink: false,
     isSubmodule: false,
   };
-  let pushed = false;
+  let handedBack = false;
   const d = await dockerRunners(
     () => '1. Guard empty input in parse().',
     () => {
-      pushed = true;
+      handedBack = true;
+      return { outcome: 'fixed', files: [uploaded('src/parser.ts', 'if (!s) return;\n')] };
     },
   );
   try {
@@ -316,9 +320,13 @@ test('docker features: an issue is planned and built into a pull request', async
         isPullRequest: false,
       },
     });
-    // The fix container "pushes"; the control plane then reads the branch back.
-    github.compareChanges = async () => (pushed ? [change] : []);
+    // The fix container hands its files back; the control plane stages them
+    // and reads the diff back from GitHub for the gate.
+    github.compareChanges = async () => (handedBack ? [change] : []);
     const w = featureWorld({ github });
+    // The run's deadline is wall-clock time to the container, which answers
+    // over a real socket, so the world's clock has to read now.
+    w.clock.advance(Date.now() - w.clock.now().getTime());
     w.deps.runners = d.runners;
 
     await createBuildFeature(w.deps).handleTrigger('issues', 'slug_pattern', null, {
@@ -331,12 +339,16 @@ test('docker features: an issue is planned and built into a pull request', async
     await settle();
 
     assert.ok(github.commentsOn(7).some((b) => b.includes(PLAN_MARKER) && b.includes('Guard empty input')));
-    assert.ok(pushed, 'the fix ran in a container');
+    assert.ok(handedBack, 'the fix ran in a container');
     const fixCreate = d.engine.requests
       .filter((r) => r.path.startsWith('/containers/create'))
       .map((r) => JSON.parse(r.body) as { Env: string[] })
-      .find((c) => c.Env.includes('RESULT_BRANCH=quellbot/issue-7'));
+      .find((c) => c.Env.includes('ISSUE_NUMBER=7') && !c.Env.some((e) => e.startsWith('MODE=')));
     assert.ok(fixCreate, 'a fix container was started with the issue');
+    assert.ok(fixCreate.Env.includes('CLONE_TOKEN=clone-token:app'), 'the container clones with the read-only token for this repository');
+    // The control plane wrote the commit and moved the branch, after the gate.
+    assert.equal(github.staged.length, 1);
+    assert.deepEqual(github.pushed, [{ branch: 'quellbot/issue-7', baseSha: 'main' }]);
     assert.equal(github.prs.length, 1);
     assert.ok(github.prs[0]!.body.includes('Fixes #7'));
     assert.equal((await w.store.listRuns(10))[0]!.status, 'pr_opened');

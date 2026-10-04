@@ -24,9 +24,25 @@ import type {
   RunnerBackend,
   RunResult,
   RunTask,
+  StagedFile,
   WorkflowJob,
 } from '../src/ports/index.ts';
 import type { CredentialKind } from '../src/domain/types.ts';
+
+/** Swap global fetch for the test's stub, restoring it afterwards. */
+export async function withFetch(
+  stub: (url: string, opts: { method?: string; body?: string }) => Response | Promise<Response>,
+  body: () => Promise<void>,
+): Promise<void> {
+  const orig = globalThis.fetch;
+  globalThis.fetch = (async (url: string | URL, opts?: { method?: string; body?: string }) =>
+    stub(String(url), opts ?? {})) as typeof fetch;
+  try {
+    await body();
+  } finally {
+    globalThis.fetch = orig;
+  }
+}
 
 export class FixedClock implements Clock {
   private t: Date;
@@ -269,8 +285,19 @@ export class FakeRepoGitHub extends FakeGitHub implements RepoGitHub {
   async branchHead(): Promise<string | null> {
     return 'b'.repeat(40);
   }
-  async compareChanges(): Promise<FileChange[]> {
+  async compareChanges(_base: string, _head: string): Promise<FileChange[]> {
     return [];
+  }
+  /** Every commit a fix run staged, in order. */
+  staged: Array<{ base: string; files: readonly StagedFile[]; message: string }> = [];
+  async stageCommit(input: {
+    base: string;
+    files: readonly StagedFile[];
+    message: string;
+  }): Promise<{ sha: string; changes: FileChange[] }> {
+    this.staged.push(input);
+    const sha = 'c'.repeat(40);
+    return { sha, changes: await this.compareChanges(input.base, sha) };
   }
 }
 

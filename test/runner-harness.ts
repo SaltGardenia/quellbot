@@ -49,6 +49,22 @@ export function answering(text: string, costUsd?: number): SandboxScript {
 }
 
 /**
+ * A sandbox the way entrypoint.sh behaves in fix mode: post the changed files
+ * (or `{ outcome: 'no_fix' }`) to its RESULT_URL. It never pushes anything.
+ */
+export function handingBack(upload: unknown): SandboxScript {
+  return async (spec) => {
+    const res = await fetch(spec.env['RESULT_URL']!, { method: 'POST', body: JSON.stringify(upload) });
+    if (!res.ok) throw new Error(`fix upload ${res.status}`);
+  };
+}
+
+/** One file as the entrypoint describes it in an upload. */
+export function uploaded(path: string, text: string, mode = '100644'): { path: string; deleted: false; mode: string; content: string } {
+  return { path, deleted: false, mode, content: Buffer.from(text).toString('base64') };
+}
+
+/**
  * A backend that runs a script instead of a container. It records every start
  * and every removal, and reports a sandbox as exited once its script ends.
  */

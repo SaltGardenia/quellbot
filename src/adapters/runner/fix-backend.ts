@@ -1,14 +1,16 @@
 /**
  * A fix run on a runner, as the orchestrator sees it.
  *
- * The sandbox clones the repository with a short-lived installation token,
- * runs the agent, and pushes to a quarantine branch. The pushed branch is the
- * result: this reads it back through the control plane's own GitHub client,
- * so the deterministic policy gate and the pull request stay on the control
- * plane even though the agent ran elsewhere.
+ * The sandbox clones the repository with a read-only token, runs the agent,
+ * and posts the files it changed back to the control plane. It cannot push.
+ * This writes those files as a commit that no branch points at and reads the
+ * commit's diff back from GitHub, so the deterministic policy gate judges
+ * exactly what would be published, before any branch exists. Only after the
+ * gate passes does the orchestrator point the run's branch at the commit.
  */
-import type { FixTask, RepoGitHub, Runner, RunnerBackend, RunResult, RunTask } from '../../ports/index.ts';
-import { fixBranch } from './sandbox-runner.ts';
+import { HARD_CAPS } from '../../config/resolve.ts';
+import type { FileChange, FixTask, RepoGitHub, Runner, RunnerBackend, RunResult, RunTask } from '../../ports/index.ts';
+import { splitUpload, unstagedChanges } from './fix-upload.ts';
 
 /** Everything a fix task needs except the run itself and its deadline. */
 export type FixRunSetup = Omit<FixTask, 'run' | 'deadline'>;
@@ -16,12 +18,12 @@ export type FixRunSetup = Omit<FixTask, 'run' | 'deadline'>;
 export class SandboxFixBackend implements RunnerBackend {
   private readonly runner: Runner;
   private readonly setup: FixRunSetup;
-  /** The control plane's client, to inspect the branch the sandbox pushed. */
-  private readonly github: Pick<RepoGitHub, 'branchHead' | 'compareChanges'>;
+  /** The control plane's client, to stage the sandbox's change as a commit. */
+  private readonly github: Pick<RepoGitHub, 'stageCommit'>;
   /** Where the run happened, for the report, e.g. "an ephemeral Fly Machine". */
   private readonly where: string;
 
-  constructor(runner: Runner, setup: FixRunSetup, github: Pick<RepoGitHub, 'branchHead' | 'compareChanges'>, where: string) {
+  constructor(runner: Runner, setup: FixRunSetup, github: Pick<RepoGitHub, 'stageCommit'>, where: string) {
     this.runner = runner;
     this.setup = setup;
     this.github = github;
@@ -31,22 +33,38 @@ export class SandboxFixBackend implements RunnerBackend {
   async execute(task: RunTask, opts?: { deadline: Date; gatewayToken: string }): Promise<RunResult> {
     const deadline = opts?.deadline ?? new Date(Date.now() + task.config.run.timeoutMinutes * 60_000);
     const exit = await this.runner.startFix({ ...this.setup, run: task, deadline });
-    if (!exit.exited) return crashed(this.where);
+    // A sandbox that exits without handing anything back failed: the agent
+    // crashed, or the runner image predates this protocol.
+    if (!exit.exited || !exit.upload) return crashed(this.where);
+    if (exit.upload.outcome === 'no_fix') {
+      return {
+        outcome: 'no_fix',
+        report: { outcome: 'no_fix', summary: 'The sandbox produced no changes.', noFix: { reason: 'could_not_verify' } },
+        changes: [],
+        bundlePath: null,
+        usage: { inputTokens: 0, outputTokens: 0 },
+      };
+    }
+    const files = exit.upload.files;
     try {
-      // The sandbox pushes the branch on success. Its existence (with commits
-      // beyond base) is the signal; the control plane gates it next.
-      const branch = fixBranch(task.issue.number);
-      const head = await this.github.branchHead(branch);
-      if (!head || head === task.baseSha) {
-        return {
-          outcome: 'no_fix',
-          report: { outcome: 'no_fix', summary: 'The sandbox produced no changes.', noFix: { reason: 'could_not_verify' } },
-          changes: [],
-          bundlePath: null,
-          usage: { inputTokens: 0, outputTokens: 0 },
-        };
+      let changes: FileChange[];
+      let bundlePath: string | null = null;
+      if (files.length > HARD_CAPS.maxChangedFiles) {
+        // The gate blocks this on the file count alone, so nothing is written.
+        changes = unstagedChanges(files);
+      } else {
+        const { stage, refused } = splitUpload(files);
+        changes = refused;
+        if (stage.length) {
+          const staged = await this.github.stageCommit({
+            base: task.baseSha,
+            files: stage,
+            message: `fix: resolve issue #${task.issue.number}`,
+          });
+          changes = [...staged.changes, ...refused];
+          bundlePath = `commit://${staged.sha}`;
+        }
       }
-      const changes = await this.github.compareChanges(task.baseSha, head);
       return {
         outcome: 'fixed',
         report: {
@@ -58,7 +76,7 @@ export class SandboxFixBackend implements RunnerBackend {
           confidence: 'high',
         },
         changes,
-        bundlePath: `remote://${branch}`,
+        bundlePath,
         usage: { inputTokens: 0, outputTokens: 0 }, // the model is billed to the account's own credential, not metered here
       };
     } catch {

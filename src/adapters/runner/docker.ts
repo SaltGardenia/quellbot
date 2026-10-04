@@ -348,7 +348,6 @@ const NOT_SECRET = new Set([
   'EFFORT',
   'REPO',
   'BASE_BRANCH',
-  'RESULT_BRANCH',
   'ISSUE_NUMBER',
   'ISSUE_TITLE',
   'ISSUE_BODY',

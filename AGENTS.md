@@ -150,12 +150,14 @@ snapshot under `test/fixtures/prompts/` with `UPDATE_PROMPT_SNAPSHOTS=1`. See
 1. Webhook handlers verify the signature before any side effect or GitHub call.
 2. Only an actor with write/maintain/admin permission can trigger a run.
 3. A runner carries only the user's **own** credential, on the user's **own**
-   infra, plus a short-lived scoped clone token, with deny-by-default egress.
+   infra, plus a short-lived, read-only clone token for that one repository
+   (`InstallationClients.cloneToken`), with deny-by-default egress.
    The egress lockdown is not built yet (issue #127); never write code that
    assumes the runner is offline.
 4. All pushes go through the policy gate; hard-deny paths are not configurable.
-   Today a fix run pushes its quarantine branch from the runner before the gate
-   runs (see SECURITY.md, Known limitations); do not widen that gap.
+   A runner never holds a token that can write: it hands its files back, the
+   control plane stages them as an unreferenced commit, gates its diff, and
+   only then moves the branch. Never give a runner a write token.
 5. Budget: the per-run bound is a hard stop; the monthly cap is a soft stop that
    holds new work of every kind (fix, build, review, CI triage, reply).
 6. Never push to a default branch, never merge, never edit `.github/workflows/**`.

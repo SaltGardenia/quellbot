@@ -10,6 +10,7 @@ import { SandboxRunner } from '../src/adapters/runner/sandbox-runner.ts';
 import { RunnerTaskRegistry } from '../src/adapters/runner/task-registry.ts';
 import { DEFAULT_CONFIG } from '../src/config/schema.ts';
 import { CodexWritebackSlots } from '../src/server/codex-writeback.ts';
+import { withFetch } from './helpers.ts';
 
 const CRED = { kind: 'claude_oauth_token', secret: 's' };
 
@@ -35,21 +36,6 @@ function ask(runner: SandboxRunner, timeoutMs: number) {
     userPrompt: 'usr',
     timeoutMs,
   });
-}
-
-/** Swap global fetch for the test's stub, restoring it afterwards. */
-async function withFetch(
-  stub: (url: string, opts: { method?: string; body?: string }) => Response | Promise<Response>,
-  body: () => Promise<void>,
-): Promise<void> {
-  const orig = globalThis.fetch;
-  globalThis.fetch = (async (url: string | URL, opts?: { method?: string; body?: string }) =>
-    stub(String(url), opts ?? {})) as typeof fetch;
-  try {
-    await body();
-  } finally {
-    globalThis.fetch = orig;
-  }
 }
 
 test('fly: machine-create failure returns null and cancels the task', async () => {
@@ -164,7 +150,7 @@ test('fly: a fix run creates an auto-destroy machine sized for the run, waits, t
           model: 'claude-sonnet-5',
         },
       });
-      assert.deepEqual(exit, { exited: true });
+      assert.deepEqual(exit, { exited: true, upload: null }, 'a machine that posts nothing hands nothing back');
     },
   );
   const create = calls.find((c) => c.method === 'POST' && c.url.endsWith('/apps/a/machines'))!;
@@ -173,7 +159,8 @@ test('fly: a fix run creates an auto-destroy machine sized for the run, waits, t
   assert.deepEqual(create.body!.config.restart, { policy: 'no' });
   assert.deepEqual(create.body!.config.guest, { cpu_kind: 'shared', cpus: 1, memory_mb: 1024 });
   assert.equal(create.body!.config.env['CLONE_TOKEN'], 'ghs_clone');
-  assert.equal(create.body!.config.env['RESULT_BRANCH'], 'quellbot/issue-7');
+  assert.ok(create.body!.config.env['RESULT_URL']!.startsWith('https://ctrl.example/runner/fix/'));
+  assert.equal(create.body!.config.env['RESULT_BRANCH'], undefined);
   assert.ok(calls.some((c) => c.method === 'GET' && c.url.includes('/machines/m1/wait?state=stopped')));
   assert.ok(calls.some((c) => c.method === 'DELETE' && c.url.endsWith('/machines/m1?force=true')));
 });

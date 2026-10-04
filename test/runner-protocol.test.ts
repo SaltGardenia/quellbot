@@ -9,8 +9,9 @@ import assert from 'node:assert/strict';
 import { SandboxFixBackend } from '../src/adapters/runner/fix-backend.ts';
 import { SandboxRunner, type SandboxRunnerOptions } from '../src/adapters/runner/sandbox-runner.ts';
 import { DEFAULT_CONFIG } from '../src/config/schema.ts';
-import type { FixTask, PromptTask, RunTask } from '../src/ports/index.ts';
-import { answering, callbackServer, ScriptedSandboxBackend, type CallbackServer } from './runner-harness.ts';
+import { runPolicyGate } from '../src/domain/policy.ts';
+import type { FileChange, FixTask, PromptTask, RunTask, StagedFile } from '../src/ports/index.ts';
+import { answering, callbackServer, handingBack, ScriptedSandboxBackend, uploaded, type CallbackServer } from './runner-harness.ts';
 
 const CLAUDE = { kind: 'claude_oauth_token', secret: 'sk-ant-oat01-secret' };
 const CHATGPT = JSON.stringify({ tokens: { id_token: 'id-1', access_token: 'at-1', refresh_token: 'rt-1' } });
@@ -129,6 +130,7 @@ test('protocol: a repository env var cannot replace a run input', async () => {
       CLAUDE_CODE_OAUTH_TOKEN: 'theirs',
       CLONE_TOKEN: 'theirs',
       REPO: 'evil/repo',
+      RESULT_URL: 'https://evil.example/r',
       NODE_ENV: 'test',
     };
     const backend = new ScriptedSandboxBackend(answering('ok'));
@@ -141,6 +143,7 @@ test('protocol: a repository env var cannot replace a run input', async () => {
     assert.equal(p!.env['NODE_ENV'], 'test', 'other repository variables still reach the run');
     assert.equal(f!.env['CLONE_TOKEN'], 'ghs_clone');
     assert.equal(f!.env['REPO'], 'acme/app');
+    assert.ok(f!.env['RESULT_URL']!.startsWith(`${cb.base}/runner/fix/`));
     assert.equal(f!.env['CLAUDE_CODE_OAUTH_TOKEN'], CLAUDE.secret);
   } finally {
     cb.close();
@@ -186,15 +189,18 @@ test('protocol: a sandbox that cannot start answers nothing and leaves no task b
   }
 });
 
-test('protocol: with no callback URL a prompt run never starts, and a fix run carries no writeback', async () => {
+test('protocol: with no callback URL neither a prompt run nor a fix run starts', async () => {
   const cb = await callbackServer();
   try {
     const backend = new ScriptedSandboxBackend();
     const r = runner(cb, backend, { callbackBase: null });
     assert.equal(await r.startPrompt(prompt()), null);
+    // A fix hands its change back over the callback; with none it could only
+    // push, and a runner holds no token that can.
+    const exit = await r.startFix(fix({ lane: 'codex', cred: { kind: 'chatgpt_token', secret: CHATGPT } }));
+    assert.equal(exit.exited, false);
     assert.equal(backend.specs.length, 0);
-    await r.startFix(fix({ lane: 'codex', cred: { kind: 'chatgpt_token', secret: CHATGPT } }));
-    assert.equal(backend.specs[0]!.env['CODEX_WRITEBACK_URL'], undefined);
+    assert.equal(cb.runnerTasks.size, 0);
   } finally {
     cb.close();
   }
@@ -242,15 +248,21 @@ test('protocol: an API-key codex fix gets its effort but no writeback slot', asy
 test('protocol: a fix run starts with the issue, waits for the sandbox, then removes it', async () => {
   const cb = await callbackServer();
   try {
-    const backend = new ScriptedSandboxBackend();
+    const backend = new ScriptedSandboxBackend(handingBack({ outcome: 'fixed', files: [uploaded('src/parse.ts', 'guarded\n')] }));
     const task = fix();
-    assert.deepEqual(await runner(cb, backend).startFix(task), { exited: true });
+    const exit = await runner(cb, backend).startFix(task);
+    assert.ok(exit.exited && exit.upload?.outcome === 'fixed');
+    assert.deepEqual(
+      exit.upload.files.map((f) => ({ path: f.path, text: 'content' in f ? f.content.toString() : null })),
+      [{ path: 'src/parse.ts', text: 'guarded\n' }],
+    );
     const spec = backend.specs[0]!;
+    assert.ok(spec.env['RESULT_URL']!.startsWith(`${cb.base}/runner/fix/`));
+    assert.equal(spec.env['RESULT_BRANCH'], undefined, 'the sandbox is not told of any branch to push to');
     assert.deepEqual(
       {
         REPO: spec.env['REPO'],
         BASE_BRANCH: spec.env['BASE_BRANCH'],
-        RESULT_BRANCH: spec.env['RESULT_BRANCH'],
         ISSUE_NUMBER: spec.env['ISSUE_NUMBER'],
         GUIDANCE: spec.env['GUIDANCE'],
         PLAN: spec.env['PLAN'],
@@ -259,7 +271,6 @@ test('protocol: a fix run starts with the issue, waits for the sandbox, then rem
       {
         REPO: 'acme/app',
         BASE_BRANCH: 'main',
-        RESULT_BRANCH: 'quellbot/issue-7',
         ISSUE_NUMBER: '7',
         GUIDANCE: 'keep it small',
         PLAN: '1. guard',
@@ -270,6 +281,7 @@ test('protocol: a fix run starts with the issue, waits for the sandbox, then rem
     assert.ok(spec.timeoutMs > 0 && spec.timeoutMs <= 5_000, 'the sandbox gets the run deadline as its wall clock');
     assert.equal(spec.label, 'acme/app#7');
     assert.deepEqual(backend.destroyed, ['sandbox-1']);
+    assert.equal(cb.runnerTasks.size, 0, 'the result slot is closed with the run');
   } finally {
     cb.close();
   }
@@ -287,24 +299,60 @@ test('protocol: a fix sandbox still running at the deadline is reported and remo
   }
 });
 
+test('protocol: a fix result slot takes one well-formed upload, with its own token', async () => {
+  const cb = await callbackServer();
+  try {
+    const statuses: number[] = [];
+    const backend = new ScriptedSandboxBackend(async (spec) => {
+      const url = spec.env['RESULT_URL']!;
+      const post = async (to: string, body: string): Promise<void> => {
+        statuses.push((await fetch(to, { method: 'POST', body })).status);
+      };
+      await post(url.replace(/token=[^&]+/, 'token=wrong'), JSON.stringify({ outcome: 'no_fix' }));
+      await post(url, JSON.stringify({ outcome: 'fixed', files: [uploaded('../outside', 'x')] }));
+      await post(url, JSON.stringify({ outcome: 'fixed', files: [uploaded('.git/hooks/post-checkout', 'x')] }));
+      await post(url, JSON.stringify({ outcome: 'fixed', files: [{ path: 'a', deleted: false, mode: '100777', content: '' }] }));
+      await post(url, JSON.stringify({ outcome: 'no_fix' }));
+      await post(url, JSON.stringify({ outcome: 'no_fix' }));
+    });
+    const exit = await runner(cb, backend).startFix(fix());
+    assert.deepEqual(
+      statuses,
+      [404, 400, 400, 400, 200, 404],
+      'a bad token, bad paths and a bad mode are refused; the slot closes once answered',
+    );
+    assert.deepEqual(exit, { exited: true, upload: { outcome: 'no_fix' } });
+  } finally {
+    cb.close();
+  }
+});
+
 // --- reading a fix back -----------------------------------------------------
 
-function fixBackend(backend: ScriptedSandboxBackend, cb: CallbackServer, head: string | null) {
-  const github = {
-    branchHead: async (branch: string) => (branch === 'quellbot/issue-7' ? head : null),
-    compareChanges: async () => [
-      {
-        path: 'src/parse.ts',
-        additions: 2,
-        deletions: 0,
-        addedLines: ['if (!s) return;'],
-        isBinary: false,
-        newSize: 10,
-        isSymlink: false,
-        isSubmodule: false,
-      },
-    ],
+const PARSE_CHANGE: FileChange = {
+  path: 'src/parse.ts',
+  additions: 2,
+  deletions: 0,
+  addedLines: ['if (!s) return;'],
+  isBinary: false,
+  newSize: 10,
+  isSymlink: false,
+  isSubmodule: false,
+};
+
+/** The control plane's side of staging: records what it was asked to write. */
+function stagingGitHub(changes: FileChange[] = [PARSE_CHANGE]) {
+  const staged: Array<{ base: string; files: readonly StagedFile[]; message: string }> = [];
+  return {
+    staged,
+    stageCommit: async (input: { base: string; files: readonly StagedFile[]; message: string }) => {
+      staged.push(input);
+      return { sha: 'f'.repeat(40), changes };
+    },
   };
+}
+
+function fixBackend(backend: ScriptedSandboxBackend, cb: CallbackServer, github = stagingGitHub()) {
   return new SandboxFixBackend(
     runner(cb, backend),
     { accountLogin: 'acme', lane: 'claude', cred: CLAUDE, cloneToken: 'ghs_clone' },
@@ -313,35 +361,104 @@ function fixBackend(backend: ScriptedSandboxBackend, cb: CallbackServer, head: s
   );
 }
 
-test('protocol: a pushed branch is the fix, read back through the control plane', async () => {
+const DEADLINE = () => ({ deadline: new Date(Date.now() + 5_000), gatewayToken: 'g' });
+
+test('protocol: the handed-back files are staged as an unreferenced commit and read back for the gate', async () => {
   const cb = await callbackServer();
   try {
-    const result = await fixBackend(new ScriptedSandboxBackend(), cb, 'fix-sha').execute(runTask(), {
-      deadline: new Date(Date.now() + 5_000),
-      gatewayToken: 'g',
-    });
+    const github = stagingGitHub();
+    const files = [uploaded('src/parse.ts', 'if (!s) return;\n'), { path: 'old.ts', deleted: true, mode: '100644' }];
+    const result = await fixBackend(new ScriptedSandboxBackend(handingBack({ outcome: 'fixed', files })), cb, github).execute(
+      runTask(),
+      DEADLINE(),
+    );
     assert.equal(result.outcome, 'fixed');
-    assert.equal(result.bundlePath, 'remote://quellbot/issue-7');
+    assert.equal(result.bundlePath, `commit://${'f'.repeat(40)}`);
     assert.deepEqual(
       result.changes.map((c) => c.path),
       ['src/parse.ts'],
+    );
+    assert.equal(github.staged.length, 1);
+    assert.equal(github.staged[0]!.base, 'base-sha');
+    assert.equal(github.staged[0]!.message, 'fix: resolve issue #7');
+    assert.deepEqual(
+      github.staged[0]!.files.map((f) => [f.path, f.deleted]),
+      [
+        ['src/parse.ts', false],
+        ['old.ts', true],
+      ],
     );
   } finally {
     cb.close();
   }
 });
 
-test('protocol: no branch, or one still at base, is no fix; a sandbox that timed out is a crash', async () => {
+test('protocol: a workflow edit, a symlink or a submodule is never written to GitHub, only reported to the gate', async () => {
   const cb = await callbackServer();
   try {
-    const deadline = { deadline: new Date(Date.now() + 5_000), gatewayToken: 'g' };
-    assert.equal((await fixBackend(new ScriptedSandboxBackend(), cb, null).execute(runTask(), deadline)).outcome, 'no_fix');
-    assert.equal((await fixBackend(new ScriptedSandboxBackend(), cb, 'base-sha').execute(runTask(), deadline)).outcome, 'no_fix');
+    const github = stagingGitHub([]);
+    const files = [
+      uploaded('.github/workflows/ci.yml', 'on: push'),
+      uploaded('link', '/etc/passwd', '120000'),
+      { path: 'vendor/lib', deleted: false, mode: '160000', sha: 'a'.repeat(40) },
+    ];
+    const result = await fixBackend(new ScriptedSandboxBackend(handingBack({ outcome: 'fixed', files })), cb, github).execute(
+      runTask(),
+      DEADLINE(),
+    );
+    assert.equal(github.staged.length, 0, 'nothing was written');
+    assert.equal(result.bundlePath, null);
+    assert.deepEqual(
+      result.changes.map((c) => [c.path, c.isSymlink, c.isSubmodule]),
+      [
+        ['.github/workflows/ci.yml', false, false],
+        ['link', true, false],
+        ['vendor/lib', false, true],
+      ],
+    );
+    const verdict = runPolicyGate(result.changes, {
+      maxChangedFiles: 40,
+      maxChangedLines: 3000,
+      maxBinaryBytes: 1,
+      allowPaths: [],
+      denyPaths: [],
+    });
+    assert.deepEqual(verdict.pass ? [] : verdict.reasons.map((r) => r.rule).sort(), ['protected_path', 'submodule', 'symlink']);
+  } finally {
+    cb.close();
+  }
+});
+
+test('protocol: more files than the gate could ever pass are not staged at all', async () => {
+  const cb = await callbackServer();
+  try {
+    const github = stagingGitHub();
+    const files = Array.from({ length: 41 }, (_, i) => uploaded(`f${i}.ts`, 'x'));
+    const result = await fixBackend(new ScriptedSandboxBackend(handingBack({ outcome: 'fixed', files })), cb, github).execute(
+      runTask(),
+      DEADLINE(),
+    );
+    assert.equal(github.staged.length, 0);
+    assert.equal(result.changes.length, 41, 'the gate still sees every file, and blocks on the count');
+  } finally {
+    cb.close();
+  }
+});
+
+test('protocol: a no-fix upload is no fix; no upload, or a sandbox that timed out, is a crash', async () => {
+  const cb = await callbackServer();
+  try {
+    const noFix = await fixBackend(new ScriptedSandboxBackend(handingBack({ outcome: 'no_fix' })), cb).execute(runTask(), DEADLINE());
+    assert.equal(noFix.outcome, 'no_fix');
+    // An image that predates this protocol tries to push, cannot, and posts nothing.
+    const silent = await fixBackend(new ScriptedSandboxBackend(), cb).execute(runTask(), DEADLINE());
+    assert.equal(silent.outcome, 'crashed');
     const stuck = new ScriptedSandboxBackend(async () => {}, { neverExits: true });
     assert.equal(
-      (await fixBackend(stuck, cb, 'fix-sha').execute(runTask(), { deadline: new Date(Date.now() + 20), gatewayToken: 'g' })).outcome,
+      (await fixBackend(stuck, cb).execute(runTask(), { deadline: new Date(Date.now() + 20), gatewayToken: 'g' })).outcome,
       'crashed',
     );
+    assert.equal(cb.runnerTasks.size, 0);
   } finally {
     cb.close();
   }

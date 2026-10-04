@@ -1,9 +1,10 @@
 /**
  * A GitHubClient that talks to the REST API with a per-run installation token
  * (minted by app-auth). This is the real App write path: reads, reactions,
- * comments, and PRs are all attributed to the installation (quellbot[bot]),
- * and branch pushes re-point the clone's origin at a tokenized URL so the
- * push carries the installation's identity too.
+ * comments, commits and PRs are all attributed to the installation
+ * (quellbot[bot]). A fix reaches a branch only through here: the runner hands
+ * its files back, this client writes them as a commit no branch points at,
+ * and the branch moves to it only after the policy gate has passed it.
  */
 import { parse as parseYaml } from 'yaml';
 import type {
@@ -21,6 +22,7 @@ import type {
   ReviewComment,
   ReviewEvent,
   ReviewThread,
+  StagedFile,
   WorkflowJob,
 } from '../../ports/index.ts';
 import { renderProgressComment } from '../../orchestrator/render.ts';
@@ -361,21 +363,61 @@ export class RestGitHubClient implements RepoGitHub {
   }
 
   async pushBranch(input: { repoId: bigint; branch: string; bundlePath: string; baseSha: string }): Promise<{ headSha: string }> {
-    // The runner (Fly) already pushed the branch; just resolve its head
-    // SHA. The control plane holds no working copy of its own to push from.
-    if (!input.bundlePath.startsWith('remote://')) throw new Error(`expected a branch pushed by a runner, got ${input.bundlePath}`);
-    const head = await this.branchHead(input.branch);
-    if (!head) throw new Error(`remote runner reported a branch that does not exist: ${input.branch}`);
-    return { headSha: head };
+    // The result is a commit the control plane staged and the gate passed;
+    // publishing it is pointing the run's branch at it. Force, because a
+    // re-run of the same issue replaces the earlier attempt on its branch.
+    const sha = /^commit:\/\/([0-9a-f]{40}|[0-9a-f]{64})$/.exec(input.bundlePath)?.[1];
+    if (!sha) throw new Error(`expected a staged commit, got ${input.bundlePath}`);
+    const ref = `heads/${input.branch}`;
+    try {
+      await this.api(`/repos/${this.slug}/git/refs`, 'POST', { ref: `refs/${ref}`, sha });
+    } catch {
+      await this.api(`/repos/${this.slug}/git/refs/${ref}`, 'PATCH', { sha, force: true });
+    }
+    this.log(`pointed ${input.branch} at ${sha.slice(0, 7)}`);
+    return { headSha: sha };
   }
 
-  async deleteBranch(_repoId: bigint, branch: string): Promise<void> {
-    try {
-      await this.api(`/repos/${this.slug}/git/refs/heads/${branch}`, 'DELETE');
-      this.log(`deleted branch ${branch}`);
-    } catch {
-      /* 404 or already gone - best effort */
+  async stageCommit(input: {
+    base: string;
+    files: readonly StagedFile[];
+    message: string;
+  }): Promise<{ sha: string; changes: FileChange[] }> {
+    const base = await this.api<{ sha: string; commit: { tree: { sha: string } } }>(
+      `/repos/${this.slug}/commits/${encodeURIComponent(input.base)}`,
+    );
+    // Text goes inline in the tree request; only binary content needs a blob
+    // of its own. A typical fix is then three writes: tree, commit, and later
+    // the branch.
+    const tree = [];
+    for (const f of input.files) {
+      if (f.deleted) {
+        tree.push({ path: f.path, mode: f.mode, type: f.mode === '160000' ? 'commit' : 'blob', sha: null });
+        continue;
+      }
+      const text = utf8Text(f.content);
+      if (text !== null) {
+        tree.push({ path: f.path, mode: f.mode, type: 'blob', content: text });
+      } else {
+        const blob = await this.api<{ sha: string }>(`/repos/${this.slug}/git/blobs`, 'POST', {
+          content: f.content.toString('base64'),
+          encoding: 'base64',
+        });
+        tree.push({ path: f.path, mode: f.mode, type: 'blob', sha: blob.sha });
+      }
     }
+    const created = await this.api<{ sha: string }>(`/repos/${this.slug}/git/trees`, 'POST', { base_tree: base.commit.tree.sha, tree });
+    const commit = await this.api<{ sha: string }>(`/repos/${this.slug}/git/commits`, 'POST', {
+      message: input.message,
+      tree: created.sha,
+      parents: [base.sha],
+    });
+    // The gate reads GitHub's own diff of what was written, not the runner's
+    // account of it. The compare API does not report sizes, so binary sizes
+    // come from the bytes that were staged.
+    const sizes = new Map(input.files.flatMap((f) => (f.deleted ? [] : [[f.path, f.content.length] as const])));
+    const changes = (await this.compareChanges(base.sha, commit.sha)).map((c) => ({ ...c, newSize: sizes.get(c.path) ?? c.newSize }));
+    return { sha: commit.sha, changes };
   }
 
   /** Head SHA of a branch, or null if it does not exist. */
@@ -410,5 +452,15 @@ export class RestGitHubClient implements RepoGitHub {
         isSubmodule: false,
       };
     });
+  }
+}
+
+/** The content as text when it is valid UTF-8 with no NUL byte, else null (binary). */
+function utf8Text(content: Buffer): string | null {
+  if (content.includes(0)) return null;
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(content);
+  } catch {
+    return null;
   }
 }
