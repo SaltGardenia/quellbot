@@ -1,96 +1,219 @@
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/public/logo.svg">
+  <img src="docs/public/logo-light.svg" alt="" width="72" height="72">
+</picture>
+
 # quellbot
 
-**An AI teammate for your whole dev loop.** quellbot is a GitHub App that
-works alongside your team across the whole cycle:
+**An AI teammate for your GitHub repos, on your own servers.**
 
-- a `quell:` bug issue becomes a **pull request** (built in an ephemeral machine in your own cloud),
-- every new PR gets an **inline review** against your repo's conventions, with
-  committable suggestions, a per-file walkthrough, and an **Approve / Request
-  changes** verdict,
-- a failed **CI run or deploy** gets a root-cause comment,
-- mention **`@quellbot`** on a thread and it replies, grounded in the diff.
+[![CI](https://github.com/abdulmunimjemal/quellbot/actions/workflows/ci.yml/badge.svg)](https://github.com/abdulmunimjemal/quellbot/actions/workflows/ci.yml)
+[![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
+[![Node >= 22.18](https://img.shields.io/badge/node-%3E%3D22.18-339933?logo=nodedotjs&logoColor=white)](package.json)
+[![Docs](https://img.shields.io/badge/docs-read%20them-informational)](#documentation)
 
-Everything lands as a PR or a comment **you** approve. It never merges for you,
-never touches your default branch, and never edits your CI.
+[Quickstart](docs/start/quickstart.md) ·
+[Deploy on Fly.io](docs/deploy/fly.md) ·
+[How it works](#how-it-works) ·
+[Security](SECURITY.md) ·
+[Contributing](CONTRIBUTING.md)
 
-Two model **lanes** are supported as peers: **Claude** (Anthropic) and
-**Codex** (OpenAI). You bring your own model credential and your own runner
-either way, and every model call runs on **your** infrastructure.
+</div>
 
-quellbot is **free, open-source and self-hosted**. Your team runs its own
-instance for its own GitHub organisation: the control plane (a small Node
-server and a Postgres database) plus throwaway sandboxes on **Fly.io**
-(recommended) or **Docker** where the agents actually run. There is no hosted
-service and nothing to pay for; you only pay your own model and cloud bills.
+quellbot is a GitHub App that your team runs itself. Open an issue and it
+posts a plan, then a pull request. It reviews every pull request, explains
+failed CI, answers when you mention it, and drafts release notes. The work
+happens in a throwaway sandbox on your own Fly.io account or Docker host, with
+your own Claude or ChatGPT subscription or API key, and everything lands as a
+pull request or a comment that a person decides on. It never merges.
 
-> Status: the project is being prepared for its first open-source release.
-> To try it, follow the [15-minute quickstart](docs/start/quickstart.md)
-> (Docker Compose on one machine); to run it for a team,
-> [deploy on Fly.io](docs/deploy/fly.md).
+<p align="center">
+  <img src="docs/public/screenshots/setup-github-app.png" alt="quellbot's first-boot setup page: it creates your GitHub App in one step and lists every permission the App asks for, and why" width="860">
+  <br>
+  <sub>First boot: your server creates its own GitHub App, with only the permissions quellbot uses.</sub>
+</p>
 
-## Why it is safe
+> [!NOTE]
+> quellbot is preparing its first open-source release. It is free and
+> self-hosted: you pay only your own model and cloud bills. Read [the known limitations](SECURITY.md#known-limitations)
+> before you point it at a repository with contributors you do not know.
 
-The security model is the product. Nine invariants (see
-[SECURITY.md](SECURITY.md)) define the intended security boundary; SECURITY.md
-also lists where the code does not meet them yet:
+## What it does
 
-- **Compute runs on your own infra, with your own credential.** Every model
-  run (fix, build, review, CI triage, reply) happens in an ephemeral machine in
-  your own Fly account, destroyed after the run. The control plane runs no
-  agent compute at all: it does orchestration, GitHub I/O, the dashboard, and
-  your data. If no runner is connected, those features are simply **off** for
-  your account, and nothing silently runs on ours instead.
-- **Your credential, protected by egress rather than absence.** We don't claim
-  a credential-free sandbox: your key runs on your own machine, and what
-  protects it is **deny-by-default egress** (a prompt-injected agent can't send
-  it anywhere) plus the per-run machine being thrown away. Pushing and PR
-  creation happen on the control plane, after a deterministic policy gate.
-- **Budgets** are enforced by accounting: each run reports its cost, a run is
-  bounded by its time and turn limits, and a monthly cap holds new work
-  of every kind (fixes, builds, reviews, CI triage, replies) once metered spend
-  crosses it. The monthly cap is a soft stop, so for a guaranteed dollar ceiling
-  set a spend limit with your model provider (Anthropic / OpenAI) as well.
-- A Claude **subscription OAuth token** (`claude setup-token`) is the primary,
-  recommended credential, so your cost is predictable. An API key is supported
-  too.
+| | |
+| --- | --- |
+| **[Plan and build](docs/use/plan-and-build.md)** | A new issue titled `quell: ...` (or `/build` on any issue) gets a plan, then a pull request from a `quellbot/` branch. |
+| **[PR review](docs/use/pr-review.md)** | Every pull request gets inline findings with committable suggestions, one summary kept up to date, and an Approve or Request changes verdict. |
+| **[Replies](docs/use/replies.md)** | Mention your App on a pull request (for example `@acme-quellbot`) and it answers in the thread, grounded in the diff. |
+| **[CI triage](docs/use/ci-triage.md)** | A failed GitHub Actions run gets a comment with what failed, the likely cause and one concrete thing to try. |
+| **[Release notes](docs/use/release-notes.md)** | Publishing a release gets a drafted changelog, grouped and credited, as a comment you copy from. |
+| **[Issue labels](docs/use/issue-labels.md)** | New issues get up to three triage labels. It only ever adds labels. |
+
+Each repository tunes this in [`.github/quellbot.yml`](docs/configure/quellbot-yml.md),
+and the [commands](docs/use/commands.md) (`/build`, `/review`, `/explain`, a
+mention) work from any comment by someone with write access.
+
+## Why it is different
+
+- **Your servers, your model account.** The control plane (a small Node server
+  and Postgres) runs where you put it, and every model run happens in a
+  throwaway Fly Machine or Docker container that is removed when the run ends.
+  It uses your own [Claude subscription, ChatGPT subscription, or Anthropic or
+  OpenAI API key](docs/connect/models.md), driving the real Claude Code and
+  Codex CLIs. The control plane never runs a model itself.
+- **It never merges.** quellbot never pushes to a default branch, never merges
+  and never edits `.github/workflows/**`. The App does not even ask for the
+  `workflows` permission.
+- **A policy gate before any branch moves.** The runner holds a read-only token
+  for one repository and cannot push. It hands its changed files back, and the
+  control plane runs a deterministic gate (workflows, CODEOWNERS, submodules,
+  secret-shaped strings, symlinks, oversized diffs) before it points a
+  `quellbot/` branch at the change. A blocked change never reaches a branch.
+- **Fenced prompts.** Every piece of text quellbot did not write itself (issue
+  bodies, diffs, CI logs, even your `AGENTS.md`) reaches the model inside a
+  fence with a fresh random id, labelled as data. That raises the bar for
+  prompt injection; it does not make it impossible.
+  See [prompt design](docs/understand/prompts.md).
+- **A measured reviewer, with the caveats.** On a 20-PR sample of the public
+  [AACR-Bench](https://github.com/alibaba/aacr-bench) code-review benchmark,
+  the reviewer scored an F1 of 24% to 27% across three runs (precision 39% to
+  44%, recall 17% to 20%), in the same range as the best published result
+  (25.1% over all 200 PRs). The sample is small, the judge model differs from
+  the official one, and the reviewer sees less context than the published
+  agents, so treat it as a first reading, not a ranking.
+  [The method, the numbers and how to reproduce them](docs/understand/benchmark.md).
+
+## Quickstart
+
+The shortest path is Docker Compose on one machine, about 15 minutes from
+clone to a first pull request on a test repository. You need Docker with
+Compose 2.24 or newer, a GitHub account and a model credential.
+
+```sh
+git clone https://github.com/abdulmunimjemal/quellbot.git
+cd quellbot
+cp deploy/compose.env.example .env && chmod 600 .env
+sed -i.bak "s/^SECRET_KEY=$/SECRET_KEY=$(openssl rand -hex 32)/" .env
+sed -i.bak "s/^POSTGRES_PASSWORD=$/POSTGRES_PASSWORD=$(openssl rand -hex 24)/" .env && rm .env.bak
+
+# A public https address for GitHub to reach: a free Cloudflare quick tunnel.
+docker compose --profile tunnel up -d tunnel
+docker compose logs tunnel 2>&1 | grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' | head -1
+# Put that address in .env as PUBLIC_URL (on Linux, also set DOCKER_GID).
+
+docker pull ghcr.io/abdulmunimjemal/quellbot-sandbox:latest
+docker compose up -d --build
+```
+
+Then open your `PUBLIC_URL`: the setup page creates the GitHub App, you paste
+the values it shows into `.env` and run `docker compose up -d`, check
+everything with
+`docker compose exec quellbot node src/cli/quellbot.ts doctor`, sign in,
+connect a model, and open a `quell:` issue.
+**[The full quickstart](docs/start/quickstart.md)** walks through every step,
+with what you should see and how to fix what goes wrong.
+
+**For a team, deploy on Fly.io.** It is the recommended production path: the
+server runs as one small always-on machine, and every run gets its own
+Firecracker VM that is destroyed when the run ends, away from your server and
+your database. Follow [Deploy on Fly.io](docs/deploy/fly.md). Docker Compose
+stays a fine choice for a small team on a machine dedicated to it; see
+[Deploy with Docker](docs/deploy/docker.md).
+
+## How it works
+
+```mermaid
+flowchart LR
+  gh["GitHub<br/>issues, PRs, checks"]
+  cp["Control plane<br/>webhooks, console, policy gate"]
+  db[("Postgres")]
+  rn["Runner<br/>Fly Machine or Docker container,<br/>one per run"]
+  ai["Claude or OpenAI<br/>your credential"]
+
+  gh -- signed webhooks --> cp
+  cp --- db
+  cp -- starts a run --> rn
+  rn -- prompt --> ai
+  rn -- answer or changed files --> cp
+  cp -- gated branch, PR, review, comment --> gh
+```
+
+GitHub sends a signed webhook. The control plane checks the signature and the
+sender's permission, starts a runner, and hands it the task. The runner runs
+the agent with your credential and returns an answer or the files it changed.
+Only the control plane writes to GitHub, and a code change goes through the
+policy gate first. [Architecture](docs/understand/architecture.md) covers the
+runner protocol in detail.
+
+## Security
+
+The design rests on nine invariants that are release gates, listed in
+[SECURITY.md](SECURITY.md): signed webhooks, write access to trigger, a
+read-only token for the runner, a policy gate before every push, budgets, no
+merges, replay protection, no model compute on the control plane, and agent
+output treated as untrusted. The [security model](docs/understand/security.md)
+explains them.
+
+Be clear about the gaps today:
+
+- **Runner egress is not locked down yet.** A runner can reach any host while
+  it holds your model credential and a read-only clone token for one
+  repository. The lockdown is tracked in
+  [#127](https://github.com/abdulmunimjemal/quellbot/issues/127). Until it
+  lands, enable quellbot only on repositories whose issue and pull request
+  authors you trust, and prefer a credential with a spend limit you can rotate.
+- **The Docker runner shares a kernel with its host**, and the server's access
+  to the Docker socket is root on that machine. Read
+  [the Docker security notes](docs/deploy/docker.md#security-read-this-before-you-choose-it)
+  before you choose it.
+
+Report a vulnerability privately through
+[GitHub's form](https://github.com/abdulmunimjemal/quellbot/security/advisories/new),
+never in a public issue.
+
+## Documentation
+
+The docs live in [`docs/`](docs/), versioned with the code. Browse them
+locally with `pnpm docs:dev`.
+
+| Section | Start here |
+| --- | --- |
+| Get started | [What is quellbot?](docs/start/index.md), [Quickstart in 15 minutes](docs/start/quickstart.md) |
+| Deploy | [GitHub App](docs/deploy/github-app.md), [Fly.io](docs/deploy/fly.md), [Docker](docs/deploy/docker.md), [Check a deployment](docs/deploy/doctor.md), [Upgrading](docs/deploy/upgrading.md), [Backups](docs/deploy/backups.md) |
+| Connect a model | [Claude subscription](docs/connect/claude-subscription.md), [ChatGPT subscription](docs/connect/chatgpt-subscription.md), [Anthropic API key](docs/connect/anthropic-api-key.md), [OpenAI API key](docs/connect/openai-api-key.md), [Models and effort](docs/connect/models.md) |
+| Use it | [Commands](docs/use/commands.md), [Budgets and alerts](docs/use/budgets.md), [The console](docs/use/console.md) |
+| Configure | [`quellbot.yml` reference](docs/configure/quellbot-yml.md), [Environment reference](docs/configure/environment.md) |
+| Understand it | [Architecture](docs/understand/architecture.md), [Prompt design](docs/understand/prompts.md), [Review benchmark](docs/understand/benchmark.md) |
 
 ## Development
 
-Requires Node 22+ (uses native TypeScript execution) and pnpm.
+You need Node 22.18 or newer (CI uses 24, see `.nvmrc`) and pnpm. Node runs
+the TypeScript directly, with no build step, and the runtime depends on
+`postgres` and `yaml` only.
 
-```bash
-pnpm install         # dev tooling only (typescript, @types/node)
-pnpm test            # run the full suite (zero external services)
-pnpm check           # typecheck
-pnpm demo            # watch the pipeline end to end with in-memory stores
-pnpm dev             # boot the HTTP edge on :8788, with NODE_ENV=development
-pnpm doctor          # check a deployment's settings, database, App, webhooks and runner
+```sh
+corepack enable
+pnpm install
+pnpm test        # the full suite, no external services
+pnpm check       # typecheck
+pnpm lint        # Biome
+pnpm demo        # the pipeline end to end, with in-memory stores
+pnpm dev         # the server on :8788, with NODE_ENV=development
 ```
 
-`pnpm dev` sets `NODE_ENV=development`, so the server starts without a GitHub
-App, a database or secrets, on development stand-ins. Started any other way,
-the server refuses to boot until every required setting is present and valid,
-and lists every problem at once; see the
-[environment reference](docs/configure/environment.md).
+`pnpm dev` boots on development stand-ins, without a GitHub App, a database or
+secrets. Started any other way, the server refuses to boot until every
+required setting is present and valid, and lists every problem at once.
 
-With `DATABASE_URL` set, the server keeps its state in Postgres and brings the
-schema up to date at boot from the numbered migrations in `src/db/migrations/`
-(`pnpm migrate` does the same by hand). To run the Postgres integration tests
-against a throwaway database:
+<details>
+<summary>Send the dev server a signed test webhook</summary>
 
-```bash
-# with DATABASE_URL exported as in CONTRIBUTING.md
-docker compose up -d postgres
-pnpm migrate
-pnpm test
-```
-
-Try the running server:
-
-```bash
+```sh
 curl localhost:8788/healthz
 
-# a signed webhook (pnpm dev uses the development secret unless GITHUB_WEBHOOK_SECRET is set)
+# pnpm dev uses the development secret unless GITHUB_WEBHOOK_SECRET is set
 BODY='{"action":"opened","issue":{"title":"fix: boom","body":null}}'
 SIG="sha256=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac dev-webhook-secret | sed 's/^.*= //')"
 curl -X POST localhost:8788/webhooks/github \
@@ -98,104 +221,39 @@ curl -X POST localhost:8788/webhooks/github \
   -H "x-hub-signature-256: $SIG" -d "$BODY"
 ```
 
-You will see the forged-signature path (`401`), the replay-dedup path
-(`duplicate_delivery`), and the accepted slug trigger.
+Send it twice to see the replay check (`duplicate_delivery`), or change the
+signature to see the forged-signature path (`401`).
 
-## Configuration
+</details>
 
-Every deployment value is an environment variable (see
-[`.env.example`](.env.example)); a fresh deployment fails fast at boot with the
-names of anything missing. Per-repository behavior is set in
-`.github/quellbot.yml`, validated against
-[`docs/schemas/quellbot-config.schema.json`](docs/schemas/quellbot-config.schema.json):
+[CONTRIBUTING.md](CONTRIBUTING.md) covers the local database, the checks CI
+runs and the layout of the code; [AGENTS.md](AGENTS.md) holds the same rules
+for coding agents.
 
-```yaml
-version: 1
-trigger:
-  slugs: ["quell:", "build:", "fix:"]   # a NEW issue starting with one of these auto-starts
-  slugTriggerEnabled: true # false: nothing auto-starts; /plan and /build still work
-issues:
-  autoBuild: true             # false: post the plan and wait for a /build reply
-  labeling:
-    enabled: true             # triage labels on newly opened issues
-run:
-  modelTier: sonnet        # or: opus
-  budgetCents: 100         # per-run ceiling (also clamped to the deployment cap)
-paths:
-  allow: []                # empty = everything except the hard-deny list
-  deny: []                 # CI workflows, CODEOWNERS, FUNDING, submodules are always denied
-review:                    # automatic PR review
-  profile: default         # default | chill (no nits) | assertive (also minor wins)
-  verdicts: true           # true: blocker -> Request changes, clean -> Approve; false: always Comment
-  ignore: []               # globs excluded from review (lockfiles, generated, vendored)
-  instructions: ""         # extra guidance appended to the reviewer prompt
-  allowAnyCommenter: false # true: anyone who can comment may /review, /explain or @-mention
-releaseNotes:
-  enabled: true            # false: no release-notes drafts on published releases
-```
+## Contributing and support
 
-The model **lane** (Claude or Codex), model, and reasoning effort are set per
-account and can be overridden per repo from the dashboard (**Connections →
-Model lane**, **Repositories → Configure**).
+- **Contributions are welcome.** Start with [CONTRIBUTING.md](CONTRIBUTING.md).
+  Keep each pull request to one concern, and open an issue first for anything
+  large. quellbot reviews its own pull requests, and a maintainer reviews
+  every one.
+- **CLA.** On your first pull request a bot asks you to agree to the
+  [Contributor License Agreement](CLA.md) with one comment. You keep the
+  copyright in your work.
+- **Code of Conduct.** Everyone taking part follows the
+  [Contributor Covenant](CODE_OF_CONDUCT.md).
+- **Questions** go to
+  [GitHub Discussions](https://github.com/abdulmunimjemal/quellbot/discussions),
+  and bugs to [the issue forms](https://github.com/abdulmunimjemal/quellbot/issues/new/choose).
+  [SUPPORT.md](SUPPORT.md) says what to include. There is no paid support.
 
-## Architecture
+## License and trademarks
 
-```
-GitHub --webhook--> [ingest: verify + dedup + route] --> [trigger evaluation]
-                                                              |
-                                                         [run lifecycle]
-   clone (read-only token, one repo) -> [ YOUR machine: agent + your cred ]
-                                                              |  changed files
-             stage unreferenced commit <----------------------+
-                         |
-            [policy gate] -> point quellbot/issue-N at it -> open PR
-```
-
-Layout:
-
-- `src/domain/`: pure logic: state machine, slug detection, glob matcher, the
-  policy gate. Zero dependencies, exhaustively tested.
-- `src/orchestrator/`: trigger evaluation and the run lifecycle.
-- `src/config/`: repo-config schema, validation, and deployment caps.
-- `src/ports/`: the interfaces every external system is reached through.
-- `src/adapters/`: implementations of those ports: Postgres stores, the REST
-  GitHub client, the Fly Machines and Docker sandbox runners, alert mail,
-  and the calls to the model and Fly APIs (in-memory variants back the tests).
-- `src/lanes/`: the claude and codex lanes and the model catalog.
-- `src/shared/`: small utilities: crypto, redaction, logging, errors and cost math.
-- `src/server/`: the composition root (`main.ts`) and the console wiring.
-- `src/http/` and `src/webhooks/`: the HTTP routes (webhook ingest, runner
-  callbacks, connect, health) and all webhook event routing.
-- `src/features/`: build, review, replies, CI triage, release notes and issue
-  labels, the work a webhook starts.
-- `src/console/`: the server-rendered console, its routes, views,
-  stylesheet and script.
-- `packages/connect/`: the `quellbot-connect` CLI users run to connect
-  credentials without pasting secrets.
-- `test/`: unit, contract, integration, and red-team suites.
-
-The full spec, plan, data model, and interface contracts live in
-[`.devcycle/features/001-issue-to-pr-agent/`](.devcycle/features/001-issue-to-pr-agent/).
-
-## Roadmap
-
-- **GitHub coding-agent registration** so `@quellbot` appears in the mention
-  autocomplete like Copilot and Codex (today the mention works when typed, but
-  is not offered in the picker).
-- **Review config in the dashboard**: expose `review.verdicts`/`profile`/
-  `instructions`/`ignore` in the Repositories → Configure modal, not only in
-  `.github/quellbot.yml`.
-- **Stricter isolation**: keep an API key off the runner behind a metering
-  proxy.
-
-## License
-
-quellbot is free software, released under the
+quellbot is free software under the
 [GNU Affero General Public License v3.0](LICENSE). You may run it, study it,
-change it and share it. If you run a modified version as a service for other
-people, the AGPL requires you to offer them your source code.
+change it and share it. If you run a modified version as a network service for
+other people, the AGPL requires you to offer them its source code.
 
-The name and logos are covered by the [trademark policy](TRADEMARKS.md).
-Contributions are welcome under the [Contributor License Agreement](CLA.md);
-start with [CONTRIBUTING.md](CONTRIBUTING.md). Questions go to
-[SUPPORT.md](SUPPORT.md), and security reports to [SECURITY.md](SECURITY.md).
+The name "quellbot" and its logos are not covered by the license. Running
+quellbot, modified or not, inside your own organisation is always fine;
+publishing a modified version or a hosted service under the quellbot name
+needs permission. See the [trademark policy](TRADEMARKS.md).
