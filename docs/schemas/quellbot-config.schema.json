@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://quellbot.dev/schemas/quellbot-config.v1.json",
   "title": "quellbot repository configuration (.github/quellbot.yml)",
-  "description": "Validated before every run. Invalid config refuses the run with a comment that names the first problem, so a typo never silently changes behaviour. Values beyond the bounds are validation errors, never silently clamped.",
+  "description": "Read from the default branch when a build starts, and from the pull request's base branch for a review. A file that does not validate refuses the build (the server log names the first problem) and is ignored by reviews, which then use the defaults. A file that is not valid YAML is treated as absent. Values beyond the bounds are validation errors, never silently clamped. Some keys are accepted but not read yet; each one says so.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -20,14 +20,14 @@
           "minLength": 1,
           "maxLength": 50,
           "default": "fix-me",
-          "description": "Retired and ignored, with a warning: the fix-me label and the /fix command were replaced by trigger.slugs plus the /plan and /build commands. This key will become an error in a future release.",
+          "description": "Retired and ignored, with a warning: the fix-me label and the /fix command were replaced by trigger.slugs plus the /build command. This key will become an error in a future release.",
           "deprecated": true
         },
         "command": {
           "type": "string",
           "pattern": "^/[a-z][a-z0-9-]{0,20}$",
           "default": "/fix",
-          "description": "Retired and ignored, with a warning: the fix-me label and the /fix command were replaced by trigger.slugs plus the /plan and /build commands. This key will become an error in a future release.",
+          "description": "Retired and ignored, with a warning: the fix-me label and the /fix command were replaced by trigger.slugs plus the /build command. This key will become an error in a future release.",
           "deprecated": true
         },
         "slugs": {
@@ -43,7 +43,7 @@
             "build:",
             "fix:"
           ],
-          "description": "Openings that start work when a NEW issue is opened: matched as a title prefix or at the start of any body line. This is the ONLY thing that starts work on its own. Set trigger.slugTriggerEnabled to false to turn it off; an empty list is rejected.",
+          "description": "Accepted and validated, but not read yet: the slugs come from Triggers in the console, or Repositories, Configure for one repository. Openings that start work when a NEW issue is opened: matched as a title prefix or at the start of any body line. An empty list is rejected; set trigger.slugTriggerEnabled to false to say that on purpose.",
           "minItems": 1
         },
         "allowAuthorTrigger": {
@@ -61,12 +61,12 @@
         "strictLabelCheck": {
           "type": "boolean",
           "default": false,
-          "description": "Re-verify the label is still present when the run starts."
+          "description": "Accepted and validated, but not read yet: labels no longer start work, so there is nothing to re-check."
         },
         "slugTriggerEnabled": {
           "type": "boolean",
           "default": true,
-          "description": "Master switch for slug auto-triggering. When false nothing starts on its own and only /plan and /build work."
+          "description": "Accepted and validated, but not read yet: the switch is under Triggers in the console. Master switch for slug auto-triggering; /build always works."
         }
       }
     },
@@ -78,7 +78,7 @@
         "autoBuild": {
           "type": "boolean",
           "default": true,
-          "description": "Implement the plan as soon as it is posted and open a pull request. When false, quellbot posts the plan and waits until someone with write access replies /build. Reviewing the pull request is already a human gate, so this defaults to true."
+          "description": "Accepted and validated, but not read yet: auto-build is set under Triggers in the console, or Repositories, Configure for one repository. Implement the plan as soon as it is posted, or wait until someone with write access replies /build."
         },
         "labeling": {
           "type": "object",
@@ -87,13 +87,13 @@
             "enabled": {
               "type": "boolean",
               "default": true,
-              "description": "Apply triage labels from a fixed taxonomy when an issue opens. Additive: never removes a label and never closes an issue."
+              "description": "Accepted and validated, but not read yet: the switch is under Triggers in the console. Apply triage labels from a fixed taxonomy when an issue opens."
             },
             "instructions": {
               "type": "string",
               "maxLength": 2000,
               "default": "",
-              "description": "Extra guidance for the labeler. Treated as maintainer guidance, but fenced like any other text from the repository: anyone who can open a pull request can edit this file on their branch, so it can steer which labels are chosen but never add labels or change the answer."
+              "description": "Accepted and validated, but not read yet: no extra guidance reaches the labeller today. Extra guidance for the labeller, fenced like any other text from the repository."
             }
           }
         }
@@ -115,7 +115,7 @@
             "opus"
           ],
           "default": "sonnet",
-          "description": "The model tier used to plan and build. A value set here wins over the deployment default; opus is the larger, slower and more expensive tier."
+          "description": "Accepted and validated, but not read yet: the model comes from Connections, Model lane, or Repositories, Configure for one repository."
         },
         "budgetCents": {
           "type": "integer",
@@ -134,7 +134,7 @@
         "strictBranches": {
           "type": "boolean",
           "default": false,
-          "description": "Use -r<k> suffixed branches instead of force-updating on supersede."
+          "description": "Accepted and validated, but not read yet: a re-run always replaces the earlier attempt on its quellbot/issue-N branch."
         }
       }
     },
@@ -150,7 +150,7 @@
             "maxLength": 500
           },
           "maxItems": 5,
-          "description": "Commands the agent runs in the sandbox to verify the fix. Auto-detected from the repo when absent."
+          "description": "Accepted and validated, but not read yet: the agent on the runner finds and runs the project's tests itself."
         },
         "setupCommands": {
           "type": "array",
@@ -159,7 +159,7 @@
             "maxLength": 500
           },
           "maxItems": 5,
-          "description": "Dependency install / bootstrap commands run before the agent starts."
+          "description": "Accepted and validated, but not read yet: the agent on the runner sets the project up itself."
         }
       }
     },
@@ -213,7 +213,8 @@
             "normal",
             "detailed"
           ],
-          "default": "normal"
+          "default": "normal",
+          "description": "Accepted and validated, but not read yet: every comment uses one layout today."
         }
       }
     },

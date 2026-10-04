@@ -99,18 +99,6 @@ const sidebar: DefaultTheme.SidebarItem[] = [
       { text: 'Design decisions', link: '/contribute/decisions' },
     ],
   },
-  // The pages written before this structure existed. They stay reachable
-  // until their content has moved into the sections above.
-  {
-    text: 'Guide (legacy)',
-    collapsed: true,
-    items: [
-      { text: 'What is quellbot?', link: '/guide/getting-started' },
-      { text: 'Settings & configuration', link: '/guide/configuration' },
-      { text: 'Where runs happen', link: '/guide/runners' },
-      { text: 'Security model', link: '/guide/security' },
-    ],
-  },
 ];
 
 // https://vitepress.dev/reference/site-config

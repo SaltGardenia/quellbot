@@ -119,7 +119,7 @@ The conventions quellbot reads (`AGENTS.md`, then `CLAUDE.md`) come from the pul
 ::: trouble
 **No reply.** Check that the mention is the exact handle as its own word (`@quellbot`, not `@quellbot-app` unless that is your App's slug), that the comment is on a pull request rather than an issue, that **Pull request review** is on under **Triggers**, and that the repository is enabled. The GitHub App must subscribe to **Issue comment** and **Pull request review comment** events.
 
-**Still no reply, and reviews do not appear either.** The feature has no runner or credential for this repository. Connect both under **Connections**; the server log shows a `[placement] OFF` line with the reason.
+**Still no reply, and reviews do not appear either.** The feature has no runner or credential for this repository. Connect both under **Connections**; the server log shows a `features off: ... reason=...` line saying why.
 
 **"I've reached this account's monthly budget cap."** A metered credential is over its cap. Raise the cap under **Usage & budget**, or wait for the new month.
 

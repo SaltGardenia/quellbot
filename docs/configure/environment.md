@@ -64,7 +64,7 @@ Where state is kept, and the key that encrypts stored credentials and signs cons
 
 ## Runners
 
-Where agent work runs. The control plane never runs a model itself: when no runner resolves for an account, the feature is off. See [Runners](/guide/runners).
+Where agent work runs. The control plane never runs a model itself: when no runner resolves for an account, the feature is off. See [Runners](/understand/architecture#runners).
 
 | Variable | Required | Default | What it does |
 | --- | --- | --- | --- |

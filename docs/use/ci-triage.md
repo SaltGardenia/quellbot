@@ -121,7 +121,7 @@ The lane and model are the repository's, as for every feature. See [Models and e
 
 **Still nothing, and the server log says `no failed job found`.** The workflow was marked failed without a job that failed, for example when it could not start. There is no log to read, so quellbot stays quiet.
 
-**Still nothing, and the log says `no credential; skipping` or shows a `[placement] OFF` line.** There is no model credential or no runner for this repository. Connect both under **Connections**.
+**Still nothing, and the log says `no credential; skipping` or shows a `features off: ... reason=...` line.** There is no model credential or no runner for this repository. Connect both under **Connections**.
 
 **The comment went to the commit instead of the pull request.** The commit was not the head of an open pull request when the workflow ran, for example because the pull request was already merged or the workflow ran on a push to the default branch. That is the deploy path by design.
 

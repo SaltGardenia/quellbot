@@ -111,7 +111,7 @@ The lane and model are the repository's, as for every feature. See [Models and e
 ::: trouble
 **No labels appear.** Check that **Triage labels on new issues** is on under **Triggers**, that the repository is enabled, and that the GitHub App subscribes to **Issues** events and has write access to **Issues**. Look for a `[triage]` line in the server log: it names the error when there is one.
 
-**Still no labels, and reviews and CI triage do not run either.** There is no model credential or runner for this repository. Connect both under **Connections**; the server log shows a `[placement] OFF` line with the reason.
+**Still no labels, and reviews and CI triage do not run either.** There is no model credential or runner for this repository. Connect both under **Connections**; the server log shows a `features off: ... reason=...` line saying why.
 
 **Labels are created with quellbot's colours when you already have similar ones.** quellbot matches labels by exact name, ignoring case. If your repository uses `type: bug` rather than `bug`, it creates `bug`. Rename your label to the plain name to have quellbot use it.
 

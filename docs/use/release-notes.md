@@ -113,7 +113,7 @@ The lane and model are the repository's, as for every feature. See [Models and e
 ::: trouble
 **No draft on the commit.** Look for a `[release]` line in the server log. `no previous release` means this is the first release, or the previous one is not among the latest 10; `no commits since` means the two tags point at the same history. Check also that the release was published, not saved as a draft, and that the GitHub App subscribes to **Release** events.
 
-**The server log says `no credential; skipping`, or shows a `[placement] OFF` line.** There is no model credential or runner for this repository. Connect both under **Connections**.
+**The server log says `no credential; skipping`, or shows a `features off: ... reason=...` line.** There is no model credential or runner for this repository. Connect both under **Connections**.
 
 **The notes miss changes.** Only commit subjects are read. Squash-merged pull requests give one subject per pull request, which usually reads best; if your merge commits say only "Merge pull request #12", the notes have little to work with.
 

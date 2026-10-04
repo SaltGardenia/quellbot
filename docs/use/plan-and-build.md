@@ -31,14 +31,15 @@ sequenceDiagram
   CP->>GH: progress comment
   CP->>R: build run
   R->>AI: implement, test
-  AI-->>R: commits
-  R->>GH: push branch
+  AI-->>R: changed files
+  R->>CP: hand the files back
   R-->>CP: machine destroyed
-  CP->>GH: policy gate on diff
+  CP->>GH: stage an unreferenced commit
+  CP->>CP: policy gate on its diff
   alt passes
-    CP->>GH: open pull request
+    CP->>GH: move the branch, open PR
   else blocked
-    CP->>GH: delete branch, explain
+    CP->>GH: explain, no branch moved
   end
 ```
 
@@ -189,14 +190,14 @@ stateDiagram-v2
 | --- | --- |
 | **pull request opened** | The change passed the policy gate and the pull request is linked. |
 | **No confident fix found** | The agent made no change it could stand behind. quellbot says what it investigated rather than open a weak pull request. |
-| **Blocked by policy** | The change broke a rule in the policy gate. The branch was deleted and no pull request was opened. |
+| **Blocked by policy** | The change broke a rule in the policy gate. No branch was moved and no pull request was opened. |
 | **Budget exceeded** | The run was stopped by a per-run limit. |
 | **Model provider error** | The model credential was rejected, or the provider's rate or usage limit was hit. Runners do not report these back yet, so today such a run usually ends as **Errored** or **No confident fix found**. |
 | **Errored** | The runner failed, timed out, or the server restarted mid-run. |
 
 ## The pull request
 
-The runner pushes the change to a branch named `quellbot/issue-<number>` and stops. Back on the control plane, the [policy gate](#the-policy-gate) checks the diff, and only then does quellbot open the pull request against the base branch:
+The runner hands its changed files back and stops. The control plane writes them as a commit that no branch points at, the [policy gate](#the-policy-gate) checks that commit's diff, and only then does quellbot point a branch named `quellbot/issue-<number>` at it and open the pull request against the base branch:
 
 <div class="qb-comment">
 <div class="qb-comment-head"><b>quellbot</b><span class="qb-comment-bot">bot</span>opened a pull request<span class="qb-comment-where">quellbot/issue-42 → main</span></div>
@@ -240,7 +241,7 @@ _Opened automatically by quellbot. Review before merging._
 The body starts with `Fixes #42`, so merging the pull request closes the issue. The title is the issue title with a `fix:` prefix unless the title already starts with `fix`, `bug` or `patch`. quellbot does not review its own pull requests automatically; comment `/review` on one if you want a review pass (see [Commands](/use/commands)).
 
 ::: info What the agent verified
-The agent runs your tests and a self-review inside the runner before it pushes, but on the Fly runner those results stay in the machine: the pull request body does not list them yet. Your CI running on the pull request is the verification you can see.
+The agent runs your tests and a self-review inside the runner before it hands its files back, but those results stay in the machine: the pull request body does not list them yet. Your CI running on the pull request is the verification you can see.
 :::
 
 ## The policy gate
@@ -256,7 +257,7 @@ The gate refuses a change that:
 - adds a binary file over 200 KB;
 - adds a line that looks like a secret: an Anthropic or GitHub token, a private key block, an AWS access key id or a Google API key.
 
-Workflow files are protected twice: the GitHub App does not hold the `workflows` permission, so GitHub itself would refuse the push.
+Workflow files are protected twice: the control plane refuses them before it writes anything to GitHub, and the GitHub App does not hold the `workflows` permission, so GitHub itself would refuse the write.
 
 ## Configuration
 
@@ -311,11 +312,11 @@ paths:
 :::
 
 ::: trouble
-**Nothing happens at all.** Check, in order: the GitHub App is installed on the repository; the issue was newly opened with a slug at the very start of the title or of a body line; you have write access (a read-only author is ignored silently); slug triggers are on under **Triggers**; the repository is enabled under **Repositories**. The server log shows `[process] ... lacks write access` or `... is disabled` when one of these is the cause.
+**Nothing happens at all.** Check, in order: the GitHub App is installed on the repository; the issue was newly opened with a slug at the very start of the title or of a body line; you have write access (a read-only author is ignored silently); slug triggers are on under **Triggers**; the repository is enabled under **Repositories**. The server log shows `[build] ... lacks write access; nothing started` or `[build] ... is disabled; skipping` when one of these is the cause.
 
 **"There is no Fly.io runner for this repository."** No runner resolved for this repository. Connect one under **Connections, Fly.io**, or set `FLY_API_TOKEN`, `FLY_SANDBOX_APP` and `SANDBOX_IMAGE_DIGEST` on the server, then comment `/build`.
 
-**"No model credential is connected for this account."** Connect a Claude or Codex credential under **Connections**, then comment `/build`.
+**"There is no model credential available for this run."** Connect a Claude or Codex credential under **Connections**, then comment `/build`.
 
 **"I could not produce a plan for this issue."** The planning run returned nothing. It is almost always the runner or the credential: test both from **Connections**, and check that `PUBLIC_URL` is an `https://` address the runner machine can reach, since the machine fetches its task from it. Then comment `/build`.
 
@@ -325,7 +326,7 @@ paths:
 
 **"I am already working on this issue, so I did not start a second run."** A run for this issue is still going. Wait for its progress comment to finish, or follow it in the console under **Runs**.
 
-**The run ends in "Blocked by policy".** The change touched a protected or denied path, was too large, or added something that looks like a secret. Open the run in the console to see which rule fired, then narrow the issue, or adjust `paths` in `quellbot.yml` if the rule is yours to change. Protected paths cannot be unlocked.
+**The run ends in "Blocked by policy".** The change touched a protected or denied path, was too large, or added something that looks like a secret. The comment says how many rules fired, and each rule with its path is recorded with the run (`policy_verdict` on its `runs` row). Narrow the issue, or adjust `paths` in `quellbot.yml` if the rule is yours to change. Protected paths cannot be unlocked.
 
 **The run ends in "Errored" with "The agent crashed before producing a result."** The runner machine failed or ran past `run.timeoutMinutes`. Split the issue into smaller pieces, or raise the timeout (30 minutes at most), then comment `/build`.
 

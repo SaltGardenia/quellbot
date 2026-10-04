@@ -13,7 +13,7 @@ outline: 2
 
 A repository can tune quellbot with a file at `.github/quellbot.yml`. Every key is optional except `version`, and a file with only `version: 1` gives you the defaults below.
 
-Validated before every run. Invalid config refuses the run with a comment that names the first problem, so a typo never silently changes behaviour. Values beyond the bounds are validation errors, never silently clamped.
+Read from the default branch when a build starts, and from the pull request's base branch for a review. A file that does not validate refuses the build (the server log names the first problem) and is ignored by reviews, which then use the defaults. A file that is not valid YAML is treated as absent. Values beyond the bounds are validation errors, never silently clamped. Some keys are accepted but not read yet; each one says so.
 
 ::: tip Editor support
 Point your editor at [the JSON Schema](https://github.com/abdulmunimjemal/quellbot/blob/main/docs/schemas/quellbot-config.schema.json) to get completion and inline errors while you write the file.
@@ -73,31 +73,31 @@ What starts work on its own when a new issue is opened.
 
 <div class="qb-key"><span><b>Type</b>list of strings</span><span><b>Default</b><code>quell:</code> <code>build:</code> <code>fix:</code></span><span><b>Limits</b>1 to 10 entries, each 2 to 30 characters</span></div>
 
-Openings that start work when a NEW issue is opened: matched as a title prefix or at the start of any body line. This is the ONLY thing that starts work on its own. Set trigger.slugTriggerEnabled to false to turn it off; an empty list is rejected.
+Accepted and validated, but not read yet: the slugs come from Triggers in the console, or Repositories, Configure for one repository. Openings that start work when a NEW issue is opened: matched as a title prefix or at the start of any body line. An empty list is rejected; set trigger.slugTriggerEnabled to false to say that on purpose.
 
 ### `trigger.strictLabelCheck`
 
 <div class="qb-key"><span><b>Type</b><code>true</code> or <code>false</code></span><span><b>Default</b><code>false</code></span></div>
 
-Re-verify the label is still present when the run starts.
+Accepted and validated, but not read yet: labels no longer start work, so there is nothing to re-check.
 
 ### `trigger.slugTriggerEnabled`
 
 <div class="qb-key"><span><b>Type</b><code>true</code> or <code>false</code></span><span><b>Default</b><code>true</code></span></div>
 
-Master switch for slug auto-triggering. When false nothing starts on its own and only /plan and /build work.
+Accepted and validated, but not read yet: the switch is under Triggers in the console. Master switch for slug auto-triggering; /build always works.
 
 ### `trigger.label` <Badge type="warning" text="deprecated" />
 
 <div class="qb-key"><span><b>Type</b>string</span><span><b>Limits</b>1 to 50 characters</span></div>
 
-Retired and ignored, with a warning: the fix-me label and the /fix command were replaced by trigger.slugs plus the /plan and /build commands. This key will become an error in a future release.
+Retired and ignored, with a warning: the fix-me label and the /fix command were replaced by trigger.slugs plus the /build command. This key will become an error in a future release.
 
 ### `trigger.command` <Badge type="warning" text="deprecated" />
 
 <div class="qb-key"><span><b>Type</b>string</span><span><b>Limits</b>matches <code>^/[a-z][a-z0-9-]{0,20}$</code></span></div>
 
-Retired and ignored, with a warning: the fix-me label and the /fix command were replaced by trigger.slugs plus the /plan and /build commands. This key will become an error in a future release.
+Retired and ignored, with a warning: the fix-me label and the /fix command were replaced by trigger.slugs plus the /build command. This key will become an error in a future release.
 
 ### `trigger.allowAuthorTrigger` <Badge type="warning" text="deprecated" />
 
@@ -119,19 +119,19 @@ How quellbot treats new issues: building straight from a plan, and triage labels
 
 <div class="qb-key"><span><b>Type</b><code>true</code> or <code>false</code></span><span><b>Default</b><code>true</code></span></div>
 
-Implement the plan as soon as it is posted and open a pull request. When false, quellbot posts the plan and waits until someone with write access replies /build. Reviewing the pull request is already a human gate, so this defaults to true.
+Accepted and validated, but not read yet: auto-build is set under Triggers in the console, or Repositories, Configure for one repository. Implement the plan as soon as it is posted, or wait until someone with write access replies /build.
 
 ### `issues.labeling.enabled`
 
 <div class="qb-key"><span><b>Type</b><code>true</code> or <code>false</code></span><span><b>Default</b><code>true</code></span></div>
 
-Apply triage labels from a fixed taxonomy when an issue opens. Additive: never removes a label and never closes an issue.
+Accepted and validated, but not read yet: the switch is under Triggers in the console. Apply triage labels from a fixed taxonomy when an issue opens.
 
 ### `issues.labeling.instructions`
 
 <div class="qb-key"><span><b>Type</b>string</span><span><b>Default</b>empty</span><span><b>Limits</b>up to 2000 characters</span></div>
 
-Extra guidance for the labeler. Treated as maintainer guidance, but fenced like any other text from the repository: anyone who can open a pull request can edit this file on their branch, so it can steer which labels are chosen but never add labels or change the answer.
+Accepted and validated, but not read yet: no extra guidance reaches the labeller today. Extra guidance for the labeller, fenced like any other text from the repository.
 
 ## `run`
 
@@ -147,7 +147,7 @@ Defaults to the repository default branch.
 
 <div class="qb-key"><span><b>Type</b>one of <code>sonnet</code>, <code>opus</code></span><span><b>Default</b><code>sonnet</code></span></div>
 
-The model tier used to plan and build. A value set here wins over the deployment default; opus is the larger, slower and more expensive tier.
+Accepted and validated, but not read yet: the model comes from Connections, Model lane, or Repositories, Configure for one repository.
 
 ### `run.timeoutMinutes`
 
@@ -159,7 +159,7 @@ Wall-clock limit for one run, in minutes. The runner machine is stopped when it 
 
 <div class="qb-key"><span><b>Type</b><code>true</code> or <code>false</code></span><span><b>Default</b><code>false</code></span></div>
 
-Use -r&lt;k&gt; suffixed branches instead of force-updating on supersede.
+Accepted and validated, but not read yet: a re-run always replaces the earlier attempt on its quellbot/issue-N branch.
 
 ### `run.budgetCents` <Badge type="warning" text="deprecated" />
 
@@ -175,13 +175,13 @@ Commands the agent runs inside the runner to set up the project and check its ch
 
 <div class="qb-key"><span><b>Type</b>list of strings</span><span><b>Default</b>empty list</span><span><b>Limits</b>at most 5 entries, each up to 500 characters</span></div>
 
-Commands the agent runs in the sandbox to verify the fix. Auto-detected from the repo when absent.
+Accepted and validated, but not read yet: the agent on the runner finds and runs the project's tests itself.
 
 ### `verify.setupCommands`
 
 <div class="qb-key"><span><b>Type</b>list of strings</span><span><b>Default</b>empty list</span><span><b>Limits</b>at most 5 entries, each up to 500 characters</span></div>
 
-Dependency install / bootstrap commands run before the agent starts.
+Accepted and validated, but not read yet: the agent on the runner sets the project up itself.
 
 ## `paths`
 
@@ -218,6 +218,8 @@ How quellbot writes its comments.
 ### `comments.verbosity`
 
 <div class="qb-key"><span><b>Type</b>one of <code>quiet</code>, <code>normal</code>, <code>detailed</code></span><span><b>Default</b><code>normal</code></span></div>
+
+Accepted and validated, but not read yet: every comment uses one layout today.
 
 ## `review`
 

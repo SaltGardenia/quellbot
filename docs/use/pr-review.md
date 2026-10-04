@@ -233,7 +233,7 @@ If the file is invalid, the review still runs with the defaults. A broken config
 ::: trouble
 **No reaction, no comment.** The pull request is a draft, comes from a `quellbot/` branch or a bot, the repository is disabled, review is off under **Triggers**, or a metered account is over its monthly cap (the log says `skipped: monthly budget cap reached`). Check that the GitHub App subscribes to **Pull request** events.
 
-**The comment stays on "Reading the diff" forever.** quellbot had no runner or no credential to review with, so the feature is off for this repository. Connect a model under **Connections** and a Fly.io runner, and make sure `PUBLIC_URL` is `https://`. The server log shows a `[placement] OFF` line with the reason. Then push a commit or comment `/review`.
+**The comment stays on "Reading the diff" forever.** quellbot had no runner or no credential to review with, so the feature is off for this repository. Connect a model under **Connections** and a Fly.io runner, and make sure `PUBLIC_URL` is `https://`. The server log shows a `features off: ... reason=...` line saying why. Then push a commit or comment `/review`.
 
 **"I could not reach the model to review this time, so nothing was posted."** The model call failed or returned something that was not a review twice in a row. Test the credential under **Connections**; the next push or a `/review` tries again.
 
