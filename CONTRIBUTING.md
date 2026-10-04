@@ -201,7 +201,7 @@ More for contributors:
 - [Code tour](docs/contribute/code-tour.md)
 - [Testing](docs/contribute/testing.md)
 - [Writing prompts](docs/contribute/prompts.md)
-- [Design decisions](docs/contribute/decisions.md)
+- [Design decisions](docs/contribute/decisions/index.md)
 - [Releasing](docs/contribute/releasing.md)
 
 ## Security rules you must never break

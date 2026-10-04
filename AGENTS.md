@@ -22,7 +22,7 @@ Docs, UI copy and comments describe the self-hosted product.
 - The constitution at `.devcycle/constitution.md` governs design and code
   decisions, and the nine security invariants below are release gates. The
   reasoning is summarised in
-  [docs/contribute/decisions.md](docs/contribute/decisions.md).
+  [docs/contribute/decisions/](docs/contribute/decisions/index.md).
 - Before a structural change, read the plan, research notes and interface
   contracts for that area under `.devcycle/`. The contracts are the source of
   truth for interfaces.
