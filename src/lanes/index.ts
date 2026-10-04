@@ -5,7 +5,7 @@
  * reply) runs on whichever lane the account or repo selects, always inside a
  * runner.
  */
-import { defaultEffort, effortLevels, knownModels } from './model-catalog.ts';
+import { effortLevels, knownModels } from './model-catalog.ts';
 
 export type LaneId = 'claude' | 'codex';
 export const LANES: LaneId[] = ['claude', 'codex'];
@@ -40,9 +40,6 @@ export function credKindForLane(lane: LaneId, kind: string): boolean {
 export function laneEfforts(lane: LaneId): string[] {
   return effortLevels(lane);
 }
-
-/** The deployment's default Codex effort (medium unless DEFAULT_EFFORT_CODEX says otherwise). */
-export const DEFAULT_CODEX_EFFORT = defaultEffort();
 
 /**
  * Model options a lane offers before any live list is merged in, from the

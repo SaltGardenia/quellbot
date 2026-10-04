@@ -61,8 +61,14 @@ pnpm install         # dev tooling only (typescript, @types/node)
 pnpm test            # run the full suite (zero external services)
 pnpm check           # typecheck
 pnpm demo            # watch the pipeline end to end with in-memory stores
-pnpm dev             # boot the HTTP edge on :8788
+pnpm dev             # boot the HTTP edge on :8788, with NODE_ENV=development
 ```
+
+`pnpm dev` sets `NODE_ENV=development`, so the server starts without a GitHub
+App, a database or secrets, on development stand-ins. Started any other way,
+the server refuses to boot until every required setting is present and valid,
+and lists every problem at once; see the
+[environment reference](docs/configure/environment.md).
 
 With `DATABASE_URL` set, the server keeps its state in Postgres and brings the
 schema up to date at boot from the numbered migrations in `src/db/migrations/`
@@ -80,7 +86,7 @@ Try the running server:
 ```bash
 curl localhost:8788/healthz
 
-# a signed webhook (uses the dev default secret unless GITHUB_WEBHOOK_SECRET is set)
+# a signed webhook (pnpm dev uses the development secret unless GITHUB_WEBHOOK_SECRET is set)
 BODY='{"action":"opened","issue":{"title":"fix: boom","body":null}}'
 SIG="sha256=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac dev-webhook-secret | sed 's/^.*= //')"
 curl -X POST localhost:8788/webhooks/github \

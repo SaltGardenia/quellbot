@@ -1,7 +1,8 @@
+import { defaultEffort } from '../../lanes/model-catalog.ts';
 import type { DashboardDeps, InstallStatus, Snapshot } from '../types.ts';
 import type { RepoSettings } from '../../tenant/store.ts';
 import type { ModelInfo } from '../../adapters/providers/models.ts';
-import { DEFAULT_CODEX_EFFORT, laneEfforts, laneStaticModels } from '../../lanes/index.ts';
+import { laneEfforts, laneStaticModels } from '../../lanes/index.ts';
 import { escapeAttr, escapeHtml, money } from '../format.ts';
 import { flash, hint, icon } from '../components.ts';
 import { modelDefaultsForm, withSaved } from './model-defaults.ts';
@@ -63,7 +64,7 @@ export function viewRepos(
   const curModel = deps.tenant.getAccountModel(login) ?? '';
   const accountLane = acct?.defaultLane === 'codex' ? 'codex' : 'claude';
   const acctCodexModel = acct?.codexModel ?? '';
-  const acctCodexEffort = acct?.codexEffort ?? DEFAULT_CODEX_EFFORT;
+  const acctCodexEffort = acct?.codexEffort ?? defaultEffort();
   // A repo cannot be pointed at a lane the account has not connected.
   const repoLanes = deps.laneStatus(login);
   // The curated codex list plus whatever the account's own key can see, the

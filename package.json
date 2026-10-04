@@ -19,13 +19,14 @@
     "check": "tsc --noEmit",
     "lint": "biome check .",
     "format": "biome format --write .",
-    "dev": "node src/server/main.ts",
+    "dev": "NODE_ENV=development node src/server/main.ts",
     "demo": "node scripts/demo.ts",
     "verify-app": "node scripts/verify-app.ts",
     "docs:dev": "vitepress dev docs",
     "docs:build": "vitepress build docs",
     "docs:preview": "vitepress preview docs",
     "docs:config-reference": "node scripts/docs-config-reference.ts",
+    "docs:environment": "node scripts/docs-environment.ts",
     "migrate": "node scripts/migrate.ts"
   },
   "devDependencies": {

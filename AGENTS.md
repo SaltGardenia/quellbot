@@ -66,6 +66,11 @@ dependency needs a maintainer's agreement first.
 - A dependency-free config schema (`src/config/schema.ts`), mirrored by hand
   into `docs/schemas/quellbot-config.schema.json`. Not Zod. After changing
   either, run `pnpm docs:config-reference`.
+- Every environment variable is defined once in `src/config/settings.ts` and
+  read by `src/config/server-env.ts`, which fails closed: outside
+  `NODE_ENV=development` a missing required setting or a malformed value stops
+  the server, and no secret has a constant fallback. After changing a setting,
+  run `pnpm docs:environment`.
 - The Claude Code CLI and the OpenAI Codex CLI are the two **lanes**, spawned
   as child processes inside the runner. Not the Agent SDK.
 - PostgreSQL 16 or newer holds all state. The schema is numbered migrations in
@@ -124,8 +129,9 @@ dependency needs a maintainer's agreement first.
   plane knows about the Codex CLI.
 - `src/shared/`: small utilities with no knowledge of the rest: crypto,
   redaction, the logger, the error types and cost math.
-- `src/config/`: repository config, and the server settings read from the
-  environment (`server-env.ts`, the only place the server reads `process.env`).
+- `src/config/`: repository config, the definition of every environment
+  variable (`settings.ts`), and the loader that reads and checks them
+  (`server-env.ts`; only `src/server/main.ts` touches `process.env`).
 - `src/db/`: the migration runner and `migrations/`.
 - `prompts/`: every model prompt as a Markdown file, rendered by `src/prompts/`
   (see `prompts/README.md`). Never write a prompt inline in code.

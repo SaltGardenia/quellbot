@@ -26,7 +26,7 @@ export interface DeploymentDefaults {
 }
 
 /** Read deployment defaults from env, clamped to the hard caps. */
-export function deploymentDefaults(env: NodeJS.ProcessEnv = process.env): DeploymentDefaults {
+export function deploymentDefaults(env: Readonly<Record<string, string | undefined>>): DeploymentDefaults {
   const num = (key: string, dflt: number, cap: number): number => {
     const raw = env[key];
     if (raw === undefined) return dflt;

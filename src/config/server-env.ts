@@ -1,18 +1,25 @@
 /**
  * The control plane's settings, read from the environment once at boot.
  *
- * Every environment variable the server reads is read here, into one typed
- * object the composition root hands out. Nothing below the entry file reaches
- * into `process.env`, so a test builds this object (or a partial of it) instead
- * of mutating global state.
+ * Every environment variable the server reads is defined in `settings.ts` and
+ * read here, into one typed object the composition root hands out. Nothing
+ * below the entry file reaches into `process.env`, so a test builds this
+ * object (or a partial of it) instead of mutating global state.
+ *
+ * The loader fails closed. Outside NODE_ENV=development a required setting
+ * that is missing, or any setting whose value does not parse, stops the
+ * server, and every such problem is reported at once rather than one per
+ * restart. No secret ever falls back to a constant outside development.
  */
 import { readFileSync } from 'node:fs';
 import { loadPrivateKey } from '../adapters/github/app-auth.ts';
 import { mailerOptionsFromEnv, type MailerOptions } from '../adapters/mail/mailer.ts';
 import type { CredentialKind } from '../domain/types.ts';
 import { type LogFormat, type LogLevel, parseLogFormat, parseLogLevel } from '../shared/log.ts';
+import { type ModelDefaults, modelDefaultsFrom } from '../lanes/model-catalog.ts';
 import { repoUrlFrom } from './project.ts';
 import { deploymentDefaults, type DeploymentDefaults } from './resolve.ts';
+import { SETTINGS } from './settings.ts';
 
 type Source = Record<string, string | undefined>;
 
@@ -95,14 +102,15 @@ export interface ServerConfig {
    * MODEL_CREDENTIAL_KIND), the fallback when an account has none.
    */
   modelCredential: { secret: string; kind: CredentialKind };
+  /** The deployment's default models (DEFAULT_MODEL_TIER, DEFAULT_MODEL, DEFAULT_MODEL_CODEX, DEFAULT_EFFORT_CODEX). */
+  models: ModelDefaults;
+  /** TRUST_PROXY: a proxy that sets Fly-Client-IP sits in front of the server. */
+  trustProxy: boolean;
   /** LOG_LEVEL (debug, info, warn, error; info by default) and LOG_FORMAT (text or json). */
   log: { level: LogLevel; format: LogFormat };
-  /** Running on Fly (FLY_APP_NAME set), where missing secrets are fatal. */
-  production: boolean;
+  /** NODE_ENV=development: required settings may be missing and development secrets stand in. */
+  development: boolean;
 }
-
-/** The runner backends quellbot knows. */
-export const KNOWN_RUNNER_BACKENDS: readonly string[] = ['fly-machines', 'docker'];
 
 /** A positive number from the environment, or the default when unset or not one. */
 function positive(raw: string | undefined, fallback: number): number {
@@ -144,7 +152,7 @@ export function readDockerSettings(env: Source): DockerRunnerSettings {
  * Load a `.env` file into the environment without a dependency. Variables that
  * are already set win. A missing file is fine.
  */
-export function loadDotEnv(path = '.env', env: Source = process.env): void {
+export function loadDotEnv(path: string, env: Source): void {
   try {
     for (const line of readFileSync(path, 'utf8').split('\n')) {
       const m = line.match(/^([A-Z0-9_]+)=(.*)$/);
@@ -155,60 +163,155 @@ export function loadDotEnv(path = '.env', env: Source = process.env): void {
   }
 }
 
-/** Read the server's settings. `readKey` loads a private key file (a seam for tests). */
-export function readServerConfig(env: Source, readKey: (path: string) => string = loadPrivateKey): ServerConfig {
-  const port = Number.parseInt(env['PORT'] ?? '8788', 10);
-  const webhookSecret = env['GITHUB_WEBHOOK_SECRET'] ?? 'dev-webhook-secret';
-  const keyPath = env['GITHUB_APP_PRIVATE_KEY_PATH'];
-  // The App private key can be provided inline (GITHUB_APP_PRIVATE_KEY, e.g. a Fly
-  // secret) or via a file path (dev). Inline wins so containers need no .pem file.
-  const inlineKey = env['GITHUB_APP_PRIVATE_KEY'];
-  const privateKey = inlineKey?.trim() ? inlineKey.replace(/\\n/g, '\n') : keyPath ? readKey(keyPath) : '';
-  const appSlug = env['GITHUB_APP_SLUG'] ?? 'quellbot';
-  const rawRate = env['FLY_MACHINE_USD_PER_SEC'];
-  const rate = rawRate === undefined || rawRate === '' ? undefined : Number(rawRate);
-  return {
+/** The secrets a development checkout runs on. Never used outside NODE_ENV=development. */
+export const DEV_WEBHOOK_SECRET = 'dev-webhook-secret';
+export const DEV_SECRET_KEY = 'dev-secret-key';
+
+/** Shorter than this, SECRET_KEY is accepted with a warning. */
+const MIN_SECRET_KEY_LENGTH = 32;
+
+export type ConfigResult = { ok: true; config: ServerConfig; warnings: string[] } | { ok: false; problems: string[]; warnings: string[] };
+
+/** The settings could not be loaded. `problems` lists every reason. */
+export class ConfigInvalid extends Error {
+  override readonly name = 'ConfigInvalid';
+  readonly problems: readonly string[];
+  constructor(problems: readonly string[]) {
+    super(`the server settings are not valid:\n${problems.map((p) => `  - ${p}`).join('\n')}`);
+    this.problems = problems;
+  }
+}
+
+const set = (env: Source, name: string): string | undefined => {
+  const v = env[name];
+  return v !== undefined && v.trim() !== '' ? v : undefined;
+};
+
+/** The first sentence of a setting's description, for a problem line. */
+function firstSentence(text: string): string {
+  const plain = text.replace(/`/g, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
+  const end = plain.search(/\.(\s|$)/);
+  return end > 0 ? plain.slice(0, end) : plain;
+}
+
+/**
+ * Check the environment against the settings definition: every required
+ * setting present (outside development), every set value well formed.
+ */
+function checkEnv(env: Source, development: boolean, readKey: (path: string) => string): { problems: string[]; privateKey: string } {
+  const problems: string[] = [];
+  for (const s of SETTINGS) {
+    const value = set(env, s.name);
+    if (value === undefined) {
+      if (s.required && !development) problems.push(`${s.name} is not set. ${firstSentence(s.about)}.`);
+      continue;
+    }
+    const wrong = s.check?.(value);
+    if (wrong) problems.push(`${s.name} ${wrong}${s.secret ? '' : ` (it is ${JSON.stringify(value.trim())})`}.`);
+  }
+
+  // The App key arrives inline or as a file; a deployment needs one of the two.
+  const inlineKey = set(env, 'GITHUB_APP_PRIVATE_KEY');
+  const keyPath = set(env, 'GITHUB_APP_PRIVATE_KEY_PATH');
+  let privateKey = '';
+  if (inlineKey) privateKey = inlineKey.replace(/\\n/g, '\n');
+  else if (keyPath) {
+    try {
+      privateKey = readKey(keyPath);
+    } catch (e) {
+      problems.push(`GITHUB_APP_PRIVATE_KEY_PATH names a file that cannot be read (${(e as Error).message}).`);
+    }
+  } else if (!development) {
+    problems.push(
+      "GITHUB_APP_PRIVATE_KEY is not set, and neither is GITHUB_APP_PRIVATE_KEY_PATH. One of them must hold the App's private key.",
+    );
+  }
+  return { problems, privateKey };
+}
+
+/**
+ * Load the server's settings, or every reason they cannot be loaded.
+ * `readKey` loads a private key file (a seam for tests).
+ */
+export function loadServerConfig(env: Source, readKey: (path: string) => string = loadPrivateKey): ConfigResult {
+  const development = env['NODE_ENV']?.trim() === 'development';
+  const warnings: string[] = [];
+  const { problems, privateKey } = checkEnv(env, development, readKey);
+  if (problems.length) return { ok: false, problems, warnings };
+
+  const webhookSecret = set(env, 'GITHUB_WEBHOOK_SECRET') ?? DEV_WEBHOOK_SECRET;
+  const secretKey = set(env, 'SECRET_KEY') ?? DEV_SECRET_KEY;
+  if (development) {
+    const standIns = ['GITHUB_WEBHOOK_SECRET', 'SECRET_KEY'].filter((n) => !set(env, n));
+    if (standIns.length) warnings.push(`NODE_ENV=development: ${standIns.join(' and ')} use development values; never expose this server`);
+  } else {
+    if (secretKey === webhookSecret)
+      // Not fatal, because rotating SECRET_KEY would orphan every stored credential;
+      // rotate GITHUB_WEBHOOK_SECRET (and the App's webhook setting) instead.
+      warnings.push('SECRET_KEY equals GITHUB_WEBHOOK_SECRET; rotate the webhook secret so one leak cannot expose both');
+    if (secretKey.length < MIN_SECRET_KEY_LENGTH)
+      warnings.push(`SECRET_KEY is shorter than ${MIN_SECRET_KEY_LENGTH} characters; a longer random key is much harder to guess`);
+  }
+
+  const port = Number.parseInt(set(env, 'PORT') ?? '8788', 10);
+  const appSlug = set(env, 'GITHUB_APP_SLUG')?.trim() ?? 'quellbot';
+  const rawRate = set(env, 'FLY_MACHINE_USD_PER_SEC');
+  const oauth = {
+    clientId: (set(env, 'GITHUB_OAUTH_CLIENT_ID') ?? set(env, 'GITHUB_APP_CLIENT_ID') ?? '').trim(),
+    clientSecret: set(env, 'GITHUB_OAUTH_CLIENT_SECRET')?.trim() ?? '',
+  };
+  if (!development && (!oauth.clientId || !oauth.clientSecret))
+    warnings.push('console sign-in is off: set GITHUB_APP_CLIENT_ID (or GITHUB_OAUTH_CLIENT_ID) and GITHUB_OAUTH_CLIENT_SECRET');
+
+  const config: ServerConfig = {
     port,
     webhookSecret,
-    secretKey: env['SECRET_KEY'] ?? webhookSecret,
-    appId: env['GITHUB_APP_ID'],
+    secretKey,
+    appId: set(env, 'GITHUB_APP_ID')?.trim(),
     privateKey,
-    appVersion: env['APP_VERSION']?.trim() || 'dev',
-    runnerBackend: env['RUNNER_BACKEND']?.trim() || 'fly-machines',
-    publicUrl: env['PUBLIC_URL'] ?? `http://localhost:${port}`,
-    runnerCallbackUrl: env['RUNNER_CALLBACK_URL']?.trim() || undefined,
+    appVersion: set(env, 'APP_VERSION')?.trim() ?? 'dev',
+    runnerBackend: set(env, 'RUNNER_BACKEND')?.trim() ?? 'fly-machines',
+    publicUrl: (set(env, 'PUBLIC_URL')?.trim() ?? `http://localhost:${port}`).replace(/\/+$/, ''),
+    runnerCallbackUrl: set(env, 'RUNNER_CALLBACK_URL')?.trim(),
     docker: readDockerSettings(env),
-    databaseUrl: env['DATABASE_URL'],
+    databaseUrl: set(env, 'DATABASE_URL')?.trim(),
     appSlug,
-    botHandle: (env['BOT_HANDLE'] ?? appSlug).toLowerCase(),
-    flyRate: rate !== undefined && Number.isFinite(rate) ? rate : undefined,
-    oauth: {
-      clientId: env['GITHUB_OAUTH_CLIENT_ID'] ?? env['GITHUB_APP_CLIENT_ID'] ?? '',
-      clientSecret: env['GITHUB_OAUTH_CLIENT_SECRET'] ?? '',
-    },
+    botHandle: (set(env, 'BOT_HANDLE')?.trim() ?? appSlug).toLowerCase(),
+    flyRate: rawRate === undefined ? undefined : Number(rawRate),
+    oauth,
     allowedOwners: parseOwnerList(env['ALLOWED_OWNERS']),
-    installUrl: env['INSTALL_URL'] ?? `https://github.com/apps/${appSlug}/installations/new`,
+    installUrl: set(env, 'INSTALL_URL')?.trim() ?? `https://github.com/apps/${appSlug}/installations/new`,
     consoleFlyDefaults: {
-      app: env['DEFAULT_SANDBOX_APP'] ?? env['FLY_SANDBOX_APP'] ?? 'quellbot-sandbox',
-      image: env['DEFAULT_SANDBOX_IMAGE'] ?? env['SANDBOX_IMAGE_DIGEST'] ?? '',
+      app: set(env, 'DEFAULT_SANDBOX_APP') ?? set(env, 'FLY_SANDBOX_APP') ?? 'quellbot-sandbox',
+      image: set(env, 'DEFAULT_SANDBOX_IMAGE') ?? set(env, 'SANDBOX_IMAGE_DIGEST') ?? '',
     },
     deploymentFly: {
-      apiToken: env['FLY_API_TOKEN'],
-      app: env['FLY_SANDBOX_APP'],
-      image: env['SANDBOX_IMAGE_DIGEST'],
+      apiToken: set(env, 'FLY_API_TOKEN'),
+      app: set(env, 'FLY_SANDBOX_APP'),
+      image: set(env, 'SANDBOX_IMAGE_DIGEST'),
     },
-    defaultSandboxImage: env['DEFAULT_SANDBOX_IMAGE'] || undefined,
-    defaultModelTier: env['DEFAULT_MODEL_TIER'] === 'opus' ? 'opus' : 'sonnet',
+    defaultSandboxImage: set(env, 'DEFAULT_SANDBOX_IMAGE'),
+    defaultModelTier: set(env, 'DEFAULT_MODEL_TIER')?.trim() === 'opus' ? 'opus' : 'sonnet',
     repoUrl: repoUrlFrom(env),
     defaults: deploymentDefaults(env),
     mail: mailerOptionsFromEnv(env),
     modelCredential: {
-      secret: env['MODEL_CREDENTIAL'] ?? '',
-      kind: env['MODEL_CREDENTIAL_KIND'] === 'anthropic_api_key' ? 'anthropic_api_key' : 'claude_oauth_token',
+      secret: set(env, 'MODEL_CREDENTIAL')?.trim() ?? '',
+      kind: set(env, 'MODEL_CREDENTIAL_KIND')?.trim() === 'anthropic_api_key' ? 'anthropic_api_key' : 'claude_oauth_token',
     },
+    models: modelDefaultsFrom(env),
+    trustProxy: set(env, 'TRUST_PROXY')?.trim().toLowerCase() === 'true',
     log: { level: parseLogLevel(env['LOG_LEVEL']), format: parseLogFormat(env['LOG_FORMAT']) },
-    production: Boolean(env['FLY_APP_NAME']),
+    development,
   };
+  return { ok: true, config, warnings };
+}
+
+/** Load the server's settings, or throw ConfigInvalid naming every problem. */
+export function readServerConfig(env: Source, readKey: (path: string) => string = loadPrivateKey): ServerConfig {
+  const r = loadServerConfig(env, readKey);
+  if (!r.ok) throw new ConfigInvalid(r.problems);
+  return r.config;
 }
 
 /**
@@ -219,28 +322,4 @@ export function hasDeploymentRunner(cfg: Pick<ServerConfig, 'deploymentFly' | 'r
   if (cfg.runnerBackend === 'docker') return true;
   const f = cfg.deploymentFly;
   return Boolean(f.apiToken && f.app && f.image);
-}
-
-/**
- * What is wrong with the configuration before the server may start.
- *
- * On Fly (production) a defaulted or shared key is refused: that one key
- * encrypts every stored credential and signs every session, so a missing secret
- * must be loud, never a silent fallback to a constant.
- */
-export function bootProblems(
-  env: Source,
-  cfg: Pick<ServerConfig, 'production' | 'secretKey' | 'webhookSecret'>,
-): { fatal: string[]; warnings: string[] } {
-  const fatal: string[] = [];
-  const warnings: string[] = [];
-  if (cfg.production && (!env['SECRET_KEY'] || !env['GITHUB_WEBHOOK_SECRET'])) {
-    fatal.push('SECRET_KEY and GITHUB_WEBHOOK_SECRET must both be set in production');
-  }
-  if (cfg.production && cfg.secretKey === cfg.webhookSecret) {
-    // Not fatal, because rotating SECRET_KEY would orphan every stored credential;
-    // rotate GITHUB_WEBHOOK_SECRET (and the App's webhook setting) instead.
-    warnings.push('SECRET_KEY equals GITHUB_WEBHOOK_SECRET; rotate the webhook secret so one leak cannot expose both');
-  }
-  return { fatal, warnings };
 }

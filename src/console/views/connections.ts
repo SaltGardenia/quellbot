@@ -1,6 +1,7 @@
+import { defaultEffort } from '../../lanes/model-catalog.ts';
 import type { DashboardDeps } from '../types.ts';
 import type { ModelInfo } from '../../adapters/providers/models.ts';
-import { DEFAULT_CODEX_EFFORT, laneStaticModels } from '../../lanes/index.ts';
+import { laneStaticModels } from '../../lanes/index.ts';
 import { escapeAttr, escapeHtml } from '../format.ts';
 import { flash, hint, icon } from '../components.ts';
 import { modelDefaultsForm } from './model-defaults.ts';
@@ -30,7 +31,7 @@ export async function viewConnections(deps: DashboardDeps, login: string, url: U
   const acct = deps.tenant.getAccount(login);
   const defaultLane = acct?.defaultLane === 'codex' ? 'codex' : 'claude';
   const codexModel = acct?.codexModel ?? '';
-  const codexEffort = acct?.codexEffort ?? DEFAULT_CODEX_EFFORT;
+  const codexEffort = acct?.codexEffort ?? defaultEffort();
   const claudeModel = deps.tenant.getAccountModel(login) ?? '';
   // "Codex default" plus the account's live OpenAI catalog (empty for a ChatGPT
   // token). No hardcoded model ids; a saved id the catalog no longer names is

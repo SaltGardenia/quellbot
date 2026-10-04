@@ -67,6 +67,37 @@ const DEFAULT_CODEX_EFFORT = 'medium';
 
 type Env = Readonly<Record<string, string | undefined>>;
 
+/**
+ * The deployment's model defaults, read from the environment once at boot
+ * (`modelDefaultsFrom`) and handed over with `configureModelDefaults`.
+ */
+export interface ModelDefaults {
+  tier: ModelTier;
+  /** An exact Claude model id, or '' for the tier's. */
+  claude: string;
+  /** The Codex model, or '' to let Codex pick. */
+  codex: string;
+  effort: string;
+}
+
+/** Read the model defaults from an environment. Unknown values read as unset. */
+export function modelDefaultsFrom(env: Env): ModelDefaults {
+  const effort = env['DEFAULT_EFFORT_CODEX']?.trim();
+  return {
+    tier: env['DEFAULT_MODEL_TIER']?.trim() === 'opus' ? 'opus' : DEFAULT_TIER,
+    claude: env['DEFAULT_MODEL']?.trim() || '',
+    codex: env['DEFAULT_MODEL_CODEX']?.trim() || '',
+    effort: isCodexEffort(effort) ? effort : DEFAULT_CODEX_EFFORT,
+  };
+}
+
+let configured: ModelDefaults = modelDefaultsFrom({});
+
+/** Set the deployment's model defaults; the composition root calls this once at boot. */
+export function configureModelDefaults(d: ModelDefaults): void {
+  configured = { ...d };
+}
+
 /** The Claude model id for a tier. */
 export function modelForTier(tier: ModelTier): string {
   return TIER_MODELS[tier];
@@ -88,8 +119,8 @@ export function isCodexEffort(v: unknown): v is string {
 }
 
 /** The deployment's Claude tier: `DEFAULT_MODEL_TIER=opus`, otherwise sonnet. */
-export function defaultTier(env: Env = process.env): ModelTier {
-  return env['DEFAULT_MODEL_TIER'] === 'opus' ? 'opus' : DEFAULT_TIER;
+export function defaultTier(d: ModelDefaults = configured): ModelTier {
+  return d.tier;
 }
 
 /**
@@ -98,17 +129,12 @@ export function defaultTier(env: Env = process.env): ModelTier {
  *  - claude: `DEFAULT_MODEL` (an exact id), else the id for `DEFAULT_MODEL_TIER`.
  *  - codex: `DEFAULT_MODEL_CODEX`, else '' so Codex picks its own default.
  */
-export function defaultModel(lane: CatalogLane, env: Env = process.env): string {
-  if (lane === 'codex') return env['DEFAULT_MODEL_CODEX']?.trim() || '';
-  return env['DEFAULT_MODEL']?.trim() || modelForTier(defaultTier(env));
+export function defaultModel(lane: CatalogLane, d: ModelDefaults = configured): string {
+  if (lane === 'codex') return d.codex;
+  return d.claude || modelForTier(d.tier);
 }
 
-/**
- * The deployment's default Codex effort: `DEFAULT_EFFORT_CODEX` when it names a
- * real level, otherwise medium. An unknown value is ignored rather than fatal,
- * so a typo cannot stop every run.
- */
-export function defaultEffort(env: Env = process.env): string {
-  const v = env['DEFAULT_EFFORT_CODEX']?.trim();
-  return isCodexEffort(v) ? v : DEFAULT_CODEX_EFFORT;
+/** The deployment's default Codex effort: `DEFAULT_EFFORT_CODEX`, otherwise medium. */
+export function defaultEffort(d: ModelDefaults = configured): string {
+  return d.effort;
 }

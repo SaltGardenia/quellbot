@@ -14,7 +14,7 @@ import { SystemClock } from '../adapters/memory/store.ts';
 import { createRunners, dockerBootReport } from '../adapters/runner/select.ts';
 import { RunnerTaskRegistry } from '../adapters/runner/task-registry.ts';
 import { DEFAULT_CONFIG } from '../config/schema.ts';
-import { bootProblems, KNOWN_RUNNER_BACKENDS, loadDotEnv, readServerConfig } from '../config/server-env.ts';
+import { loadDotEnv, loadServerConfig } from '../config/server-env.ts';
 import { createFeatures } from '../features/index.ts';
 import { createBudgetGate } from '../features/shared/budget.ts';
 import { createNotifier } from '../features/shared/notify.ts';
@@ -27,6 +27,7 @@ import { runnerCallbackRoutes } from '../http/routes/runner-callbacks.ts';
 import { createHttpServer } from '../http/server.ts';
 import { reconcileInterruptedRuns } from '../orchestrator/reconcile.ts';
 import { configureLogging, logger } from '../shared/log.ts';
+import { configureModelDefaults } from '../lanes/model-catalog.ts';
 import { credentialFromSecret } from '../tenant/credentials.ts';
 import { CodexWritebackSlots } from './codex-writeback.ts';
 import { ConnectTokenStore } from './connect-tokens.ts';
@@ -34,14 +35,21 @@ import { createConsoleDeps } from './console-deps.ts';
 import { createAccess, githubDirectory } from './access.ts';
 import { MigrationFailed, openPersistence, type Persistence } from './persistence.ts';
 
-loadDotEnv('.env');
-const config = readServerConfig(process.env);
-configureLogging(config.log);
+loadDotEnv('.env', process.env);
+const loaded = loadServerConfig(process.env);
 const log = logger('boot');
-const problems = bootProblems(process.env, config);
-for (const p of problems.fatal) log.error(p);
-if (problems.fatal.length) process.exit(1);
-for (const w of problems.warnings) log.warn(w);
+if (!loaded.ok) {
+  // Every problem at once, so one restart is enough to fix them all.
+  log.error(
+    `quellbot cannot start: ${loaded.problems.length} setting${loaded.problems.length === 1 ? ' needs' : 's need'} fixing (see docs/configure/environment.md)`,
+  );
+  for (const p of loaded.problems) log.error(`  ${p}`);
+  process.exit(1);
+}
+const { config } = loaded;
+configureLogging(config.log);
+configureModelDefaults(config.models);
+for (const w of loaded.warnings) log.warn(w);
 
 const clock = new SystemClock();
 const credential = credentialFromSecret(config.modelCredential.secret, config.modelCredential.kind);
@@ -118,18 +126,15 @@ void access.servedOwners().then(
   () => {}, // access has logged why it could not tell
 );
 log.info(`alert email: ${mailer.summary}`);
-if (KNOWN_RUNNER_BACKENDS.includes(config.runnerBackend)) log.info(`runner: ${config.runnerBackend}`);
+log.info(`runner: ${config.runnerBackend}`);
 if (config.runnerBackend === 'docker') {
   const report = await dockerBootReport(config);
   for (const line of report.info) log.info(line);
   for (const p of report.problems) log.error(p);
-} else if (!KNOWN_RUNNER_BACKENDS.includes(config.runnerBackend))
-  log.error(
-    `RUNNER_BACKEND=${config.runnerBackend} is not a runner quellbot knows (${KNOWN_RUNNER_BACKENDS.join(', ')}); builds, reviews, CI triage and replies are off`,
-  );
+}
 log.info(`model credential: ${credential.isConfigured() ? credential.kind() : 'UNSET (runs will be refused)'}`);
 
-const rateLimited = rateGuard();
+const rateLimited = rateGuard(undefined, { trustProxy: config.trustProxy });
 const server = createHttpServer({
   publicUrl: config.publicUrl,
   routes: [

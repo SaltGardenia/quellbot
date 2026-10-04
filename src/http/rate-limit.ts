@@ -113,7 +113,7 @@ export class RateLimiter {
  * present a fresh identity per request and bypass the limiter entirely. The
  * socket address is the fallback for local development.
  */
-export function clientIp(req: IncomingMessage, trustProxy = TRUST_PROXY): string {
+export function clientIp(req: IncomingMessage, trustProxy = false): string {
   // Only when we KNOW a proxy sets it. Off the proxy the header is just another
   // client-supplied string, and honouring it would let one attacker present a
   // fresh identity per request and bypass every limit, including the
@@ -124,15 +124,6 @@ export function clientIp(req: IncomingMessage, trustProxy = TRUST_PROXY): string
   }
   return req.socket?.remoteAddress ?? 'unknown';
 }
-
-/**
- * Whether a trusted proxy sits in front of us and sets Fly-Client-IP.
- *
- * Set TRUST_PROXY=true only when the server is reachable solely through Fly's
- * proxy, which sets that header itself. Unset (local dev, Docker, any other
- * host) means the header is untrusted and only the socket address counts.
- */
-export const TRUST_PROXY = process.env['TRUST_PROXY'] === 'true';
 
 /**
  * Limits per route class, chosen by what a request COSTS us, not by how it
@@ -166,10 +157,17 @@ export const LIMITS = {
 export type RateGuard = (req: IncomingMessage, res: ServerResponse, bucket: keyof typeof LIMITS, scope?: string) => boolean;
 
 /** A RateGuard over one limiter, shared by every route of a server. */
-export function rateGuard(limiter: RateLimiter = new RateLimiter()): RateGuard {
+/**
+ * A rate guard. `trustProxy` (TRUST_PROXY) says a trusted proxy sits in front
+ * of the server and sets Fly-Client-IP: set it only when the server is
+ * reachable solely through Fly's proxy, which sets that header itself.
+ * Anywhere else the header is untrusted and only the socket address counts.
+ */
+export function rateGuard(limiter: RateLimiter = new RateLimiter(), opts: { trustProxy?: boolean } = {}): RateGuard {
+  const trustProxy = opts.trustProxy ?? false;
   return (req, res, bucket, scope = '') => {
     const { capacity, refillPerSec } = LIMITS[bucket];
-    const d = limiter.take(`${bucket}:${scope || clientIp(req)}`, capacity, refillPerSec);
+    const d = limiter.take(`${bucket}:${scope || clientIp(req, trustProxy)}`, capacity, refillPerSec);
     if (d.ok) return false;
     res.writeHead(429, { 'content-type': 'application/json', 'retry-after': String(d.retryAfterSec) });
     res.end(JSON.stringify({ error: 'rate_limited', retryAfterSec: d.retryAfterSec }));

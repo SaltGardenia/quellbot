@@ -39,7 +39,7 @@ import { collectDiff } from '../../src/features/shared/diff.ts';
 import { buildReviewExtras } from '../../src/features/review/context.ts';
 import { DEFAULT_CONFIG } from '../../src/config/schema.ts';
 import { loadConventions } from '../../src/features/shared/conventions.ts';
-import { defaultModel } from '../../src/lanes/model-catalog.ts';
+import { defaultModel, modelDefaultsFrom } from '../../src/lanes/model-catalog.ts';
 import type { EngineRun } from '../../src/ports/index.ts';
 import { judgePrompt, judgeSaysMatch, matchComments, summarize, type BenchComment, type ScoredReference } from './aacr-score.ts';
 
@@ -54,8 +54,8 @@ function flag(name: string): string | undefined {
 }
 const has = (name: string): boolean => argv.includes(`--${name}`);
 
-const model = flag('model') ?? defaultModel('claude', {});
-const judgeModel = flag('judge-model') ?? defaultModel('claude', {});
+const model = flag('model') ?? defaultModel('claude', modelDefaultsFrom({}));
+const judgeModel = flag('judge-model') ?? defaultModel('claude', modelDefaultsFrom({}));
 const sampleSize = Number(flag('sample') ?? 20);
 const seed = Number(flag('seed') ?? 1);
 const concurrency = Number(flag('concurrency') ?? 2);

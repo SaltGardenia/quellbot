@@ -49,7 +49,8 @@ node --test test/pg.integration.test.ts
 ```
 
 `pnpm demo` walks the whole pipeline with in-memory stores, and `pnpm dev`
-starts the HTTP server on port 8788. The README shows how to send it a signed
+starts the HTTP server on port 8788 with `NODE_ENV=development`, which lets it
+boot without the settings a real deployment must provide. The README shows how to send it a signed
 test webhook. A local server never runs agent work itself: plans, builds,
 reviews, CI triage and replies need a runner, exactly as in production: a Fly.io
 runner with an `https` `PUBLIC_URL` (a tunnel works), or the Docker runner on
@@ -78,6 +79,15 @@ reference too, or a test fails:
 
 ```sh
 pnpm docs:config-reference
+```
+
+Every environment variable the server reads is defined once, in
+`src/config/settings.ts`, with its default, whether it is required and how its
+value is checked. If you add or change one, regenerate the environment
+reference, or a test fails:
+
+```sh
+pnpm docs:environment
 ```
 
 ## What a good pull request looks like
