@@ -2,8 +2,8 @@
  * Integration test for the Postgres adapters against a real database.
  * Skipped unless DATABASE_URL is set, so the default suite needs no DB:
  *   docker compose up -d postgres
- *   DATABASE_URL=postgres://quellbot:quellbot@localhost:5433/quellbot pnpm migrate
- *   DATABASE_URL=postgres://quellbot:quellbot@localhost:5433/quellbot node --test test/pg.integration.test.ts
+ *   pnpm migrate
+ *   node --test test/pg.integration.test.ts
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

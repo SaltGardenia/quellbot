@@ -146,7 +146,9 @@ function signOut({ res, secure }: BaseCtx): void {
 
 /** Every route outside /app. */
 export const SITE_ROUTES: ReadonlyArray<Route<BaseCtx>> = [
-  { path: '/', handle: ({ res }) => redirect(res, '/app') },
+  // A server with no GitHub App yet has nothing to sign in to: first boot
+  // lands on the App setup.
+  { path: '/', handle: ({ res, deps }) => redirect(res, deps.githubApp && !deps.githubApp.configured ? '/setup/github-app' : '/app') },
   { path: '/auth/github', handle: startSignIn },
   { path: '/auth/github/callback', handle: finishSignIn },
   { path: '/auth/logout', handle: signOut },

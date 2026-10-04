@@ -10,7 +10,7 @@
   },
   "packageManager": "pnpm@12.3.4",
   "bin": {
-    "quellbot": "./src/cli/init.ts"
+    "quellbot": "./src/cli/quellbot.ts"
   },
   "scripts": {
     "test": "node --test",
@@ -21,7 +21,7 @@
     "format": "biome format --write .",
     "dev": "NODE_ENV=development node src/server/main.ts",
     "demo": "node scripts/demo.ts",
-    "verify-app": "node scripts/verify-app.ts",
+    "doctor": "node src/cli/quellbot.ts doctor",
     "docs:dev": "vitepress dev docs",
     "docs:build": "vitepress build docs",
     "docs:preview": "vitepress preview docs",

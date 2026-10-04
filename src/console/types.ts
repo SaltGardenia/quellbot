@@ -7,6 +7,7 @@ import type { AlertStore, InstallationAccount, InstanceAccess } from '../ports/i
 import type { FeedCounts, FeedFilter, FeedUsage } from '../domain/feed.ts';
 import type { ModelInfo } from '../adapters/providers/models.ts';
 import type { PrState } from '../domain/types.ts';
+import type { AppCredentials } from '../adapters/github/app-manifest.ts';
 
 export interface InstallStatus {
   installed: boolean;
@@ -139,6 +140,16 @@ export interface DashboardDeps {
   deploymentRunner?: boolean;
   /** RUNNER_BACKEND, so the console names the runner this deployment really uses. */
   runnerBackend?: string;
+  /**
+   * The first-boot GitHub App setup. The setup pages answer only while
+   * `configured` is false; absent, they never answer.
+   */
+  githubApp?: {
+    /** Whether this server already has an App ID and private key. */
+    configured: boolean;
+    /** Exchange the manifest flow's one-time code for the new App's credentials. */
+    convert: (code: string) => Promise<AppCredentials>;
+  };
   log?: (m: string) => void;
 }
 

@@ -12,7 +12,8 @@
  *  - `data.ts`: the data provider, the only place run rows are read.
  *
  * Connections are verified live against the provider APIs ("test on
- * connect"). Sign-in is GitHub OAuth.
+ * connect"). Sign-in is GitHub OAuth. Before the server has a GitHub App,
+ * `routes/github-app.ts` offers the one-step App setup instead.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { DashboardDeps } from './types.ts';
@@ -22,6 +23,7 @@ import { ACCOUNT_COOKIE, chooseAccount, sessionLogin } from './session.ts';
 import { minimalPage } from './layout.ts';
 import { noAccessPage, signinPage } from './views/signin.ts';
 import { SITE_ROUTES } from './routes/auth.ts';
+import { GITHUB_APP_ROUTES } from './routes/github-app.ts';
 import { CONNECTION_ROUTES } from './routes/connections.ts';
 import { SETTINGS_ROUTES } from './routes/settings.ts';
 import { ALERT_ROUTES } from './routes/alerts.ts';
@@ -46,7 +48,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
   const path = url.pathname;
   const base: BaseCtx = { req, res, deps, url, path, secure: /^https:\/\//.test(deps.publicUrl) };
 
-  const site = findRoute(SITE_ROUTES, req.method, path);
+  const site = findRoute(SITE_ROUTES, req.method, path) ?? findRoute(GITHUB_APP_ROUTES, req.method, path);
   if (site) {
     await site.handle(base);
     return true;

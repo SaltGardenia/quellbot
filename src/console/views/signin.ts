@@ -10,13 +10,17 @@ function numStep(n: number, title: string, detail: string, last = false): string
 
 export function signinPage(deps: DashboardDeps, theme: 'dark' | 'light', next: string | null = null): string {
   const misconfigured = !deps.clientId || !deps.clientSecret;
+  // No App at all: the fix is the one-step setup, not a message to an operator.
+  const noApp = Boolean(deps.githubApp && !deps.githubApp.configured);
   const ghHref = `/auth/github${next ? `?next=${encodeURIComponent(next)}` : ''}`;
   const left = `<h1>Sign in to quellbot</h1>
     <p class="lead">Sign in with your GitHub account. Anyone in a GitHub account or organisation this quellbot serves can manage it; there is no password and no separate invitation.</p>
     ${
-      misconfigured
-        ? `<div class="card bad-note">This deployment hasn't finished OAuth setup yet - an operator must set the GitHub App client secret.</div>`
-        : `<a class="ghbtn" href="${ghHref}">${icon('github', 20)} Continue with GitHub</a>`
+      noApp
+        ? `<div class="card bad-note">This server has no GitHub App yet, so there is nothing to sign in with.</div><a class="ghbtn mt14" href="/setup/github-app">${icon('github', 20)} Create the GitHub App</a>`
+        : misconfigured
+          ? `<div class="card bad-note">This deployment hasn't finished OAuth setup yet - an operator must set the GitHub App client secret.</div>`
+          : `<a class="ghbtn" href="${ghHref}">${icon('github', 20)} Continue with GitHub</a>`
     }
     <div class="hr-label"><span></span><span class="mono">What happens next</span><span></span></div>
     <div class="numsteps">

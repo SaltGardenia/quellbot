@@ -118,13 +118,16 @@ const dashboard = createConsoleDeps({
   access,
 });
 
-void access.servedOwners().then(
-  (owners) =>
-    log.info(
-      `serving accounts: ${owners.map((o) => `@${o}`).join(', ')}${config.allowedOwners ? '' : ' (the GitHub App owner, as ALLOWED_OWNERS is unset)'}`,
-    ),
-  () => {}, // access has logged why it could not tell
-);
+// In setup mode there is no App to ask who owns it yet; the boot warning
+// above already points at the setup page.
+if (!config.setupMode)
+  void access.servedOwners().then(
+    (owners) =>
+      log.info(
+        `serving accounts: ${owners.map((o) => `@${o}`).join(', ')}${config.allowedOwners ? '' : ' (the GitHub App owner, as ALLOWED_OWNERS is unset)'}`,
+      ),
+    () => {}, // access has logged why it could not tell
+  );
 log.info(`alert email: ${mailer.summary}`);
 log.info(`runner: ${config.runnerBackend}`);
 if (config.runnerBackend === 'docker') {

@@ -34,7 +34,7 @@ The GitHub App the server acts as, and the accounts it serves. See [Create the G
 
 | Variable | Required | Default | What it does |
 | --- | --- | --- | --- |
-| `GITHUB_APP_ID` | yes |  | The App's numeric ID, from its settings page. |
+| `GITHUB_APP_ID` | yes |  | The App's numeric ID, from its settings page. Before the App exists, leave it, the private key and the webhook secret all unset: the server then starts in setup mode and serves [the page that creates the App](/deploy/github-app) at `/setup/github-app`. |
 | `GITHUB_APP_PRIVATE_KEY` <Badge type="warning" text="secret" /> |  |  | The App's private key, the whole PEM. Newlines may be written as `\n`, which suits a secret store. A deployment sets this or `GITHUB_APP_PRIVATE_KEY_PATH`; this one wins when both are set. |
 | `GITHUB_APP_PRIVATE_KEY_PATH` |  |  | A file holding the App's private key, instead of `GITHUB_APP_PRIVATE_KEY`. |
 | `GITHUB_WEBHOOK_SECRET` <Badge type="warning" text="secret" /> | yes |  | The App's webhook secret. Every delivery's signature is checked against it before anything else happens. |

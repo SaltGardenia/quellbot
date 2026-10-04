@@ -133,6 +133,9 @@ dependency needs a maintainer's agreement first.
   variable (`settings.ts`), and the loader that reads and checks them
   (`server-env.ts`; only `src/server/main.ts` touches `process.env`).
 - `src/db/`: the migration runner and `migrations/`.
+- `src/cli/`: the `quellbot` command for operators (`quellbot doctor`, the
+  deployment check). The App's permissions and events, which the first-boot
+  setup page and the doctor share, live in `src/adapters/github/app-manifest.ts`.
 - `prompts/`: every model prompt as a Markdown file, rendered by `src/prompts/`
   (see `prompts/README.md`). Never write a prompt inline in code.
 - `sandbox/`: the runner image and its entrypoint.

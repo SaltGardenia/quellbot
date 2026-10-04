@@ -63,12 +63,37 @@ test('server env: a development checkout boots on built-in values, and says whic
 });
 
 test('server env: outside development every missing required setting is listed at once', () => {
-  for (const env of [{}, { NODE_ENV: 'production' }, { NODE_ENV: 'test' }]) {
+  // With part of an App configured, the rest of it is required too.
+  for (const env of [
+    { GITHUB_APP_ID: '1' },
+    { NODE_ENV: 'production', GITHUB_WEBHOOK_SECRET: 'w' },
+    { NODE_ENV: 'test', GITHUB_APP_ID: '1' },
+  ]) {
     const p = problems(env).join('\n');
     for (const name of ['PUBLIC_URL', 'GITHUB_APP_ID', 'GITHUB_APP_PRIVATE_KEY', 'GITHUB_WEBHOOK_SECRET', 'DATABASE_URL', 'SECRET_KEY']) {
+      if (env[name as keyof typeof env]) continue;
       assert.match(p, new RegExp(`^${name} is not set`, 'm'), `${name} is reported for ${JSON.stringify(env)}`);
     }
   }
+});
+
+test('server env: with no GitHub App at all, a deployment starts in setup mode and still requires the rest', () => {
+  const p = problems({}).join('\n');
+  for (const name of ['PUBLIC_URL', 'DATABASE_URL', 'SECRET_KEY']) assert.match(p, new RegExp(`^${name} is not set`, 'm'));
+  for (const name of ['GITHUB_APP_ID', 'GITHUB_APP_PRIVATE_KEY', 'GITHUB_WEBHOOK_SECRET'])
+    assert.doesNotMatch(p, new RegExp(`^${name}`, 'm'));
+
+  const { GITHUB_APP_ID: _id, GITHUB_APP_PRIVATE_KEY: _key, GITHUB_WEBHOOK_SECRET: _secret, ...noApp } = DEPLOYMENT;
+  const r = loadServerConfig(noApp, () => PEM);
+  assert.ok(r.ok);
+  assert.equal(r.config.setupMode, true);
+  assert.equal(r.config.appId, undefined);
+  // Nobody can forge a delivery: the secret is random, never the development constant.
+  assert.notEqual(r.config.webhookSecret, DEV_WEBHOOK_SECRET);
+  assert.ok(r.config.webhookSecret.length >= 32);
+  assert.notEqual(readServerConfig(noApp, () => PEM).webhookSecret, r.config.webhookSecret, 'a fresh random secret on every boot');
+  assert.ok(r.warnings.some((w) => w.includes('https://quellbot.example.com/setup/github-app')));
+  assert.equal(readServerConfig(DEPLOYMENT, () => PEM).setupMode, false);
 });
 
 test('server env: no secret falls back to a constant or to another secret outside development', () => {
@@ -124,7 +149,7 @@ test('server env: a complete deployment loads, and warns about what is weak but 
 test('server env: readServerConfig throws one error naming every problem', () => {
   assert.throws(
     () => readServerConfig({ PORT: 'x' }),
-    (e: unknown) => e instanceof ConfigInvalid && e.problems.length > 5 && /PORT must be/.test(e.message),
+    (e: unknown) => e instanceof ConfigInvalid && e.problems.length === 4 && /PORT must be/.test(e.message),
   );
 });
 

@@ -199,7 +199,14 @@ export const SETTINGS: readonly Setting[] = [
   },
 
   // GitHub App
-  { name: 'GITHUB_APP_ID', group: 'github', about: "The App's numeric ID, from its settings page.", required: true, check: digits },
+  {
+    name: 'GITHUB_APP_ID',
+    group: 'github',
+    about:
+      "The App's numeric ID, from its settings page. Before the App exists, leave it, the private key and the webhook secret all unset: the server then starts in setup mode and serves [the page that creates the App](/deploy/github-app) at `/setup/github-app`.",
+    required: true,
+    check: digits,
+  },
   {
     name: 'GITHUB_APP_PRIVATE_KEY',
     group: 'github',

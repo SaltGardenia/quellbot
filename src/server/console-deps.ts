@@ -14,6 +14,7 @@ import type {
   RunStore,
 } from '../ports/index.ts';
 import { logger } from '../shared/log.ts';
+import { convertManifestCode } from '../adapters/github/app-manifest.ts';
 import { listCodexModels, listModels } from '../adapters/providers/models.ts';
 import type { TenantStore } from '../tenant/store.ts';
 import { createDashboardData } from '../console/data.ts';
@@ -74,6 +75,9 @@ export function createConsoleDeps(w: ConsoleWiring): DashboardDeps {
     flyDefaults: config.consoleFlyDefaults,
     deploymentRunner: hasDeploymentRunner(config),
     runnerBackend: config.runnerBackend,
+    // Settings are read once at boot, so "configured" holds for the process's
+    // life: the setup pages close the moment a restart picks up an App.
+    githubApp: { configured: w.github.configured, convert: (code) => convertManifestCode(code) },
     repoUrl: config.repoUrl,
     listModels: () => {
       const s = credential.isConfigured() ? credential.secret() : null;

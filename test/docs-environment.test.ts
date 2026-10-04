@@ -46,9 +46,12 @@ test('settings: every variable the server reads is defined, and every definition
   assert.deepEqual([...defined].filter((n) => !read.has(n)).sort(), [], 'defined but never read');
 });
 
-test('settings: only the entry file touches process.env', () => {
+test('settings: only the entry files touch process.env', () => {
+  // The server's entry, and the operator command's (quellbot doctor), which
+  // reads the same environment through the same loader.
+  const entries = [join('server', 'main.ts'), join('cli', 'quellbot.ts')];
   const offenders = sourceFiles(SRC).filter(
-    (f) => !f.endsWith(join('server', 'main.ts')) && /process\.env\b/.test(readFileSync(f, 'utf8').replace(/^\s*(\/\/|\*).*$/gm, '')),
+    (f) => !entries.some((e) => f.endsWith(e)) && /process\.env\b/.test(readFileSync(f, 'utf8').replace(/^\s*(\/\/|\*).*$/gm, '')),
   );
   assert.deepEqual(offenders, []);
 });

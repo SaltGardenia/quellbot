@@ -44,6 +44,28 @@ export interface AppInfo {
   name: string;
   /** The user or organisation that owns the App registration. */
   owner?: { login: string; type?: string } | null;
+  /** The permissions the App holds, e.g. `{ contents: 'write' }`. */
+  permissions?: Record<string, string>;
+  /** The webhook events it is subscribed to. */
+  events?: string[];
+}
+
+/** The App's webhook settings, as GitHub holds them. */
+export interface AppHookConfig {
+  url?: string;
+  content_type?: string;
+  insecure_ssl?: string;
+}
+
+/** One recent webhook delivery from GitHub to the App's webhook URL. */
+export interface HookDelivery {
+  id: number;
+  delivered_at: string;
+  event: string;
+  action?: string | null;
+  status: string;
+  status_code: number;
+  redelivery?: boolean;
 }
 
 export interface Installation {
@@ -79,6 +101,15 @@ export async function listInstallations(jwt: string): Promise<Installation[]> {
     if (batch.length < 100) break;
   }
   return all;
+}
+
+export function getAppHookConfig(jwt: string): Promise<AppHookConfig> {
+  return ghApi<AppHookConfig>('/app/hook/config', jwt);
+}
+
+/** The most recent deliveries, newest first (GitHub keeps a few days of them). */
+export function listHookDeliveries(jwt: string, perPage = 50): Promise<HookDelivery[]> {
+  return ghApi<HookDelivery[]>(`/app/hook/deliveries?per_page=${perPage}`, jwt);
 }
 
 /**

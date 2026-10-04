@@ -33,8 +33,8 @@ pnpm docs:build   # builds this site and fails on any broken link
 The Postgres integration test is skipped unless `DATABASE_URL` points at a database:
 
 ```sh
-DATABASE_URL=postgres://quellbot:quellbot@localhost:5433/quellbot pnpm migrate
-DATABASE_URL=postgres://quellbot:quellbot@localhost:5433/quellbot node --test test/pg.integration.test.ts
+pnpm migrate
+node --test test/pg.integration.test.ts
 ```
 
 ## Work on the docs

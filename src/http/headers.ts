@@ -26,18 +26,31 @@ import type { ServerResponse } from 'node:http';
  *
  * Google Fonts is allowed because every page loads its typefaces from there.
  */
-const CSP = [
-  "default-src 'self'",
-  "script-src 'self' 'unsafe-inline'",
-  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-  "font-src 'self' https://fonts.gstatic.com data:",
-  "img-src 'self' data: https://avatars.githubusercontent.com",
-  "connect-src 'self'",
-  "form-action 'self'",
-  "frame-ancestors 'none'",
-  "object-src 'none'",
-  "base-uri 'self'",
-].join('; ');
+export function contentSecurityPolicy(formAction: readonly string[] = ["'self'"]): string {
+  return [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline'",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' https://fonts.gstatic.com data:",
+    "img-src 'self' data: https://avatars.githubusercontent.com",
+    "connect-src 'self'",
+    `form-action ${formAction.join(' ')}`,
+    "frame-ancestors 'none'",
+    "object-src 'none'",
+    "base-uri 'self'",
+  ].join('; ');
+}
+
+const CSP = contentSecurityPolicy();
+
+/**
+ * Let one page's forms post to GitHub as well. Only the first-boot GitHub App
+ * setup page needs this: GitHub's manifest flow starts with a form POST to
+ * github.com, and no other page may send a form anywhere but here.
+ */
+export function allowFormPostToGitHub(res: ServerResponse): void {
+  res.setHeader('Content-Security-Policy', contentSecurityPolicy(["'self'", 'https://github.com']));
+}
 
 /**
  * Set the security headers for one response.

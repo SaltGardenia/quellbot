@@ -23,6 +23,7 @@ const sidebar: DefaultTheme.SidebarItem[] = [
       { text: 'Create the GitHub App', link: '/deploy/github-app' },
       { text: 'Fly.io (recommended)', link: '/deploy/fly' },
       { text: 'Docker', link: '/deploy/docker' },
+      { text: 'Check a deployment', link: '/deploy/doctor' },
       { text: 'Database', link: '/deploy/database' },
       { text: 'Domains and HTTPS', link: '/deploy/domains' },
       { text: 'Upgrading', link: '/deploy/upgrading' },

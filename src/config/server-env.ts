@@ -10,7 +10,14 @@
  * that is missing, or any setting whose value does not parse, stops the
  * server, and every such problem is reported at once rather than one per
  * restart. No secret ever falls back to a constant outside development.
+ *
+ * One exception, by design: a deployment with no GitHub App at all (none of
+ * the App's ID, private key or webhook secret is set) starts in setup mode,
+ * so its first-boot page can create the App. Setup mode signs nothing with a
+ * constant: the webhook secret is a random value nobody knows, so no delivery
+ * can verify until the App's real settings are in place.
  */
+import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { loadPrivateKey } from '../adapters/github/app-auth.ts';
 import { mailerOptionsFromEnv, type MailerOptions } from '../adapters/mail/mailer.ts';
@@ -110,7 +117,23 @@ export interface ServerConfig {
   log: { level: LogLevel; format: LogFormat };
   /** NODE_ENV=development: required settings may be missing and development secrets stand in. */
   development: boolean;
+  /**
+   * No GitHub App is configured yet, outside development: the server starts
+   * so the first-boot page can create one (see APP_SETTINGS).
+   */
+  setupMode: boolean;
 }
+
+/**
+ * The settings that only exist once a GitHub App does. With none of them
+ * set, a deployment starts in setup mode instead of refusing to boot.
+ */
+export const APP_SETTINGS: readonly string[] = [
+  'GITHUB_APP_ID',
+  'GITHUB_APP_PRIVATE_KEY',
+  'GITHUB_APP_PRIVATE_KEY_PATH',
+  'GITHUB_WEBHOOK_SECRET',
+];
 
 /** A positive number from the environment, or the default when unset or not one. */
 function positive(raw: string | undefined, fallback: number): number {
@@ -198,12 +221,16 @@ function firstSentence(text: string): string {
  * Check the environment against the settings definition: every required
  * setting present (outside development), every set value well formed.
  */
-function checkEnv(env: Source, development: boolean, readKey: (path: string) => string): { problems: string[]; privateKey: string } {
+function checkEnv(
+  env: Source,
+  waived: (name: string) => boolean,
+  readKey: (path: string) => string,
+): { problems: string[]; privateKey: string } {
   const problems: string[] = [];
   for (const s of SETTINGS) {
     const value = set(env, s.name);
     if (value === undefined) {
-      if (s.required && !development) problems.push(`${s.name} is not set. ${firstSentence(s.about)}.`);
+      if (s.required && !waived(s.name)) problems.push(`${s.name} is not set. ${firstSentence(s.about)}.`);
       continue;
     }
     const wrong = s.check?.(value);
@@ -221,7 +248,7 @@ function checkEnv(env: Source, development: boolean, readKey: (path: string) => 
     } catch (e) {
       problems.push(`GITHUB_APP_PRIVATE_KEY_PATH names a file that cannot be read (${(e as Error).message}).`);
     }
-  } else if (!development) {
+  } else if (!waived('GITHUB_APP_PRIVATE_KEY')) {
     problems.push(
       "GITHUB_APP_PRIVATE_KEY is not set, and neither is GITHUB_APP_PRIVATE_KEY_PATH. One of them must hold the App's private key.",
     );
@@ -235,12 +262,19 @@ function checkEnv(env: Source, development: boolean, readKey: (path: string) => 
  */
 export function loadServerConfig(env: Source, readKey: (path: string) => string = loadPrivateKey): ConfigResult {
   const development = env['NODE_ENV']?.trim() === 'development';
+  const setupMode = !development && APP_SETTINGS.every((name) => set(env, name) === undefined);
   const warnings: string[] = [];
-  const { problems, privateKey } = checkEnv(env, development, readKey);
+  const { problems, privateKey } = checkEnv(env, (name) => development || (setupMode && APP_SETTINGS.includes(name)), readKey);
   if (problems.length) return { ok: false, problems, warnings };
 
-  const webhookSecret = set(env, 'GITHUB_WEBHOOK_SECRET') ?? DEV_WEBHOOK_SECRET;
+  // Setup mode has no App to verify webhooks for: a random secret means no
+  // delivery can pass until the real one is set. Never a known constant.
+  const webhookSecret = set(env, 'GITHUB_WEBHOOK_SECRET') ?? (setupMode ? randomBytes(32).toString('hex') : DEV_WEBHOOK_SECRET);
   const secretKey = set(env, 'SECRET_KEY') ?? DEV_SECRET_KEY;
+  if (setupMode) {
+    const base = (set(env, 'PUBLIC_URL')?.trim() ?? '').replace(/\/+$/, '');
+    warnings.push(`no GitHub App is configured yet: open ${base}/setup/github-app to create one, then set the values it shows`);
+  }
   if (development) {
     const standIns = ['GITHUB_WEBHOOK_SECRET', 'SECRET_KEY'].filter((n) => !set(env, n));
     if (standIns.length) warnings.push(`NODE_ENV=development: ${standIns.join(' and ')} use development values; never expose this server`);
@@ -260,7 +294,7 @@ export function loadServerConfig(env: Source, readKey: (path: string) => string 
     clientId: (set(env, 'GITHUB_OAUTH_CLIENT_ID') ?? set(env, 'GITHUB_APP_CLIENT_ID') ?? '').trim(),
     clientSecret: set(env, 'GITHUB_OAUTH_CLIENT_SECRET')?.trim() ?? '',
   };
-  if (!development && (!oauth.clientId || !oauth.clientSecret))
+  if (!development && !setupMode && (!oauth.clientId || !oauth.clientSecret))
     warnings.push('console sign-in is off: set GITHUB_APP_CLIENT_ID (or GITHUB_OAUTH_CLIENT_ID) and GITHUB_OAUTH_CLIENT_SECRET');
 
   const config: ServerConfig = {
@@ -303,6 +337,7 @@ export function loadServerConfig(env: Source, readKey: (path: string) => string 
     trustProxy: set(env, 'TRUST_PROXY')?.trim().toLowerCase() === 'true',
     log: { level: parseLogLevel(env['LOG_LEVEL']), format: parseLogFormat(env['LOG_FORMAT']) },
     development,
+    setupMode,
   };
   return { ok: true, config, warnings };
 }

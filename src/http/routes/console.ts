@@ -1,5 +1,6 @@
 /**
- * The console: sign-in and every `/app` page, served by the dashboard module.
+ * The console: sign-in, the first-boot GitHub App setup, and every `/app`
+ * page, served by the dashboard module.
  */
 import { handleDashboard } from '../../console/router.ts';
 import type { DashboardDeps } from '../../console/types.ts';
@@ -13,12 +14,13 @@ const consoleLog = logger('console');
 export function consoleRoute(deps: { dashboard: DashboardDeps; rateLimited: RateGuard; log?: (m: string, err: unknown) => void }): Route {
   const log = deps.log ?? ((m, err) => consoleLog.error(m, { err }));
   return {
-    matches: (_req, { path }) => path === '/' || path.startsWith('/auth') || path === '/app' || path.startsWith('/app/'),
+    matches: (_req, { path }) =>
+      path === '/' || path.startsWith('/auth') || path.startsWith('/setup/') || path === '/app' || path.startsWith('/app/'),
     handle(req, res, { path }) {
       // Sign-in is the expensive unauthenticated path (the callback makes two
       // GitHub API calls per hit) and the one an abuser reaches first, so it is
       // held far tighter than ordinary console traffic.
-      const bucket = path.startsWith('/auth') ? 'auth' : path.startsWith('/app/api/test/') ? 'verify' : 'app';
+      const bucket = path.startsWith('/auth') || path.startsWith('/setup/') ? 'auth' : path.startsWith('/app/api/test/') ? 'verify' : 'app';
       if (deps.rateLimited(req, res, bucket)) return;
       handleDashboard(req, res, deps.dashboard)
         .then((handled) => {

@@ -62,6 +62,7 @@ pnpm test            # run the full suite (zero external services)
 pnpm check           # typecheck
 pnpm demo            # watch the pipeline end to end with in-memory stores
 pnpm dev             # boot the HTTP edge on :8788, with NODE_ENV=development
+pnpm doctor          # check a deployment's settings, database, App, webhooks and runner
 ```
 
 `pnpm dev` sets `NODE_ENV=development`, so the server starts without a GitHub
@@ -76,9 +77,10 @@ schema up to date at boot from the numbered migrations in `src/db/migrations/`
 against a throwaway database:
 
 ```bash
+# with DATABASE_URL exported as in CONTRIBUTING.md
 docker compose up -d postgres
-DATABASE_URL=postgres://quellbot:quellbot@localhost:5433/quellbot pnpm migrate
-DATABASE_URL=postgres://quellbot:quellbot@localhost:5433/quellbot pnpm test
+pnpm migrate
+pnpm test
 ```
 
 Try the running server:

@@ -1,16 +1,126 @@
-# Local development infrastructure. Postgres is the only stateful dependency;
-# in production this is your Supabase (or any) Postgres via DATABASE_URL.
+# quellbot on one machine: Postgres, the quellbot server, and the Docker runner.
+#
+#   cp deploy/compose.env.example .env    # then fill it in (see the comments there)
+#   docker compose up -d --build
+#   open "$PUBLIC_URL"                    # first boot: create the GitHub App
+#
+# The Docker runner is not a service of its own. The server starts one
+# throwaway container per run from the sandbox image, through the Docker socket
+# mounted below, and removes it when the run ends. Access to that socket is
+# root on this host: run this on a machine (or VM) that does nothing else.
+# Guide: https://docs.quellbot.dev/deploy/docker
+#
+# Two optional extras, off unless you ask for them:
+#   docker compose --profile https up -d    Caddy in front, with a Let's Encrypt
+#                                           certificate for DOMAIN
+#   docker compose --profile tunnel up -d   a Cloudflare quick tunnel, for
+#                                           trying quellbot on a laptop
+#
+# Contributors: `docker compose up -d postgres` still starts just the database
+# for the tests, on 127.0.0.1:5433.
+
+name: quellbot
+
 services:
   postgres:
     image: postgres:16-alpine
+    restart: unless-stopped
+    # The database password comes from POSTGRES_PASSWORD in .env. Postgres
+    # refuses to initialise without one, so there is no weak default. It is
+    # only read when the volume is first created; changing it later does not
+    # change the password of an existing database.
+    env_file:
+      - path: .env
+        required: false
     environment:
       POSTGRES_USER: quellbot
-      POSTGRES_PASSWORD: quellbot
       POSTGRES_DB: quellbot
     ports:
-      - '5433:5432'
+      # Loopback only: reachable from this machine (backups, psql, the test
+      # suite), never from the network. Runner containers cannot reach it
+      # either: they are not on this project's default network.
+      - '127.0.0.1:5433:5432'
     volumes:
-      - quellbot_pgdata:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U quellbot -d quellbot']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  quellbot:
+    build: .
+    image: quellbot:local
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      PORT: '8080'
+      # The bundled Postgres. Set DATABASE_URL in .env to use another one.
+      DATABASE_URL: ${DATABASE_URL:-postgres://quellbot:${POSTGRES_PASSWORD}@postgres:5432/quellbot}
+      RUNNER_BACKEND: docker
+      # Runner containers reach the server by its service name on the runner
+      # network. Plain http is accepted here because it never leaves this host.
+      RUNNER_CALLBACK_URL: http://quellbot:8080
+      DOCKER_RUNNER_NETWORK: quellbot-runners
+    ports:
+      # Put a TLS proxy in front (the https profile below, or your own) before
+      # exposing this to the internet. BIND=0.0.0.0 publishes it on every interface.
+      - '${BIND:-127.0.0.1}:${QUELLBOT_PORT:-8080}:8080'
+    volumes:
+      # Root-equivalent access to this host. See the security notes in the guide.
+      - /var/run/docker.sock:/var/run/docker.sock
+    group_add:
+      # The group that owns the socket. 0 fits Docker Desktop; on Linux set
+      # DOCKER_GID to the output of `stat -c %g /var/run/docker.sock`.
+      - '${DOCKER_GID:-0}'
+    networks: [default, runners]
+    healthcheck:
+      # The slim Node image has no curl; Node itself asks /healthz, which is
+      # only 200 when the database answers too.
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:8080/healthz').then((r)=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+
+  # Optional: HTTPS on your own domain. Point DOMAIN's DNS at this machine,
+  # open ports 80 and 443, set PUBLIC_URL=https://$DOMAIN, then
+  # `docker compose --profile https up -d`.
+  caddy:
+    profiles: [https]
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [quellbot]
+    command: caddy reverse-proxy --from ${DOMAIN:-localhost} --to quellbot:8080
+    ports:
+      - '80:80'
+      - '443:443'
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+
+  # Optional: a public https address for a laptop, with no account and no DNS.
+  # `docker compose --profile tunnel up -d tunnel`, then read the address from
+  # `docker compose logs tunnel` and set it as PUBLIC_URL. The address changes
+  # every time this container restarts, so it suits a trial, not a team.
+  tunnel:
+    profiles: [tunnel]
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --url http://quellbot:8080
 
 volumes:
-  quellbot_pgdata:
+  pgdata:
+  caddy_data:
+  caddy_config:
+
+networks:
+  # The network runner containers join. Its name is fixed (not prefixed with
+  # the project name) so it matches DOCKER_RUNNER_NETWORK above.
+  runners:
+    name: quellbot-runners

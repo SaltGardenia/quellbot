@@ -42,8 +42,10 @@ integration test, or to run the server against a real database, start the
 Postgres in `docker-compose.yml` (it listens on port 5433):
 
 ```sh
+# once: give the bundled Postgres a password (it refuses to start without one)
+echo "POSTGRES_PASSWORD=$(openssl rand -hex 16)" >> .env
 docker compose up -d postgres
-export DATABASE_URL=postgres://quellbot:quellbot@localhost:5433/quellbot
+export DATABASE_URL="postgres://quellbot:$(grep '^POSTGRES_PASSWORD=' .env | cut -d= -f2)@localhost:5433/quellbot"
 pnpm migrate
 node --test test/pg.integration.test.ts
 ```
