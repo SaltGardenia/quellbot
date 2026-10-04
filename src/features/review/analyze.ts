@@ -7,10 +7,8 @@
 import type { EngineCred, EngineRun } from '../../ports/index.ts';
 import { fence } from '../../prompts/fence.ts';
 import { renderPrompt } from '../../prompts/index.ts';
-import { logger } from '../../shared/log.ts';
+import { askForJson } from '../shared/model-json.ts';
 import { prTextSections } from '../shared/pr-text.ts';
-
-const log = logger('review');
 
 export interface Finding {
   file: string;
@@ -202,34 +200,17 @@ export async function reviewDiff(
 
 /** One review pass over an already-assembled prompt. Returns null on failure. */
 async function reviewOnePass(cred: EngineCred, model: string, userContent: string, run: EngineRun): Promise<ReviewResult | null> {
-  let res = await run(cred, model, SYSTEM_REVIEWER, userContent);
-  if (!res) return null;
-  let json = extractJson(res.text);
-  if (!json) {
-    // The model occasionally answers in prose instead of the JSON object. Re-ask
-    // once, strictly for JSON, before giving up. This is the difference between a
-    // posted review and a "could not reach the model" comment on such a run.
-    log.warn(`no parseable JSON (len=${res.text.length}), retrying strict: ${res.text.slice(0, 120)}`);
-    const strict = `${userContent}\n\nIMPORTANT: Respond with ONLY the JSON object described in the system prompt. No prose, no preamble, no code fences. Your entire reply must start with { and end with }.`;
-    res = await run(cred, model, SYSTEM_REVIEWER, strict);
-    if (!res) return null;
-    json = extractJson(res.text);
-    if (!json) {
-      log.error(`still no parseable JSON after retry (len=${res.text.length}): ${res.text.slice(0, 160)}`);
-      return null;
-    }
-  }
-  let parsed: ReviewResult;
-  try {
-    parsed = JSON.parse(json) as ReviewResult;
-  } catch (e) {
-    log.error(`JSON.parse failed: ${(e as Error).message}`);
-    return null;
-  }
-  if (typeof parsed.summary !== 'string' || !Array.isArray(parsed.findings)) {
-    log.error('response missing summary/findings');
-    return null;
-  }
+  const answer = await askForJson(
+    run,
+    cred,
+    model,
+    SYSTEM_REVIEWER,
+    userContent,
+    (v) => (typeof v['summary'] === 'string' && Array.isArray(v['findings']) ? (v as unknown as ReviewResult) : null),
+    'review',
+  );
+  if (!answer) return null;
+  const parsed = answer.value;
   parsed.findings = parsed.findings
     .slice(0, 20)
     .filter((f) => f && typeof f.file === 'string' && typeof f.note === 'string')
@@ -239,8 +220,8 @@ async function reviewOnePass(cred: EngineCred, model: string, userContent: strin
         .filter((w) => w && typeof w.file === 'string' && typeof w.change === 'string')
         .map((w) => ({ file: w.file, change: w.change }))
     : [];
-  if (res.usage) parsed.usage = res.usage;
-  if (typeof res.costUsd === 'number') parsed.costUsd = res.costUsd;
+  if (answer.usage) parsed.usage = answer.usage;
+  if (answer.costUsd !== undefined) parsed.costUsd = answer.costUsd;
   return parsed;
 }
 
@@ -326,29 +307,6 @@ async function synthesizeSummary(
   return `Reviewed this large PR in ${summaries.length} parts.${note}\n\n${summaries.map((s, i) => `- Part ${i + 1}: ${s}`).join('\n')}`;
 }
 
-/** Pull the first balanced JSON object out of the model's text. */
-function extractJson(text: string): string | null {
-  const start = text.indexOf('{');
-  if (start < 0) return null;
-  let depth = 0,
-    inStr = false,
-    esc = false;
-  for (let i = start; i < text.length; i++) {
-    const c = text[i]!;
-    if (inStr) {
-      if (esc) esc = false;
-      else if (c === '\\') esc = true;
-      else if (c === '"') inStr = false;
-    } else if (c === '"') inStr = true;
-    else if (c === '{') depth++;
-    else if (c === '}') {
-      depth--;
-      if (depth === 0) return text.slice(start, i + 1);
-    }
-  }
-  return null;
-}
-
 export interface OpenThread {
   id: string; // opaque GraphQL thread id (never shown to the model)
   file: string;
@@ -373,19 +331,19 @@ export async function decideResolvedThreads(
   if (!ctx.threads.length) return [];
   const list = ctx.threads.map((t, i) => `[${i + 1}] ${t.file}${t.line ? `:${t.line}` : ''} - ${t.note}`).join('\n');
   const userContent = `Your earlier review comments:\n${fence('review_comments', list)}\n\nCURRENT unified diff:\n${fence('diff', ctx.diff.slice(0, 110000))}`;
-  const res = await run(cred, model, SYSTEM_RESOLVE, userContent);
-  if (!res) return [];
-  const json = extractJson(res.text);
-  if (!json) return [];
-  try {
-    const parsed = JSON.parse(json) as { resolve?: unknown };
-    if (!Array.isArray(parsed.resolve)) return [];
-    const ids: string[] = [];
-    for (const n of parsed.resolve) {
-      if (Number.isInteger(n) && (n as number) >= 1 && (n as number) <= ctx.threads.length) ids.push(ctx.threads[(n as number) - 1]!.id);
-    }
-    return ids;
-  } catch {
-    return [];
+  const answer = await askForJson(
+    run,
+    cred,
+    model,
+    SYSTEM_RESOLVE,
+    userContent,
+    (v) => (Array.isArray(v['resolve']) ? (v['resolve'] as unknown[]) : null),
+    'resolve-threads',
+  );
+  if (!answer) return [];
+  const ids: string[] = [];
+  for (const n of answer.value) {
+    if (Number.isInteger(n) && (n as number) >= 1 && (n as number) <= ctx.threads.length) ids.push(ctx.threads[(n as number) - 1]!.id);
   }
+  return ids;
 }

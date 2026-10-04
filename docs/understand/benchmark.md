@@ -110,7 +110,7 @@ Three patterns stand out in the findings themselves.
 Two more observations:
 
 - **Repository-level issues are mostly out of reach.** Only 1 of the 16 comments that need the wider repository was found by Opus 4.6, and 3 by Sonnet 5. quellbot's reviewer sees only the diff and, for small PRs, the changed files, so it cannot see a caller in another file.
-- **One review failed outright.** On n8n-io/n8n #15057 (Opus 4.6) the model returned JSON with a raw control character inside a string, `JSON.parse` rejected it, and the review returned nothing. quellbot retries once when the reply has no JSON at all, but not when the JSON is malformed. In production this PR would have received a "could not reach the model" comment. All 12 of that PR's ground-truth comments count as missed in the Opus run; the Sonnet 5 review of the same PR succeeded.
+- **One review failed outright.** On n8n-io/n8n #15057 (Opus 4.6) the model returned JSON with a raw control character inside a string, `JSON.parse` rejected it, and the review returned nothing. At the time, quellbot retried only when the reply had no JSON at all, not when the JSON was malformed, so in production this PR would have received a "could not reach the model" comment. The reviewer now repairs such replies (raw control characters in strings, trailing commas, code fences) and re-asks once, strictly, when a reply still cannot be used. All 12 of that PR's ground-truth comments count as missed in the Opus run; the Sonnet 5 review of the same PR succeeded.
 
 ## Reproduce it
 

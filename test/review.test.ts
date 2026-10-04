@@ -201,3 +201,42 @@ test('reviewDiff: gives up after one failed retry (still prose)', async () => {
   assert.equal(calls, 2); // original + one retry, then stop
   assert.equal(r, null);
 });
+
+test('reviewDiff: a reply with raw newlines and tabs inside strings is repaired, not lost', async () => {
+  // The reply that used to end in "could not reach the model": JSON.parse
+  // rejects the raw control characters in the note and the suggestion.
+  let calls = 0;
+  const fakeRun = async () => {
+    calls++;
+    return {
+      text: '{"summary":"One warning.","walkthrough":[],"findings":[{"file":"a.ts","line":10,"endLine":11,"severity":"warning","note":"Timer leaks.\nClear it.","suggestion":"if (t) {\n\tclearTimeout(t);\n}"}]}',
+    };
+  };
+  const r = await reviewDiff(
+    { kind: 'anthropic_api_key', secret: 'x' },
+    'm',
+    { title: 't', body: 'b', diff: '--- a.ts ---\n@@\n+bad' },
+    fakeRun as never,
+  );
+  assert.equal(calls, 1); // repaired in place, no retry needed
+  assert.ok(r);
+  assert.equal(r!.findings[0]!.note, 'Timer leaks.\nClear it.');
+  assert.equal(r!.findings[0]!.suggestion, 'if (t) {\n\tclearTimeout(t);\n}');
+});
+
+test('reviewDiff: JSON broken beyond repair gets the strict retry', async () => {
+  let calls = 0;
+  const fakeRun = async () => {
+    calls++;
+    if (calls === 1) return { text: '{"summary": "Blocker", "findings": [{"file": a.ts}]}' }; // unquoted value
+    return { text: '{"summary":"Blocker.","findings":[]}' };
+  };
+  const r = await reviewDiff(
+    { kind: 'anthropic_api_key', secret: 'x' },
+    'm',
+    { title: 't', body: 'b', diff: '--- a.ts ---\n@@\n+bad' },
+    fakeRun as never,
+  );
+  assert.equal(calls, 2);
+  assert.equal(r?.summary, 'Blocker.');
+});

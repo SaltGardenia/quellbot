@@ -54,6 +54,22 @@ test('decideResolvedThreads: malformed JSON fails closed to []', async () => {
   assert.deepEqual(ids, []);
 });
 
+test('decideResolvedThreads: a reply with a trailing comma is repaired', async () => {
+  const { run, calls } = stubRun(() => ({ text: '{"resolve": [2,],}' }));
+  const ids = await decideResolvedThreads(CRED, MODEL, { diff: 'd', threads: threads(2) }, run);
+  assert.deepEqual(ids, ['id2']);
+  assert.equal(calls.length, 1);
+});
+
+test('decideResolvedThreads: an unusable reply is re-asked once, strictly, before failing closed', async () => {
+  const { run, calls } = stubRun((_s, user) => ({
+    text: user.includes('ONLY the JSON object') ? '{"resolve":[1]}' : 'I would resolve the first one.',
+  }));
+  const ids = await decideResolvedThreads(CRED, MODEL, { diff: 'd', threads: threads(2) }, run);
+  assert.deepEqual(ids, ['id1']);
+  assert.equal(calls.length, 2);
+});
+
 test('decideResolvedThreads: no threads returns [] without calling the model', async () => {
   const { run, calls } = stubRun(() => ({ text: JSON.stringify({ resolve: [1] }) }));
   const ids = await decideResolvedThreads(CRED, MODEL, { diff: 'd', threads: [] }, run);
