@@ -1,5 +1,5 @@
 /**
- * The runner callbacks. An ephemeral runner machine fetches its prompt, posts
+ * The runner callbacks. An ephemeral runner machine fetches its task, posts
  * back the result (or, for a fix, the files it changed), and returns a rotated
  * ChatGPT sign-in when its run refreshed one. Auth is the per-task or per-slot token in the query string
  * (unguessable, checked in constant time); there is no session or cookie, and
@@ -33,7 +33,7 @@ export function runnerCallbackRoutes(deps: RunnerCallbackDeps): Route[] {
   const logError = (m: string, err: unknown) => logger('runner-callback').error(m, { err });
   return [
     {
-      // The machine fetches its prompt.
+      // The machine fetches its task: a prompt run's prompts, or a fix run's build prompt.
       matches: (req, { path }) => req.method === 'GET' && path.startsWith(TASK),
       handle(req, res, { path, url }) {
         if (deps.rateLimited(req, res, 'runner')) return;

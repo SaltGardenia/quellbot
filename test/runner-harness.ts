@@ -49,11 +49,15 @@ export function answering(text: string, costUsd?: number): SandboxScript {
 }
 
 /**
- * A sandbox the way entrypoint.sh behaves in fix mode: post the changed files
- * (or `{ outcome: 'no_fix' }`) to its RESULT_URL. It never pushes anything.
+ * A sandbox the way entrypoint.sh behaves in fix mode: fetch its task (the
+ * build prompt), then post the changed files (or `{ outcome: 'no_fix' }`) to
+ * its RESULT_URL. It never pushes anything. `seen` gets the fetched task.
  */
-export function handingBack(upload: unknown): SandboxScript {
+export function handingBack(upload: unknown, seen?: (task: Record<string, unknown>) => void): SandboxScript {
   return async (spec) => {
+    const task = await fetch(spec.env['TASK_URL']!);
+    if (!task.ok) throw new Error(`task fetch ${task.status}`);
+    seen?.((await task.json()) as Record<string, unknown>);
     const res = await fetch(spec.env['RESULT_URL']!, { method: 'POST', body: JSON.stringify(upload) });
     if (!res.ok) throw new Error(`fix upload ${res.status}`);
   };

@@ -152,7 +152,7 @@ sequenceDiagram
   S->>D: pull the sandbox image (only if missing)
   S->>D: create a container (env, limits, runner network)
   S->>D: attach to its output, then start it
-  C->>S: fetch the task (plans, reviews, replies, CI triage)
+  C->>S: fetch the task (its prompt)
   C->>C: run Claude Code or Codex with your credential
   C->>S: post the answer (or, for a build, the files it changed)
   S->>D: remove the container
@@ -160,8 +160,8 @@ sequenceDiagram
 
 1. The server talks to the Docker Engine API over its socket (`/var/run/docker.sock` unless `DOCKER_HOST` says otherwise).
 2. It pulls the sandbox image the first time it is missing, and creates the runner network the first time it is missing.
-3. It creates one container with the run's inputs in its environment, attaches to its output, and starts it.
-4. The container clones the repository if the run needs the code, runs the model CLI with your credential, and reports back: a prompt run posts its answer to the server, a build posts the files it changed. The container's clone token is read-only, so it cannot push; the server runs the files through the policy gate and only then writes them to a branch.
+3. It creates one container with your credential and the run's callback URLs in its environment, attaches to its output, and starts it.
+4. The container fetches its prompt from the server, clones the repository if the run needs the code, runs the model CLI with your credential, and reports back: a prompt run posts its answer to the server, a build posts the files it changed. The container's clone token is read-only, so it cannot push; the server runs the files through the policy gate and only then writes them to a branch.
 5. The container is removed when it exits, and killed and removed if it reaches its time limit first.
 
 ### Security: read this before you choose it

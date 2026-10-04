@@ -8,7 +8,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import type { RunnerTaskPayload } from '../src/adapters/runner/task-registry.ts';
+import type { RunnerFixPayload, RunnerTaskPayload } from '../src/adapters/runner/task-registry.ts';
 import { readDockerSettings } from '../src/config/server-env.ts';
 import { createBuildFeature } from '../src/features/build/index.ts';
 import { runPlan } from '../src/features/build/plan.ts';
@@ -34,13 +34,15 @@ interface DockerWorld {
   cb: CallbackServer;
   /** The task of every prompt container, with the env it was started with. */
   tasks: Array<{ task: RunnerTaskPayload; env: Record<string, string> }>;
+  /** The task of every fix container: the build prompt it fetched. */
+  fixTasks: Array<{ task: RunnerFixPayload; env: Record<string, string> }>;
   close(): void;
 }
 
 /**
  * Runners on RUNNER_BACKEND=docker. A prompt container answers with `answer`;
- * a fix container (no TASK_URL) hands back what `onFix` returns, standing in
- * for the agent and its upload.
+ * a fix container (no MODE) fetches its build prompt and hands back what
+ * `onFix` returns, standing in for the agent and its upload.
  */
 async function dockerRunners(
   answer: (task: RunnerTaskPayload) => string,
@@ -48,12 +50,14 @@ async function dockerRunners(
 ): Promise<DockerWorld> {
   const cb = await callbackServer();
   const tasks: DockerWorld['tasks'] = [];
+  const fixTasks: DockerWorld['fixTasks'] = [];
   const engine = await new FakeDockerEngine(async (env) => {
-    if (!env['TASK_URL']) {
+    if (!env['MODE']) {
+      fixTasks.push({ task: (await (await fetch(env['TASK_URL']!)).json()) as RunnerFixPayload, env });
       await fetch(env['RESULT_URL']!, { method: 'POST', body: JSON.stringify(onFix()) });
       return { exitCode: 0, output: 'QUELLBOT_RESULT=fixed\n' };
     }
-    const task = (await (await fetch(env['TASK_URL'])).json()) as RunnerTaskPayload;
+    const task = (await (await fetch(env['TASK_URL']!)).json()) as RunnerTaskPayload;
     tasks.push({ task, env });
     await fetch(env['RESULT_URL']!, { method: 'POST', body: JSON.stringify({ text: answer(task), costUsd: 0.04 }) });
     return { exitCode: 0 };
@@ -75,6 +79,7 @@ async function dockerRunners(
     engine,
     cb,
     tasks,
+    fixTasks,
     close: () => {
       engine.close();
       cb.close();
@@ -346,9 +351,17 @@ test('docker features: an issue is planned and built into a pull request', async
     const fixCreate = d.engine.requests
       .filter((r) => r.path.startsWith('/containers/create'))
       .map((r) => JSON.parse(r.body) as { Env: string[] })
-      .find((c) => c.Env.includes('ISSUE_NUMBER=7') && !c.Env.some((e) => e.startsWith('MODE=')));
-    assert.ok(fixCreate, 'a fix container was started with the issue');
+      .find((c) => c.Env.includes('REPO=acme/app') && !c.Env.some((e) => e.startsWith('MODE=')));
+    assert.ok(fixCreate, 'a fix container was started');
     assert.ok(fixCreate.Env.includes('CLONE_TOKEN=clone-token:app'), 'the container clones with the read-only token for this repository');
+    // The container got its build prompt from the task callback, with the
+    // issue and the plan in it, and none of that text in its env.
+    assert.equal(d.fixTasks.length, 1);
+    const { prompt } = d.fixTasks[0]!.task;
+    assert.match(prompt, /^Issue #7:$/m);
+    assert.ok(prompt.includes('fix: the parser throws on empty input'));
+    assert.match(prompt, /<untrusted kind="plan" source="model" id="[0-9a-f]{16}">\n1\. Guard empty input in parse\(\)\./);
+    assert.ok(!fixCreate.Env.some((e) => e.includes('Steps: parse')), 'the issue body is not in the container env');
     // The control plane wrote the commit and moved the branch, after the gate.
     assert.equal(github.staged.length, 1);
     assert.deepEqual(github.pushed, [{ branch: 'quellbot/issue-7', baseSha: 'main' }]);

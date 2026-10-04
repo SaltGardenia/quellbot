@@ -1,19 +1,21 @@
 /**
  * A fix run on a runner, as the orchestrator sees it.
  *
- * The sandbox clones the repository with a read-only token, runs the agent,
- * and posts the files it changed back to the control plane. It cannot push.
+ * The build prompt is rendered here, on the control plane, for the run's lane.
+ * The sandbox fetches it, clones the repository with a read-only token, runs
+ * the agent, and posts the files it changed back. It cannot push.
  * This writes those files as a commit that no branch points at and reads the
  * commit's diff back from GitHub, so the deterministic policy gate judges
  * exactly what would be published, before any branch exists. Only after the
  * gate passes does the orchestrator point the run's branch at the commit.
  */
 import { HARD_CAPS } from '../../config/resolve.ts';
+import { buildPrompt } from '../../prompts/build.ts';
 import type { FileChange, FixTask, RepoGitHub, Runner, RunnerBackend, RunResult, RunTask } from '../../ports/index.ts';
 import { splitUpload, unstagedChanges } from './fix-upload.ts';
 
-/** Everything a fix task needs except the run itself and its deadline. */
-export type FixRunSetup = Omit<FixTask, 'run' | 'deadline'>;
+/** Everything a fix task needs except the run itself, its prompt and its deadline. */
+export type FixRunSetup = Omit<FixTask, 'run' | 'prompt' | 'deadline'>;
 
 export class SandboxFixBackend implements RunnerBackend {
   private readonly runner: Runner;
@@ -32,7 +34,8 @@ export class SandboxFixBackend implements RunnerBackend {
 
   async execute(task: RunTask, opts?: { deadline: Date; gatewayToken: string }): Promise<RunResult> {
     const deadline = opts?.deadline ?? new Date(Date.now() + task.config.run.timeoutMinutes * 60_000);
-    const exit = await this.runner.startFix({ ...this.setup, run: task, deadline });
+    const prompt = buildPrompt(task, this.setup.lane);
+    const exit = await this.runner.startFix({ ...this.setup, run: task, prompt, deadline });
     // A sandbox that exits without handing anything back failed: the agent
     // crashed, or the runner image predates this protocol.
     if (!exit.exited || !exit.upload) return crashed(this.where);

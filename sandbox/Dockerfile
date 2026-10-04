@@ -42,9 +42,10 @@ RUN useradd -m runner
 COPY entrypoint.sh /usr/local/bin/quellbot-entrypoint
 RUN chmod +x /usr/local/bin/quellbot-entrypoint
 
-# quellbot's house methodology, vendored in the repo: a fix-discipline skill
-# and a verifier subagent. Nothing is fetched from a plugin marketplace, at
-# build time or at run time.
+# The working method itself is in the build prompt (prompts/build.md), which
+# the control plane renders and both lanes read. The claude lane also gets a
+# verifier subagent, vendored in the repo, for the method's last step. Nothing
+# is fetched from a plugin marketplace, at build time or at run time.
 COPY --chown=runner:runner claude-home/ /home/runner/.claude/
 
 USER runner

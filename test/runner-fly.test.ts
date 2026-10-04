@@ -138,6 +138,7 @@ test('fly: a fix run creates an auto-destroy machine sized for the run, waits, t
         lane: 'claude',
         cred: CRED,
         cloneToken: 'ghs_clone',
+        prompt: 'the build prompt',
         deadline: new Date(Date.now() + 5_000),
         run: {
           runId: 'r1',

@@ -341,20 +341,7 @@ class FrameReader {
 }
 
 /** Env vars whose values are run inputs, not secrets. Everything else is redacted from logs. */
-const NOT_SECRET = new Set([
-  'MODE',
-  'LANE',
-  'MODEL',
-  'EFFORT',
-  'REPO',
-  'BASE_BRANCH',
-  'ISSUE_NUMBER',
-  'ISSUE_TITLE',
-  'ISSUE_BODY',
-  'GUIDANCE',
-  'PLAN',
-  'CODEX_AUTH_KIND',
-]);
+const NOT_SECRET = new Set(['MODE', 'LANE', 'REPO', 'BASE_BRANCH', 'CODEX_AUTH_KIND']);
 
 /**
  * A redactor for one container's output: the usual secret shapes, any

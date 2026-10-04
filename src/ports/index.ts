@@ -696,11 +696,12 @@ export interface RunnerBackend {
 //
 // Every place agent work can run (a Fly Machine, a Docker container) speaks
 // the same protocol, defined once in `adapters/runner/sandbox-runner.ts`:
-// the control plane starts a sandbox from the sandbox image with the task
-// inputs in its environment; a prompt run fetches its prompt from TASK_URL and
-// posts its answer to RESULT_URL, both gated by a short-lived per-run token; a
-// fix run posts the files it changed to its RESULT_URL, and the control plane
-// gates them before anything is written to a branch; a codex run on a ChatGPT sign-in returns its rotated chain to
+// the control plane starts a sandbox from the sandbox image with the
+// credential and the callback URLs in its environment; every run fetches its
+// prompt from TASK_URL, gated by a short-lived per-run token; a prompt run
+// posts its answer to RESULT_URL; a fix run posts the files it changed to its
+// RESULT_URL, and the control plane gates them before anything is written to a
+// branch; a codex run on a ChatGPT sign-in returns its rotated chain to
 // CODEX_WRITEBACK_URL. The only thing a backend decides is how a sandbox
 // starts, stops and is cleaned up.
 
@@ -763,6 +764,8 @@ export interface RunnerModelAuth {
 export interface FixTask extends RunnerModelAuth {
   accountLogin: string;
   run: RunTask;
+  /** The rendered build prompt (`prompts/build.md`), fetched by the sandbox from TASK_URL. */
+  prompt: string;
   /** The read-only token the sandbox clones with. It cannot push. */
   cloneToken: string;
   /** Per-repository environment from the console. Never overrides a run input. */

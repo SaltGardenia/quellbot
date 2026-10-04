@@ -8,7 +8,7 @@ Every instruction quellbot sends to a model is a Markdown file in `prompts/`, on
 
 The code renders a file with `renderPrompt('<name>', { ...variables })` from `src/prompts/index.ts`. Never write a prompt inline in code. The untrusted material a prompt works on (the diff, the issue, the CI logs) is assembled by the code into the user message, not written into the prompt file.
 
-`build.md` is the one exception for now: the sandbox still builds the build prompt in `sandbox/entrypoint.sh`, and a test keeps the two copies identical until the control plane renders it. If you change `build.md` or the security partial, update the bash copy too.
+`build.md` is rendered the same way, by `buildPrompt()` in `src/prompts/build.ts`, and sent to the sandbox over the task callback. The sandbox script holds no prompt text, so a change to `build.md` needs no change to `sandbox/entrypoint.sh`. The build prompt is also the working method for both lanes: keep the method there rather than in a lane-specific file such as a Claude skill.
 
 ## The file format
 

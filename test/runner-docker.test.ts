@@ -78,6 +78,7 @@ function fix(over: Partial<FixTask> = {}): FixTask {
     lane: 'claude',
     cred: { kind: 'claude_oauth_token', secret: OAUTH },
     run: runTask(),
+    prompt: 'the build prompt',
     cloneToken: CLONE,
     deadline: new Date(Date.now() + 5_000),
     ...over,

@@ -63,6 +63,7 @@ function fix(over: Partial<FixTask> = {}): FixTask {
     lane: 'claude',
     cred: CLAUDE,
     run: runTask(),
+    prompt: 'the rendered build prompt',
     cloneToken: 'ghs_clone',
     deadline: new Date(Date.now() + 5_000),
     ...over,
@@ -143,6 +144,7 @@ test('protocol: a repository env var cannot replace a run input', async () => {
     assert.equal(p!.env['NODE_ENV'], 'test', 'other repository variables still reach the run');
     assert.equal(f!.env['CLONE_TOKEN'], 'ghs_clone');
     assert.equal(f!.env['REPO'], 'acme/app');
+    assert.ok(f!.env['TASK_URL']!.startsWith(`${cb.base}/runner/task/`));
     assert.ok(f!.env['RESULT_URL']!.startsWith(`${cb.base}/runner/fix/`));
     assert.equal(f!.env['CLAUDE_CODE_OAUTH_TOKEN'], CLAUDE.secret);
   } finally {
@@ -233,11 +235,13 @@ test('protocol: a codex run on a ChatGPT sign-in returns its rotated chain to th
 test('protocol: an API-key codex fix gets its effort but no writeback slot', async () => {
   const cb = await callbackServer();
   try {
-    const backend = new ScriptedSandboxBackend();
+    const tasks: Array<Record<string, unknown>> = [];
+    const backend = new ScriptedSandboxBackend(handingBack({ outcome: 'no_fix' }, (t) => tasks.push(t)));
     await runner(cb, backend).startFix(fix({ lane: 'codex', cred: { kind: 'openai_api_key', secret: 'sk-openai' }, effort: 'medium' }));
     const env = backend.specs[0]!.env;
     assert.equal(env['CODEX_AUTH_SECRET'], 'sk-openai');
-    assert.equal(env['EFFORT'], 'medium');
+    assert.equal(tasks[0]?.['lane'], 'codex');
+    assert.equal(tasks[0]?.['effort'], 'medium');
     assert.equal(env['CODEX_WRITEBACK_URL'], undefined);
     assert.equal(env['CLAUDE_CODE_OAUTH_TOKEN'], undefined);
   } finally {
@@ -245,10 +249,13 @@ test('protocol: an API-key codex fix gets its effort but no writeback slot', asy
   }
 });
 
-test('protocol: a fix run starts with the issue, waits for the sandbox, then removes it', async () => {
+test('protocol: a fix run fetches its build prompt, waits for the sandbox, then removes it', async () => {
   const cb = await callbackServer();
   try {
-    const backend = new ScriptedSandboxBackend(handingBack({ outcome: 'fixed', files: [uploaded('src/parse.ts', 'guarded\n')] }));
+    const tasks: Array<Record<string, unknown>> = [];
+    const backend = new ScriptedSandboxBackend(
+      handingBack({ outcome: 'fixed', files: [uploaded('src/parse.ts', 'guarded\n')] }, (t) => tasks.push(t)),
+    );
     const task = fix();
     const exit = await runner(cb, backend).startFix(task);
     assert.ok(exit.exited && exit.upload?.outcome === 'fixed');
@@ -256,32 +263,57 @@ test('protocol: a fix run starts with the issue, waits for the sandbox, then rem
       exit.upload.files.map((f) => ({ path: f.path, text: 'content' in f ? f.content.toString() : null })),
       [{ path: 'src/parse.ts', text: 'guarded\n' }],
     );
+    assert.deepEqual(tasks, [{ lane: 'claude', model: 'claude-sonnet-5', prompt: 'the rendered build prompt' }]);
     const spec = backend.specs[0]!;
+    assert.ok(spec.env['TASK_URL']!.startsWith(`${cb.base}/runner/task/`));
     assert.ok(spec.env['RESULT_URL']!.startsWith(`${cb.base}/runner/fix/`));
     assert.equal(spec.env['RESULT_BRANCH'], undefined, 'the sandbox is not told of any branch to push to');
-    assert.deepEqual(
-      {
-        REPO: spec.env['REPO'],
-        BASE_BRANCH: spec.env['BASE_BRANCH'],
-        ISSUE_NUMBER: spec.env['ISSUE_NUMBER'],
-        GUIDANCE: spec.env['GUIDANCE'],
-        PLAN: spec.env['PLAN'],
-        MODEL: spec.env['MODEL'],
-      },
-      {
-        REPO: 'acme/app',
-        BASE_BRANCH: 'main',
-        ISSUE_NUMBER: '7',
-        GUIDANCE: 'keep it small',
-        PLAN: '1. guard',
-        MODEL: 'claude-sonnet-5',
-      },
-    );
+    assert.deepEqual({ REPO: spec.env['REPO'], BASE_BRANCH: spec.env['BASE_BRANCH'] }, { REPO: 'acme/app', BASE_BRANCH: 'main' });
+    // The issue, the plan and the guidance travel only in the task.
+    for (const name of ['ISSUE_NUMBER', 'ISSUE_TITLE', 'ISSUE_BODY', 'GUIDANCE', 'PLAN', 'MODEL'])
+      assert.equal(spec.env[name], undefined, `${name} is not in the sandbox env`);
+    assert.ok(!Object.values(spec.env).some((v) => v.includes('Steps')), 'the issue body is nowhere in the env');
     assert.equal(spec.env['MODE'], undefined, 'fix is the image default mode');
     assert.ok(spec.timeoutMs > 0 && spec.timeoutMs <= 5_000, 'the sandbox gets the run deadline as its wall clock');
     assert.equal(spec.label, 'acme/app#7');
     assert.deepEqual(backend.destroyed, ['sandbox-1']);
     assert.equal(cb.runnerTasks.size, 0, 'the result slot is closed with the run');
+    const taskUrl = spec.env['TASK_URL']!;
+    assert.equal((await fetch(taskUrl)).status, 404, 'the task stops answering once the run ends');
+  } finally {
+    cb.close();
+  }
+});
+
+test('protocol: a fix backend renders the build prompt for its lane and hands it to the sandbox', async () => {
+  const cb = await callbackServer();
+  try {
+    const prompts: string[] = [];
+    const backend = new ScriptedSandboxBackend(handingBack({ outcome: 'no_fix' }, (t) => prompts.push(String(t['prompt']))));
+    for (const lane of ['claude', 'codex'] as const) {
+      const fb = new SandboxFixBackend(
+        runner(cb, backend),
+        {
+          accountLogin: 'acme',
+          lane,
+          cred: lane === 'claude' ? CLAUDE : { kind: 'openai_api_key', secret: 'sk-openai' },
+          cloneToken: 'ghs_clone',
+        },
+        stagingGitHub(),
+        backend.description,
+      );
+      assert.equal((await fb.execute(runTask(), DEADLINE())).outcome, 'no_fix');
+    }
+    const [claude, codex] = prompts;
+    for (const p of [claude!, codex!]) {
+      assert.match(p, /^Issue #7:$/m);
+      assert.match(p, /<untrusted kind="issue_title" source="github" id="[0-9a-f]{16}">\nfix: crash\n/);
+      assert.match(p, /<untrusted kind="issue_body" source="github" id="[0-9a-f]{16}">\nSteps\n/);
+      assert.match(p, /<untrusted kind="plan" source="model" id="[0-9a-f]{16}">\n1\. guard\n/);
+      assert.match(p, /^Maintainer instruction \(from a comment by a user with write access; applies to this task only\): keep it small$/m);
+    }
+    assert.match(claude!, /'verifier' subagent/);
+    assert.doesNotMatch(codex!, /'verifier' subagent/);
   } finally {
     cb.close();
   }

@@ -19,7 +19,7 @@ user message, fencing every piece of it (see "Untrusted text" below).
 | `issue-labels.md` | Labelling a new issue from the fixed taxonomy | `src/features/issue-labels/labels.ts` |
 | `plan.md` | Writing an implementation plan for an issue | `src/features/build/plan.ts` |
 | `release-notes.md` | Drafting release notes for a published release | `src/features/release-notes/index.ts` |
-| `build.md` | Fixing or building an issue inside the sandbox | see below |
+| `build.md` | Fixing or building an issue inside the sandbox, on either lane | `src/prompts/build.ts` |
 | `_partials/` | Shared blocks included by the prompts above | |
 
 The partials:
@@ -34,12 +34,11 @@ The partials:
   that is parsed as JSON, or posted as a comment.
 - `writing-style.md`: the house writing style (no em dashes).
 
-`build.md` is the text the sandbox entrypoint (`sandbox/entrypoint.sh`) sends
-today. The sandbox still builds that prompt in bash, so `build.md` mirrors it
-word for word, including the rendered security clause (with its double quotes
-escaped for bash), and a test fails if the two drift apart. Once the control
-plane renders the build prompt and ships it to the runner, the bash copy goes
-away.
+`build.md` is rendered on the control plane like the others and sent to the
+fix sandbox over the task callback (`TASK_URL`), so `sandbox/entrypoint.sh`
+holds no prompt text. It is also the working method for both lanes, so keep
+the method there and not in a lane-specific file: the only lane difference is
+the verification step, which `src/prompts/build.ts` fills in.
 
 ## Untrusted text
 
@@ -133,9 +132,6 @@ is a follow-up.
    This refuses to overwrite a snapshot whose version did not move.
 4. Review the snapshot diff under `test/fixtures/prompts/` as part of the pull
    request: it shows exactly what the model will now read.
-5. If you changed `build.md` or a partial it includes (such as `security.md`),
-   change the prompt in `sandbox/entrypoint.sh` to match, or the equivalence
-   test fails. Inside that bash string, escape `"` as `\"`.
 
 To add a prompt, create the file, add its name to `PROMPT_NAMES` in
 `src/prompts/index.ts` and sample variables to the prompt tests, then render

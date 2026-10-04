@@ -1,4 +1,3 @@
-// biome-ignore-all lint/suspicious/noTemplateCurlyInString: the build prompt is checked against sandbox/entrypoint.sh, whose ${VAR} are shell variables
 /**
  * The prompts directory and its loader.
  *
@@ -23,7 +22,9 @@ import {
   type PromptVars,
 } from '../src/prompts/index.ts';
 import { TRIAGE_LABELS, MAX_TRIAGE_LABELS } from '../src/features/issue-labels/labels.ts';
+import { buildPrompt } from '../src/prompts/build.ts';
 import { fence, maintainerInstruction, PRIOR_PLAN_LABEL } from '../src/prompts/fence.ts';
+import { auditFences } from './fence-audit.ts';
 
 // ---- the loader, on a throwaway prompts directory ----
 
@@ -151,7 +152,8 @@ const SAMPLE_VARS: Record<PromptName, PromptVars> = {
     issueText: `${fence('issue_title', 'Tokenizer throws on empty input', 'a1a1a1a1a1a1a1a1')}\n${fence('issue_body', 'Calling tokenize("") throws a RangeError.', 'b2b2b2b2b2b2b2b2')}`,
     planBlock: `${PRIOR_PLAN_LABEL}\n${fence('plan', '**Approach** - return an empty list for empty input.', 'c3c3c3c3c3c3c3c3')}`,
     guidanceBlock: maintainerInstruction('keep the public API unchanged.'),
-    verifyLine: "use the 'verifier' subagent to review your git diff, and address anything it flags.",
+    verifyLine:
+      "use the 'verifier' subagent to review your git diff for correctness, scope, security and tests, and address anything it flags.",
   },
 };
 
@@ -226,32 +228,51 @@ test('prompts: rendered prompts match their snapshots', () => {
   }
 });
 
-test('prompts: build.md is the prompt the sandbox entrypoint sends', () => {
-  // The sandbox still assembles the build prompt in bash. Until the control
-  // plane renders it, the two copies must say the same thing: render build.md
-  // with the entrypoint's own shell expansions as the values and compare.
-  // The bash copy is a double-quoted string, so the quotes in the security
-  // clause are escaped there; unescape before comparing.
-  const entrypoint = readFileSync(new URL('../sandbox/entrypoint.sh', import.meta.url), 'utf8');
-  const quoted = /^PROMPT="((?:[^"\\]|\\[\s\S])*)"$/m.exec(entrypoint)?.[1];
-  assert.ok(quoted, 'no PROMPT="..." block in sandbox/entrypoint.sh');
-  const heredoc = quoted.replace(/\\(["\\`])/g, '$1');
-  const rendered = renderPrompt('build', {
-    issueNumber: '${ISSUE_NUMBER}',
-    issueText: '${ISSUE_TEXT}',
-    planBlock: '${PLAN_BLOCK}',
-    guidanceBlock: '${GUIDANCE_BLOCK}',
-    verifyLine: '${VERIFY_LINE}',
-  });
-  assert.equal(rendered, heredoc);
-  // The labels the entrypoint puts around the plan and the guidance are the
-  // same words the TypeScript side uses.
-  assert.ok(
-    entrypoint.includes(`PLAN_BLOCK="${PRIOR_PLAN_LABEL}\n$(fence plan model "$PLAN")"`),
-    'the plan label in sandbox/entrypoint.sh drifted',
+test('prompts: the build prompt fences the issue and the plan, and carries the guidance as the one instruction', () => {
+  const prompt = buildPrompt(
+    { issue: { number: 7, title: 'Tokenizer', body: 'It throws.' }, plan: '1. guard', guidance: 'keep the public API' },
+    'claude',
   );
-  assert.ok(
-    entrypoint.includes(`GUIDANCE_BLOCK="\${GUIDANCE:+${maintainerInstruction('${GUIDANCE}')}}"`),
-    'the maintainer instruction label in sandbox/entrypoint.sh drifted',
+  assert.match(prompt, /^Issue #7:$/m);
+  assert.deepEqual(
+    auditFences(prompt).fences.map((f) => [f.kind, f.source, f.body]),
+    [
+      ['issue_title', 'github', 'Tokenizer'],
+      ['issue_body', 'github', 'It throws.'],
+      ['plan', 'model', '1. guard'],
+    ],
   );
+  assert.ok(prompt.includes(`${PRIOR_PLAN_LABEL}\n<untrusted kind="plan"`));
+  assert.ok(prompt.includes(maintainerInstruction('keep the public API')));
+});
+
+test('prompts: a build with no plan and no guidance leaves both out', () => {
+  const prompt = buildPrompt({ issue: { number: 7, title: 'Tokenizer', body: null }, plan: null, guidance: '  ' }, 'claude');
+  assert.ok(!prompt.includes(PRIOR_PLAN_LABEL));
+  assert.ok(!prompt.includes('Maintainer instruction ('));
+  assert.deepEqual(
+    auditFences(prompt).fences.map((f) => f.kind),
+    ['issue_title', 'issue_body'],
+  );
+});
+
+test('prompts: both lanes get the same build method; only the verification step differs', () => {
+  const input = { issue: { number: 7, title: 'Tokenizer', body: 'It throws.' }, plan: '1. guard', guidance: null };
+  const lines = (lane: 'claude' | 'codex'): string[] =>
+    buildPrompt(input, lane)
+      .split('\n')
+      .filter((l) => !l.includes('<untrusted') && !l.includes('</untrusted'));
+  const claude = lines('claude');
+  const codex = lines('codex');
+  const differing = claude.filter((l, i) => l !== codex[i]);
+  assert.equal(claude.length, codex.length);
+  assert.equal(differing.length, 1);
+  assert.match(differing[0]!, /^5\. Verify before finishing: use the 'verifier' subagent/);
+  const codexVerify = codex.find((l) => l.startsWith('5. '))!;
+  for (const check of ['correctness', 'scope', 'security', 'tests', 'conventions']) assert.ok(codexVerify.includes(check), check);
+  for (const step of ['1. Understand.', '2. Reproduce.', '3. Fix minimally.', '4. Test.'])
+    assert.ok(
+      codex.some((l) => l.startsWith(step)),
+      step,
+    );
 });

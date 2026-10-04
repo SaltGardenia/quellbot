@@ -152,7 +152,7 @@ test('handback: the entrypoint hands back every change against the base, its own
     writeFileSync(join(repo, 'img.bin'), Buffer.from([0, 1, 2, 255]));
     writeFileSync(join(repo, 'with space.txt'), 'spaced\n');
 
-    const slot = cb.runnerTasks.createFix(10_000);
+    const slot = cb.runnerTasks.createFix({ lane: 'claude', model: 'claude-sonnet-5', prompt: 'p' }, 10_000);
     // The sandbox keeps its upload under /work; here it goes to a scratch dir.
     assert.ok(handBack.includes('UPLOAD=/work/upload\n'));
     const script = handBack.replace('UPLOAD=/work/upload\n', `UPLOAD=${join(scratch, 'upload')}\n`);

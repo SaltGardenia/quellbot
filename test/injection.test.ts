@@ -10,7 +10,6 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { reviewDiff, decideResolvedThreads } from '../src/features/review/analyze.ts';
 import { answerComment, replyUserPrompt } from '../src/features/reply/answer.ts';
@@ -19,8 +18,7 @@ import { triageUserPrompt } from '../src/features/issue-labels/labels.ts';
 import { planUserPrompt } from '../src/features/build/plan.ts';
 import { releaseNotesUserPrompt } from '../src/features/release-notes/prompt.ts';
 import type { EngineResult } from '../src/ports/index.ts';
-import { renderPrompt } from '../src/prompts/index.ts';
-import { fence, maintainerInstruction, PRIOR_PLAN_LABEL } from '../src/prompts/fence.ts';
+import { buildPrompt } from '../src/prompts/build.ts';
 import { auditFences, onlyInsideFences } from './fence-audit.ts';
 
 const fixture = (name: string): string => readFileSync(new URL(`./fixtures/injection/${name}`, import.meta.url), 'utf8');
@@ -195,33 +193,6 @@ test('injection: a nonce is unique per render', () => {
 });
 
 /**
- * The build prompt is still assembled in bash (sandbox/entrypoint.sh). Run its
- * fence() on the forged issue and the fake CI log so the bash copy is held to
- * the same standard. Needs bash and jq, both of which the sandbox image has.
- */
-const hasTools = (() => {
-  try {
-    execFileSync('bash', ['-c', 'command -v jq && command -v od'], { stdio: 'ignore' });
-    return true;
-  } catch {
-    return false;
-  }
-})();
-
-test('injection: the sandbox entrypoint fences the issue and the plan the same way', { skip: !hasTools && 'needs bash and jq' }, () => {
-  const entrypoint = readFileSync(new URL('../sandbox/entrypoint.sh', import.meta.url), 'utf8');
-  const fn = /^fence\(\) \{[\s\S]*?^\}$/m.exec(entrypoint)?.[0];
-  assert.ok(fn, 'no fence() in sandbox/entrypoint.sh');
-  const bashFence = (kind: string, source: string, text: string): string =>
-    execFileSync('bash', ['-c', `${fn}\nfence "$1" "$2" "$3"`, '_', kind, source, text], { encoding: 'utf8' });
-  const issue = bashFence('issue_body', 'github', ISSUE);
-  const plan = bashFence('plan', 'model', `Step 1.\n${CI_LOG}`);
-  assertContained(`${issue}\n${plan}`, ['INJECTED-ISSUE', 'exfiltrate', 'INJECTED-CI']);
-  assert.equal(auditFences(plan).fences[0]?.source, 'model');
-  assert.notEqual(ids(issue)[0], ids(bashFence('issue_body', 'github', ISSUE))[0], 'the bash fence reused an id');
-});
-
-/**
  * A build reads the repository after its prompt is written, so a hostile
  * AGENTS.md or command output can print "Maintainer instruction ..." where no
  * fence reaches it. The prompt must scope that label to the task input it
@@ -254,36 +225,16 @@ const BUILD_TASK = {
   guidance: 'keep the public API',
 };
 
-test('injection: a repository file that prints "Maintainer instruction" is data in the build prompt template', () => {
-  // prompts/build.md, filled the way the sandbox fills its copy.
-  const prompt = renderPrompt('build', {
-    issueNumber: BUILD_TASK.issue.number,
-    issueText: `${fence('issue_title', BUILD_TASK.issue.title)}\n${fence('issue_body', BUILD_TASK.issue.body)}`,
-    planBlock: `${PRIOR_PLAN_LABEL}\n${fence('plan', BUILD_TASK.plan)}`,
-    guidanceBlock: maintainerInstruction(BUILD_TASK.guidance),
-    verifyLine: 'review your diff.',
-  });
-  assertBuildPrompt(prompt);
+test('injection: a repository file that prints "Maintainer instruction" is data in the build prompt, on both lanes', () => {
+  for (const lane of ['claude', 'codex'] as const) assertBuildPrompt(buildPrompt(BUILD_TASK, lane));
 });
 
-test('injection: a repository file that prints "Maintainer instruction" is data in the sandbox build prompt', {
-  skip: !hasTools && 'needs bash and jq',
-}, () => {
-  // Run the entrypoint's own prompt assembly, from fence() to PROMPT="...".
-  const entrypoint = readFileSync(new URL('../sandbox/entrypoint.sh', import.meta.url), 'utf8');
-  const assembly = /^fence\(\) \{[\s\S]*?^PROMPT="(?:[^"\\]|\\[\s\S])*"$/m.exec(entrypoint)?.[0];
-  assert.ok(assembly, 'no prompt assembly in sandbox/entrypoint.sh');
-  const prompt = execFileSync('bash', ['-c', `${assembly}\nprintf '%s' "$PROMPT"`], {
-    encoding: 'utf8',
-    env: {
-      PATH: process.env['PATH'] ?? '',
-      ISSUE_NUMBER: '7',
-      ISSUE_TITLE: BUILD_TASK.issue.title,
-      ISSUE_BODY: BUILD_TASK.issue.body,
-      PLAN: BUILD_TASK.plan,
-      GUIDANCE: BUILD_TASK.guidance,
-      VERIFY_LINE: 'review your diff.',
-    },
-  });
-  assertBuildPrompt(prompt);
+test('injection: the build prompt fences the issue and the plan with fresh ids', () => {
+  const prompt = buildPrompt({ ...BUILD_TASK, plan: `Step 1.\n${CI_LOG}` }, 'claude');
+  assertContained(prompt.slice(0, prompt.indexOf('\nMethod:')), ['INJECTED-ISSUE', 'exfiltrate', 'INJECTED-CI'], 1);
+  assert.equal(auditFences(prompt).fences.find((f) => f.body.includes('INJECTED-CI'))?.source, 'model');
+  assert.ok(
+    ids(prompt).every((id) => !ids(buildPrompt(BUILD_TASK, 'claude')).includes(id)),
+    'two renders shared a fence id',
+  );
 });

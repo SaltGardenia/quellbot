@@ -8,16 +8,19 @@
  * - the environment the sandbox image reads (see `sandbox/entrypoint.sh`),
  *   with the run inputs set after any per-repository env so a repository's
  *   configured variables can never replace them;
- * - the prompt task: registered here with a short-lived per-run token, fetched
- *   by the sandbox from TASK_URL, answered to RESULT_URL;
- * - the fix result: a slot with its own short-lived token, which the sandbox
- *   posts the files it changed to (it holds no token that could push them);
+ * - the task: registered here with a short-lived per-run token and fetched by
+ *   the sandbox from TASK_URL. A prompt run's task is its prompts, answered to
+ *   RESULT_URL; a fix run's is the rendered build prompt, so the sandbox
+ *   script carries no prompt text of its own;
+ * - the fix result: the same slot, which the sandbox posts the files it
+ *   changed to (it holds no token that could push them);
  * - the codex writeback slot, so a ChatGPT sign-in the run rotates comes back;
  * - watching the sandbox, so one that dies without answering fails fast, and
  *   removing it however the run ended.
  *
  * Secrets travel only in the sandbox env handed to the backend's create call;
- * the task payload a sandbox fetches carries no credential.
+ * the task payload a sandbox fetches carries no credential. Untrusted text
+ * (the issue, the plan) travels only in the task, never in the env.
  */
 import type {
   FixExit,
@@ -105,24 +108,26 @@ export class SandboxRunner implements Runner {
     const timeoutMs = Math.max(1_000, task.deadline.getTime() - Date.now());
     // The slot outlives the sandbox's own wall clock slightly, so a result
     // posted at the last moment still lands before the slot is closed.
-    const slot = this.opts.tasks.createFix(timeoutMs + PROMPT_ALLOWANCE_MS);
+    const slot = this.opts.tasks.createFix(
+      {
+        lane: task.lane,
+        model: run.model,
+        ...(task.lane === 'codex' && task.effort ? { effort: task.effort } : {}),
+        prompt: task.prompt,
+      },
+      timeoutMs + PROMPT_ALLOWANCE_MS,
+    );
     const env: Record<string, string> = {
       // Tenant-supplied env goes FIRST so the fixed run vars below always win:
       // a repo's configured env can never overwrite CLONE_TOKEN, REPO,
-      // BASE_BRANCH, RESULT_URL, the model token or the writeback URL.
+      // BASE_BRANCH, TASK_URL, RESULT_URL, the model token or the writeback URL.
       ...(task.extraEnv ?? {}),
       REPO: run.repoFullName,
       BASE_BRANCH: run.baseBranch,
+      TASK_URL: `${this.base}/runner/task/${slot.id}?token=${slot.token}`,
       RESULT_URL: `${this.base}/runner/fix/${slot.id}?token=${slot.token}`,
-      ISSUE_NUMBER: String(run.issue.number),
-      ISSUE_TITLE: run.issue.title,
-      ISSUE_BODY: run.issue.body ?? '',
-      GUIDANCE: run.guidance ?? '',
-      PLAN: run.plan ?? '',
-      MODEL: run.model,
       CLONE_TOKEN: task.cloneToken,
       ...modelAuthEnv(task),
-      ...(task.lane === 'codex' && task.effort ? { EFFORT: task.effort } : {}),
       ...this.writebackEnv(task.accountLogin, task),
     };
     // A start failure throws to the caller, which records the run as failed.

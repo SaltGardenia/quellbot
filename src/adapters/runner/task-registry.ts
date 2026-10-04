@@ -5,7 +5,8 @@
  * sandbox fetches the prompt from the task callback and posts the answer to
  * the result callback (see `http/routes/runner-callbacks.ts`); the credential
  * goes into the sandbox env, never over a callback. A fix run registers a
- * slot the same way, and its sandbox posts the files it changed to it.
+ * slot the same way: its sandbox fetches the build prompt from the same task
+ * callback and posts the files it changed to the slot.
  *
  * Why in memory is safe: the control plane runs as a single always-on
  * instance, so the sandbox's callback always reaches the instance that is
@@ -22,6 +23,14 @@ export interface RunnerTaskPayload {
   effort?: string;
   systemPrompt: string;
   userPrompt: string;
+}
+
+/** What a fix sandbox fetches: the rendered build prompt and the model to run it on. */
+export interface RunnerFixPayload {
+  lane: LaneId;
+  model: string;
+  effort?: string;
+  prompt: string;
 }
 
 export interface RunnerTaskResult {
@@ -85,7 +94,7 @@ class CallbackSlots<P, R> {
 /** In-memory registry of the prompt tasks and fix results runners are working on. */
 export class RunnerTaskRegistry {
   private readonly prompts = new CallbackSlots<RunnerTaskPayload, RunnerTaskResult>();
-  private readonly fixes = new CallbackSlots<null, FixUpload>();
+  private readonly fixes = new CallbackSlots<RunnerFixPayload, FixUpload>();
 
   /** Register a prompt task; returns its id/token and a promise that settles when the
    * machine POSTs a result (or null on timeout / cancel). */
@@ -93,9 +102,12 @@ export class RunnerTaskRegistry {
     return this.prompts.create(payload, timeoutMs);
   }
 
-  /** The machine fetches its prompt (GET). Returns null on unknown id / bad token. */
-  fetch(id: string, token: string): RunnerTaskPayload | null {
-    return this.prompts.payload(id, token);
+  /**
+   * The machine fetches its task (GET): a prompt run's prompts, or a fix run's
+   * build prompt. Returns null on unknown id / bad token.
+   */
+  fetch(id: string, token: string): RunnerTaskPayload | RunnerFixPayload | null {
+    return this.prompts.payload(id, token) ?? this.fixes.payload(id, token);
   }
 
   /** The machine posts its result (POST). Returns false on unknown id / bad token. */
@@ -108,9 +120,9 @@ export class RunnerTaskRegistry {
     this.prompts.finish(id, null);
   }
 
-  /** Register a slot for a fix run's result; settles when the machine posts its files. */
-  createFix(timeoutMs: number): { id: string; token: string; wait: Promise<FixUpload | null> } {
-    return this.fixes.create(null, timeoutMs);
+  /** Register a fix run: its task to fetch, and a slot that settles when the machine posts its files. */
+  createFix(payload: RunnerFixPayload, timeoutMs: number): { id: string; token: string; wait: Promise<FixUpload | null> } {
+    return this.fixes.create(payload, timeoutMs);
   }
 
   /** The machine posts the files it changed. Returns false on unknown id / bad token. */
