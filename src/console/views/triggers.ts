@@ -52,8 +52,8 @@ export function viewTriggers(deps: DashboardDeps, login: string, url: URL): stri
               name: 'on',
               on: pr.on,
               label: 'Review every new pull request',
-              desc: 'An advisory review comment, never an approval or a block. Off: quellbot only reviews its own PRs. Draft PRs stay quiet either way.',
-              field: `<div class="field"><label for="pr-maxadds">Skip &amp; ask to split above</label><input id="pr-maxadds" class="mono" name="maxAdds" type="number" min="100" value="${escapeAttr(String(pr.maxAdds))}"><div class="hint">If additions exceed this, post a "break it apart" comment instead of reviewing.</div></div>`,
+              desc: 'An advisory review on every new pull request. Off: no automatic reviews, and <code>/review</code>, <code>/explain</code> and @-mentions go unanswered too. Only people with write access can ask, unless the repository sets <code>review.allowAnyCommenter</code> in its <code>quellbot.yml</code>. quellbot never reviews its own pull requests, and drafts stay quiet either way.',
+              field: `<div class="field"><label for="pr-maxadds">Suggest splitting above</label><input id="pr-maxadds" class="mono" name="maxAdds" type="number" min="100" value="${escapeAttr(String(pr.maxAdds))}"><div class="hint">Pull requests with more added lines than this are still reviewed in full; the review adds a note suggesting a split.</div></div>`,
             })}
             <div class="formactions mt20"><button class="btn btnp sm" type="submit">Save</button></div>
           </form>

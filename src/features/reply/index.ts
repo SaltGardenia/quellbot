@@ -16,6 +16,7 @@ import type { FeatureDeps } from '../shared/deps.ts';
 import { collectDiff } from '../shared/diff.ts';
 import { resolveEngine } from '../shared/engine.ts';
 import { webhookTarget } from '../shared/preamble.ts';
+import { mayAsk } from '../shared/repo-config.ts';
 import { answerComment } from './answer.ts';
 
 const log = logger('reply');
@@ -101,9 +102,16 @@ export function createReplyFeature(deps: FeatureDeps): ReplyFeature {
     const t = await webhookTarget(deps, payload, place.prNumber, { enabled: (tn, account) => tn.getPrReview(account).on });
     // Never reply to bots, ourselves included.
     if (!t || commenter.endsWith('[bot]')) return;
-    const { owner, repo, repoFullName, installationId, accountLogin, subject: prNumber } = t;
+    const { owner, repo, repoFullName, repoId, installationId, accountLogin, subject: prNumber } = t;
     try {
       const { github } = await deps.github.forRepo(installationId, owner, repo);
+      // Every answer is a model call on the team's credential, so asking takes
+      // write access unless the repository opened it to anyone. Silent: a
+      // reply to every drive-by mention would be its own kind of spam.
+      if (!(await mayAsk(github, repoId, commenter))) {
+        log.info(`${repoFullName}#${prNumber}: @${commenter} lacks write access; not answering`);
+        return;
+      }
       // Budget first: resolving the context refreshes a rotating codex chain, and a
       // run we are about to refuse should not spend a rotation.
       if (await t.overCap()) {

@@ -220,7 +220,7 @@
     "review": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Automatic pull-request review behaviour.",
+      "description": "Pull-request reviews, and who may ask quellbot for an answer on a pull request.",
       "properties": {
         "instructions": {
           "type": "string",
@@ -249,6 +249,23 @@
           "type": "boolean",
           "default": true,
           "description": "When true, a blocker submits Request changes and a clean review submits Approve; false keeps every review a plain Comment."
+        },
+        "allowAnyCommenter": {
+          "type": "boolean",
+          "default": false,
+          "description": "Who may ask quellbot for an answer on a pull request: /review, /explain and @-mentions. Off by default: only people with write, maintain or admin access, because every answer spends the team's model budget. On: anyone who can comment, which on a public repository means anyone with a GitHub account. Read from the default branch only, so a pull request cannot turn it on for itself."
+        }
+      }
+    },
+    "releaseNotes": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Release-notes drafts on published releases.",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Draft release notes as a comment on the tag when a release is published. Off: releases are left alone. Read from the default branch."
         }
       }
     }

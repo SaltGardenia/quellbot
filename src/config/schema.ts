@@ -57,6 +57,17 @@ export interface RepoConfig {
     ignore: string[];
     /** When true, a blocker submits Request changes and a clean review submits Approve; false keeps every review a plain Comment. */
     verdicts: boolean;
+    /**
+     * Who may ask for an answer on a pull request (`/review`, `/explain`, an
+     * @-mention). False: only people with write, maintain or admin access,
+     * since every answer spends the team's model budget. True: anyone who
+     * can comment. Read from the default branch only.
+     */
+    allowAnyCommenter: boolean;
+  };
+  releaseNotes: {
+    /** Draft release notes when a release is published. */
+    enabled: boolean;
   };
 }
 
@@ -81,7 +92,8 @@ export const DEFAULT_CONFIG: RepoConfig = {
   verify: { testCommands: [], setupCommands: [] },
   paths: { allow: [], deny: [], maxChangedFiles: 40, maxChangedLines: 3000 },
   comments: { verbosity: 'normal' },
-  review: { instructions: '', profile: 'default', ignore: [], verdicts: true },
+  review: { instructions: '', profile: 'default', ignore: [], verdicts: true, allowAnyCommenter: false },
+  releaseNotes: { enabled: true },
 };
 
 /** A key that parsed fine but no longer does anything. Never fatal. */
@@ -304,6 +316,20 @@ export function validateConfig(input: unknown): ValidationResult {
     if (rv['verdicts'] !== undefined) {
       if (typeof rv['verdicts'] !== 'boolean') return fail('review.verdicts', 'must be a boolean');
       cfg.review.verdicts = rv['verdicts'];
+    }
+    if (rv['allowAnyCommenter'] !== undefined) {
+      if (typeof rv['allowAnyCommenter'] !== 'boolean') return fail('review.allowAnyCommenter', 'must be a boolean');
+      cfg.review.allowAnyCommenter = rv['allowAnyCommenter'];
+    }
+  }
+
+  // release notes
+  if (input['releaseNotes'] !== undefined) {
+    const rn = input['releaseNotes'];
+    if (!isObject(rn)) return fail('releaseNotes', 'must be a mapping');
+    if (rn['enabled'] !== undefined) {
+      if (typeof rn['enabled'] !== 'boolean') return fail('releaseNotes.enabled', 'must be a boolean');
+      cfg.releaseNotes.enabled = rn['enabled'];
     }
   }
 

@@ -94,7 +94,13 @@ export const EXPLAIN_QUESTION =
 /** One piece of work a delivery starts, with the payload it applies to. */
 export type WebhookWork =
   | { kind: 'pr_outcome'; payload: WebhookPayload }
-  | { kind: 'review'; payload: WebhookPayload; reReview: boolean }
+  | {
+      kind: 'review';
+      payload: WebhookPayload;
+      reReview: boolean;
+      /** Who asked, for a `/review` command; absent for an automatic review. */
+      requestedBy?: string;
+    }
   | { kind: 'pr_reply'; payload: WebhookPayload; question?: string }
   | { kind: 'inline_reply'; payload: WebhookPayload }
   | { kind: 'release_notes'; payload: WebhookPayload }
@@ -179,7 +185,10 @@ export function routeWebhook(eventHeader: string | undefined, payload: WebhookPa
     const cmd = (payload.comment?.body ?? '').trim().split(/\s/)[0]?.toLowerCase();
     if (cmd === '/review' && payload.issue.number != null) {
       const asPr: WebhookPayload = { ...payload, pull_request: { number: payload.issue.number } };
-      return { response: { status: 'accepted_command_review' }, work: [{ kind: 'review', payload: asPr, reReview: true }] };
+      return {
+        response: { status: 'accepted_command_review' },
+        work: [{ kind: 'review', payload: asPr, reReview: true, requestedBy: payload.comment?.user?.login ?? '' }],
+      };
     }
     if (cmd === '/explain') {
       return { response: { status: 'accepted_command_explain' }, work: [{ kind: 'pr_reply', payload, question: EXPLAIN_QUESTION }] };

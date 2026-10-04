@@ -45,7 +45,11 @@ The main threats, and the answer to each:
   anything else happens, and a replayed delivery is recognised and produces no
   second run.
 - **Strangers triggering runs.** Only people with write, maintain or admin
-  permission on a repository can start work there.
+  permission on a repository can start work there. Asking for an answer on a
+  pull request (`/review`, `/explain`, an @-mention) takes the same access by
+  default, since each answer spends the team's model budget; a repository can
+  open that to anyone who can comment with `review.allowAnyCommenter` on its
+  default branch.
 - **Prompt injection.** Anyone who can write an issue, a pull request, a
   comment or a file can put instructions in front of the model, and quellbot
   cannot prevent that. What it controls is which repository changes can become
@@ -135,7 +139,8 @@ so and the gap is described under Known limitations above.
    configurable. A runner cannot push at all; only the control plane moves a
    branch, and only after the gate has passed the change.
 5. Budget: the per-run bound is a hard stop; the monthly cap is a soft stop
-   that holds new work of every kind (fix, build, review, CI triage, reply).
+   that holds new work of every kind (plan, build, review, CI triage, reply,
+   labels, release notes).
 6. quellbot never pushes to a default branch, never merges, and never edits
    `.github/workflows/**`. The App does not request the `workflows`
    permission. The control plane only ever moves a branch under `quellbot/`,

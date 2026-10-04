@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { createIssueLabelsFeature } from '../src/features/issue-labels/index.ts';
 import type { WebhookPayload } from '../src/webhooks/payload.ts';
 import { FakeRepoGitHub } from './helpers.ts';
-import { featureWorld, INSTALLATION, REPO, ScriptedRunners } from './feature-world.ts';
+import { featureWorld, INSTALLATION, overCapWorld, REPO, ScriptedRunners } from './feature-world.ts';
 
 const opened: WebhookPayload = {
   action: 'opened',
@@ -42,4 +42,16 @@ test('issue labels: an account that turned labelling off gets nothing', async ()
 
   assert.equal(runners.prompts.length, 0);
   assert.deepEqual(github.labelsAdded, []);
+});
+
+test('issue labels: an account over its monthly cap gets no labels, and no model runs', async () => {
+  const github = new FakeRepoGitHub({ repoLabels: ['bug'] });
+  const runners = new ScriptedRunners(() => ({ text: 'bug' }));
+  const w = await overCapWorld({ github, runners });
+
+  await createIssueLabelsFeature(w.deps).label(opened);
+
+  assert.equal(runners.prompts.length, 0);
+  assert.deepEqual(github.labelsAdded, []);
+  assert.deepEqual(github.comments, [], 'held quietly');
 });

@@ -54,6 +54,9 @@ review:
   profile: default
   ignore: []
   verdicts: true
+  allowAnyCommenter: false
+releaseNotes:
+  enabled: true
 ```
 
 ## `version`
@@ -218,7 +221,7 @@ How quellbot writes its comments.
 
 ## `review`
 
-Automatic pull-request review behaviour.
+Pull-request reviews, and who may ask quellbot for an answer on a pull request.
 
 ### `review.instructions`
 
@@ -243,3 +246,19 @@ Glob paths excluded from review (lockfiles, generated code, vendored trees).
 <div class="qb-key"><span><b>Type</b><code>true</code> or <code>false</code></span><span><b>Default</b><code>true</code></span></div>
 
 When true, a blocker submits Request changes and a clean review submits Approve; false keeps every review a plain Comment.
+
+### `review.allowAnyCommenter`
+
+<div class="qb-key"><span><b>Type</b><code>true</code> or <code>false</code></span><span><b>Default</b><code>false</code></span></div>
+
+Who may ask quellbot for an answer on a pull request: /review, /explain and @-mentions. Off by default: only people with write, maintain or admin access, because every answer spends the team's model budget. On: anyone who can comment, which on a public repository means anyone with a GitHub account. Read from the default branch only, so a pull request cannot turn it on for itself.
+
+## `releaseNotes`
+
+Release-notes drafts on published releases.
+
+### `releaseNotes.enabled`
+
+<div class="qb-key"><span><b>Type</b><code>true</code> or <code>false</code></span><span><b>Default</b><code>true</code></span></div>
+
+Draft release notes as a comment on the tag when a release is published. Off: releases are left alone. Read from the default branch.

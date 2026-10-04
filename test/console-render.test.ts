@@ -152,3 +152,11 @@ test('repositories: the run env field keeps one variable per line', async () => 
   assert.match(html, /<textarea[^>]*\bid="f_env"/, 'the env field is a multi-line textarea');
   assert.doesNotMatch(html, /<input[^>]*\bid="f_env"/, 'a single-line input would merge the variables');
 });
+
+test('render: the review switch says what turning it off does, and that large pull requests are still reviewed', async () => {
+  const html = await renderConsole('triggers', (await ctx({ claude: true, codex: false }, 'http://x/app/triggers')) as never);
+  assert.match(html, /Off: no automatic reviews, and <code>\/review<\/code>, <code>\/explain<\/code> and @-mentions go unanswered too/);
+  assert.match(html, /Only people with write access can ask/);
+  assert.match(html, /still reviewed in full/);
+  assert.doesNotMatch(html, /only reviews its own|instead of reviewing/);
+});

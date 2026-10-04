@@ -16,6 +16,7 @@ import type { FeatureDeps } from '../shared/deps.ts';
 import { collectDiff } from '../shared/diff.ts';
 import { resolveEngine } from '../shared/engine.ts';
 import { webhookTarget } from '../shared/preamble.ts';
+import { mayAsk } from '../shared/repo-config.ts';
 import { decideResolvedThreads, reviewDiff, type Finding, type OpenThread } from './analyze.ts';
 import { buildReviewExtras, isOwnComment, stripInlineChrome } from './context.ts';
 import { describePlacement, diffHunks, placeFindings } from './positions.ts';
@@ -33,8 +34,11 @@ import {
 const log = logger('review');
 
 export interface ReviewFeature {
-  /** Review a pull request. Background work: never throws. */
-  review(payload: WebhookPayload, reReview?: boolean): Promise<void>;
+  /**
+   * Review a pull request: automatically, or for `requestedBy`, who asked
+   * with `/review`. Background work: never throws.
+   */
+  review(payload: WebhookPayload, reReview?: boolean, requestedBy?: string): Promise<void>;
 }
 
 /** Find quellbot's own summary comment on a PR, so a re-review updates it in place. */
@@ -70,7 +74,7 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
   const { tenant, config } = deps;
   const recordActivity = activityRecorder(deps.activity);
 
-  async function review(payload: WebhookPayload, reReview = false): Promise<void> {
+  async function review(payload: WebhookPayload, reReview = false, requestedBy?: string): Promise<void> {
     const pr = payload.pull_request;
     const t = await webhookTarget(deps, payload, pr?.number ?? payload.number, {
       remember: true,
@@ -93,6 +97,12 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
     let progressId: number | null = null;
     try {
       const { github } = await deps.github.forRepo(installationId, owner, repo);
+      // An asked-for review spends the team's budget on someone's say-so, so
+      // it takes write access unless the repository opened it to anyone.
+      if (requestedBy !== undefined && !(await mayAsk(github, repoId, requestedBy))) {
+        log.info(`${repoFullName}#${prNumber}: /review from @${requestedBy}, who lacks write access; ignored`);
+        return;
+      }
 
       // Live progress: eyes reaction + a single comment we edit in place (reused across re-reviews).
       await github.react(0n, { issueNumber: prNumber }).catch(() => {});

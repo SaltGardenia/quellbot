@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { activityCostCents } from '../src/features/shared/activity.ts';
 import { advisoryFooter, renderComment } from '../src/features/shared/comment.ts';
 import { webhookTarget } from '../src/features/shared/preamble.ts';
+import { mayAsk } from '../src/features/shared/repo-config.ts';
 import type { Finding } from '../src/features/review/analyze.ts';
 import { verdictFor } from '../src/features/review/render.ts';
 import { featureWorld, INSTALLATION, REPO } from './feature-world.ts';
@@ -60,4 +61,23 @@ test('verdict: an open earlier finding holds an otherwise clean re-review at com
   assert.equal(verdictFor([nit]), 'approve');
   assert.equal(verdictFor([nit], 1), 'comment');
   assert.equal(verdictFor([{ ...nit, severity: 'blocker' }], 1), 'request_changes');
+});
+
+test('who may ask: write access, or a default branch that opens it to anyone; a pull request branch cannot', async () => {
+  const github = (permission: string, configOnRef: Record<string, unknown>) => ({
+    resolveActorPermission: async () => permission as 'read',
+    getDefaultBranch: async () => 'main',
+    fetchConfig: async (_repoId: bigint, ref: string) => configOnRef[ref] ?? null,
+  });
+  const open = { version: 1, review: { allowAnyCommenter: true } };
+  assert.equal(await mayAsk(github('write', {}), 1n, 'dev'), true);
+  assert.equal(await mayAsk(github('read', {}), 1n, 'dev'), false);
+  assert.equal(await mayAsk(github('read', { main: open }), 1n, 'dev'), true);
+  assert.equal(await mayAsk(github('read', { 'their-branch': open }), 1n, 'dev'), false, 'only the default branch counts');
+  assert.equal(
+    await mayAsk(github('read', { main: { version: 2, review: { allowAnyCommenter: true } } }), 1n, 'dev'),
+    false,
+    'an invalid file opens nothing',
+  );
+  assert.equal(await mayAsk(github('admin', {}), 1n, ''), false, 'no login, no answer');
 });

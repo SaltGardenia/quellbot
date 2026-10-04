@@ -17,7 +17,7 @@ The monthly cap holds new work once an account's spend for the calendar month re
 
 It counts metered spend, so it only holds work that runs on an API key (Anthropic or OpenAI). A Claude or ChatGPT subscription is already a fixed monthly price; the console shows that spend as "subscription, not billed" and the cap does not hold it.
 
-Once the month's metered spend reaches the cap, quellbot refuses new work of every kind: builds, fixes, reviews, CI triage and replies. On an issue it says so in a comment. Runs already under way finish. The cap resets at the start of the next month, or as soon as you raise it.
+Once the month's metered spend reaches the cap, quellbot holds new model work of every kind: plans, builds, reviews, CI triage, replies, `/explain`, issue labels and release notes. On an issue it says so in a comment, before anything is planned; a reply says so where it was asked; reviews, CI triage, labels and release notes are skipped quietly. Runs already under way finish. The cap resets at the start of the next month, or as soon as you raise it.
 
 ::: warning The monthly cap is a soft stop
 The cap is checked before work starts, so runs already in flight can take the month over it. For a guaranteed dollar ceiling, also set a spend limit with your model provider.

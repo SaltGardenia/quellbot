@@ -9,7 +9,7 @@ import { PLAN_MARKER } from '../src/features/build/plan-comment.ts';
 import type { RunResult } from '../src/ports/index.ts';
 import type { WebhookPayload } from '../src/webhooks/payload.ts';
 import { FakeRepoGitHub, FakeRunner } from './helpers.ts';
-import { featureWorld, INSTALLATION, REPO, ScriptedRunners, settle } from './feature-world.ts';
+import { featureWorld, INSTALLATION, overCapWorld, REPO, ScriptedRunners, settle } from './feature-world.ts';
 
 const ISSUE = { number: 7, title: 'fix: the parser throws on empty input', body: 'Steps: parse("")', user: { login: 'maintainer' } };
 
@@ -165,4 +165,20 @@ test('build: an issue author without write access starts nothing, even where the
   assert.equal(runners.prompts.length, 0, 'no plan is paid for');
   assert.deepEqual(github.commentsOn(7), []);
   assert.equal((await w.store.listRuns(10)).length, 0);
+});
+
+test('build: an account over its monthly cap is told so before anything is planned', async () => {
+  const github = maintainerRepo();
+  const runners = new ScriptedRunners(() => ({ text: 'never' }), new FakeRunner(fixed()));
+  const w = await overCapWorld({ github, runners });
+
+  await createBuildFeature(w.deps).handleTrigger('issues', 'slug_pattern', null, slugPayload());
+  await settle();
+
+  assert.equal(runners.prompts.length, 0, 'the plan is a model call, and the cap holds it');
+  assert.equal((await w.store.listRuns(10)).length, 0);
+  const comments = github.commentsOn(7);
+  assert.equal(comments.length, 1);
+  assert.ok(comments[0]!.includes('monthly cap'));
+  assert.equal((await w.alerts.list('acme'))[0]?.type, 'budget_cap_reached');
 });

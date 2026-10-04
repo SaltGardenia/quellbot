@@ -224,7 +224,8 @@ more detail.
    push: it hands its files back, and the control plane gates them before it
    moves any branch. Never give a runner a token that can write.
 5. The per-run budget is a hard stop. The monthly cap is a soft stop that holds
-   new work of every kind: fix, build, review, CI triage and reply.
+   new work of every kind: plan, build, review, CI triage, reply, labels and
+   release notes.
 6. quellbot never pushes to a default branch, never merges, and never edits
    `.github/workflows/**`.
 7. A replayed webhook delivery produces exactly one run.

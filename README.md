@@ -125,6 +125,9 @@ review:                    # automatic PR review
   verdicts: true           # true: blocker -> Request changes, clean -> Approve; false: always Comment
   ignore: []               # globs excluded from review (lockfiles, generated, vendored)
   instructions: ""         # extra guidance appended to the reviewer prompt
+  allowAnyCommenter: false # true: anyone who can comment may /review, /explain or @-mention
+releaseNotes:
+  enabled: true            # false: no release-notes drafts on published releases
 ```
 
 The model **lane** (Claude or Codex), model, and reasoning effort are set per

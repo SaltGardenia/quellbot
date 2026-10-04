@@ -80,7 +80,15 @@ The draft is posted as a **commit comment on the commit the tag points to**. You
 
 ## Configuration
 
-Release notes have no switch of their own and no `quellbot.yml` key. They run in every enabled repository that has a model credential and a runner. To stop them in one repository, disable it under **Repositories** in the [console](/use/console), which stops every quellbot feature there.
+Release notes run in every enabled repository that has a model credential and a runner. To turn them off in one repository, set this on its default branch:
+
+```yaml [.github/quellbot.yml]
+version: 1
+releaseNotes:
+  enabled: false
+```
+
+The setting is [`releaseNotes.enabled`](/configure/quellbot-yml#releasenotes-enabled), and it is read from the default branch when a release is published. Disabling the repository under **Repositories** in the [console](/use/console) also stops them, along with every other quellbot feature there.
 
 The lane and model are the repository's, as for every feature. See [Models and effort](/connect/models).
 
@@ -88,7 +96,7 @@ The lane and model are the repository's, as for every feature. See [Models and e
 
 - One model call per published release. At most 200 commit subjects are sent; GitHub's compare API returns up to 250 commits between two tags, so a very long release cycle is summarised from its first commits.
 - The previous release is looked for among the latest 10 releases only.
-- The cost is recorded in the console under **Usage & budget** and counts toward the monthly spend. Drafting release notes is not held back when the account is over its monthly cap. See [Budgets and alerts](/use/budgets).
+- The cost is recorded in the console under **Usage & budget** and counts toward the monthly spend. Once a metered account is over its monthly cap, no notes are drafted until the cap resets or is raised; the release itself is untouched. See [Budgets and alerts](/use/budgets).
 
 ## What it will never do
 

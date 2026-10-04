@@ -140,6 +140,17 @@ export function featureWorld(opts: WorldOptions = {}) {
   return { deps, clock, store, activity, alerts, tenant, github, runners };
 }
 
+/**
+ * A world on a metered API key whose account has already spent past its
+ * monthly cap: the state in which every kind of model work must hold.
+ */
+export async function overCapWorld(opts: Omit<WorldOptions, 'credential'> = {}) {
+  const w = featureWorld({ ...opts, credential: new StaticCredential(true, 'anthropic_api_key') });
+  await w.tenant.setBudget('acme', { monthlyCapCents: 10 });
+  await w.activity.record({ account: 'acme', repo: 'acme/app', kind: 'review', ref: '1', costCents: 50, model: 'm', note: 'earlier' });
+  return w;
+}
+
 /** The repository every feature test's payloads name. */
 export const REPO = { id: 100, name: 'app', owner: { login: 'acme' } };
 export const INSTALLATION = { id: 1 };

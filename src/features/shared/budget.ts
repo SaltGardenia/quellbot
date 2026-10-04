@@ -1,7 +1,7 @@
 /**
- * The monthly cap: the soft stop that holds new work of every kind (build,
- * review, CI triage, reply, labels) once an account's metered spend reaches
- * it. The per-run bound is the hard stop and lives in the run pipeline.
+ * The monthly cap: the soft stop that holds new work of every kind (plan,
+ * build, review, CI triage, reply, labels, release notes) once an account's
+ * metered spend reaches it. The per-run bound is the hard stop and lives in the run pipeline.
  */
 import type { DeploymentDefaults } from '../../config/resolve.ts';
 import { monthKey } from '../../orchestrator/trigger.ts';

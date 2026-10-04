@@ -140,7 +140,10 @@ test('docker features: a mention in the conversation and on an inline comment is
     t.userPrompt.includes('is this safe?') ? 'Yes, the input is validated above.' : 'Because lookups are by key.',
   );
   try {
-    const github = new FakeRepoGitHub({ existingComments: { 3: [{ id: 1, body: 'earlier note', user: { login: 'dev' } }] } });
+    const github = new FakeRepoGitHub({
+      permissions: { dev: 'write' },
+      existingComments: { 3: [{ id: 1, body: 'earlier note', user: { login: 'dev' } }] },
+    });
     const w = featureWorld({ github });
     w.deps.runners = d.runners;
     const reply = createReplyFeature(w.deps);

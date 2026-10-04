@@ -92,7 +92,7 @@ The lane and model are the repository's, as for every feature. See [Models and e
 ## Limits and costs
 
 - One short model call per new issue, with a two-minute limit. Only the first 8,000 characters of the body are read.
-- The cost is recorded in the console as a reply and counts toward the monthly spend. Labelling is not held back when the account is over its monthly cap. See [Budgets and alerts](/use/budgets).
+- The cost is recorded in the console as a reply and counts toward the monthly spend. Once a metered account is over its monthly cap, new issues are not labelled until the cap resets or is raised. That is silent too. See [Budgets and alerts](/use/budgets).
 - A failure is silent by design: an issue that opens without labels is a non-event, and a comment apologising for it would be worse than the missing label.
 
 ## What it will never do

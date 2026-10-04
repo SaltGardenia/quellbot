@@ -6,8 +6,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createReplyFeature } from '../src/features/reply/index.ts';
 import type { WebhookPayload } from '../src/webhooks/payload.ts';
-import { FakeRepoGitHub, StaticCredential } from './helpers.ts';
-import { featureWorld, INSTALLATION, REPO, ScriptedRunners } from './feature-world.ts';
+import { FakeRepoGitHub } from './helpers.ts';
+import { featureWorld, INSTALLATION, overCapWorld, REPO, ScriptedRunners } from './feature-world.ts';
+
+/** The commenter, `dev`, has write access: by default only such people get an answer. */
+const WRITER = { dev: 'write' } as const;
 
 const conversation: WebhookPayload = {
   action: 'created',
@@ -32,7 +35,10 @@ const inline: WebhookPayload = {
 };
 
 test('reply: a mention in the conversation gets an answer with the model named, and is recorded', async () => {
-  const github = new FakeRepoGitHub({ existingComments: { 3: [{ id: 1, body: 'earlier note', user: { login: 'dev' } }] } });
+  const github = new FakeRepoGitHub({
+    permissions: WRITER,
+    existingComments: { 3: [{ id: 1, body: 'earlier note', user: { login: 'dev' } }] },
+  });
   const runners = new ScriptedRunners(() => ({ text: 'Because lookups are by key.', costUsd: 0.02 }));
   const w = featureWorld({ github, runners });
 
@@ -48,7 +54,7 @@ test('reply: a mention in the conversation gets an answer with the model named, 
 });
 
 test('reply: a mention on an inline comment is answered in that thread', async () => {
-  const github = new FakeRepoGitHub();
+  const github = new FakeRepoGitHub({ permissions: WRITER });
   const runners = new ScriptedRunners(() => ({ text: 'Yes, the input is validated above.' }));
   const w = featureWorld({ github, runners });
 
@@ -63,11 +69,9 @@ test('reply: a mention on an inline comment is answered in that thread', async (
 });
 
 test('reply: an account over its monthly cap is told so, and no model runs', async () => {
-  const github = new FakeRepoGitHub();
+  const github = new FakeRepoGitHub({ permissions: WRITER });
   const runners = new ScriptedRunners(() => ({ text: 'never' }));
-  const w = featureWorld({ github, runners, credential: new StaticCredential(true, 'anthropic_api_key') });
-  await w.tenant.setBudget('acme', { monthlyCapCents: 10 });
-  await w.activity.record({ account: 'acme', repo: 'acme/app', kind: 'review', ref: '1', costCents: 50, model: 'm', note: 'earlier' });
+  const w = await overCapWorld({ github, runners });
 
   await createReplyFeature(w.deps).replyInConversation(conversation);
 
@@ -88,4 +92,28 @@ test('reply: never answers a bot', async () => {
 
   assert.equal(runners.prompts.length, 0);
   assert.deepEqual(github.comments, []);
+});
+
+test('reply: a commenter without write access gets no answer, and nothing is spent', async () => {
+  const github = new FakeRepoGitHub({ permissions: { dev: 'read' } });
+  const runners = new ScriptedRunners(() => ({ text: 'never' }));
+  const w = featureWorld({ github, runners });
+
+  await createReplyFeature(w.deps).replyInConversation(conversation);
+  await createReplyFeature(w.deps).replyInline(inline);
+
+  assert.equal(runners.prompts.length, 0);
+  assert.deepEqual(github.comments, []);
+  assert.deepEqual(github.replies, []);
+});
+
+test('reply: a repository that opens answers to any commenter answers one without write access', async () => {
+  const github = new FakeRepoGitHub({ permissions: { dev: 'read' }, rawConfig: { version: 1, review: { allowAnyCommenter: true } } });
+  const runners = new ScriptedRunners(() => ({ text: 'Because lookups are by key.' }));
+  const w = featureWorld({ github, runners });
+
+  await createReplyFeature(w.deps).replyInConversation(conversation);
+
+  assert.equal(runners.prompts.length, 1);
+  assert.ok(github.commentsOn(3)[0]!.startsWith('Because lookups are by key.'));
 });

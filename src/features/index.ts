@@ -29,7 +29,7 @@ export function createFeatures(deps: FeatureDeps): StartWork {
         void recordPrOutcome(deps, work.payload);
         return;
       case 'review':
-        void review.review(work.payload, work.reReview);
+        void review.review(work.payload, work.reReview, work.requestedBy);
         return;
       case 'pr_reply':
         void reply.replyInConversation(work.payload, work.question);

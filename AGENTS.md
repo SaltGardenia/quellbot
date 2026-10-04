@@ -159,7 +159,8 @@ snapshot under `test/fixtures/prompts/` with `UPDATE_PROMPT_SNAPSHOTS=1`. See
    control plane stages them as an unreferenced commit, gates its diff, and
    only then moves the branch. Never give a runner a write token.
 5. Budget: the per-run bound is a hard stop; the monthly cap is a soft stop that
-   holds new work of every kind (fix, build, review, CI triage, reply).
+   holds new work of every kind (plan, build, review, CI triage, reply,
+   labels, release notes): every model call checks it first.
 6. Never push to a default branch, never merge, never edit `.github/workflows/**`.
 7. Replayed webhook deliveries produce exactly one run.
 8. **The control plane runs no model or CLI compute.** If no runner resolves,

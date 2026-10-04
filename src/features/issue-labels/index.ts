@@ -29,6 +29,12 @@ export function createIssueLabelsFeature(deps: FeatureDeps): IssueLabelsFeature 
     const t = await webhookTarget(deps, payload, payload.issue?.number, { enabled: (tn, account) => tn.labelingEnabled(account) });
     if (!t) return;
     const { owner, repo, repoFullName, installationId, accountLogin, subject: issueNumber } = t;
+    // Labelling is a model call like any other, so the monthly cap holds it.
+    // Quietly: an unlabelled issue is a non-event.
+    if (await t.overCap()) {
+      log.info(`${repoFullName}#${issueNumber}: labels skipped, monthly budget cap reached for ${accountLogin}`);
+      return;
+    }
     try {
       const { github } = await deps.github.forRepo(installationId, owner, repo);
       const ctx = await resolveEngine(deps, github, accountLogin, repoFullName);

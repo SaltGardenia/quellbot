@@ -121,3 +121,19 @@ test('review: a finding off the diff is snapped to the line it quotes, or folded
   assert.ok(summary.includes('`src/a.ts` - the module has no tests'), 'named by file, with no line');
   assert.ok(!summary.includes('src/a.ts:40'));
 });
+
+test('review: /review from someone without write access is ignored; from a maintainer it runs', async () => {
+  const github = new FakeRepoGitHub({ files: FILES, permissions: { maintainer: 'write', visitor: 'read' } });
+  const runners = new ScriptedRunners(() => json({ summary: 'Looks fine.', findings: [] }));
+  const w = featureWorld({ github, runners });
+  const feature = createReviewFeature(w.deps);
+
+  await feature.review(prPayload({ action: 'created' }), true, 'visitor');
+  assert.equal(runners.prompts.length, 0, 'nothing is spent on a request from a reader');
+  assert.deepEqual(github.comments, []);
+  assert.equal(github.reactions, 0);
+
+  await feature.review(prPayload({ action: 'created' }), true, 'maintainer');
+  assert.ok(runners.prompts.length > 0);
+  assert.equal(github.reviews.length, 1);
+});

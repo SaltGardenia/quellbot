@@ -1,7 +1,9 @@
 /**
  * Release notes: when a release is published, draft categorized notes from the
  * commits since the previous release, as an advisory commit comment on the
- * tag. It never edits the release itself.
+ * tag. It never edits the release itself. A repository turns it off with
+ * `releaseNotes.enabled: false` on its default branch, and the monthly cap
+ * holds it like any other model call.
  */
 import { renderPrompt } from '../../prompts/index.ts';
 import { logger } from '../../shared/log.ts';
@@ -12,6 +14,7 @@ import { renderComment } from '../shared/comment.ts';
 import type { FeatureDeps } from '../shared/deps.ts';
 import { resolveEngine } from '../shared/engine.ts';
 import { webhookTarget } from '../shared/preamble.ts';
+import { defaultBranchConfig } from '../shared/repo-config.ts';
 
 const log = logger('release-notes');
 
@@ -28,10 +31,19 @@ export function createReleaseNotesFeature(deps: FeatureDeps): ReleaseNotesFeatur
   async function draft(payload: WebhookPayload): Promise<void> {
     const t = await webhookTarget(deps, payload, payload.release?.tag_name ? payload.release : null);
     if (!t) return;
-    const { owner, repo, repoFullName, installationId, accountLogin, subject: rel } = t;
+    const { owner, repo, repoFullName, repoId, installationId, accountLogin, subject: rel } = t;
     const tag = rel.tag_name!;
     try {
       const { github } = await deps.github.forRepo(installationId, owner, repo);
+      if (!(await defaultBranchConfig(github, repoId)).releaseNotes.enabled) {
+        log.info(`${repoFullName} ${tag}: release notes are off for this repository`);
+        return;
+      }
+      // Drafting is a model call like any other, so the monthly cap holds it.
+      if (await t.overCap()) {
+        log.info(`${repoFullName} ${tag}: notes skipped, monthly budget cap reached for ${accountLogin}`);
+        return;
+      }
       // Previous non-draft tag = the baseline for "what changed".
       const releases = await github.listReleases(10);
       const prev = releases.find((r) => !r.draft && r.tag_name !== tag)?.tag_name;

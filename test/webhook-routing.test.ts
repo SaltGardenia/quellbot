@@ -61,12 +61,18 @@ test('routing: an inline review comment is answered only when it mentions the bo
 test('routing: /review and /explain on a pull request conversation', () => {
   const review = routeWebhook(
     'issue_comment',
-    { action: 'created', issue: { number: 9, pull_request: {} }, comment: { body: '/review', user: { type: 'User' } } },
+    { action: 'created', issue: { number: 9, pull_request: {} }, comment: { body: '/review', user: { login: 'visitor', type: 'User' } } },
     ctx,
   );
   assert.deepEqual(review.response, { status: 'accepted_command_review' });
   const w = review.work[0]!;
   assert.ok(w.kind === 'review' && w.reReview && w.payload.pull_request?.number === 9);
+  // Who asked travels with the work, so the review can check their access.
+  assert.equal(w.requestedBy, 'visitor');
+  const automatic = routeWebhook('pull_request', { action: 'opened', pull_request: { number: 9 } }, ctx).work.find(
+    (x) => x.kind === 'review',
+  );
+  assert.ok(automatic?.kind === 'review' && automatic.requestedBy === undefined);
 
   const explain = routeWebhook(
     'issue_comment',

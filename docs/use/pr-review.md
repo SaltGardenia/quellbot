@@ -49,7 +49,7 @@ It stays quiet on:
 - Pull requests from a **`quellbot/` branch** (its own) or opened by a **bot** account. Comment `/review` on one of its own if you want a pass anyway.
 - Repositories that are disabled under **Repositories** in the console, or accounts with review turned off under **Triggers**.
 
-No permission check applies: every pull request in an enabled repository is reviewed, whoever opened it. The review is the same advisory text either way.
+No permission check applies to the automatic review: every pull request in an enabled repository is reviewed, whoever opened it, because the account chose to review every new pull request. Asking for one with `/review` is different: it takes write, maintain or admin permission, unless the repository sets [`review.allowAnyCommenter`](/configure/quellbot-yml#review-allowanycommenter).
 
 ## What a review contains
 

@@ -9,9 +9,9 @@ Everything else quellbot does starts on its own: planning from a slug on a new i
 | Command | Where | Who may use it | What it does |
 | --- | --- | --- | --- |
 | [`/build`](#build) | An issue | Write, maintain or admin permission | Plans the issue if it has no plan, then builds it and opens a pull request |
-| [`/review`](#review) | A pull request | Anyone who can comment | Reviews the pull request now and updates the summary |
-| [`/explain`](#explain) | A pull request | Anyone who can comment | Posts a walkthrough of the pull request for a reviewer seeing it cold |
-| [`@quellbot ...`](#mention) | A pull request, or a thread on one of its review comments | Anyone who can comment | Answers the comment in the same place |
+| [`/review`](#review) | A pull request | Write, maintain or admin permission (or anyone, with `review.allowAnyCommenter`) | Reviews the pull request now and updates the summary |
+| [`/explain`](#explain) | A pull request | Write, maintain or admin permission (or anyone, with `review.allowAnyCommenter`) | Posts a walkthrough of the pull request for a reviewer seeing it cold |
+| [`@quellbot ...`](#mention) | A pull request, or a thread on one of its review comments | Write, maintain or admin permission (or anyone, with `review.allowAnyCommenter`) | Answers the comment in the same place |
 
 Comments from bot accounts are ignored, so bots cannot drive quellbot or loop with it.
 
@@ -78,7 +78,7 @@ What happens:
 ## `/review` {#review}
 
 **Where:** a comment in the conversation of a **pull request**.
-**Who:** anyone who can comment on it.
+**Who:** someone with write, maintain or admin permission, or anyone who can comment if the repository sets [`review.allowAnyCommenter`](/configure/quellbot-yml#review-allowanycommenter). From anyone else it starts nothing and gets no reply.
 **Form:** the first word of the comment is `/review`, in any case. The rest of the comment is ignored.
 
 quellbot reviews the whole pull request right away, as it does after a push: it resolves its own threads that are now addressed, skips findings an open thread already covers, updates the summary comment in place and posts a short re-review comment listing what was fixed, what is still open and what is new. See [PR review](/use/pr-review).
@@ -92,7 +92,7 @@ Use it when:
 ## `/explain` {#explain}
 
 **Where:** a comment in the conversation of a **pull request**.
-**Who:** anyone who can comment on it.
+**Who:** someone with write, maintain or admin permission, or anyone who can comment if the repository sets [`review.allowAnyCommenter`](/configure/quellbot-yml#review-allowanycommenter). From anyone else it starts nothing and gets no reply.
 **Form:** the first word of the comment is `/explain`, in any case. The rest is ignored.
 
 quellbot answers as a [reply](/use/replies), with a fixed question: explain this pull request for a reviewer seeing it cold, covering what it changes and why, the riskiest part of the diff, and what to look at first.
@@ -117,7 +117,7 @@ quellbot answers as a [reply](/use/replies), with a fixed question: explain this
 ## `@quellbot` {#mention}
 
 **Where:** a comment in the conversation of a **pull request**, or a reply in the thread of an inline review comment.
-**Who:** anyone who can comment on it.
+**Who:** someone with write, maintain or admin permission, or anyone who can comment if the repository sets [`review.allowAnyCommenter`](/configure/quellbot-yml#review-allowanycommenter). From anyone else it starts nothing and gets no reply.
 **Form:** the bot's handle anywhere in the comment, as a whole word. It is `@quellbot` unless your GitHub App has another slug, or the server sets `BOT_HANDLE`.
 
 quellbot reads the pull request, its diff and the thread, and answers the comment in the same place. It cannot act on requests in a reply: no commits, approvals or merges. See [Replies](/use/replies).

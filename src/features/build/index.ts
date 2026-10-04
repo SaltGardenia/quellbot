@@ -154,6 +154,23 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
         return;
       }
       const defaultBranch = await github.getDefaultBranch(repoId);
+      /** Say on the issue that the monthly cap held the work, and raise the alert. */
+      const refuseOverCap = async (): Promise<void> => {
+        await github
+          .createIssueComment(
+            issueNumber,
+            renderComment({
+              body: `This account has reached its **${money(budget.monthlyCapCents)} monthly cap**, so I did not start a run. Raise the cap in the console under **Usage**, then re-trigger.`,
+            }),
+          )
+          .catch(() => {});
+        await notify(
+          accountLogin,
+          'budget_cap_reached',
+          `Monthly cap of ${money(budget.monthlyCapCents)} reached; a run on ${repoFullName}#${issueNumber} was refused.`,
+          { repo: repoFullName },
+        );
+      };
       log.info(`${owner}/${repo}#${issueNumber} via ${source} by @${actorLogin}`);
 
       // Planning spends tokens and speaks in quellbot's voice on the issue, so it
@@ -197,6 +214,13 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
           // two plan comments. evaluateTrigger coalesces builds, but planning
           // happens before it, so this is the guard for that half.
           log.info(`${planKey}: already planning; coalescing`);
+          return;
+        }
+        // A plan is a model call on the account's credential, so the monthly
+        // cap holds it exactly as it holds the build.
+        if (await t.overCap()) {
+          await refuseOverCap();
+          log.info(`${planKey}: monthly cap reached; not planning`);
           return;
         }
         const conventions = await loadConventions(github);
@@ -294,22 +318,7 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
       );
       log.info(`trigger verdict: ${decision.verdict}`);
       if (!decision.accepted) {
-        if (decision.verdict === 'refused_budget') {
-          await github
-            .createIssueComment(
-              issueNumber,
-              renderComment({
-                body: `This account has reached its **${money(budget.monthlyCapCents)} monthly cap**, so I did not start a run. Raise the cap in the console under **Usage**, then re-trigger.`,
-              }),
-            )
-            .catch(() => {});
-          await notify(
-            accountLogin,
-            'budget_cap_reached',
-            `Monthly cap of ${money(budget.monthlyCapCents)} reached; a run on ${repoFullName}#${issueNumber} was refused.`,
-            { repo: repoFullName },
-          );
-        }
+        if (decision.verdict === 'refused_budget') await refuseOverCap();
         // The active-run index already stopped the duplicate. Saying nothing about
         // it is what made one run look like two racing.
         if (decision.verdict === 'coalesced') await replyAlreadyRunning(github, issueNumber, publicUrl);
