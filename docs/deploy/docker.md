@@ -1,9 +1,137 @@
 # Deploy with Docker
 
-If you would rather run quellbot on a server you already have, Docker Compose runs the whole thing: the server, Postgres, and the runner containers that do the model work. This page covers the compose file, the environment it needs, how runs are started on the same host, and what to change before exposing it to the internet.
+If you would rather run quellbot on a server you already have, Docker Compose runs the whole thing on one machine: Postgres, the quellbot server, and the runner containers that do the model work. This page covers the compose file, the settings it reads, HTTPS in front of it, day-to-day operation, and then the Docker runner itself: how it starts a container per run, what that costs you in isolation, and every setting it reads.
 
-::: info This page is being written
-The full Docker Compose guide is still to come. What is here today is the **Docker runner**: how quellbot starts a container for each run on the Docker host, what that costs you in isolation, and every setting it reads.
+::: tip Docker or Fly?
+Docker Compose is the quickest way to try quellbot, and fine for a small team on a machine dedicated to it. For a team that depends on quellbot, [Fly.io](/deploy/fly) is the recommended path: each run gets its own VM instead of a container on your server. [Why Fly.io is recommended](#why-fly-io-is-recommended) explains the difference.
+:::
+
+## Docker Compose
+
+```mermaid
+flowchart TB
+  subgraph host["One machine, dedicated to quellbot"]
+    direction TB
+    C["caddy (optional)<br/>:80 :443, Let's Encrypt"] --> Q
+    subgraph def["network: default"]
+      Q["quellbot<br/>:8080"]
+      P[("postgres<br/>volume pgdata")]
+    end
+    subgraph run["network: quellbot-runners"]
+      R1[runner container]
+      R2[runner container]
+    end
+    Q -- "/var/run/docker.sock" --> D[Docker Engine]
+    D -. starts and removes .-> R1 & R2
+    R1 & R2 -- "http://quellbot:8080 callbacks" --> Q
+  end
+  GH[GitHub] --> C
+```
+
+The repository's [`docker-compose.yml`](https://github.com/abdulmunimjemal/quellbot/blob/main/docker-compose.yml) defines:
+
+| Service | What it does |
+| --- | --- |
+| `postgres` | Postgres 16 with a named volume `pgdata` and a `pg_isready` healthcheck. Published on `127.0.0.1:5433` only, for backups and `psql` on the host. Runner containers cannot reach it: they are not on its network. |
+| `quellbot` | The server, built from the repository's `Dockerfile`. Waits for a healthy database, mounts the Docker socket, joins both networks, and is healthy only when `/healthz` answers (which needs the database). Published on `127.0.0.1:8080` unless you say otherwise. |
+| `caddy` | Optional, profile `https`: a reverse proxy that gets and renews a Let's Encrypt certificate for `DOMAIN`. |
+| `tunnel` | Optional, profile `tunnel`: a Cloudflare quick tunnel that gives a laptop a public `https` address, for trials. |
+
+Runner containers are not a service: the server starts one per run through the socket and removes it when the run ends. They join the `quellbot-runners` network, where they reach the server at `http://quellbot:8080` (`RUNNER_CALLBACK_URL`, set in the compose file).
+
+### Set it up
+
+**1. Get the files and the settings template.**
+
+```sh
+git clone https://github.com/abdulmunimjemal/quellbot.git
+cd quellbot
+cp deploy/compose.env.example .env
+chmod 600 .env
+```
+
+**2. Fill in the first block of `.env`.**
+
+```ini [.env]
+PUBLIC_URL=https://quellbot.example.com
+SECRET_KEY=<openssl rand -hex 32>
+POSTGRES_PASSWORD=<openssl rand -hex 24>
+# Linux only: stat -c %g /var/run/docker.sock
+DOCKER_GID=999
+# With the https profile:
+DOMAIN=quellbot.example.com
+```
+
+The template, [`deploy/compose.env.example`](https://github.com/abdulmunimjemal/quellbot/blob/main/deploy/compose.env.example), explains every line. Two rules for the file: one `KEY=value` per line with no quotes, and no `$` in values (Compose would read it as a variable).
+
+**3. Pull the sandbox image**, so the first run does not wait for a large download:
+
+```sh
+docker pull ghcr.io/abdulmunimjemal/quellbot-sandbox:latest
+```
+
+**4. Start it.**
+
+```sh
+docker compose --profile https up -d --build    # with Caddy and your domain
+docker compose up -d --build                    # behind a proxy of your own
+```
+
+**5. Create the GitHub App.** With no App settings at all the server starts in setup mode; open `PUBLIC_URL` and it shows the setup page. Follow [Create the GitHub App](/deploy/github-app), paste the block it prints into `.env`, and run `docker compose up -d` again so the server reads it.
+
+**6. Check it.**
+
+```sh
+docker compose exec quellbot node src/cli/quellbot.ts doctor
+```
+
+See [Check a deployment](/deploy/doctor). Then sign in, connect a model, and open a `quell:` issue, as in the [quickstart](/start/quickstart#_7-sign-in-and-connect-a-model-2-minutes).
+
+### HTTPS
+
+GitHub only delivers webhooks to an address it can reach, and the console's cookies are only `Secure` on `https`. Three ways to get there:
+
+- **The `https` profile.** Point `DOMAIN`'s DNS at the machine, open ports 80 and 443, set `DOMAIN` and `PUBLIC_URL=https://<DOMAIN>`, and start with `--profile https`. Caddy gets the certificate on its first request and renews it; certificates live in the `caddy_data` volume.
+- **Your own proxy** (nginx, Traefik, a cloud load balancer). Proxy to `127.0.0.1:8080`, or set `BIND=0.0.0.0` if the proxy is on another machine and firewall the port. See [Domains and HTTPS](/deploy/domains).
+- **The `tunnel` profile**, for a trial on a laptop. Its address changes whenever the tunnel container restarts, so do not use it for a team.
+
+### Run it
+
+| Task | Command |
+| --- | --- |
+| See what is running | `docker compose ps` |
+| Follow the server log | `docker compose logs -f quellbot` |
+| Restart after changing `.env` | `docker compose up -d` (recreates what changed) |
+| See runs in progress | `docker ps --filter label=dev.quellbot.runner` |
+| A shell in the database | `docker compose exec postgres psql -U quellbot quellbot` |
+| Back up the database | `docker compose exec -T postgres pg_dump -U quellbot -Fc quellbot > quellbot-$(date +%F).dump` (see [Backups](/deploy/backups)) |
+| Upgrade | `git pull`, back up, `docker pull` the sandbox image, `docker compose up -d --build` (see [Upgrading](/deploy/upgrading)) |
+| Stop, keeping the data | `docker compose down` |
+
+`docker compose down -v` also deletes the database volume. Do not run it on an install you want to keep.
+
+### Use an external database
+
+Set `DATABASE_URL` in `.env` to any Postgres 16 or newer, and the server uses it instead of the bundled one. The `postgres` service still starts; to drop it, remove it and the server's `depends_on` from your copy of the compose file. See [Database](/deploy/database).
+
+### Troubleshooting Compose
+
+::: trouble
+**`quellbot` keeps restarting.** `docker compose logs quellbot` says why. The usual causes: `quellbot cannot start: N settings need fixing`, followed by one line per missing or malformed setting (a webhook secret or App ID set on its own, before the App exists, is one of them); or `database migration failed` (see [Upgrading](/deploy/upgrading#if-a-migration-fails)).
+
+**`quellbot` stays `unhealthy`.** `/healthz` returns `503` while the database does not answer. Check `docker compose ps postgres` and its log.
+
+**The setup page shows `http://localhost:8788`.** `PUBLIC_URL` is not in `.env`, or `.env` is not next to `docker-compose.yml`, which is where Compose looks for it.
+
+**You changed `POSTGRES_PASSWORD` and the server cannot connect.** The password is only read when the volume is first created. Put the old value back, or change it inside Postgres (`ALTER USER quellbot PASSWORD '...'`) to match.
+
+**`cannot reach Docker at the default socket (connect EACCES ...)`.** The server's user is not in the socket's group. On Linux set `DOCKER_GID` to `stat -c %g /var/run/docker.sock` and `docker compose up -d`.
+
+**`docker compose up` complains about `env_file`.** Compose older than 2.24 does not know `required: false`. Update Docker, or make sure `.env` exists.
+
+**Port 5433 or 8080 is already taken.** Another service uses it. Set `QUELLBOT_PORT` in `.env` for the server; for Postgres, change the published port in your copy of the compose file.
+
+**Caddy cannot get a certificate.** DNS for `DOMAIN` does not point at this machine yet, or ports 80 and 443 are closed. `docker compose logs caddy` shows Let's Encrypt's answer.
 :::
 
 ## The Docker runner
@@ -88,7 +216,7 @@ Choose the Docker runner when you want to try quellbot on one machine, or when a
 2. Give the server the Docker socket. If the server itself runs in a container, mount the socket into it. The server image runs as the unprivileged `node` user, so on Linux also add the group that owns the socket (`stat -c %g /var/run/docker.sock` prints its id).
 3. Put the server on the runner network, so containers can reach it by its service name, and tell it that address with `RUNNER_CALLBACK_URL`.
 
-The runner-related part of a compose file looks like this:
+The repository's compose file does all three. If you write your own, the runner-related part looks like this:
 
 ```yaml [docker-compose.yml]
 services:

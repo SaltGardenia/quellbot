@@ -6,7 +6,7 @@ name: Database backup
 #
 # Optional: it runs only when the repository variable BACKUP_ENABLED is 'true',
 # so forks and installs that back up some other way are skipped silently.
-# See docs/ops/backups.md.
+# See docs/deploy/backups.md.
 #
 # Secrets it needs:
 #   BACKUP_DATABASE_URL  a Postgres URL for the control-plane database

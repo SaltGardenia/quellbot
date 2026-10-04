@@ -24,7 +24,9 @@ server and a Postgres database) plus throwaway sandboxes on **Fly.io**
 service and nothing to pay for; you only pay your own model and cloud bills.
 
 > Status: the project is being prepared for its first open-source release.
-> The deployment guides land in [the docs](docs/) as that work completes.
+> To try it, follow the [15-minute quickstart](docs/start/quickstart.md)
+> (Docker Compose on one machine); to run it for a team,
+> [deploy on Fly.io](docs/deploy/fly.md).
 
 ## Why it is safe
 
