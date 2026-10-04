@@ -37,18 +37,19 @@ The harness is `scripts/bench/aacr.ts`. For each sampled PR it:
 4. runs the model through the local `claude` CLI with the flags the sandbox uses for a review (JSON output, 12 turns, every tool denied, the review prompt appended to the system prompt), plus flags that keep the developer's own settings, MCP servers and `CLAUDE.md` files out of the call;
 5. scores the findings with a TypeScript port of the official matching code (`scripts/bench/aacr-score.ts`, covered by `test/aacr-score.test.ts`), using the official judge prompt word for word and the official rule for reading its answer.
 
-Each finding becomes one reviewer comment: its file, its line range (`line` to `endLine`), the right-hand side of the diff, and its note. A finding with no line is compared anywhere in its file, as the official code does.
+Each finding becomes one reviewer comment: its file, its line range (`line` to `endLine`), the right-hand side of the diff, and its note. A finding with no line is compared anywhere in its file, as the official code does. Before scoring, the harness checks each finding's position against the diff with the same code that runs before a review is posted (`src/features/review/positions.ts`): a finding on a diff line is kept, one off the diff is snapped to the line holding the code its note quotes, and one that cannot be placed becomes a file-level note, as it does in the summary comment. `--raw-positions` scores the lines exactly as the model gave them instead.
 
 ### The sample
 
 20 of the 200 PRs, two per language, drawn at random within each language with seed 1. Together they carry 118 of the 1,505 ground-truth comments.
 
-We ran the sample twice:
+We ran the sample three times:
 
 - **Claude Opus 4.6**, the model behind Alibaba's best published result, so the two can sit side by side;
-- **Claude Sonnet 5**, quellbot's default model.
+- **Claude Sonnet 5**, quellbot's default model;
+- **Claude Sonnet 5** again, after the JSON repair and the position check described under Results.
 
-The judge was Claude Sonnet 5 in both runs.
+The judge was Claude Sonnet 5 in every run.
 
 ## Results
 
@@ -56,11 +57,14 @@ The judge was Claude Sonnet 5 in both runs.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | quellbot | Claude Opus 4.6 | 20 | **27.1%** | 44.2% (23/52) | 19.5% (23/118) | 53.8% | 23.7% | 86 s | 26K / 4K |
 | quellbot | Claude Sonnet 5 | 20 | **25.8%** | 42.3% (22/52) | 18.6% (22/118) | 67.3% | 29.7% | 102 s | 80K / 11K |
+| quellbot, after the JSON repair and position check | Claude Sonnet 5 | 20 | **23.6%** | 39.2% (20/51) | 16.9% (20/118) | 62.7% | 27.1% | 101 s | 81K / 11K |
 | Open Code Review 1.3.1 | Claude Opus 4.6 | 200 | 25.1% | 33.9% (301/889) | 20.0% (301/1505) | | | 1 m 23 s | 375K / 10K |
 | Open Code Review 1.8.7 | Qwen3.8-Max | 200 | 23.0% | 33.9% (262/774) | 17.4% (262/1505) | | | 5 m 14 s | 303K / 32K |
 | Open Code Review 1.3.1 | Claude Opus 4.8 | 200 | 17.9% | 37.8% (176/465) | 11.7% (176/1505) | | | 1 m 6 s | 342K / 11K |
 | Claude Code 2.1.169 | Claude Opus 4.8 | 200 | 14.1% | 15.9% (191/1200) | 12.7% (191/1505) | | | 5 m 38 s | 2,039K / 23K |
 | Claude Code 2.1.169 | Claude Opus 4.6 | 200 | 11.6% | 7.2% (435/5980) | 28.9% (435/1505) | | | 13 m 6 s | 5,603K / 60K |
+
+The third row is the same Sonnet 5 sample run again after two fixes to the review path: model JSON is now repaired and re-asked once when it cannot be parsed, and every finding's position is checked against the diff before it is posted (and before it is scored). In that run no review failed; one reply came back as prose and the strict re-ask recovered it. The position check kept 39 findings, snapped none and moved 1 to the summary (a line outside the diff), and scoring the same findings at the lines the model gave (`--raw-positions`) produces exactly the same numbers. So the fixes did not move these scores: the drop from 22 to 20 matches is run-to-run variation, well inside the intervals below. What they change is that a malformed reply no longer costs a whole review, as it did for n8n #15057 in the Opus run.
 
 The last five rows are Alibaba's published numbers from the [Open Code Review README](https://github.com/alibaba/open-code-review#benchmark), over all 200 PRs. Alibaba does not publish line-level figures or name its judge model.
 

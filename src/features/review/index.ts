@@ -17,7 +17,8 @@ import { collectDiff } from '../shared/diff.ts';
 import { resolveEngine } from '../shared/engine.ts';
 import { webhookTarget } from '../shared/preamble.ts';
 import { decideResolvedThreads, reviewDiff, type Finding, type OpenThread } from './analyze.ts';
-import { buildReviewExtras, commentableLines, isOwnComment, stripInlineChrome } from './context.ts';
+import { buildReviewExtras, isOwnComment, stripInlineChrome } from './context.ts';
+import { describePlacement, diffHunks, placeFindings } from './positions.ts';
 import {
   inlineBody,
   renderProgress,
@@ -254,28 +255,25 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
       }
 
       // Skip findings a prior open thread already covers (dedup, so the same note
-      // is never piled on again). Anchor the rest to diff lines where we can; the
-      // remainder go into the summary.
+      // is never piled on again). Check every other finding's position against
+      // the diff: on it, it goes inline; off it, it is snapped to the line it
+      // quotes or becomes a general note in the summary (see positions.ts).
       const priorKeys = new Set(priorThreads.map((th) => `${th.file}:${th.line ?? ''}`));
-      const commentable = commentableLines(files);
-      let placed: InlineComment[] = [];
-      let unplaced: Finding[] = [];
-      for (const f of result.findings) {
-        if (reReview && f.line && priorKeys.has(`${f.file}:${f.line}`)) continue; // already flagged in an open thread
-        const lines = commentable.get(f.file);
-        if (f.severity !== 'praise' && f.line && lines?.has(f.line)) {
-          // A multi-line suggestion needs every line of its range on the diff; if
-          // the start line is not commentable, fall back to a single-line anchor.
-          const multiLine = f.endLine != null && f.endLine > f.line && lines.has(f.endLine);
-          placed.push({
-            path: f.file,
-            line: multiLine ? f.endLine! : f.line,
-            side: 'RIGHT',
-            body: inlineBody(f),
-            ...(multiLine ? { start_line: f.line, start_side: 'RIGHT' as const } : {}),
-          });
-        } else unplaced.push(f); // praise (and unanchorable findings) stay in the summary only
-      }
+      const fresh = result.findings.filter((f) => !(reReview && f.line && priorKeys.has(`${f.file}:${f.line}`)));
+      const placement = placeFindings(fresh, diffHunks(files));
+      let placed: InlineComment[] = placement.inline.map((f) => {
+        const multiLine = f.endLine != null && f.endLine > f.line!;
+        return {
+          path: f.file,
+          line: multiLine ? f.endLine! : f.line!,
+          side: 'RIGHT' as const,
+          body: inlineBody(f),
+          ...(multiLine ? { start_line: f.line!, start_side: 'RIGHT' as const } : {}),
+        };
+      });
+      let unplaced: Finding[] = placement.summary;
+      const placementNote = describePlacement(placement.stats);
+      if (placementNote) log.info(`${repoFullName}#${prNumber} finding positions: ${placementNote}`);
 
       const verdict = verdictFor(result.findings, remaining.length);
       const event = reviewCfg.verdicts ? verdictEvent(verdict) : 'COMMENT';
@@ -287,7 +285,7 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
           await github.createReviewWithComments(prNumber, renderReviewStub(verdict, ctx.model), placed, event);
         } catch (e) {
           log.warn('inline/verdict post failed, folding into summary', { err: e });
-          unplaced = result.findings.filter((f) => !(reReview && f.line && priorKeys.has(`${f.file}:${f.line}`)));
+          unplaced = [...placement.inline, ...placement.summary];
           placed = [];
         }
       }
@@ -302,7 +300,7 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
         }),
       );
       log.info(
-        `${repoFullName}#${prNumber} ${event} posted (${placed.length} inline, ${unplaced.length} summary${reReview ? `, ${fixed.length} fixed, ${remaining.length} still open` : ''})`,
+        `${repoFullName}#${prNumber} ${event} posted (${placed.length} inline, ${unplaced.length} summary, ${placement.stats.snapped} snapped, ${placement.stats.moved} moved off the diff${reReview ? `, ${fixed.length} fixed, ${remaining.length} still open` : ''})`,
       );
 
       // On a re-review, post a fresh delta comment (so the author gets a

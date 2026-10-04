@@ -57,7 +57,7 @@ A review posts three things.
 
 **1. A live progress comment.** quellbot reacts with 👀 and posts a comment that ticks through *Reading the diff*, *Checking it against your conventions* and *Writing the review*. When the review is done, that same comment becomes the summary.
 
-**2. A formal GitHub review with inline comments.** Each finding that points at a line in the diff is placed on that line. When the fix is a small local edit, it carries a suggestion you can commit from the pull request page:
+**2. A formal GitHub review with inline comments.** Each finding that points at a line in the diff is placed on that line. Before posting, quellbot checks every finding's file and line against the lines the diff shows. When the model's line is off but the note quotes code that appears in the nearest part of the diff, the comment moves to the line holding that code; when it cannot be placed, it becomes a general note in the summary that names its file but no line. When the fix is a small local edit, it carries a suggestion you can commit from the pull request page:
 
 <div class="qb-comment">
 <div class="qb-comment-head"><b>quellbot</b><span class="qb-comment-bot">bot</span>commented on <code>src/import/csv.ts</code> line 18<span class="qb-comment-where">PR #57</span></div>
@@ -113,7 +113,7 @@ Blocker: an empty CSV still crashes the importer. The new path handles blank lin
 </div>
 </div>
 
-The walkthrough lists one line per changed file. Findings already placed on the diff are counted, not repeated; findings that could not be anchored to a diff line are listed in the summary instead.
+The walkthrough lists one line per changed file. Findings already placed on the diff are counted, not repeated; findings that could not be placed on a diff line are listed in the summary instead, by file.
 
 ### What the reviewer reads
 

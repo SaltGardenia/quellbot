@@ -9,6 +9,9 @@
  * issue, the repository's AGENTS.md or CLAUDE.md, and whole-file context for
  * small PRs), runs the real `reviewDiff` with the real prompts, and scores the
  * findings with the benchmark's own matching rules (see aacr-score.ts).
+ * Before scoring, each finding's position is checked against the diff exactly
+ * as it is before posting (positions.ts): kept, snapped to the line it quotes,
+ * or turned into a file-level note.
  *
  * The model runs through the local `claude` CLI with the same flags the
  * sandbox uses for a review, so it bills whatever account `claude` is signed
@@ -25,6 +28,8 @@
  *   --out DIR           results directory (default: a temp dir named after the model)
  *   --data FILE         AACR-Bench dataset.json (default: downloaded from Hugging Face)
  *   --score-only        skip reviewing; rescore the results already in --out
+ *   --raw-positions     score the findings at the lines the model gave, before
+ *                       the position check (to separate its effect from the run's)
  *
  * Reading GitHub needs a token for the rate limit: GITHUB_TOKEN, or `gh auth token`.
  * Results are resumable: a PR with a result file in --out is not reviewed again.
@@ -37,6 +42,7 @@ import { join } from 'node:path';
 import { reviewDiff, type Finding, type ReviewExtras } from '../../src/features/review/analyze.ts';
 import { collectDiff } from '../../src/features/shared/diff.ts';
 import { buildReviewExtras } from '../../src/features/review/context.ts';
+import { diffHunks, placeFindings, type PlacementStats } from '../../src/features/review/positions.ts';
 import { DEFAULT_CONFIG } from '../../src/config/schema.ts';
 import { loadConventions } from '../../src/features/shared/conventions.ts';
 import { defaultModel, modelDefaultsFrom } from '../../src/lanes/model-catalog.ts';
@@ -62,6 +68,7 @@ const concurrency = Number(flag('concurrency') ?? 2);
 const lineK = Number(flag('line-k') ?? 1);
 const outDir = flag('out') ?? join(tmpdir(), 'quellbot-aacr', model);
 const scoreOnly = has('score-only');
+const rawPositions = has('raw-positions');
 mkdirSync(outDir, { recursive: true });
 
 // ---------------------------------------------------------------- dataset
@@ -223,7 +230,7 @@ interface PrFile {
  */
 async function buildInput(
   pr: BenchPr,
-): Promise<{ title: string; body: string; diff: string; conventions?: string; extras: ReviewExtras; files: number }> {
+): Promise<{ title: string; body: string; diff: string; conventions?: string; extras: ReviewExtras; files: PrFile[] }> {
   const meta = await gh<{ title: string; body: string | null }>(`repos/${pr.repo}/pulls/${pr.number}`);
   const cmp = await gh<{ files?: PrFile[] }>(`repos/${pr.repo}/compare/${pr.base}...${pr.head}`);
   const files = cmp.files ?? [];
@@ -262,7 +269,7 @@ async function buildInput(
     false,
   );
   const conventions = await loadConventions({ getFileText: (p, ref) => fileText(pr.repo, p, ref ?? pr.base) }, pr.base);
-  return { title: meta.title, body: meta.body ?? '', diff, ...(conventions ? { conventions } : {}), extras, files: files.length };
+  return { title: meta.title, body: meta.body ?? '', diff, ...(conventions ? { conventions } : {}), extras, files };
 }
 
 // ---------------------------------------------------------------- the claude CLI
@@ -360,7 +367,11 @@ interface PrResult {
   diffChars: number;
   model: string;
   ok: boolean;
+  /** The findings as the model returned them. */
   findings: Finding[];
+  /** The findings after the position check, as they would be posted. Absent in results from before the check. */
+  posted?: Finding[];
+  placement?: PlacementStats;
   summary: string;
   calls: number;
   inputTokens: number;
@@ -398,15 +409,18 @@ async function reviewPr(pr: BenchPr): Promise<void> {
     input.extras,
   );
   if (limitHit) return; // a partial review is not a result; leave it for the next run
+  const placement = placeFindings(review?.findings ?? [], diffHunks(input.files));
   const result: PrResult = {
     url: pr.url,
     language: pr.language,
     changedLines: pr.changedLines,
-    files: input.files,
+    files: input.files.length,
     diffChars: input.diff.length,
     model,
     ok: review !== null,
     findings: review?.findings ?? [],
+    posted: [...placement.inline, ...placement.summary],
+    placement: placement.stats,
     summary: review?.summary ?? '',
     ...acc,
     wallSeconds: Math.round((Date.now() - t0) / 100) / 10,
@@ -478,13 +492,16 @@ async function scoreAll(prs: BenchPr[]): Promise<void> {
   const results: PrResult[] = [];
   let failed = 0;
   let praise = 0;
+  const placed: PlacementStats = { kept: 0, snapped: 0, moved: 0 };
   for (const pr of prs) {
     if (!existsSync(resultPath(pr))) continue; // not reviewed: excluded, as upstream does
     const res = JSON.parse(readFileSync(resultPath(pr), 'utf8')) as PrResult;
     if (!res.ok) failed++;
     results.push(res);
     praise += res.findings.filter((f) => f.severity === 'praise').length;
-    const generated = res.findings.map(toBenchComment).filter((c): c is BenchComment => c !== null);
+    if (res.placement) for (const k of ['kept', 'snapped', 'moved'] as const) placed[k] += res.placement[k];
+    const findings = rawPositions || !res.posted ? res.findings : res.posted;
+    const generated = findings.map(toBenchComment).filter((c): c is BenchComment => c !== null);
     const refs = await matchComments(pr.references, generated, judge, lineK);
     scores.push({
       url: pr.url,
@@ -522,11 +539,14 @@ async function scoreAll(prs: BenchPr[]): Promise<void> {
     evaluated: results.length,
     failedReviews: failed,
     praiseExcluded: praise,
+    positions: rawPositions ? 'raw' : 'checked',
+    placement: placed,
     ...total,
     avg,
     perPr: scores,
   };
-  writeFileSync(join(outDir, 'summary.json'), JSON.stringify(summary, null, 2));
+  const summaryPath = join(outDir, rawPositions ? 'summary.raw-positions.json' : 'summary.json');
+  writeFileSync(summaryPath, JSON.stringify(summary, null, 2));
 
   const pct = (x: number): string => `${(x * 100).toFixed(1)}%`;
   console.log(`\nAACR-Bench, ${results.length} PRs, reviewer ${model}, judge ${judgeModel}, line k=${lineK}`);
@@ -535,7 +555,10 @@ async function scoreAll(prs: BenchPr[]): Promise<void> {
   console.log(
     `| ${pct(total.precision)} (${total.semanticMatches}/${total.generated}) | ${pct(total.recall)} (${total.semanticMatches}/${total.expected}) | ${pct(total.f1)} | ${pct(total.linePrecision)} | ${pct(total.lineRecall)} | ${avg.wallSeconds}s | ${avg.inputTokens} / ${avg.outputTokens} |`,
   );
-  console.log(`\n${failed} review(s) failed, ${praise} praise note(s) excluded. Per-PR detail: ${join(outDir, 'summary.json')}`);
+  console.log(
+    `\nPositions ${rawPositions ? 'as the model gave them' : 'checked against the diff'}: ${placed.kept} kept, ${placed.snapped} snapped to the quoted line, ${placed.moved} moved to the summary.`,
+  );
+  console.log(`${failed} review(s) failed, ${praise} praise note(s) excluded. Per-PR detail: ${summaryPath}`);
 }
 
 // ---------------------------------------------------------------- main

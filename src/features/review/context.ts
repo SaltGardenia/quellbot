@@ -1,7 +1,6 @@
 /**
  * The pieces of a review that read GitHub or reshape its data: extra context
- * for the reviewer, which diff lines can carry an inline comment, and which
- * open threads are quellbot's own.
+ * for the reviewer, and which open threads are quellbot's own.
  */
 import type { DEFAULT_CONFIG } from '../../config/schema.ts';
 import type { PullFile, RepoGitHub } from '../../ports/index.ts';
@@ -57,32 +56,6 @@ export async function buildReviewExtras(
     if (fileContext.length) extras.fileContext = fileContext;
   }
   return extras;
-}
-
-/** The diff lines an inline comment can attach to (the RIGHT side), per file. */
-export function commentableLines(files: ReadonlyArray<{ filename: string; patch?: string }>): Map<string, Set<number>> {
-  const map = new Map<string, Set<number>>();
-  for (const f of files) {
-    if (!f.patch) continue;
-    const set = new Set<number>();
-    let newLine = 0;
-    for (const raw of f.patch.split('\n')) {
-      if (raw.startsWith('@@')) {
-        const m = /\+(\d+)/.exec(raw);
-        newLine = m ? parseInt(m[1]!, 10) : newLine;
-        continue;
-      }
-      const c = raw[0];
-      if (c === '\\') continue; // "\ No newline at end of file"
-      if (c === '-') continue; // removed line, no new-side number
-      if (c === '+' || c === ' ' || raw === '') {
-        set.add(newLine);
-        newLine++;
-      }
-    }
-    map.set(f.filename, set);
-  }
-  return map;
 }
 
 /** Whether a review thread's opening comment is quellbot's own (so we only ever resolve our own threads). */

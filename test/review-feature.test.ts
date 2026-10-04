@@ -95,3 +95,29 @@ test("review: stays off for quellbot's own pull requests and for a disabled repo
   assert.equal(runners.prompts.length, 0);
   assert.deepEqual(github.comments, []);
 });
+
+test('review: a finding off the diff is snapped to the line it quotes, or folded into the summary by file', async () => {
+  const github = new FakeRepoGitHub({ files: FILES });
+  const runners = new ScriptedRunners(() =>
+    json({
+      summary: 'Two warnings.',
+      findings: [
+        // The model miscounted: `const b = 2;` is on line 2.
+        { file: 'src/a.ts', line: 5, severity: 'warning', note: '`const b = 2;` shadows the config value' },
+        // Nothing quoted and no such line: posting it inline would fail.
+        { file: 'src/a.ts', line: 40, severity: 'warning', note: 'the module has no tests' },
+      ],
+    }),
+  );
+  const w = featureWorld({ github, runners });
+
+  await createReviewFeature(w.deps).review(prPayload());
+
+  assert.deepEqual(
+    github.reviews[0]!.comments.map((c) => [c.path, c.line]),
+    [['src/a.ts', 2]],
+  );
+  const summary = github.commentsOn(3)[0]!;
+  assert.ok(summary.includes('`src/a.ts` - the module has no tests'), 'named by file, with no line');
+  assert.ok(!summary.includes('src/a.ts:40'));
+});
