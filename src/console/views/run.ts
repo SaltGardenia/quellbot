@@ -52,7 +52,7 @@ export function viewRunDetail(r: RunDetail): string {
   const report = (r.report ?? {}) as { changedFiles?: unknown; summary?: unknown };
   const files = Array.isArray(report.changedFiles) ? report.changedFiles.filter((f): f is string => typeof f === 'string') : [];
   const summary = typeof report.summary === 'string' ? report.summary : '';
-  const pv = (r.policyVerdict ?? {}) as { pass?: boolean; allowed?: boolean; reasons?: string[] };
+  const pv = (r.policyVerdict ?? {}) as { pass?: boolean; allowed?: boolean; reasons?: unknown[] };
   const gateOk = pv.pass ?? pv.allowed ?? (r.status === 'pr_opened' || r.status === 'publishing' ? true : undefined);
   const gatePill =
     gateOk === undefined
@@ -129,7 +129,10 @@ export function viewRunDetail(r: RunDetail): string {
           (pv.reasons ?? []).length
             ? (pv.reasons ?? [])
                 .slice(0, 6)
-                .map((x) => checkRow(x, '', 'bad'))
+                .map((x) => {
+                  const [rule, where] = policyReasonText(x);
+                  return checkRow(rule, where, 'bad');
+                })
                 .join('')
             : gateOk
               ? checkRow('No default-branch, workflow, or hard-denied path edits', 'passed', 'ok') +
@@ -181,6 +184,36 @@ function refChip(kicker: string, sub: string, label: string, url: string): strin
 function laneOfModel(model: string): string {
   return model.startsWith('claude') ? 'claude' : 'codex';
 }
+/** What each policy rule means, in the words of the policy gate docs. */
+const POLICY_RULES: Record<string, string> = {
+  protected_path: 'Protected path',
+  denied_path: 'Path denied by paths.deny',
+  outside_allowlist: 'Path outside paths.allow',
+  symlink: 'Adds a symlink',
+  submodule: 'Adds a submodule',
+  max_files: 'Too many changed files',
+  max_lines: 'Too many changed lines',
+  binary_size: 'Binary file too large',
+  secret_detected: 'Looks like a secret',
+};
+
+/**
+ * One stored policy reason as a rule and where it fired. The gate stores
+ * `{ rule, path }` objects, plus a limit for the size rules, so the reason is
+ * read field by field rather than printed whole: the row says which rule and
+ * which file, the two things an owner needs to narrow the issue.
+ */
+function policyReasonText(reason: unknown): [string, string] {
+  if (typeof reason === 'string') return [reason, ''];
+  if (!reason || typeof reason !== 'object') return ['Policy rule', ''];
+  const o = reason as { rule?: unknown; path?: unknown; line?: unknown; limit?: unknown; actual?: unknown };
+  const rule = typeof o.rule === 'string' ? (POLICY_RULES[o.rule] ?? o.rule) : 'Policy rule';
+  const path = typeof o.path === 'string' ? o.path : '';
+  const where = path && typeof o.line === 'number' ? `${path}:${o.line}` : path;
+  const size = typeof o.actual === 'number' && typeof o.limit === 'number' ? `${o.actual} of ${o.limit} allowed` : '';
+  return [rule, [where, size].filter(Boolean).join(', ')];
+}
+
 function checkRow(name: string, val: string, tone: string): string {
   const glyph = tone === 'ok' ? '✓' : tone === 'bad' ? '✕' : tone === 'accent' ? '•' : '–';
   return `<div class="checkrow"><span class="checkg ${tone}">${glyph}</span><span class="lbl">${escapeHtml(name)}</span>${val ? `<span class="val">${escapeHtml(val)}</span>` : ''}</div>`;

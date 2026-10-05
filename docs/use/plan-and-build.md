@@ -326,7 +326,7 @@ paths:
 
 **"I am already working on this issue, so I did not start a second run."** A run for this issue is still going. Wait for its progress comment to finish, or follow it in the console under **Runs**.
 
-**The run ends in "Blocked by policy".** The change touched a protected or denied path, was too large, or added something that looks like a secret. The comment says how many rules fired, and each rule with its path is recorded with the run (`policy_verdict` on its `runs` row). Narrow the issue, or adjust `paths` in `quellbot.yml` if the rule is yours to change. Protected paths cannot be unlocked.
+**The run ends in "Blocked by policy".** The change touched a protected or denied path, was too large, or added something that looks like a secret. The comment says how many rules fired; open the run in the console to see each rule and the path it fired on. Narrow the issue, or adjust `paths` in `quellbot.yml` if the rule is yours to change. Protected paths cannot be unlocked.
 
 **The run ends in "Errored" with "The agent crashed before producing a result."** The runner machine failed or ran past `run.timeoutMinutes`. Split the issue into smaller pieces, or raise the timeout (30 minutes at most), then comment `/build`.
 

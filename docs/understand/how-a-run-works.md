@@ -270,7 +270,7 @@ A restart while a run is active ends it as `error` at the next boot, with "This 
 
 **The run ends "Errored" with "The agent crashed before producing a result."** The sandbox exited without handing anything back: it crashed, could not clone, hit `run.timeoutMinutes`, or its image is older than the server and does not know the hand-back protocol. Look for the `[runner]` line with the reason, and make sure the sandbox image comes from the same release as the server.
 
-**The run ends "Blocked by policy".** The change touched a protected or denied path, was too large, or added a secret-shaped line. The progress comment says how many rules fired; each rule and path is recorded with the run (`policy_verdict` on its `runs` row).
+**The run ends "Blocked by policy".** The change touched a protected or denied path, was too large, or added a secret-shaped line. The progress comment says how many rules fired; the run's page in the console lists each rule and the path it fired on (they are recorded in `policy_verdict` on its `runs` row).
 
 More symptoms are in [Troubleshooting](/help/troubleshooting).
 :::

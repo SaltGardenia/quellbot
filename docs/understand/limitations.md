@@ -64,7 +64,6 @@ The keys that do take effect are `version`, `run.baseBranch`, `run.timeoutMinute
 - **Verification is not reported.** The agent runs your tests and a verifier subagent reviews its diff inside the runner, but the results stay there. The pull request says "No automated checks were run in the sandbox"; your own CI on the pull request is the check you can see.
 - **A timeout shows as Errored.** A sandbox that runs past `run.timeoutMinutes` is stopped and the run ends **Errored** with "The agent crashed before producing a result", not **Timed out**.
 - **A run cannot be cancelled** once it has started. It ends at its time limit.
-- **The console cannot show a policy block's rules yet.** The progress comment says how many rules fired, and each rule is recorded with the run, but the console's page for a policy-blocked build fails to render them.
 - **The Codex lane still needs a Claude credential to build.** Trigger evaluation checks the Claude credential (the account's, or `MODEL_CREDENTIAL`) on both lanes. An account that connected only Codex gets a plan, then `[build] trigger verdict: refused_credential` and no build. Reviews, replies and CI triage on Codex are not affected.
 - **The sandbox image must match the server.** An image from an older release does not know the hand-back protocol, and its builds fail.
 - **Size is capped.** A change of more than 40 files or 3000 added plus removed lines is blocked, and so is a binary over 200 KB.

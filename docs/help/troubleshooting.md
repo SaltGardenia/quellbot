@@ -127,7 +127,7 @@ If the plan's footer says "Reply `/build` to implement this plan", there is no v
 
 ## The run ended without a pull request
 
-The progress comment on the issue ends in one of these. For a policy block, each rule that fired and its path are recorded with the run, in the `policy_verdict` column of its `runs` row.
+The progress comment on the issue ends in one of these. For a policy block, the run's page in the console lists each rule that fired and its path (recorded in the `policy_verdict` column of its `runs` row).
 
 | Final comment | Detail line | Why | Fix |
 | --- | --- | --- | --- |
