@@ -2,7 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { sha256Hex, generateToken, timingSafeEqualStr, verifyWebhookSignature, signCookie, verifyCookie } from '../src/shared/crypto.ts';
-import { redactString, redactDeep } from '../src/shared/redact.ts';
+import { readFileSync } from 'node:fs';
+import { OPENAI_KEY, redactString, redactDeep } from '../src/shared/redact.ts';
+import { fakeOpenAiKeys } from './helpers.ts';
 import { computeCostCents, priceFor, isPriced, resolveModel, flyRunCostUsd, overCap } from '../src/shared/cost.ts';
 
 test('crypto: sha256Hex is stable and 64 chars', () => {
@@ -227,4 +229,21 @@ test('lanes: with nothing pinned, each lane falls back on its own terms', () => 
   const t = new TenantStore('k');
   assert.equal(t.resolveLaneModel('acme', 'acme/api', 'claude', 'platform-default'), 'platform-default');
   assert.equal(t.resolveLaneModel('acme', 'acme/api', 'codex', 'platform-default'), '', 'codex picks its own current default');
+});
+
+test('redact: OpenAI keys in every format are scrubbed from a log line', () => {
+  for (const [format, key] of Object.entries(fakeOpenAiKeys())) {
+    const out = redactString(`codex login failed for ${key} (401)`);
+    assert.equal(out, 'codex login failed for [REDACTED] (401)', format);
+  }
+  // Words that only end in "sk", and short ids, are left alone.
+  assert.equal(redactString('task-proj-runner disk-cleanup sk-proj-x'), 'task-proj-runner disk-cleanup sk-proj-x');
+});
+
+test('redact: the history scan flags the same OpenAI key formats', () => {
+  const toml = readFileSync(new URL('../.gitleaks.toml', import.meta.url), 'utf8');
+  const rule = /id = "openai-api-key-any-format"[\s\S]*?regex = '''(.+?)'''/.exec(toml);
+  assert.ok(rule, '.gitleaks.toml has an OpenAI rule');
+  assert.equal(rule[1], OPENAI_KEY.source, 'and it matches what the logger redacts');
+  for (const key of Object.values(fakeOpenAiKeys())) assert.match(key, new RegExp(rule[1]!));
 });

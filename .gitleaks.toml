@@ -1,0 +1,22 @@
+# gitleaks configuration for the history scan in
+# .github/workflows/secret-scan.yml. gitleaks reads it from the root of the
+# repository it scans, so the workflow needs no flag for it.
+#
+# It keeps every built-in gitleaks rule and adds the formats quellbot itself
+# handles that the built-in rules miss, so the history scan flags the same keys
+# that the policy gate refuses and the logger redacts (src/shared/redact.ts).
+
+title = "quellbot"
+
+[extend]
+useDefault = true
+
+# The built-in OpenAI rule only knows keys that carry the "T3BlbkFJ" marker.
+# This one matches any project (sk-proj-), service account (sk-svcacct-),
+# admin (sk-admin-), older sk-None- or legacy sk- key. Keep the regex the same
+# as OPENAI_KEY in src/shared/redact.ts: test/shared.test.ts checks that it is.
+[[rules]]
+id = "openai-api-key-any-format"
+description = "OpenAI API key (project, service account, admin or legacy)"
+regex = '''\bsk-(?:(?:proj|svcacct|admin|None)-[A-Za-z0-9_-]{20,}|[A-Za-z0-9]{32,})'''
+keywords = ["sk-"]

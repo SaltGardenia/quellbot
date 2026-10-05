@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { matchAny } from '../src/domain/glob.ts';
 import { runPolicyGate, HARD_DENY, isPublishableBranch, type FileChange, type PolicyLimits } from '../src/domain/policy.ts';
+import { fakeOpenAiKeys } from './helpers.ts';
 
 const LIMITS: PolicyLimits = {
   maxChangedFiles: 40,
@@ -88,4 +89,11 @@ test('policy: a gated fix is published only on a quellbot branch, never the defa
   assert.equal(isPublishableBranch('quellbot/../main', 'main'), false);
   assert.equal(isPublishableBranch('quellbot/', 'main'), false);
   assert.equal(isPublishableBranch('quellbot/a/b', 'main'), false);
+});
+
+test('policy: an added OpenAI key in any format is refused', () => {
+  for (const [format, key] of Object.entries(fakeOpenAiKeys())) {
+    const verdict = runPolicyGate([change('src/client.ts', { addedLines: [`const openai = new OpenAI({ apiKey: "${key}" })`] })], LIMITS);
+    assert.ok(!verdict.pass && verdict.reasons.some((r) => r.rule === 'secret_detected'), format);
+  }
 });

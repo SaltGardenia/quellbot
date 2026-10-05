@@ -255,7 +255,7 @@ The gate refuses a change that:
 - touches a path matched by [`paths.deny`](/configure/quellbot-yml#paths-deny), or, when [`paths.allow`](/configure/quellbot-yml#paths-allow) is set, a path outside it;
 - changes more than [`paths.maxChangedFiles`](/configure/quellbot-yml#paths-maxchangedfiles) files (40 at most) or more than [`paths.maxChangedLines`](/configure/quellbot-yml#paths-maxchangedlines) added plus removed lines (3000 at most);
 - adds a binary file over 200 KB;
-- adds a line that looks like a secret: an Anthropic or GitHub token, a private key block, an AWS access key id or a Google API key.
+- adds a line that looks like a secret: an Anthropic, OpenAI or GitHub key or token, a private key block, an AWS access key id or a Google API key.
 
 Workflow files are protected twice: the control plane refuses them before it writes anything to GitHub, and the GitHub App does not hold the `workflows` permission, so GitHub itself would refuse the write.
 

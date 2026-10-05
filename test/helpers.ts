@@ -317,3 +317,17 @@ export class FakeRunner implements RunnerBackend {
     this.canceled = true;
   }
 }
+
+/**
+ * OpenAI API keys in each format, built at run time so that no key-shaped
+ * literal sits in the source for the repository's own secret scan to flag.
+ */
+export function fakeOpenAiKeys(): Record<string, string> {
+  const body = 'Ab3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1dF3hJ5kL7nP9rS1uV3xY5';
+  return {
+    project: `sk-${'proj'}-${body}_${body}`,
+    serviceAccount: `sk-${'svcacct'}-${body}-${body}`,
+    admin: `sk-${'admin'}-${body}`,
+    legacy: `sk-${body.slice(0, 48)}`,
+  };
+}

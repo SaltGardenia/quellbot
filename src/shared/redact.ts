@@ -6,9 +6,20 @@
  * serializer and before any run_events write.
  */
 
+/**
+ * An OpenAI API key: a project (`sk-proj-`), service account (`sk-svcacct-`),
+ * admin (`sk-admin-`) or older `sk-None-` key, or a legacy user key (`sk-`
+ * then 32 or more letters and digits). The policy gate's secret scan uses the
+ * same pattern, so a key that is redacted from a log is also refused in a diff.
+ * The leading word boundary keeps words that merely end in "sk" (task-, disk-)
+ * out of it.
+ */
+export const OPENAI_KEY = /\bsk-(?:(?:proj|svcacct|admin|None)-[A-Za-z0-9_-]{20,}|[A-Za-z0-9]{32,})/;
+
 const PATTERNS: readonly RegExp[] = [
   /sk-ant-oat01-[A-Za-z0-9_-]{10,}/g, // Claude subscription OAuth token
   /sk-ant-api\d\d-[A-Za-z0-9_-]{10,}/g, // Anthropic API key
+  new RegExp(OPENAI_KEY.source, 'g'), // OpenAI API key
   /gh[pousr]_[A-Za-z0-9]{20,}/g, // GitHub tokens (ghp_, gho_, ghu_, ghs_, ghr_)
   /github_pat_[A-Za-z0-9_]{20,}/g, // fine-grained PAT
   /\b[A-Za-z0-9._-]*(?:bearer)\s+[A-Za-z0-9._-]{16,}/gi, // "Bearer <token>"

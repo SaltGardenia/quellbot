@@ -6,6 +6,7 @@
  * (a repo config cannot whitelist a workflow edit). Then config allow/deny,
  * size ceilings, and a secret scan over added lines.
  */
+import { OPENAI_KEY } from '../shared/redact.ts';
 import { matchAny, matchGlob } from './glob.ts';
 
 /** One changed file, as parsed from the agent's git bundle vs the base SHA. */
@@ -86,6 +87,7 @@ const SECRET_PATTERNS: readonly RegExp[] = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
   /AKIA[0-9A-Z]{16}/, // AWS access key id
   /AIza[0-9A-Za-z_-]{35}/, // Google API key
+  OPENAI_KEY, // OpenAI API key (project, service account, admin or legacy)
 ];
 
 /**

@@ -77,6 +77,7 @@ Every feature module is built from one deps object (`FeatureDeps` in `src/featur
 | `overCapWorld()` | A world on a metered API key whose account is already over its monthly cap. |
 | `REPO`, `INSTALLATION` | The repository (`acme/app`) and installation every payload names. |
 | `settle()` | Waits a tick, so fire-and-forget writes such as activity rows have landed. |
+| `fakeOpenAiKeys()` | From `test/helpers.ts`. An OpenAI key in each format, built at run time. Build any realistic fake secret the same way: a key-shaped literal in a test file fails the repository's own secret scan (`.gitleaks.toml`). |
 
 A complete feature test:
 

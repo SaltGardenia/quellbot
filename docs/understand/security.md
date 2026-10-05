@@ -123,7 +123,7 @@ flowchart TB
 - **In transit to a runner.** A credential is decrypted only to start a run on your runner, and is passed in the sandbox's environment, because the CLI needs it to call the model. It is never put in a task payload, a URL or a log line.
 - **The clone token.** Minted per run, for one repository, `contents: read`, expiring within the hour. It cannot push, open a pull request or read another repository.
 - **Runner callback tokens.** Each prompt task and each fix slot has its own 256-bit token, compared in constant time, valid only until the run settles.
-- **Logs.** Every log line passes through `redactString` (`src/shared/redact.ts`), which replaces Anthropic keys and tokens, GitHub tokens, bearer tokens and private keys with `[REDACTED]`, and drops fields whose names look like secrets.
+- **Logs.** Every log line passes through `redactString` (`src/shared/redact.ts`), which replaces Anthropic keys and tokens, OpenAI API keys, GitHub tokens, bearer tokens and private keys with `[REDACTED]`, and drops fields whose names look like secrets.
 - **The console.** Sessions are HMAC-signed cookies. Only members of an account the instance serves can sign in, and membership is re-checked with GitHub every five minutes.
 
 ## Known limitations
@@ -134,7 +134,7 @@ These are real gaps today, stated so you can decide where quellbot fits.
 - **Builds run your repository's code.** The agent runs your tests and scripts with its permissions bypassed inside the sandbox. A hostile test file in the repository runs too. The sandbox boundary is what contains it.
 - **A blocked change can leave an unreferenced commit.** Hard-denied paths, symlinks and submodules are refused before anything is written, but a change blocked for another reason (a secret-shaped line, too many lines) was already staged as a commit no branch points at. Its id is never posted, but anyone with read access who learns it can fetch it until GitHub garbage-collects it. If the agent wrote a real secret into such a change, rotate the secret.
 - **Automatic reviews run for anyone who can open a pull request.** Every new pull request in an enabled repository is reviewed, so on a public repository strangers can spend your budget on reviews. The monthly cap and your provider's spend limit bound it; turn review off for an account under **Triggers** if that is not acceptable. Asking for an answer (`/review`, `/explain`, a mention) takes write access, unless the repository sets `review.allowAnyCommenter` on its default branch.
-- **The secret scan and redaction do not know every format.** OpenAI keys (`sk-...`), for example, are not in either pattern list.
+- **The secret scan and redaction do not know every format.** They cover Anthropic, OpenAI, GitHub, AWS and Google keys and private key blocks. A credential in another format, such as a database password in a connection string, is neither refused nor redacted.
 - **The per-run dollar limit is not enforced.** Runners do not report a build's cost back, so `DEFAULT_PER_RUN_CAP_CENTS` cannot stop a run; the time and turn limits do. See [Known limitations](/understand/limitations#spend-and-limits).
 - **A Docker runner shares its host.** Give it a host, or at least a Docker daemon, with nothing else of value. See [the Docker runner](/deploy/docker#the-docker-runner).
 

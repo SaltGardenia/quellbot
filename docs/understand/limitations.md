@@ -20,7 +20,7 @@ The [Security model](/understand/security#known-limitations) has the full detail
 - **Runner egress is not locked down.** A runner can reach any host on the internet. A prompt-injected agent could send out the credential in its environment or the code it cloned. Tracked in [#127](https://github.com/abdulmunimjemal/quellbot/issues/127).
 - **A blocked change may leave an unreferenced commit** in the repository until GitHub garbage-collects it, when it was blocked for a reason other than its paths or file types.
 - **Automatic reviews need no permission**, so on a public repository anyone opening a pull request spends your budget on a review. Asking for one (`/review`, `/explain`, a mention) takes write access unless the repository sets `review.allowAnyCommenter`.
-- **The secret scan and log redaction cover a fixed list of formats.** OpenAI keys are not on it.
+- **The secret scan and log redaction cover a fixed list of formats.** Anthropic, OpenAI, GitHub, AWS and Google keys and private key blocks are on it; a format that is not is neither refused nor redacted.
 
 ## Spend and limits
 
