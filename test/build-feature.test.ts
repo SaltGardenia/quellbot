@@ -6,7 +6,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createBuildFeature } from '../src/features/build/index.ts';
 import { PLAN_MARKER } from '../src/features/build/plan-comment.ts';
-import type { RunResult } from '../src/ports/index.ts';
+import { parseConfigYaml } from '../src/adapters/github/rest-client.ts';
+import type { CredentialProvider, IssueContext, RunResult } from '../src/ports/index.ts';
 import type { WebhookPayload } from '../src/webhooks/payload.ts';
 import { FakeRepoGitHub, FakeRunner, StaticCredential } from './helpers.ts';
 import { featureWorld, INSTALLATION, overCapWorld, REPO, ScriptedRunners, settle } from './feature-world.ts';
@@ -46,10 +47,13 @@ function fixed(): RunResult {
   };
 }
 
-function maintainerRepo(): FakeRepoGitHub {
+function maintainerRepo(
+  o: { rawConfig?: unknown; issue?: Partial<IssueContext>; permissions?: Record<string, 'write' | 'read'> } = {},
+): FakeRepoGitHub {
   return new FakeRepoGitHub({
-    permissions: { maintainer: 'write' },
-    issue: { number: 7, title: ISSUE.title, body: ISSUE.body, authorLogin: 'maintainer', state: 'open', isPullRequest: false },
+    permissions: o.permissions ?? { maintainer: 'write' },
+    issue: { number: 7, title: ISSUE.title, body: ISSUE.body, authorLogin: 'maintainer', state: 'open', isPullRequest: false, ...o.issue },
+    rawConfig: o.rawConfig ?? null,
   });
 }
 
@@ -207,4 +211,93 @@ test('build: an account over its monthly cap is told so before anything is plann
   assert.equal(comments.length, 1);
   assert.ok(comments[0]!.includes('monthly cap'));
   assert.equal((await w.alerts.list('acme'))[0]?.type, 'budget_cap_reached');
+});
+
+test('build: an invalid quellbot.yml is named on the issue, and nothing is planned', async () => {
+  const github = maintainerRepo({ rawConfig: { version: 1, paths: { maxChangedFiles: 99 } } });
+  const runners = new ScriptedRunners(() => ({ text: 'never' }), new FakeRunner(fixed()));
+  const w = featureWorld({ github, runners });
+
+  await createBuildFeature(w.deps).handleTrigger('issues', 'slug_pattern', null, slugPayload());
+  await settle();
+
+  assert.equal(runners.prompts.length, 0, 'no plan is paid for on a config the build would refuse');
+  assert.equal((await w.store.listRuns(10)).length, 0);
+  const comments = github.commentsOn(7);
+  assert.equal(comments.length, 1);
+  assert.match(comments[0]!, /`\.github\/quellbot\.yml` is invalid/);
+  assert.match(comments[0]!, /`paths\.maxChangedFiles` must be between 1 and 40/, 'it names the first problem');
+});
+
+test('build: a quellbot.yml that is not valid YAML is refused, not read as the defaults', async () => {
+  const github = maintainerRepo({ rawConfig: parseConfigYaml('version: 1\npaths: [unclosed\n') });
+  const runners = new ScriptedRunners(() => ({ text: 'never' }), new FakeRunner(fixed()));
+  const w = featureWorld({ github, runners });
+
+  await createBuildFeature(w.deps).handleTrigger('issues', 'slug_pattern', null, slugPayload());
+  await settle();
+
+  assert.equal(runners.prompts.length, 0);
+  assert.equal(runners.fixRuns.length, 0);
+  const [only, ...rest] = github.commentsOn(7);
+  assert.equal(rest.length, 0);
+  assert.match(only!, /is invalid, so I did not start a run: the file is not valid YAML/);
+});
+
+test('build: a closed issue gets a comment saying why the plan was not built', async () => {
+  const github = maintainerRepo({ issue: { state: 'closed' } });
+  const runners = new ScriptedRunners(() => ({ text: '1. Guard empty input.' }), new FakeRunner(fixed()));
+  const w = featureWorld({ github, runners });
+
+  await createBuildFeature(w.deps).handleTrigger('issue_comment', 'command', null, slugPayload());
+  await settle();
+
+  const comments = github.commentsOn(7);
+  assert.ok(
+    comments.some((b) => b.includes(PLAN_MARKER)),
+    'the plan was posted first',
+  );
+  assert.match(comments.at(-1)!, /This issue is closed, so I did not start a run/);
+  assert.equal(github.prs.length, 0);
+});
+
+test('build: write access lost after the plan is said on the issue, not only logged', async () => {
+  const permissions: Record<string, 'write' | 'read'> = { maintainer: 'write' };
+  const github = maintainerRepo({ permissions });
+  const runners = new ScriptedRunners(() => {
+    permissions['maintainer'] = 'read';
+    return { text: '1. Guard empty input.' };
+  }, new FakeRunner(fixed()));
+  const w = featureWorld({ github, runners });
+
+  await createBuildFeature(w.deps).handleTrigger('issues', 'slug_pattern', null, slugPayload());
+  await settle();
+
+  assert.match(github.commentsOn(7).at(-1)!, /Only people with write access to this repository can start a quellbot run/);
+  assert.equal(github.prs.length, 0);
+});
+
+test('build: a credential that dies during the plan is said on the issue', async () => {
+  let live = true;
+  const credential: CredentialProvider = {
+    isConfigured: () => live,
+    kind: () => 'claude_oauth_token',
+    costModel: () => 'subscription',
+    secret: () => 'token',
+    markInvalid: () => {
+      live = false;
+    },
+  };
+  const github = maintainerRepo();
+  const runners = new ScriptedRunners(() => {
+    credential.markInvalid();
+    return { text: '1. Guard empty input.' };
+  }, new FakeRunner(fixed()));
+  const w = featureWorld({ github, runners, credential });
+
+  await createBuildFeature(w.deps).handleTrigger('issues', 'slug_pattern', null, slugPayload());
+  await settle();
+
+  assert.match(github.commentsOn(7).at(-1)!, /There is no model credential for this run/);
+  assert.equal(github.prs.length, 0);
 });

@@ -266,7 +266,7 @@ A restart while a run is active ends it as `error` at the next boot, with "This 
 :::
 
 ::: trouble
-**The plan is posted but no build follows, and the log says `trigger verdict: refused_config`.** `.github/quellbot.yml` on the default branch does not validate. The build says nothing on the issue in this case; check the file against the [reference](/configure/quellbot-yml).
+**"Your `.github/quellbot.yml` is invalid, so I did not start a run."** `.github/quellbot.yml` on the default branch does not validate, or is not valid YAML. The build checks the file before it plans, so nothing was planned; the comment names the first problem. Fix it against the [reference](/configure/quellbot-yml), then comment `/build`.
 
 **The run ends "Errored" with "The agent crashed before producing a result."** The sandbox exited without handing anything back: it crashed, could not clone, hit `run.timeoutMinutes`, or its image is older than the server and does not know the hand-back protocol. Look for the `[runner]` line with the reason, and make sure the sandbox image comes from the same release as the server.
 

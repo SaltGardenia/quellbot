@@ -26,6 +26,7 @@ import type {
   WorkflowJob,
 } from '../../ports/index.ts';
 import { renderProgressComment } from '../../orchestrator/render.ts';
+import { ConfigError } from '../../shared/errors.ts';
 import { logger } from '../../shared/log.ts';
 
 export interface RestClientOptions {
@@ -92,17 +93,17 @@ export class RestGitHubClient implements RepoGitHub {
   }
 
   async fetchConfig(_repoId: bigint, ref: string): Promise<unknown | null> {
-    // .github/quellbot.yml is optional (absent => defaults). Fetch, decode, and
-    // parse it; a parse error returns a sentinel the caller rejects as invalid.
+    // .github/quellbot.yml is optional: absent (404) or unreadable means defaults.
+    let raw: string;
     try {
       const res = await this.api<{ content: string; encoding: string }>(
         `/repos/${this.slug}/contents/.github/quellbot.yml?ref=${encodeURIComponent(ref)}`,
       );
-      const raw = Buffer.from(res.content, res.encoding === 'base64' ? 'base64' : 'utf8').toString('utf8');
-      return parseYaml(raw) as unknown;
+      raw = Buffer.from(res.content, res.encoding === 'base64' ? 'base64' : 'utf8').toString('utf8');
     } catch {
-      return null; // 404 (absent) or unreadable -> defaults
+      return null;
     }
+    return parseConfigYaml(raw);
   }
 
   async getDefaultBranch(): Promise<string> {
@@ -462,5 +463,21 @@ function utf8Text(content: Buffer): string | null {
     return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(content);
   } catch {
     return null;
+  }
+}
+
+/**
+ * Parse the text of `.github/quellbot.yml`. A file that is there but is not
+ * YAML is invalid, not absent: it comes back as a ConfigError, which
+ * validation refuses with that first problem, rather than as null, which
+ * would quietly run on the defaults the maintainer was trying to change.
+ */
+export function parseConfigYaml(raw: string): unknown {
+  try {
+    return parseYaml(raw) as unknown;
+  } catch (err) {
+    // Only the first line: the rest of a YAML error quotes the file back.
+    const first = (err instanceof Error ? err.message : String(err)).split('\n')[0]!.replace(/:\s*$/, '');
+    return new ConfigError('$', `the file is not valid YAML (${first})`);
   }
 }

@@ -13,7 +13,7 @@ outline: 2
 
 A repository can tune quellbot with a file at `.github/quellbot.yml`. Every key is optional except `version`, and a file with only `version: 1` gives you the defaults below.
 
-Read from the default branch when a build starts, and from the pull request's base branch for a review. A file that does not validate refuses the build (the server log names the first problem) and is ignored by reviews, which then use the defaults. A file that is not valid YAML is treated as absent. Values beyond the bounds are validation errors, never silently clamped. Some keys are accepted but not read yet; each one says so.
+Read from the default branch when a build starts, and from the pull request's base branch for a review. A file that does not validate, or is not valid YAML, refuses the build with a comment on the issue that names the first problem, and is ignored by reviews, which then use the defaults. Values beyond the bounds are validation errors, never silently clamped. Some keys are accepted but not read yet; each one says so.
 
 ::: tip Editor support
 Point your editor at [the JSON Schema](https://github.com/abdulmunimjemal/quellbot/blob/main/docs/schemas/quellbot-config.schema.json) to get completion and inline errors while you write the file.

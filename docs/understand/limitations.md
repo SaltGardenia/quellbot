@@ -55,8 +55,7 @@ The keys that do take effect are `version`, `run.baseBranch`, `run.timeoutMinute
 
 ## How config errors surface
 
-- **A file that does not validate** (a wrong type, a value out of range) refuses the build, but the plan has already been posted and the refusal is only in the log: `[build] trigger verdict: refused_config`. Reviews ignore an invalid file and use the defaults.
-- **A file that is not valid YAML** is treated as absent: every run uses the defaults, and nothing says so.
+- **A file that does not validate** (a wrong type, a value out of range, or text that is not valid YAML) refuses the build before anything is planned, with a comment on the issue that names the first problem. **Reviews** ignore an invalid file and use the defaults, and say nothing about it.
 - The file is read from the **default branch** for builds and from the pull request's **base branch** for reviews. A change to it on a feature branch does nothing until it is merged.
 
 ## Builds

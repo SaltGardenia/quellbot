@@ -251,9 +251,9 @@ review:
 :::
 
 ::: trouble
-**The plan is posted but no build follows.** The file does not validate, and builds refuse to run on an invalid file. The server log says `[build] trigger verdict: refused_config`. Check each key against the [reference](/configure/quellbot-yml), or point your editor at the [JSON Schema](https://github.com/abdulmunimjemal/quellbot/blob/main/docs/schemas/quellbot-config.schema.json).
+**"Your `.github/quellbot.yml` is invalid, so I did not start a run."** The file does not validate, or is not valid YAML, and builds refuse to run on an invalid file. The comment names the first problem. Check each key against the [reference](/configure/quellbot-yml), or point your editor at the [JSON Schema](https://github.com/abdulmunimjemal/quellbot/blob/main/docs/schemas/quellbot-config.schema.json).
 
-**Nothing in the file seems to apply.** A file that is not valid YAML is treated as absent, so check the indentation. A change on a feature branch applies only once it is merged into the default branch (for builds) or the pull request's base branch (for reviews).
+**Nothing in the file seems to apply.** Reviews ignore a file that does not validate and use the defaults, so check it against the reference. A change on a feature branch applies only once it is merged into the default branch (for builds) or the pull request's base branch (for reviews).
 
 **A glob does not match what you expect.** Globs match the whole path from the repository root: `*.md` is only the root, `**/*.md` is every depth. There are no braces; list each extension.
 

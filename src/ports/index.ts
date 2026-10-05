@@ -462,7 +462,11 @@ export interface ProgressView {
 export interface GitHubClient {
   resolveActorPermission(repoId: bigint, userLogin: string): Promise<RepoPermission>;
   getIssue(repoId: bigint, issueNumber: number): Promise<IssueContext | null>;
-  /** Fetch and validate `.github/quellbot.yml`; null means file absent. */
+  /**
+   * Fetch and parse `.github/quellbot.yml`; null means the file is absent. A
+   * file that is not valid YAML comes back as a ConfigError, which
+   * `validateConfig` refuses, so it is never mistaken for an absent one.
+   */
   fetchConfig(repoId: bigint, ref: string): Promise<unknown | null>;
   react(repoId: bigint, target: { issueNumber: number } | { commentId: number }): Promise<void>;
   /** Create on first call, edit thereafter; returns the owned comment id. */

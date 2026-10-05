@@ -142,6 +142,8 @@ function stringArray(raw: Raw, key: string, path: string, max: number): string[]
  * DEFAULT_CONFIG.
  */
 export function validateConfig(input: unknown): ValidationResult {
+  // The reader hands back a ConfigError for a file that would not parse.
+  if (input instanceof ConfigError) return { ok: false, error: input };
   if (!isObject(input)) return fail('$', 'config root must be a mapping');
   if (input['version'] !== 1) return fail('version', 'must be exactly 1');
 

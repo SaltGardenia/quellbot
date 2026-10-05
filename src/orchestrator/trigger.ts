@@ -9,6 +9,7 @@
 import type { GitHubClient, CredentialProvider, RunStore, Clock } from '../ports/index.ts';
 import { validateConfig, DEFAULT_CONFIG, modelForTier, type RepoConfig } from '../config/schema.ts';
 import { canTrigger, type TriggerSource, type TriggerVerdict } from '../domain/types.ts';
+import type { ConfigError } from '../shared/errors.ts';
 
 export interface TriggerInput {
   deliveryGuid: string;
@@ -60,6 +61,19 @@ export interface TriggerDeps {
   clock: Clock;
 }
 
+/**
+ * The comment for a `.github/quellbot.yml` that failed validation: the first
+ * problem, where it is, and what to do. Shared by the build, which checks the
+ * file before it pays for a plan, and the trigger check, which checks it again.
+ */
+export function invalidConfigComment(error: ConfigError): string {
+  const problem = error.path === '$' ? error.message : `\`${error.path}\` ${error.message}`;
+  return (
+    `Your \`.github/quellbot.yml\` is invalid, so I did not start a run: ${problem}. ` +
+    'Fix it on the default branch, then comment `/build`.'
+  );
+}
+
 /** Calendar-month key 'YYYY-MM' (UTC), the unit the monthly spend cap sums over. */
 export function monthKey(d: Date): string {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
@@ -92,7 +106,11 @@ export async function evaluateTrigger(input: TriggerInput, deps: TriggerDeps): P
   // Installation / repo lifecycle guards.
   if (!input.installationActive || !input.repoActive) {
     await record('refused_state');
-    return { verdict: 'refused_state' };
+    return {
+      verdict: 'refused_state',
+      comment:
+        'quellbot is not active on this repository, so I did not start a run. Check that the App is still installed with access to it.',
+    };
   }
 
   // Issue state: must be an open, non-PR issue.
@@ -101,7 +119,11 @@ export async function evaluateTrigger(input: TriggerInput, deps: TriggerDeps): P
     await record('refused_state');
     return {
       verdict: 'refused_state',
-      comment: 'quellbot runs only on open issues (not pull requests or closed issues).',
+      comment: !issue
+        ? 'I could not read this issue, so I did not start a run. Comment `/build` to try again.'
+        : issue.isPullRequest
+          ? 'I build fixes for issues, not pull requests, so I did not start a run. Comment `/review` for a review instead.'
+          : 'This issue is closed, so I did not start a run. Reopen it, then comment `/build`.',
     };
   }
 
@@ -114,10 +136,7 @@ export async function evaluateTrigger(input: TriggerInput, deps: TriggerDeps): P
     const result = validateConfig(rawConfig);
     if (!result.ok) {
       await record('refused_config', { comment: result.error.message });
-      return {
-        verdict: 'refused_config',
-        comment: `Your \`.github/quellbot.yml\` is invalid: ${result.error.path}: ${result.error.message}`,
-      };
+      return { verdict: 'refused_config', comment: invalidConfigComment(result.error) };
     }
     config = result.config;
   }
@@ -130,7 +149,9 @@ export async function evaluateTrigger(input: TriggerInput, deps: TriggerDeps): P
     await store.bumpCounter('unauthorized_triggers');
     return {
       verdict: 'refused_permission',
-      comment: 'Only users with write access to this repository can start an quellbot run. ' + 'Ask a maintainer to add the trigger label.',
+      comment:
+        'Only people with write access to this repository can start a quellbot run, so I did not start one. ' +
+        'A maintainer can start it by commenting `/build`.',
     };
   }
 
@@ -140,8 +161,8 @@ export async function evaluateTrigger(input: TriggerInput, deps: TriggerDeps): P
     return {
       verdict: 'refused_credential',
       comment:
-        'This quellbot deployment has no Claude credential configured. ' +
-        'Set MODEL_CREDENTIAL (a `claude setup-token` OAuth token is recommended).',
+        'There is no model credential for this run, so I did not start one. ' +
+        'Connect one in the console under **Connections**, then comment `/build`.',
     };
   }
 

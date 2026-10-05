@@ -10,7 +10,7 @@
 import { validateConfig } from '../../config/schema.ts';
 import { canTrigger } from '../../domain/types.ts';
 import { executeRun } from '../../orchestrator/run.ts';
-import { evaluateTrigger, monthKey } from '../../orchestrator/trigger.ts';
+import { evaluateTrigger, invalidConfigComment, monthKey } from '../../orchestrator/trigger.ts';
 import type { CredentialProvider, RunnerBackend, TriggerSource } from '../../ports/index.ts';
 import { logger } from '../../shared/log.ts';
 import { loadConventions } from '../shared/conventions.ts';
@@ -199,6 +199,14 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
       if (validated.ok && validated.warnings.length) {
         for (const w of validated.warnings) log.warn(`${repoFullName} quellbot.yml: ${w.path} ${w.message}`);
       }
+      // An invalid file refuses the build before a plan is paid for, and says
+      // why on the issue: running on the defaults instead would quietly ignore
+      // whatever the maintainer was trying to set.
+      if (!validated.ok) {
+        await github.createIssueComment(issueNumber, renderComment({ body: invalidConfigComment(validated.error) })).catch(() => {});
+        log.info(`${repoFullName}#${issueNumber} refused: quellbot.yml ${validated.error.path} ${validated.error.message}`);
+        return;
+      }
 
       // What a runner clones with: read-only, for this repository alone, and
       // never the control plane's own token. Minted once, on first use, and
@@ -323,10 +331,17 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
       );
       log.info(`trigger verdict: ${decision.verdict}`);
       if (!decision.accepted) {
-        if (decision.verdict === 'refused_budget') await refuseOverCap();
-        // The active-run index already stopped the duplicate. Saying nothing about
-        // it is what made one run look like two racing.
-        if (decision.verdict === 'coalesced') await replyAlreadyRunning(github, issueNumber, publicUrl);
+        if (decision.verdict === 'refused_budget') {
+          await refuseOverCap();
+        } else if (decision.verdict === 'coalesced') {
+          // The active-run index already stopped the duplicate. Saying nothing about
+          // it is what made one run look like two racing.
+          await replyAlreadyRunning(github, issueNumber, publicUrl);
+        } else if (decision.comment) {
+          // Every other refusal (config, state, permission, credential) can land
+          // after the plan was posted, so the issue says why no build followed.
+          await github.createIssueComment(issueNumber, renderComment({ body: decision.comment })).catch(() => {});
+        }
         return;
       }
 

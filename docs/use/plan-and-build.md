@@ -322,7 +322,9 @@ paths:
 
 **"This repository is set to the Codex lane, but no Codex (OpenAI) account is connected."** Connect Codex under **Connections, Codex**, or set the repository back to the Claude lane. If it says OpenAI **rejected** the ChatGPT connection, run `npx quellbot-connect codex` again with a fresh code from the console.
 
-**The plan is posted but no build starts.** If the plan footer says "Reply `/build`", auto-build is off: reply `/build`. Otherwise look for `trigger verdict:` in the server log. `refused_config` means `.github/quellbot.yml` on the default branch is invalid (the log names the key; see the [reference](/configure/quellbot-yml)). `refused_state` means the issue is closed. `refused_budget` also posts a comment about the monthly cap.
+**The plan is posted but no build starts.** If the plan footer says "Reply `/build`", auto-build is off: reply `/build`. Otherwise quellbot comments on the issue to say why it did not build: the issue was closed (or is a pull request), the person who triggered it does not have write access, there is no working model credential, or the monthly cap was reached. Fix what the comment names, then comment `/build`. The server log line `trigger verdict:` says the same thing.
+
+**"Your `.github/quellbot.yml` is invalid, so I did not start a run."** The file on the default branch failed validation, or is not valid YAML. The comment names the first problem and where it is; nothing was planned or built. Fix the file against the [reference](/configure/quellbot-yml) on the default branch, then comment `/build`.
 
 **"I am already working on this issue, so I did not start a second run."** A run for this issue is still going. Wait for its progress comment to finish, or follow it in the console under **Runs**.
 

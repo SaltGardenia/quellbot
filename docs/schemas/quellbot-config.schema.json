@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://quellbot.dev/schemas/quellbot-config.v1.json",
   "title": "quellbot repository configuration (.github/quellbot.yml)",
-  "description": "Read from the default branch when a build starts, and from the pull request's base branch for a review. A file that does not validate refuses the build (the server log names the first problem) and is ignored by reviews, which then use the defaults. A file that is not valid YAML is treated as absent. Values beyond the bounds are validation errors, never silently clamped. Some keys are accepted but not read yet; each one says so.",
+  "description": "Read from the default branch when a build starts, and from the pull request's base branch for a review. A file that does not validate, or is not valid YAML, refuses the build with a comment on the issue that names the first problem, and is ignored by reviews, which then use the defaults. Values beyond the bounds are validation errors, never silently clamped. Some keys are accepted but not read yet; each one says so.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
