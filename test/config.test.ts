@@ -71,45 +71,72 @@ test('config: allowAuthorTrigger is retired: ignored with a warning, and it gran
     ['trigger.allowAuthorTrigger'],
   );
   assert.match(r.warnings[0]!.message, /only people with write access can start a run/);
-  assert.equal('allowAuthorTrigger' in r.config.trigger, false);
+  assert.equal('trigger' in r.config, false);
 });
 
-test('config: custom slugs accepted; an empty list is rejected as ambiguous', () => {
-  const r = validateConfig({ version: 1, trigger: { slugs: ['bug:', 'fix:'] } });
+test('config: the keys that duplicated console settings are retired: ignored with a warning, whatever their value', () => {
+  // What starts work, and whether a plan waits for /build, is the console's
+  // decision; these keys never reached it. A value that would once have failed
+  // (an empty slug list, a string for a boolean) no longer takes the file down.
+  const r = validateConfig({
+    version: 1,
+    trigger: { slugs: [], slugTriggerEnabled: false, strictLabelCheck: 'yes' },
+    issues: { autoBuild: false },
+    run: { strictBranches: true, timeoutMinutes: 20 },
+  });
   assert.ok(r.ok);
-  assert.deepEqual(r.config.trigger.slugs, ['bug:', 'fix:']);
-  assert.equal(r.warnings.length, 0);
-
-  // An empty list would silently disable auto-triggering while looking
-  // configured; slugTriggerEnabled: false is how you say that on purpose.
-  const empty = validateConfig({ version: 1, trigger: { slugs: [] } });
-  assert.ok(!empty.ok);
-  assert.equal(empty.error.path, 'trigger.slugs');
-  const off = validateConfig({ version: 1, trigger: { slugTriggerEnabled: false } });
-  assert.ok(off.ok);
-  assert.equal(off.config.trigger.slugTriggerEnabled, false);
+  assert.equal(r.config.run.timeoutMinutes, 20, 'the rest of the config still applies');
+  assert.deepEqual(r.warnings.map((w) => w.path).sort(), [
+    'issues.autoBuild',
+    'run.strictBranches',
+    'trigger.slugTriggerEnabled',
+    'trigger.slugs',
+    'trigger.strictLabelCheck',
+  ]);
+  for (const w of r.warnings) assert.match(w.message, /^no longer does anything and is ignored: .+ Remove this key/);
+  assert.match(r.warnings.find((w) => w.path === 'issues.autoBuild')!.message, /Triggers in the console/);
 });
 
-test('config: too many slugs rejected', () => {
-  const r = validateConfig({ version: 1, trigger: { slugs: Array.from({ length: 11 }, (_, i) => `s${i}:`) } });
-  assert.ok(!r.ok);
+test('config: no warning names a command that does not exist', () => {
+  const r = validateConfig({ version: 1, trigger: { label: 'fix-me', command: '/fix', removeLabelOnPr: true } });
+  assert.ok(r.ok);
+  for (const w of r.warnings) assert.doesNotMatch(w.message, /\/plan\b/);
 });
 
-test('config: the issues block parses, and defaults to auto-build with labelling on', () => {
+test('config: the issues block parses, and leaves labelling to the console unless it says', () => {
   const d = validateConfig({ version: 1 });
   assert.ok(d.ok);
-  assert.equal(d.config.issues.autoBuild, true, 'the pull request is the approval by default');
-  assert.equal(d.config.issues.labeling.enabled, true);
+  assert.equal(d.config.issues.labeling.enabled, null, 'not set: the console switch decides');
 
-  const r = validateConfig({ version: 1, issues: { autoBuild: false, labeling: { enabled: false, instructions: 'prefer bug' } } });
+  const r = validateConfig({ version: 1, issues: { labeling: { enabled: false, instructions: 'prefer bug' } } });
   assert.ok(r.ok);
-  assert.equal(r.config.issues.autoBuild, false);
   assert.equal(r.config.issues.labeling.enabled, false);
   assert.equal(r.config.issues.labeling.instructions, 'prefer bug');
 
-  const bad = validateConfig({ version: 1, issues: { autoBuild: 'yes' } });
+  const bad = validateConfig({ version: 1, issues: { labeling: { enabled: 'yes' } } });
   assert.ok(!bad.ok);
-  assert.equal(bad.error.path, 'issues.autoBuild');
+  assert.equal(bad.error.path, 'issues.labeling.enabled');
+});
+
+test('config: run.modelTier is unset by default and accepts only a Claude size', () => {
+  const d = validateConfig({ version: 1 });
+  assert.ok(d.ok);
+  assert.equal(d.config.run.modelTier, null, 'not set: the console model applies');
+  const opus = validateConfig({ version: 1, run: { modelTier: 'opus' } });
+  assert.ok(opus.ok);
+  assert.equal(opus.config.run.modelTier, 'opus');
+  const bad = validateConfig({ version: 1, run: { modelTier: 'huge' } });
+  assert.ok(!bad.ok);
+  assert.equal(bad.error.path, 'run.modelTier');
+});
+
+test('config: comments.verbosity accepts quiet, normal and detailed', () => {
+  const r = validateConfig({ version: 1, comments: { verbosity: 'quiet' } });
+  assert.ok(r.ok);
+  assert.equal(r.config.comments.verbosity, 'quiet');
+  const bad = validateConfig({ version: 1, comments: { verbosity: 'loud' } });
+  assert.ok(!bad.ok);
+  assert.equal(bad.error.path, 'comments.verbosity');
 });
 
 test('resolve: path limits clamped down to hard caps', () => {
@@ -121,7 +148,7 @@ test('resolve: path limits clamped down to hard caps', () => {
 test('resolve: absent config gives defaults', () => {
   const r = resolveConfig(null);
   assert.ok(r.ok);
-  assert.deepEqual(r.config.trigger.slugs, ['quell:', 'build:', 'fix:']);
+  assert.deepEqual(r.config, DEFAULT_CONFIG);
 });
 
 test('deploymentDefaults: env parsed and clamped', () => {

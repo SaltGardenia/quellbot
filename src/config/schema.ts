@@ -11,29 +11,26 @@ import type { CredentialKind } from '../domain/types.ts';
 
 export interface RepoConfig {
   version: 1;
-  trigger: {
-    /** Title/body openings that auto-start work on a NEW issue. */
-    slugs: string[];
-    /** Master switch: false means nothing auto-starts and only commands work. */
-    slugTriggerEnabled: boolean;
-    strictLabelCheck: boolean;
-  };
   issues: {
-    /** Implement the plan straight away. When false it waits for a `/build` reply. */
-    autoBuild: boolean;
     labeling: {
-      /** Apply triage labels when an issue opens (never closes the issue). */
-      enabled: boolean;
+      /**
+       * Apply triage labels when an issue opens (never closes the issue). Null
+       * when the file does not say, so the console's switch decides.
+       */
+      enabled: boolean | null;
       /** Extra guidance for the labeler: maintainer guidance, but fenced, since a PR branch can change it. */
       instructions: string;
     };
   };
   run: {
     baseBranch: string | null;
-    modelTier: 'sonnet' | 'opus';
+    /**
+     * The Claude model size for plans and builds. Null when the file does not
+     * say, so the model chosen in the console applies.
+     */
+    modelTier: 'sonnet' | 'opus' | null;
     budgetCents: number | null;
     timeoutMinutes: number;
-    strictBranches: boolean;
   };
   verify: {
     testCommands: string[];
@@ -46,6 +43,7 @@ export interface RepoConfig {
     maxChangedLines: number;
   };
   comments: {
+    /** How much the review summary on a pull request says. */
     verbosity: 'quiet' | 'normal' | 'detailed';
   };
   review: {
@@ -73,21 +71,14 @@ export interface RepoConfig {
 
 export const DEFAULT_CONFIG: RepoConfig = {
   version: 1,
-  trigger: {
-    slugs: ['quell:', 'build:', 'fix:'],
-    slugTriggerEnabled: true,
-    strictLabelCheck: false,
-  },
   issues: {
-    autoBuild: true,
-    labeling: { enabled: true, instructions: '' },
+    labeling: { enabled: null, instructions: '' },
   },
   run: {
     baseBranch: null,
-    modelTier: 'sonnet',
+    modelTier: null,
     budgetCents: null,
     timeoutMinutes: 15,
-    strictBranches: false,
   },
   verify: { testCommands: [], setupCommands: [] },
   paths: { allow: [], deny: [], maxChangedFiles: 40, maxChangedLines: 3000 },
@@ -152,58 +143,57 @@ export function validateConfig(input: unknown): ValidationResult {
   const warn = (path: string, message: string): void => {
     warnings.push({ path, message });
   };
+  // A retired key is IGNORED with a warning rather than rejected: hard-failing
+  // would take a repo's whole config down (path policy, review settings) over
+  // a key that no longer does anything, on an upgrade the maintainer did not
+  // ask for. Its value is not checked either, for the same reason.
+  const retired = (raw: Raw, section: string, keys: readonly string[], why: string): void => {
+    for (const key of keys) {
+      if (raw[key] !== undefined)
+        warn(
+          `${section}.${key}`,
+          `no longer does anything and is ignored: ${why} Remove this key: it will become an error in a future release.`,
+        );
+    }
+  };
 
-  // trigger
+  // trigger: every key here is retired. What starts work is the console's
+  // decision (Triggers, and Repositories, Configure for one repository), made
+  // where the routing reads it, before any file is fetched.
   if (input['trigger'] !== undefined) {
     const t = input['trigger'];
     if (!isObject(t)) return fail('trigger', 'must be a mapping');
-    // `label`, `command` and `removeLabelOnPr` configured the label and
-    // `/fix` triggers, which are gone. They are IGNORED with a warning for one release
-    // rather than rejected: hard-failing here would take a repo's whole config
-    // down (budgets, path policy, review settings) over a key that no longer
-    // does anything, on an upgrade the maintainer did not ask for.
-    for (const retired of ['label', 'command', 'removeLabelOnPr'] as const) {
-      if (t[retired] !== undefined)
-        warn(
-          `trigger.${retired}`,
-          'no longer does anything and is ignored. The fix-me label and the /fix command were replaced by the slug list plus the /plan and /build commands. Remove this key: it will become an error in a future release.',
-        );
-    }
+    // `label`, `command` and `removeLabelOnPr` configured the label and `/fix`
+    // triggers, which are gone.
+    retired(
+      t,
+      'trigger',
+      ['label', 'command', 'removeLabelOnPr'],
+      'the fix-me label and the /fix command were replaced by the opening slugs set in the console and the /build command.',
+    );
     // allowAuthorTrigger let an issue author without write access start a
     // run. That broke the one rule every run rests on (only someone with write
-    // access starts work, and spends the team's budget), so it is gone. Ignored
-    // with a warning rather than rejected, for the same reason as above.
-    if (t['allowAuthorTrigger'] !== undefined)
-      warn(
-        'trigger.allowAuthorTrigger',
-        'no longer does anything and is ignored: only people with write access can start a run. A maintainer can start one on any issue by replying /build. Remove this key: it will become an error in a future release.',
-      );
-    const slugs = stringArray(t, 'slugs', 'trigger', 10);
-    if (slugs instanceof ConfigError) return { ok: false, error: slugs };
-    if (t['slugs'] !== undefined) {
-      // An empty list would silently disable auto-triggering while looking
-      // configured; `slugTriggerEnabled: false` is how you say that on purpose.
-      if (slugs.length === 0)
-        return fail('trigger.slugs', 'must have at least one entry; set trigger.slugTriggerEnabled: false to turn auto-triggering off');
-      if (slugs.some((s) => s.trim().length === 0)) return fail('trigger.slugs', 'entries must not be blank');
-      cfg.trigger.slugs = slugs;
-    }
-    for (const b of ['slugTriggerEnabled', 'strictLabelCheck'] as const) {
-      if (t[b] !== undefined) {
-        if (typeof t[b] !== 'boolean') return fail(`trigger.${b}`, 'must be a boolean');
-        cfg.trigger[b] = t[b];
-      }
-    }
+    // access starts work, and spends the team's budget), so it is gone.
+    retired(
+      t,
+      'trigger',
+      ['allowAuthorTrigger'],
+      'only people with write access can start a run. A maintainer can start one on any issue by replying /build.',
+    );
+    retired(
+      t,
+      'trigger',
+      ['slugs', 'slugTriggerEnabled'],
+      'the opening slugs and their on/off switch are set under Triggers in the console, or Repositories, Configure for one repository.',
+    );
+    retired(t, 'trigger', ['strictLabelCheck'], 'labels no longer start work, so there is nothing to re-check.');
   }
 
   // issues
   if (input['issues'] !== undefined) {
     const i = input['issues'];
     if (!isObject(i)) return fail('issues', 'must be a mapping');
-    if (i['autoBuild'] !== undefined) {
-      if (typeof i['autoBuild'] !== 'boolean') return fail('issues.autoBuild', 'must be a boolean');
-      cfg.issues.autoBuild = i['autoBuild'];
-    }
+    retired(i, 'issues', ['autoBuild'], 'auto-build is set under Triggers in the console, or Repositories, Configure for one repository.');
     if (i['labeling'] !== undefined) {
       const l = i['labeling'];
       if (!isObject(l)) return fail('issues.labeling', 'must be a mapping');
@@ -248,10 +238,7 @@ export function validateConfig(input: unknown): ValidationResult {
     const timeout = intInRange(r, 'timeoutMinutes', 'run', 2, 30, 15);
     if (timeout instanceof ConfigError) return { ok: false, error: timeout };
     cfg.run.timeoutMinutes = timeout;
-    if (r['strictBranches'] !== undefined) {
-      if (typeof r['strictBranches'] !== 'boolean') return fail('run.strictBranches', 'must be a boolean');
-      cfg.run.strictBranches = r['strictBranches'];
-    }
+    retired(r, 'run', ['strictBranches'], 'a re-run always replaces the earlier attempt on its quellbot/issue-N branch.');
   }
 
   // verify

@@ -1,6 +1,6 @@
 # Examples
 
-Complete `.github/quellbot.yml` files for four common setups, ready to copy: a small product team, a monorepo, a repository with strict security needs, and a docs-only repository. Each one comes with the console settings that go with it, because some choices (the slugs, auto-build, the model) live in the console rather than in the file.
+Complete `.github/quellbot.yml` files for four common setups, ready to copy: a small product team, a monorepo, a repository with strict security needs, and a docs-only repository. Each one comes with the console settings that go with it, because some choices (the slugs, auto-build, the lane) live in the console rather than in the file.
 
 Every file on this page is checked by a test (`test/docs-examples.test.ts`) against the same validator the server uses, so what you copy is valid. Every key is explained in the [quellbot.yml reference](/configure/quellbot-yml).
 
@@ -16,16 +16,18 @@ flowchart LR
     c5["Monthly cap"]
   end
   subgraph file[".github/quellbot.yml (per repository, in git)"]
-    f1["run: baseBranch, timeoutMinutes"]
+    f1["run: baseBranch, timeoutMinutes,<br/>modelTier"]
     f2["paths: allow, deny, size limits"]
     f3["review: profile, ignore,<br/>instructions, verdicts"]
+    f4["issues.labeling: enabled, instructions"]
+    f5["comments: verbosity"]
   end
   console --> q["quellbot"]
   file --> q
   class file accent
 ```
 
-The file is read from the **default branch** when a build starts, and from the pull request's **base branch** for a review, so a change to it takes effect once it is merged. Some keys in the reference are accepted but not read yet (`trigger.*`, `issues.*`, `run.modelTier`, `run.strictBranches`, `verify.*`, `comments.*`); the examples leave them out. See [Known limitations](/understand/limitations#quellbot-yml-keys-that-are-not-read-yet).
+The file is read from the **default branch** when a build starts or an issue is labelled, and from the pull request's **base branch** for a review, so a change to it takes effect once it is merged. Where the file and the console can both make a choice (`run.modelTier` and `issues.labeling.enabled`), the file wins for its repository and the console sets the default: see [The file and the console](/configure/quellbot-yml#the-file-and-the-console). The `verify.*` keys are accepted but not read yet, and the keys marked deprecated in the reference are ignored with a warning; the examples leave both out. See [Known limitations](/understand/limitations#quellbot-yml-keys-that-are-not-read-yet).
 
 ## How path globs match
 
@@ -76,6 +78,12 @@ review:
     We care most about error handling at the API boundary and about tests.
     A bug fix without a test that fails before the fix is a blocker.
     Prefer the helpers in src/lib over new utility functions.
+
+issues:
+  labeling:
+    instructions: |
+      A report of something that used to work is a bug, not a question.
+      Feature requests from customers are enhancements.
 ```
 
 What this does:
@@ -83,6 +91,7 @@ What this does:
 - Builds start from `develop` and their pull requests target it. The plan is still written from the default branch's code.
 - A build that touches a migration or a lockfile is **Blocked by policy**, and so is one over 15 files or 600 changed lines. Small fixes go through; big ones are a sign the issue should be split.
 - Reviews skip the lockfile, snapshots and static assets, and follow your three house rules.
+- New issues are labelled with your two rules in mind. The labeller still only picks from its fixed set of labels.
 
 ## A monorepo
 
@@ -146,6 +155,7 @@ version: 1
 
 run:
   timeoutMinutes: 15
+  modelTier: opus              # plan and build on the larger Claude model
 
 paths:
   allow:
@@ -173,6 +183,7 @@ review:
 What this does:
 
 - Only a maintainer's `/build` starts a build, after they have read the plan.
+- Plans and builds run on Claude Opus, whatever model the console picks for the account, because the choice is written down where the team reviews it. Reviews keep the console's model. On the Codex lane `modelTier` does nothing.
 - The crypto and session code, key files and production config cannot be changed by quellbot at all; review still reads them.
 - A build may touch at most 8 files and 300 lines, so every pull request stays small enough to review line by line.
 - Reviews are assertive: they surface minor improvements too, and request changes on a blocker.
@@ -218,6 +229,9 @@ review:
   instructions: |
     Check that links and code samples are correct, and that headings
     follow sentence case. Do not comment on tone or word choice.
+
+comments:
+  verbosity: quiet             # no walkthrough, no extra re-review comment
 ```
 
 What this does:
@@ -225,6 +239,7 @@ What this does:
 - A build may change Markdown anywhere and anything under `docs/`, but not the site's theme or config, and not images.
 - Ten minutes is plenty for an edit with no install step.
 - Reviews are chill: no nits, just real problems, and never on images.
+- Review summaries are quiet: no per-file walkthrough, and a re-review updates the summary in place without a second comment. Every finding is still shown.
 
 ## The smallest file
 

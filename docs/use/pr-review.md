@@ -158,7 +158,7 @@ On a re-review it:
 1. resolves its own open review threads that the new commits addressed (it never touches a thread someone else started, and it leaves a thread open when unsure);
 2. skips any finding that an open thread already covers;
 3. updates the summary comment in place;
-4. posts a short new comment, so the author gets a notification:
+4. posts a short new comment, so the author gets a notification (unless [`comments.verbosity`](/configure/quellbot-yml#comments-verbosity) is `quiet`):
 
 <div class="qb-comment">
 <div class="qb-comment-head"><b>quellbot</b><span class="qb-comment-bot">bot</span>commented<span class="qb-comment-where">PR #57</span></div>
@@ -215,7 +215,19 @@ review:
   instructions: |
     We care most about error handling at the API boundary.
     Treat a missing test for a bug fix as a blocker.
+comments:
+  verbosity: normal         # quiet | normal | detailed
 ```
+
+[`comments.verbosity`](/configure/quellbot-yml#comments-verbosity) sets how much the summary says around its findings:
+
+| Verbosity | The summary comment | On a re-review |
+| --- | --- | --- |
+| `quiet` | Verdict, summary and counts, with no walkthrough | The summary updates in place; no second comment |
+| `normal` (the default) | The walkthrough and every finding section folded, except blockers | The summary updates and a short re-review comment is posted |
+| `detailed` | The walkthrough and every finding section open | The same as `normal` |
+
+No setting hides a finding: inline comments and the findings listed in the summary are the same at every level.
 
 If the file is invalid, the review still runs with the defaults. A broken config never stops a review.
 

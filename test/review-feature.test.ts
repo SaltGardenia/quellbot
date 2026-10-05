@@ -83,6 +83,79 @@ test('review: a re-review resolves the addressed thread and approves', async () 
   assert.equal(github.commentsOn(3).length, 2);
 });
 
+const WITH_WALKTHROUGH = json({
+  summary: 'Two small issues.',
+  walkthrough: [{ file: 'src/a.ts', change: 'Adds two constants.' }],
+  findings: [
+    { file: 'src/a.ts', line: 40, severity: 'warning', note: 'the module has no tests' },
+    { file: 'src/a.ts', line: 41, severity: 'nit', note: 'name the constants' },
+  ],
+});
+
+test('review: comments.verbosity normal folds the walkthrough and every section but the blockers', async () => {
+  const github = new FakeRepoGitHub({ files: FILES });
+  const w = featureWorld({ github, runners: new ScriptedRunners(() => WITH_WALKTHROUGH) });
+
+  await createReviewFeature(w.deps).review(prPayload());
+
+  const summary = github.commentsOn(3)[0]!;
+  assert.match(summary, /<details><summary>📋 Walkthrough/);
+  assert.match(summary, /<details><summary>🟠 Warnings \(1\)/);
+});
+
+test('review: comments.verbosity quiet leaves the walkthrough out but never a finding', async () => {
+  const github = new FakeRepoGitHub({ files: FILES, rawConfig: { version: 1, comments: { verbosity: 'quiet' } } });
+  const w = featureWorld({ github, runners: new ScriptedRunners(() => WITH_WALKTHROUGH) });
+
+  await createReviewFeature(w.deps).review(prPayload());
+
+  const summary = github.commentsOn(3)[0]!;
+  assert.doesNotMatch(summary, /Walkthrough/);
+  assert.ok(summary.includes('the module has no tests'));
+  assert.ok(summary.includes('name the constants'));
+});
+
+test('review: comments.verbosity detailed opens the walkthrough and every finding section', async () => {
+  const github = new FakeRepoGitHub({ files: FILES, rawConfig: { version: 1, comments: { verbosity: 'detailed' } } });
+  const w = featureWorld({ github, runners: new ScriptedRunners(() => WITH_WALKTHROUGH) });
+
+  await createReviewFeature(w.deps).review(prPayload());
+
+  const summary = github.commentsOn(3)[0]!;
+  assert.match(summary, /<details open><summary>📋 Walkthrough/);
+  assert.match(summary, /<details open><summary>🟠 Warnings \(1\)/);
+  assert.match(summary, /<details open><summary>🔵 Nits \(1\)/);
+});
+
+test('review: a quiet re-review updates the summary and resolves threads without a second comment', async () => {
+  const github = new FakeRepoGitHub({
+    files: FILES,
+    rawConfig: { version: 1, comments: { verbosity: 'quiet' } },
+    threads: [
+      {
+        id: 'T1',
+        isResolved: false,
+        isOutdated: false,
+        author: 'quellbot[bot]',
+        body: '🔴 **blocker** a is never used\n\n<sub>quellbot · advisory.</sub>',
+        path: 'src/a.ts',
+        line: 1,
+      },
+    ],
+  });
+  const runners = new ScriptedRunners((call) =>
+    call.user.includes('Your earlier review comments') ? json({ resolve: [1] }) : json({ summary: 'Looks right now.', findings: [] }),
+  );
+  const w = featureWorld({ github, runners });
+
+  await createReviewFeature(w.deps).review(prPayload({ action: 'synchronize' }), true);
+
+  assert.deepEqual(github.resolvedThreads, ['T1']);
+  const onPr = github.commentsOn(3);
+  assert.equal(onPr.length, 1, 'only the summary, updated in place');
+  assert.ok(onPr[0]!.includes('Looks right now.'));
+});
+
 test("review: stays off for quellbot's own pull requests and for a disabled repo", async () => {
   const github = new FakeRepoGitHub({ files: FILES });
   const runners = new ScriptedRunners(() => json({ summary: 's', findings: [] }));

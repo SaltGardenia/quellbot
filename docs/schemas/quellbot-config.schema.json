@@ -13,38 +13,30 @@
     "trigger": {
       "type": "object",
       "additionalProperties": false,
-      "description": "What starts work on its own when a new issue is opened.",
+      "description": "Retired. What starts work on a new issue is set in the console: Triggers for the account, or Repositories, Configure for one repository. Every key here is ignored with a warning.",
       "properties": {
         "label": {
           "type": "string",
           "minLength": 1,
           "maxLength": 50,
           "default": "fix-me",
-          "description": "Retired and ignored, with a warning: the fix-me label and the /fix command were replaced by trigger.slugs plus the /build command. This key will become an error in a future release.",
+          "description": "Retired and ignored, with a warning: the fix-me label and the /fix command were replaced by the opening slugs set in the console and the /build command. This key will become an error in a future release.",
           "deprecated": true
         },
         "command": {
           "type": "string",
           "pattern": "^/[a-z][a-z0-9-]{0,20}$",
           "default": "/fix",
-          "description": "Retired and ignored, with a warning: the fix-me label and the /fix command were replaced by trigger.slugs plus the /build command. This key will become an error in a future release.",
+          "description": "Retired and ignored, with a warning: the fix-me label and the /fix command were replaced by the opening slugs set in the console and the /build command. This key will become an error in a future release.",
           "deprecated": true
         },
         "slugs": {
           "type": "array",
           "items": {
-            "type": "string",
-            "minLength": 2,
-            "maxLength": 30
+            "type": "string"
           },
-          "maxItems": 10,
-          "default": [
-            "quell:",
-            "build:",
-            "fix:"
-          ],
-          "description": "Accepted and validated, but not read yet: the slugs come from Triggers in the console, or Repositories, Configure for one repository. Openings that start work when a NEW issue is opened: matched as a title prefix or at the start of any body line. An empty list is rejected; set trigger.slugTriggerEnabled to false to say that on purpose.",
-          "minItems": 1
+          "deprecated": true,
+          "description": "Retired and ignored, with a warning: the opening slugs are set under Triggers in the console, or Repositories, Configure, Opening slugs for one repository. This key will become an error in a future release."
         },
         "allowAuthorTrigger": {
           "type": "boolean",
@@ -60,25 +52,25 @@
         },
         "strictLabelCheck": {
           "type": "boolean",
-          "default": false,
-          "description": "Accepted and validated, but not read yet: labels no longer start work, so there is nothing to re-check."
+          "deprecated": true,
+          "description": "Retired and ignored, with a warning: labels no longer start work, so there is nothing to re-check. This key will become an error in a future release."
         },
         "slugTriggerEnabled": {
           "type": "boolean",
-          "default": true,
-          "description": "Accepted and validated, but not read yet: the switch is under Triggers in the console. Master switch for slug auto-triggering; /build always works."
+          "deprecated": true,
+          "description": "Retired and ignored, with a warning: slug triggers are switched on or off under Triggers in the console. This key will become an error in a future release."
         }
       }
     },
     "issues": {
       "type": "object",
       "additionalProperties": false,
-      "description": "How quellbot treats new issues: building straight from a plan, and triage labels.",
+      "description": "Triage labels on new issues.",
       "properties": {
         "autoBuild": {
           "type": "boolean",
-          "default": true,
-          "description": "Accepted and validated, but not read yet: auto-build is set under Triggers in the console, or Repositories, Configure for one repository. Implement the plan as soon as it is posted, or wait until someone with write access replies /build."
+          "deprecated": true,
+          "description": "Retired and ignored, with a warning: auto-build is set under Triggers in the console, or Repositories, Configure for one repository. This key will become an error in a future release."
         },
         "labeling": {
           "type": "object",
@@ -86,14 +78,13 @@
           "properties": {
             "enabled": {
               "type": "boolean",
-              "default": true,
-              "description": "Accepted and validated, but not read yet: the switch is under Triggers in the console. Apply triage labels from a fixed taxonomy when an issue opens."
+              "description": "Apply triage labels from a fixed taxonomy when an issue opens. Set, it wins over the console's Triage labels on new issues switch for this repository, in both directions; left out, the console decides. Read from the default branch."
             },
             "instructions": {
               "type": "string",
               "maxLength": 2000,
               "default": "",
-              "description": "Accepted and validated, but not read yet: no extra guidance reaches the labeller today. Extra guidance for the labeller, fenced like any other text from the repository."
+              "description": "Extra guidance for the labeller, such as which label your team uses for what. Read from the default branch, and fenced like any other text from the repository: it can steer the choice, but never adds a label outside the fixed taxonomy."
             }
           }
         }
@@ -114,8 +105,7 @@
             "sonnet",
             "opus"
           ],
-          "default": "sonnet",
-          "description": "Accepted and validated, but not read yet: the model comes from Connections, Model lane, or Repositories, Configure for one repository."
+          "description": "The Claude model size for plans and builds: opus is larger, slower and more expensive. Set, it wins over the model chosen in the console for this repository; left out, the console's model applies. It names a Claude size, so the Codex lane ignores it. Reviews, replies, CI triage, labels and release notes keep the console's model."
         },
         "budgetCents": {
           "type": "integer",
@@ -133,8 +123,8 @@
         },
         "strictBranches": {
           "type": "boolean",
-          "default": false,
-          "description": "Accepted and validated, but not read yet: a re-run always replaces the earlier attempt on its quellbot/issue-N branch."
+          "deprecated": true,
+          "description": "Retired and ignored, with a warning: a re-run always replaces the earlier attempt on its quellbot/issue-N branch. This key will become an error in a future release."
         }
       }
     },
@@ -205,7 +195,7 @@
     "comments": {
       "type": "object",
       "additionalProperties": false,
-      "description": "How quellbot writes its comments.",
+      "description": "How quellbot writes its review summaries on pull requests. Other comments keep one layout.",
       "properties": {
         "verbosity": {
           "enum": [
@@ -214,7 +204,7 @@
             "detailed"
           ],
           "default": "normal",
-          "description": "Accepted and validated, but not read yet: every comment uses one layout today."
+          "description": "How much the review summary says around its findings. 'quiet' leaves the walkthrough out, and a re-review updates the summary without posting a second comment. 'normal' folds the walkthrough and every finding section except the blockers. 'detailed' opens them all. No setting hides a finding. Read from the pull request's base branch."
         }
       }
     },

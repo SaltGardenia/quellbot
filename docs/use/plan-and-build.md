@@ -278,6 +278,7 @@ version: 1
 run:
   baseBranch: develop         # open pull requests against this branch
   timeoutMinutes: 20          # stop the runner machine after this long (2 to 30)
+  modelTier: opus             # plan and build on the larger Claude model
 paths:
   allow: ["src/**", "test/**"]
   deny: ["src/generated/**", "migrations/**"]
@@ -285,9 +286,9 @@ paths:
   maxChangedLines: 800
 ```
 
-::: warning Keys that are validated but not read by builds yet
-`trigger.slugs`, `trigger.slugTriggerEnabled` and `issues.autoBuild` pass validation, but today the slugs and auto-build come from the console settings above. `run.modelTier` is also not used: the model comes from the console. `verify.testCommands` and `verify.setupCommands` are validated but not used yet either: the agent on the runner finds and runs your project's tests itself.
-:::
+[`run.modelTier`](/configure/quellbot-yml#run-modeltier) wins over the model chosen in the console for this repository's plans and builds on the Claude lane, the same rule as every setting the file and the console share (see [The file and the console](/configure/quellbot-yml#the-file-and-the-console)). Leave it out to use the console's model. The Codex lane ignores it.
+
+The slugs and auto-build are set in the console only. `verify.testCommands` and `verify.setupCommands` are validated but not used yet: the agent on the runner finds and runs your project's tests itself.
 
 ## Limits and costs
 

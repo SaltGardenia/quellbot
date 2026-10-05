@@ -1,7 +1,7 @@
 /**
  * Every `.github/quellbot.yml` on the examples page is one a reader can copy:
  * it validates with the server's own validator, names only keys the schema
- * knows, avoids keys the code does not read yet, and its path rules block and
+ * knows, avoids keys the code does not read yet or has retired, and its path rules block and
  * allow what the page says they do.
  */
 import { test } from 'node:test';
@@ -15,6 +15,7 @@ const PAGE = readFileSync(new URL('../docs/configure/examples.md', import.meta.u
 
 interface SchemaNode {
   description?: string;
+  deprecated?: boolean;
   properties?: Record<string, SchemaNode>;
 }
 const SCHEMA = JSON.parse(readFileSync(new URL('../docs/schemas/quellbot-config.schema.json', import.meta.url), 'utf8')) as SchemaNode;
@@ -84,6 +85,7 @@ test('docs examples: no file relies on a key the code does not read yet', () => 
       // The schema marks each key the code does not act on yet.
       const description = schemaNode(path)?.description ?? '';
       assert.ok(!description.startsWith('Accepted and validated, but not read yet'), `${path} is not read yet`);
+      assert.ok(!schemaNode(path)?.deprecated, `${path} is retired`);
     }
   }
 });
@@ -92,6 +94,7 @@ test('docs examples: the path rules do what the page says', () => {
   const [smallTeam, monorepo, strict, docsOnly] = exampleFiles().map(config);
 
   assert.equal(smallTeam!.run.baseBranch, 'develop');
+  assert.match(smallTeam!.issues.labeling.instructions, /used to work is a bug/);
   assert.ok(gatePasses(smallTeam!, 'src/api/users.ts'));
   assert.ok(!gatePasses(smallTeam!, 'db/migrations/0007_add_index.sql'));
   assert.ok(!gatePasses(smallTeam!, 'pnpm-lock.yaml'));
@@ -105,12 +108,14 @@ test('docs examples: the path rules do what the page says', () => {
 
   assert.equal(strict!.paths.maxChangedFiles, 8);
   assert.equal(strict!.review.profile, 'assertive');
+  assert.equal(strict!.run.modelTier, 'opus');
   assert.ok(gatePasses(strict!, 'src/users/profile.ts'));
   assert.ok(!gatePasses(strict!, 'src/crypto/hash.ts'));
   assert.ok(!gatePasses(strict!, 'src/auth/session/store.ts'));
   assert.ok(!gatePasses(strict!, 'config/production/app.yml'));
 
   assert.equal(docsOnly!.review.profile, 'chill');
+  assert.equal(docsOnly!.comments.verbosity, 'quiet');
   assert.ok(gatePasses(docsOnly!, 'README.md'));
   assert.ok(gatePasses(docsOnly!, 'docs/guide/intro.md'));
   assert.ok(!gatePasses(docsOnly!, 'src/index.ts'));

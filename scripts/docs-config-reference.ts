@@ -152,6 +152,21 @@ export function renderConfigReference(schema: SchemaNode = readSchema()): string
       'to get completion and inline errors while you write the file.',
     ':::',
     '',
+    '## The file and the console',
+    '',
+    'A few choices can be made both here and in the console. For each of them the rule is the same: ' +
+      '**the file on the default branch wins for its repository, and the console sets the default** ' +
+      'for every repository whose file leaves the key out. The file is reviewed and versioned like code, ' +
+      'so a choice written down here holds whatever the console says. Leave the key out to let the console decide.',
+    '',
+    '| Key | The console setting it wins over |',
+    '| --- | --- |',
+    '| [`issues.labeling.enabled`](#issues-labeling-enabled) | Triggers, **Triage labels on new issues** |',
+    '| [`run.modelTier`](#run-modeltier) | The Claude model under Connections, **Model lane**, or Repositories, **Configure**, for plans and builds |',
+    '',
+    'Everything else lives in one place only. What starts work (the opening slugs, slug triggers and auto-build) is set in the console; ' +
+      'the rest of this page is set in the file. A repository switched off in the console runs nothing, whatever its file says.',
+    '',
     '## The whole file, with every default',
     '',
     '```yaml [.github/quellbot.yml]',

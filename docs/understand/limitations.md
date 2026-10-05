@@ -38,25 +38,20 @@ See [Budgets and alerts](/use/budgets).
 
 ## `quellbot.yml` keys that are not read yet
 
-Every key in the [reference](/configure/quellbot-yml) is validated, so a typo is caught. Some keys pass validation but nothing in the code reads them; the console decides instead. Keeping them in your file does no harm.
+Every key in the [reference](/configure/quellbot-yml) is validated, so a typo is caught. Two keys pass validation but nothing in the code reads them yet. Keeping them in your file does no harm.
 
-| Key | What decides instead |
+| Key | What happens instead |
 | --- | --- |
-| `trigger.slugs`, `trigger.slugTriggerEnabled` | **Triggers** in the console, and **Repositories, Configure, Opening slugs** for one repository. |
-| `trigger.strictLabelCheck` | Nothing. Labels no longer start work. |
-| `issues.autoBuild` | **Triggers, Auto-build**, and **Repositories, Configure** for one repository. |
-| `issues.labeling.enabled`, `issues.labeling.instructions` | **Triggers** in the console. No extra guidance reaches the labeller. |
-| `run.modelTier` | The model chosen under **Connections, Model lane** or **Repositories, Configure**. |
-| `run.strictBranches` | Nothing. A re-run replaces the earlier attempt on `quellbot/issue-N`. |
 | `verify.testCommands`, `verify.setupCommands` | The agent on the runner finds and runs your project's tests itself. |
-| `comments.verbosity` | Nothing. |
 
-The keys that do take effect are `version`, `run.baseBranch`, `run.timeoutMinutes`, the legacy `run.budgetCents` (validated only), every `paths.*` key, every `review.*` key (including `review.allowAnyCommenter`), and `releaseNotes.enabled`. The [examples](/configure/examples) use only these.
+Keys marked **deprecated** in the reference are retired: they are ignored, and a build logs a warning that names each one. Remove them from your file; they will become an error in a future release.
+
+Every other key takes effect. Where the file and the console can both make a choice, the file wins for its repository: see [The file and the console](/configure/quellbot-yml#the-file-and-the-console). The [examples](/configure/examples) use only keys that take effect.
 
 ## How config errors surface
 
 - **A file that does not validate** (a wrong type, a value out of range, or text that is not valid YAML) refuses the build before anything is planned, with a comment on the issue that names the first problem. **Reviews** ignore an invalid file and use the defaults, and say nothing about it.
-- The file is read from the **default branch** for builds and from the pull request's **base branch** for reviews. A change to it on a feature branch does nothing until it is merged.
+- The file is read from the **default branch** for builds and issue labels, and from the pull request's **base branch** for reviews. Issue labels, like reviews, ignore an invalid file and fall back to the console's switch. A change to it on a feature branch does nothing until it is merged.
 
 ## Builds
 

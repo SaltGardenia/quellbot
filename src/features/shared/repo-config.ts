@@ -9,7 +9,30 @@
  */
 import { DEFAULT_CONFIG, type RepoConfig, validateConfig } from '../../config/schema.ts';
 import { canTrigger } from '../../domain/types.ts';
+import type { LaneId } from '../../lanes/index.ts';
+import { modelForTier } from '../../lanes/model-catalog.ts';
 import type { RepoGitHub } from '../../ports/index.ts';
+
+/**
+ * The one rule for a setting both the console and the file can make: the
+ * file on the default branch wins for its repository, and the console's value
+ * applies when the file leaves the key out. The file is reviewed like code,
+ * so a team that writes a choice down there gets it, and the console still
+ * sets the default for every repository that does not.
+ */
+export function fileOverConsole<T>(fromFile: T | null, fromConsole: T): T {
+  return fromFile ?? fromConsole;
+}
+
+/**
+ * The model a plan and its build run on. `run.modelTier` names a Claude size,
+ * so it only applies on the Claude lane; a Codex repository keeps the Codex
+ * model chosen in the console.
+ */
+export function planAndBuildModel(config: RepoConfig, lane: LaneId, consoleModel: string): string {
+  const fromFile = lane === 'claude' && config.run.modelTier ? modelForTier(config.run.modelTier) : null;
+  return fileOverConsole(fromFile, consoleModel);
+}
 
 type ConfigReader = Pick<RepoGitHub, 'getDefaultBranch' | 'fetchConfig'>;
 

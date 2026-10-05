@@ -50,6 +50,21 @@ test('trigger: write-permission maintainer is accepted', async () => {
   assert.equal(out.accepted!.budgetCents, 100);
 });
 
+test('trigger: with no model from the caller, run.modelTier picks it, and a caller model wins', async () => {
+  const opus = new FakeGitHub({
+    permissions: { maintainer: 'write' },
+    issue: OPEN_ISSUE,
+    rawConfig: { version: 1, run: { modelTier: 'opus' } },
+  });
+  assert.equal((await evaluateTrigger(baseInput(), deps(opus))).accepted!.model, 'claude-opus-5');
+  const resolved = new FakeGitHub({
+    permissions: { maintainer: 'write' },
+    issue: OPEN_ISSUE,
+    rawConfig: { version: 1, run: { modelTier: 'opus' } },
+  });
+  assert.equal((await evaluateTrigger(baseInput({ model: 'claude-picked' }), deps(resolved))).accepted!.model, 'claude-picked');
+});
+
 test('trigger: read-only actor refused + counter', async () => {
   const gh = new FakeGitHub({ permissions: { drive_by: 'read' }, issue: OPEN_ISSUE });
   const d = deps(gh);

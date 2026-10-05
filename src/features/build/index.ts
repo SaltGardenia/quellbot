@@ -23,6 +23,7 @@ import { activityRecorder } from '../shared/activity.ts';
 import { advisoryFooter, renderComment } from '../shared/comment.ts';
 import type { FeatureDeps } from '../shared/deps.ts';
 import { webhookTarget } from '../shared/preamble.ts';
+import { planAndBuildModel } from '../shared/repo-config.ts';
 import { acknowledgeRun, replyAlreadyRunning } from './ack.ts';
 import { runPlan } from './plan.ts';
 
@@ -219,6 +220,14 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
       const existingPlan = findPlan(existingComments, (c) => isQuellbotComment(c, botHandle));
       const autoBuild = tenant.autoBuildEnabled(accountLogin, repoFullName);
       const planKey = `${repoFullName}#${issueNumber}`;
+      // The plan and its build run on the same model: the file's run.modelTier
+      // on the Claude lane, otherwise the console's choice (lane-aware: a codex
+      // run must never get a Claude id, or `codex -m` rejects it).
+      const runModel = planAndBuildModel(
+        validated.config,
+        runLane,
+        tenant.resolveLaneModel(accountLogin, repoFullName, runLane, defaultModel('claude')),
+      );
 
       let planText = existingPlan?.text ?? null;
       if (!planText) {
@@ -237,14 +246,13 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
           return;
         }
         const conventions = await loadConventions(github);
-        const planModel = tenant.resolveLaneModel(accountLogin, repoFullName, runLane, defaultModel('claude'));
         planningNow.add(planKey);
         const planned = await runPlan(runners, {
           accountLogin,
           repoFullName,
           lane: runLane,
           cred: { kind: modelKind, secret: modelToken },
-          model: planModel,
+          model: runModel,
           effort: runEffort,
           baseBranch: defaultBranch,
           cloneToken: await cloneToken(),
@@ -276,14 +284,14 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
             renderPlanComment({
               plan: planText,
               issueNumber,
-              model: planModel || 'default',
+              model: runModel || 'default',
               awaitingApproval: waitForApproval,
             }),
           )
           .catch(() => {});
         void recordActivity(accountLogin, repoFullName, 'hotfix', String(issueNumber), {
           costUsd: planned.costUsd,
-          model: planModel ?? '',
+          model: runModel ?? '',
           note: waitForApproval ? `Planned #${issueNumber}; awaiting /build.` : `Planned #${issueNumber}.`,
         });
         if (waitForApproval) {
@@ -321,11 +329,9 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
           perRunCapCents: defaults.perRunCapCents,
           activitySpentCents,
           maxConcurrency: defaults.maxConcurrency,
-          defaultModelTier: repoSettings.modelTier ?? config.defaultModelTier,
-          // Explicit model id, lane-aware (repo override -> account default ->
-          // lane default). A codex run must NOT get a Claude id here or `codex -m`
-          // rejects it; codex's platform default ('') lets codex pick.
-          model: tenant.resolveLaneModel(accountLogin, repoFullName, runLane, defaultModel('claude')),
+          // The same model the plan ran on. Codex's platform default ('') lets
+          // codex pick.
+          model: runModel,
         },
         { store, github, credential: laneCredential, clock },
       );

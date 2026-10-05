@@ -42,6 +42,8 @@ For every plan, build, review, CI triage and reply, quellbot takes the first of 
 
 Choosing **Inherit account default** for a repository, or **Codex default (auto)** for the account, skips that level and moves to the next one.
 
+For **plans and builds on the Claude lane**, one setting comes before all of these: [`run.modelTier`](/configure/quellbot-yml#run-modeltier) in the repository's `.github/quellbot.yml` on its default branch. `sonnet` or `opus` there picks that Claude model for the repository's plans and builds, whatever the console says, so a team can keep the choice in code review. Leave it out to use the order above. Reviews, replies, CI triage, labels and release notes always use the order above, and the Codex lane ignores `run.modelTier`, since it names a Claude size. See [The file and the console](/configure/quellbot-yml#the-file-and-the-console).
+
 All the model names quellbot knows about live in one file, `src/lanes/model-catalog.ts`. If you run a fork and want a different built-in list or default, that is the only file to change.
 
 ## Set the default for a whole deployment
@@ -93,6 +95,8 @@ Open **Repositories** in the console. Each repository shows the model it will ru
 **The Codex picker has no live models.** Only an OpenAI API key can list OpenAI's models. A ChatGPT subscription uses the built-in list, which is enough for every Codex model it can run.
 
 **A run fails because the model is unknown.** The model saved for the repository or account is no longer offered by the provider. Pick a current model under **Repositories → Configure**, or clear it so the account or deployment default applies.
+
+**A build runs on a different Claude model than the one picked in the console.** The repository's `quellbot.yml` sets `run.modelTier`, which wins for plans and builds. Remove it from the file on the default branch to use the console's model.
 
 **`DEFAULT_MODEL_CODEX` or `DEFAULT_EFFORT_CODEX` has no effect.** The account or repository has its own choice, which wins. Set it back to **Codex default (auto)** or **Inherit account default**. Check that the server was restarted after the variable changed, and that the effort is spelled exactly as in the table above.
 :::

@@ -235,7 +235,7 @@ export function viewRepos(
           <div class="field"><label for="f_repo">Repository</label><input name="repo" id="f_repo" placeholder="northwind/api" class="mono" required></div>
           <div class="field"><label for="f_lane">Lane</label><select name="lane" id="f_lane"><option value="">Inherit account default</option><option value="claude"${repoLanes.claude ? '' : ' disabled'}>Claude${repoLanes.claude ? '' : ' - not connected'}</option><option value="codex"${repoLanes.codex ? '' : ' disabled'}>Codex${repoLanes.codex ? '' : ' - not connected'}</option></select><div class="hint">Pick the lane first, the model list below follows it. A repo can only use a lane you have connected.</div></div>
           <div class="row2">
-            <div class="field" id="fw_model"><label for="f_model">Model (Claude catalog)</label><select name="model" id="f_model">${modelOpts('', 'Inherit account default')}</select></div>
+            <div class="field" id="fw_model"><label for="f_model">Model (Claude catalog)</label><select name="model" id="f_model">${modelOpts('', 'Inherit account default')}</select><div class="hint">A <code>run.modelTier</code> in the repository's <code>quellbot.yml</code> wins for its plans and builds.</div></div>
             <div class="field" id="fw_codexmodel" hidden><label for="f_codexmodel">Model (Codex catalog)</label><select name="codexModel" id="f_codexmodel">${codexModelOpts('', 'Inherit account default')}</select></div>
           </div>
           <div class="row2">

@@ -120,11 +120,15 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
       // Load the repo's review config (.github/quellbot.yml). Invalid config never
       // blocks a review; we fall back to defaults so the review still runs.
       let reviewCfg = DEFAULT_CONFIG.review;
+      let verbosity = DEFAULT_CONFIG.comments.verbosity;
       try {
         const raw = await github.fetchConfig(repoId, prData.base?.ref ?? 'HEAD');
         if (raw) {
           const v = validateConfig(raw);
-          if (v.ok) reviewCfg = v.config.review;
+          if (v.ok) {
+            reviewCfg = v.config.review;
+            verbosity = v.config.comments.verbosity;
+          }
         }
       } catch {
         /* config is best-effort; defaults are fine */
@@ -317,6 +321,7 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
           reReview,
           ...(fullReason ? { fullReason } : {}),
           placedCount: placed.length,
+          verbosity,
           ...(large ? { largeAdds: adds, largeThreshold: cfg.maxAdds } : {}),
         }),
       );
@@ -326,8 +331,9 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
 
       // On a re-review, post a fresh delta comment (so the author gets a
       // notification) listing what was fixed, what remains, and what these commits
-      // newly introduced.
-      if (reReview) {
+      // newly introduced. A quiet repository gets the updated summary and the
+      // resolved threads without the extra notification.
+      if (reReview && verbosity !== 'quiet') {
         const newFindings = result.findings.filter((f) => f.severity !== 'praise' && !priorKeys.has(`${f.file}:${f.line ?? ''}`));
         await github
           .postIssueComment(prNumber, renderReReviewDelta({ fixed, remaining, newFindings, placedCount: placed.length, model: ctx.model }))

@@ -19,26 +19,26 @@ Read from the default branch when a build starts, and from the pull request's ba
 Point your editor at [the JSON Schema](https://github.com/abdulmunimjemal/quellbot/blob/main/docs/schemas/quellbot-config.schema.json) to get completion and inline errors while you write the file.
 :::
 
+## The file and the console
+
+A few choices can be made both here and in the console. For each of them the rule is the same: **the file on the default branch wins for its repository, and the console sets the default** for every repository whose file leaves the key out. The file is reviewed and versioned like code, so a choice written down here holds whatever the console says. Leave the key out to let the console decide.
+
+| Key | The console setting it wins over |
+| --- | --- |
+| [`issues.labeling.enabled`](#issues-labeling-enabled) | Triggers, **Triage labels on new issues** |
+| [`run.modelTier`](#run-modeltier) | The Claude model under Connections, **Model lane**, or Repositories, **Configure**, for plans and builds |
+
+Everything else lives in one place only. What starts work (the opening slugs, slug triggers and auto-build) is set in the console; the rest of this page is set in the file. A repository switched off in the console runs nothing, whatever its file says.
+
 ## The whole file, with every default
 
 ```yaml [.github/quellbot.yml]
 version: 1
-trigger:
-  slugs:
-    - "quell:"
-    - "build:"
-    - "fix:"
-  slugTriggerEnabled: true
-  strictLabelCheck: false
 issues:
-  autoBuild: true
   labeling:
-    enabled: true
     instructions: ""
 run:
-  modelTier: sonnet
   timeoutMinutes: 15
-  strictBranches: false
 verify:
   testCommands: []
   setupCommands: []
@@ -67,37 +67,25 @@ The file format version. It must be exactly 1.
 
 ## `trigger`
 
-What starts work on its own when a new issue is opened.
-
-### `trigger.slugs`
-
-<div class="qb-key"><span><b>Type</b>list of strings</span><span><b>Default</b><code>quell:</code> <code>build:</code> <code>fix:</code></span><span><b>Limits</b>1 to 10 entries, each 2 to 30 characters</span></div>
-
-Accepted and validated, but not read yet: the slugs come from Triggers in the console, or Repositories, Configure for one repository. Openings that start work when a NEW issue is opened: matched as a title prefix or at the start of any body line. An empty list is rejected; set trigger.slugTriggerEnabled to false to say that on purpose.
-
-### `trigger.strictLabelCheck`
-
-<div class="qb-key"><span><b>Type</b><code>true</code> or <code>false</code></span><span><b>Default</b><code>false</code></span></div>
-
-Accepted and validated, but not read yet: labels no longer start work, so there is nothing to re-check.
-
-### `trigger.slugTriggerEnabled`
-
-<div class="qb-key"><span><b>Type</b><code>true</code> or <code>false</code></span><span><b>Default</b><code>true</code></span></div>
-
-Accepted and validated, but not read yet: the switch is under Triggers in the console. Master switch for slug auto-triggering; /build always works.
+Retired. What starts work on a new issue is set in the console: Triggers for the account, or Repositories, Configure for one repository. Every key here is ignored with a warning.
 
 ### `trigger.label` <Badge type="warning" text="deprecated" />
 
 <div class="qb-key"><span><b>Type</b>string</span><span><b>Limits</b>1 to 50 characters</span></div>
 
-Retired and ignored, with a warning: the fix-me label and the /fix command were replaced by trigger.slugs plus the /build command. This key will become an error in a future release.
+Retired and ignored, with a warning: the fix-me label and the /fix command were replaced by the opening slugs set in the console and the /build command. This key will become an error in a future release.
 
 ### `trigger.command` <Badge type="warning" text="deprecated" />
 
 <div class="qb-key"><span><b>Type</b>string</span><span><b>Limits</b>matches <code>^/[a-z][a-z0-9-]{0,20}$</code></span></div>
 
-Retired and ignored, with a warning: the fix-me label and the /fix command were replaced by trigger.slugs plus the /build command. This key will become an error in a future release.
+Retired and ignored, with a warning: the fix-me label and the /fix command were replaced by the opening slugs set in the console and the /build command. This key will become an error in a future release.
+
+### `trigger.slugs` <Badge type="warning" text="deprecated" />
+
+<div class="qb-key"><span><b>Type</b>list of strings</span></div>
+
+Retired and ignored, with a warning: the opening slugs are set under Triggers in the console, or Repositories, Configure, Opening slugs for one repository. This key will become an error in a future release.
 
 ### `trigger.allowAuthorTrigger` <Badge type="warning" text="deprecated" />
 
@@ -111,27 +99,39 @@ Retired and ignored, with a warning: only people with write access can start a r
 
 Retired and ignored, with a warning: removing the trigger label went away with the label trigger itself. This key will become an error in a future release.
 
+### `trigger.strictLabelCheck` <Badge type="warning" text="deprecated" />
+
+<div class="qb-key"><span><b>Type</b><code>true</code> or <code>false</code></span></div>
+
+Retired and ignored, with a warning: labels no longer start work, so there is nothing to re-check. This key will become an error in a future release.
+
+### `trigger.slugTriggerEnabled` <Badge type="warning" text="deprecated" />
+
+<div class="qb-key"><span><b>Type</b><code>true</code> or <code>false</code></span></div>
+
+Retired and ignored, with a warning: slug triggers are switched on or off under Triggers in the console. This key will become an error in a future release.
+
 ## `issues`
 
-How quellbot treats new issues: building straight from a plan, and triage labels.
-
-### `issues.autoBuild`
-
-<div class="qb-key"><span><b>Type</b><code>true</code> or <code>false</code></span><span><b>Default</b><code>true</code></span></div>
-
-Accepted and validated, but not read yet: auto-build is set under Triggers in the console, or Repositories, Configure for one repository. Implement the plan as soon as it is posted, or wait until someone with write access replies /build.
+Triage labels on new issues.
 
 ### `issues.labeling.enabled`
 
-<div class="qb-key"><span><b>Type</b><code>true</code> or <code>false</code></span><span><b>Default</b><code>true</code></span></div>
+<div class="qb-key"><span><b>Type</b><code>true</code> or <code>false</code></span><span><b>Default</b>not set</span></div>
 
-Accepted and validated, but not read yet: the switch is under Triggers in the console. Apply triage labels from a fixed taxonomy when an issue opens.
+Apply triage labels from a fixed taxonomy when an issue opens. Set, it wins over the console's Triage labels on new issues switch for this repository, in both directions; left out, the console decides. Read from the default branch.
 
 ### `issues.labeling.instructions`
 
 <div class="qb-key"><span><b>Type</b>string</span><span><b>Default</b>empty</span><span><b>Limits</b>up to 2000 characters</span></div>
 
-Accepted and validated, but not read yet: no extra guidance reaches the labeller today. Extra guidance for the labeller, fenced like any other text from the repository.
+Extra guidance for the labeller, such as which label your team uses for what. Read from the default branch, and fenced like any other text from the repository: it can steer the choice, but never adds a label outside the fixed taxonomy.
+
+### `issues.autoBuild` <Badge type="warning" text="deprecated" />
+
+<div class="qb-key"><span><b>Type</b><code>true</code> or <code>false</code></span></div>
+
+Retired and ignored, with a warning: auto-build is set under Triggers in the console, or Repositories, Configure for one repository. This key will become an error in a future release.
 
 ## `run`
 
@@ -145,9 +145,9 @@ Defaults to the repository default branch.
 
 ### `run.modelTier`
 
-<div class="qb-key"><span><b>Type</b>one of <code>sonnet</code>, <code>opus</code></span><span><b>Default</b><code>sonnet</code></span></div>
+<div class="qb-key"><span><b>Type</b>one of <code>sonnet</code>, <code>opus</code></span><span><b>Default</b>not set</span></div>
 
-Accepted and validated, but not read yet: the model comes from Connections, Model lane, or Repositories, Configure for one repository.
+The Claude model size for plans and builds: opus is larger, slower and more expensive. Set, it wins over the model chosen in the console for this repository; left out, the console's model applies. It names a Claude size, so the Codex lane ignores it. Reviews, replies, CI triage, labels and release notes keep the console's model.
 
 ### `run.timeoutMinutes`
 
@@ -155,17 +155,17 @@ Accepted and validated, but not read yet: the model comes from Connections, Mode
 
 Wall-clock limit for one run, in minutes. The runner machine is stopped when it is reached.
 
-### `run.strictBranches`
-
-<div class="qb-key"><span><b>Type</b><code>true</code> or <code>false</code></span><span><b>Default</b><code>false</code></span></div>
-
-Accepted and validated, but not read yet: a re-run always replaces the earlier attempt on its quellbot/issue-N branch.
-
 ### `run.budgetCents` <Badge type="warning" text="deprecated" />
 
 <div class="qb-key"><span><b>Type</b>integer</span><span><b>Limits</b>5 to 500</span></div>
 
 Legacy. The per-run bound is a deployment safety limit now, not a setting. Still accepted so existing files keep validating, and it can only lower the bound.
+
+### `run.strictBranches` <Badge type="warning" text="deprecated" />
+
+<div class="qb-key"><span><b>Type</b><code>true</code> or <code>false</code></span></div>
+
+Retired and ignored, with a warning: a re-run always replaces the earlier attempt on its quellbot/issue-N branch. This key will become an error in a future release.
 
 ## `verify`
 
@@ -213,13 +213,13 @@ The policy gate refuses a change larger than this many added plus removed lines.
 
 ## `comments`
 
-How quellbot writes its comments.
+How quellbot writes its review summaries on pull requests. Other comments keep one layout.
 
 ### `comments.verbosity`
 
 <div class="qb-key"><span><b>Type</b>one of <code>quiet</code>, <code>normal</code>, <code>detailed</code></span><span><b>Default</b><code>normal</code></span></div>
 
-Accepted and validated, but not read yet: every comment uses one layout today.
+How much the review summary says around its findings. 'quiet' leaves the walkthrough out, and a re-review updates the summary without posting a second comment. 'normal' folds the walkthrough and every finding section except the blockers. 'detailed' opens them all. No setting hides a finding. Read from the pull request's base branch.
 
 ## `review`
 

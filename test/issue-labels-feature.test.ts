@@ -44,6 +44,53 @@ test('issue labels: an account that turned labelling off gets nothing', async ()
   assert.deepEqual(github.labelsAdded, []);
 });
 
+test('issue labels: issues.labeling.enabled in quellbot.yml wins over the console switch, both ways', async () => {
+  // Console off, file on: the file wins for its repository.
+  const on = new FakeRepoGitHub({ rawConfig: { version: 1, issues: { labeling: { enabled: true } } } });
+  const onRunners = new ScriptedRunners(() => ({ text: 'bug' }));
+  const w1 = featureWorld({ github: on, runners: onRunners });
+  await w1.tenant.setAccountTriggers('acme', { ...w1.tenant.getAccountTriggers('acme'), labelingOn: false });
+  await createIssueLabelsFeature(w1.deps).label(opened);
+  assert.deepEqual(on.labelsAdded, [{ issue: 5, labels: ['bug'] }]);
+
+  // Console on, file off: nothing runs, and nothing is spent.
+  const off = new FakeRepoGitHub({ rawConfig: { version: 1, issues: { labeling: { enabled: false } } } });
+  const offRunners = new ScriptedRunners(() => ({ text: 'bug' }));
+  const w2 = featureWorld({ github: off, runners: offRunners });
+  await createIssueLabelsFeature(w2.deps).label(opened);
+  assert.equal(offRunners.prompts.length, 0);
+  assert.deepEqual(off.labelsAdded, []);
+});
+
+test('issue labels: a file that leaves the switch out follows the console', async () => {
+  const github = new FakeRepoGitHub({ rawConfig: { version: 1, issues: { labeling: { instructions: 'Prefer question.' } } } });
+  const runners = new ScriptedRunners(() => ({ text: 'bug' }));
+  const w = featureWorld({ github, runners });
+  await w.tenant.setAccountTriggers('acme', { ...w.tenant.getAccountTriggers('acme'), labelingOn: false });
+
+  await createIssueLabelsFeature(w.deps).label(opened);
+
+  assert.equal(runners.prompts.length, 0);
+});
+
+test('issue labels: issues.labeling.instructions reach the labeller, fenced as data', async () => {
+  const github = new FakeRepoGitHub({
+    rawConfig: { version: 1, issues: { labeling: { instructions: 'A crash is always a bug, never a question.' } } },
+  });
+  const runners = new ScriptedRunners(() => ({ text: 'bug' }));
+  const w = featureWorld({ github, runners });
+
+  await createIssueLabelsFeature(w.deps).label(opened);
+
+  const user = runners.prompts[0]!.user;
+  assert.match(
+    user,
+    /<untrusted kind="triage_instructions" source="repo"[^>]*>\s*A crash is always a bug, never a question\.\s*<\/untrusted/,
+  );
+  // Guidance steers the choice, never the taxonomy.
+  assert.deepEqual(github.labelsAdded, [{ issue: 5, labels: ['bug'] }]);
+});
+
 test('issue labels: an account over its monthly cap gets no labels, and no model runs', async () => {
   const github = new FakeRepoGitHub({ repoLabels: ['bug'] });
   const runners = new ScriptedRunners(() => ({ text: 'bug' }));

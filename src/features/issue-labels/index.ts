@@ -14,6 +14,7 @@ import { activityRecorder } from '../shared/activity.ts';
 import type { FeatureDeps } from '../shared/deps.ts';
 import { resolveEngine } from '../shared/engine.ts';
 import { webhookTarget } from '../shared/preamble.ts';
+import { defaultBranchConfig, fileOverConsole } from '../shared/repo-config.ts';
 
 const log = logger('labels');
 
@@ -26,24 +27,28 @@ export function createIssueLabelsFeature(deps: FeatureDeps): IssueLabelsFeature 
   const recordActivity = activityRecorder(deps.activity);
 
   async function label(payload: WebhookPayload): Promise<void> {
-    const t = await webhookTarget(deps, payload, payload.issue?.number, { enabled: (tn, account) => tn.labelingEnabled(account) });
+    const t = await webhookTarget(deps, payload, payload.issue?.number);
     if (!t) return;
-    const { owner, repo, repoFullName, installationId, accountLogin, subject: issueNumber } = t;
-    // Labelling is a model call like any other, so the monthly cap holds it.
-    // Quietly: an unlabelled issue is a non-event.
-    if (await t.overCap()) {
-      log.info(`${repoFullName}#${issueNumber}: labels skipped, monthly budget cap reached for ${accountLogin}`);
-      return;
-    }
+    const { owner, repo, repoFullName, repoId, installationId, accountLogin, subject: issueNumber } = t;
     try {
       const { github } = await deps.github.forRepo(installationId, owner, repo);
+      // Whether to label at all spends the team's budget, so it is read from
+      // the default branch, where only people with write access can change it.
+      const { labeling } = (await defaultBranchConfig(github, repoId)).issues;
+      if (!fileOverConsole(labeling.enabled, deps.tenant.labelingEnabled(accountLogin))) return;
+      // Labelling is a model call like any other, so the monthly cap holds it.
+      // Quietly: an unlabelled issue is a non-event.
+      if (await t.overCap()) {
+        log.info(`${repoFullName}#${issueNumber}: labels skipped, monthly budget cap reached for ${accountLogin}`);
+        return;
+      }
       const ctx = await resolveEngine(deps, github, accountLogin, repoFullName);
       if (!ctx) return;
       const answer = await ctx.run(
         ctx.cred,
         ctx.model,
         TRIAGE_SYSTEM_PROMPT,
-        triageUserPrompt({ title: payload.issue?.title ?? '', body: payload.issue?.body }),
+        triageUserPrompt({ title: payload.issue?.title ?? '', body: payload.issue?.body, instructions: labeling.instructions }),
         { timeoutMs: 120_000 },
       );
       const labels = parseTriageLabels(answer?.text ?? '');

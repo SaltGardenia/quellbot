@@ -2,8 +2,12 @@
  * How a review reads on GitHub: the live progress comment, the formal verdict,
  * the summary comment, the re-review delta and each inline finding.
  */
+import type { RepoConfig } from '../../config/schema.ts';
 import type { Finding, OpenThread, ReviewResult } from './analyze.ts';
 import type { FullReviewReason } from './scope.ts';
+
+/** `comments.verbosity` from the repository's quellbot.yml. */
+export type Verbosity = RepoConfig['comments']['verbosity'];
 
 const SEV_ICON: Record<Finding['severity'], string> = { blocker: '🔴', warning: '🟠', nit: '🔵', praise: '🟢' };
 const SEV_ORDER: Record<Finding['severity'], number> = { blocker: 0, warning: 1, nit: 2, praise: 3 };
@@ -89,17 +93,18 @@ function findingBullet(f: Finding): string {
 }
 
 /**
- * Group findings into collapsible severity sections, blockers open by default,
- * the rest collapsed, each capped so a noisy PR never becomes a wall of text.
+ * Group findings into collapsible severity sections, blockers open by default
+ * (every section with `openAll`), the rest collapsed, each capped so a noisy
+ * PR never becomes a wall of text.
  */
-function findingsAccordion(findings: Finding[], perSectionCap = 10): string {
+function findingsAccordion(findings: Finding[], perSectionCap = 10, openAll = false): string {
   const sections: string[] = [];
   for (const sev of SEV_LIST_ORDER) {
     const items = findings.filter((f) => f.severity === sev);
     if (!items.length) continue;
     const shown = items.slice(0, perSectionCap).map(findingBullet);
     if (items.length > perSectionCap) shown.push(`- …and ${items.length - perSectionCap} more.`);
-    const open = sev === 'blocker' ? ' open' : '';
+    const open = openAll || sev === 'blocker' ? ' open' : '';
     sections.push(
       `<details${open}><summary>${SEV_ICON[sev]} ${SEV_PLURAL[sev]} (${items.length})</summary>\n\n${shown.join('\n')}\n</details>`,
     );
@@ -122,13 +127,21 @@ const FULL_REVIEW_NOTE: Record<FullReviewReason, string> = {
     '_Re-reviewed the whole pull request: the base branch was merged into it since my last review, so I reviewed its own diff against the base branch instead of just the new commits._',
 };
 
-/** The final summary comment. Inline findings are posted separately; `unplaced` are those we could not anchor to a diff line. */
+/**
+ * The final summary comment. Inline findings are posted separately; `unplaced`
+ * are those we could not anchor to a diff line.
+ *
+ * `verbosity` changes only how much context surrounds the findings, never
+ * which findings are shown: `quiet` leaves the walkthrough out, `normal` folds
+ * it and every section but the blockers, `detailed` opens them all.
+ */
 export function renderSummaryComment(
   r: ReviewResult,
   model: string,
   unplaced: Finding[],
-  opts: { reReview: boolean; fullReason?: FullReviewReason; placedCount: number; largeAdds?: number; largeThreshold?: number },
+  opts: { reReview: boolean; fullReason?: FullReviewReason; placedCount: number; largeAdds?: number; largeThreshold?: number; verbosity?: Verbosity },
 ): string {
+  const verbosity = opts.verbosity ?? 'normal';
   const verdict = verdictFor(r.findings);
   const parts: string[] = [verdictBanner(verdict), ``];
   if (opts.reReview) parts.push(opts.fullReason ? FULL_REVIEW_NOTE[opts.fullReason] : `_Re-reviewed after new commits._`, ``);
@@ -141,11 +154,11 @@ export function renderSummaryComment(
       ``,
     );
   }
-  const walk = renderWalkthrough(r.walkthrough);
+  const walk = verbosity === 'quiet' ? '' : renderWalkthrough(r.walkthrough, verbosity === 'detailed');
   if (walk) parts.push(walk, ``);
   // The accordion lists findings that could not be anchored inline (placed ones
   // live on the diff). Keeps the summary scannable instead of a flat list.
-  const accordion = findingsAccordion(unplaced);
+  const accordion = findingsAccordion(unplaced, 10, verbosity === 'detailed');
   if (accordion) parts.push(accordion, ``);
   else if (!opts.placedCount && !r.findings.length) parts.push(`_No specific findings. This looks clean._`, ``);
   parts.push(
@@ -211,11 +224,11 @@ export function renderReReviewDelta(opts: {
 }
 
 /** A collapsible per-file walkthrough table for the summary comment, or '' if empty. */
-function renderWalkthrough(rows?: Array<{ file: string; change: string }>): string {
+function renderWalkthrough(rows?: Array<{ file: string; change: string }>, open = false): string {
   if (!rows?.length) return '';
   const body = rows.map((r) => `| \`${escapeMd(r.file)}\` | ${escapeMd(r.change)} |`).join('\n');
   return [
-    `<details><summary>📋 Walkthrough (${rows.length} ${rows.length > 1 ? 'files' : 'file'})</summary>`,
+    `<details${open ? ' open' : ''}><summary>📋 Walkthrough (${rows.length} ${rows.length > 1 ? 'files' : 'file'})</summary>`,
     ``,
     `| File | Change |`,
     `| --- | --- |`,

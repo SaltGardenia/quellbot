@@ -13,7 +13,6 @@ import { createMailer } from '../adapters/mail/mailer.ts';
 import { SystemClock } from '../adapters/memory/store.ts';
 import { createRunners, dockerBootReport } from '../adapters/runner/select.ts';
 import { RunnerTaskRegistry } from '../adapters/runner/task-registry.ts';
-import { DEFAULT_CONFIG } from '../config/schema.ts';
 import { loadDotEnv, loadServerConfig } from '../config/server-env.ts';
 import { createFeatures } from '../features/index.ts';
 import { createBudgetGate } from '../features/shared/budget.ts';
@@ -29,6 +28,7 @@ import { reconcileInterruptedRuns } from '../orchestrator/reconcile.ts';
 import { configureLogging, logger } from '../shared/log.ts';
 import { configureModelDefaults } from '../lanes/model-catalog.ts';
 import { credentialFromSecret } from '../tenant/credentials.ts';
+import { DEFAULT_ACCOUNT_TRIGGERS } from '../tenant/store.ts';
 import { CodexWritebackSlots } from './codex-writeback.ts';
 import { ConnectTokenStore } from './connect-tokens.ts';
 import { createConsoleDeps } from './console-deps.ts';
@@ -156,8 +156,8 @@ const server = createHttpServer({
       servesOwner: (owner) => access.servesOwner(owner),
       routing: {
         botHandle: config.botHandle,
-        defaultSlugs: DEFAULT_CONFIG.trigger.slugs,
-        triggers: (owner, repoFullName) => tenant.resolveTriggers(owner, repoFullName, { slugs: DEFAULT_CONFIG.trigger.slugs }),
+        defaultSlugs: DEFAULT_ACCOUNT_TRIGGERS.slugs,
+        triggers: (owner, repoFullName) => tenant.resolveTriggers(owner, repoFullName, { slugs: DEFAULT_ACCOUNT_TRIGGERS.slugs }),
       },
     }),
     ...runnerCallbackRoutes({ runnerTasks, codexWriteback, tenant, rateLimited }),

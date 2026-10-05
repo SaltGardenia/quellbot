@@ -39,7 +39,7 @@ export function viewTriggers(deps: DashboardDeps, login: string, url: URL): stri
             name: 'labelingOn',
             on: t.labelingOn,
             label: 'Triage labels on new issues',
-            desc: 'Adds up to three labels from a fixed set (bug, enhancement, documentation, question, security, performance, needs-info). It only ever adds, and never closes an issue.',
+            desc: 'Adds up to three labels from a fixed set (bug, enhancement, documentation, question, security, performance, needs-info). It only ever adds, and never closes an issue. A repository that sets <code>issues.labeling.enabled</code> in its <code>quellbot.yml</code> overrides this switch.',
           })}
           <div class="formactions mt20"><button class="btn btnp sm" type="submit">Save defaults</button></div>
         </form>

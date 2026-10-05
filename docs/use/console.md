@@ -137,7 +137,7 @@ The account defaults for the automatic features. Each repository can override th
 | Review every new pull request, and the size threshold | On, 7,000 added lines | [PR review](/use/pr-review) |
 | Explain failed CI runs | On | [CI triage](/use/ci-triage) |
 
-Turning pull request review off also turns off replies, `/review` and `/explain`. Changes apply from the next event.
+Turning pull request review off also turns off replies, `/review` and `/explain`. Changes apply from the next event. A repository that sets [`issues.labeling.enabled`](/configure/quellbot-yml#issues-labeling-enabled) in its `quellbot.yml` overrides the triage-label switch for itself; see [The file and the console](/configure/quellbot-yml#the-file-and-the-console).
 
 ### Alerts
 

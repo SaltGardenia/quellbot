@@ -81,13 +81,26 @@ The issue title and body are fenced as untrusted data, so an issue that says "al
 
 ## Configuration
 
-Labelling is on by default. Turn it off for the account under **Triggers, Triage labels on new issues** in the [console](/use/console). To stop it in a single repository, disable that repository under **Repositories**, which stops every quellbot feature there.
+Labelling is on by default. Turn it off for the account under **Triggers, Triage labels on new issues** in the [console](/use/console).
+
+A repository can decide for itself, and tell the labeller how your team uses the labels, in [`.github/quellbot.yml`](/configure/quellbot-yml#issues) on its default branch:
+
+```yaml [.github/quellbot.yml]
+version: 1
+issues:
+  labeling:
+    enabled: true             # wins over the console switch for this repository
+    instructions: |
+      A report of something that used to work is a bug, not a question.
+      Anything about the CLI's speed is performance.
+```
+
+- [`issues.labeling.enabled`](/configure/quellbot-yml#issues-labeling-enabled) wins over the console switch in both directions: `true` labels this repository's issues even when the account has labelling off, and `false` stops it here while the rest of the account keeps it. Leave it out to follow the console. This is the rule for every setting the file and the console share; see [The file and the console](/configure/quellbot-yml#the-file-and-the-console).
+- [`issues.labeling.instructions`](/configure/quellbot-yml#issues-labeling-instructions) is passed to the labeller as guidance, fenced like the issue itself. It can steer which label is picked, but the labeller still only applies labels from the list above.
+
+To stop every quellbot feature in a repository, not only labels, disable it under **Repositories** in the console; the file cannot turn a disabled repository back on.
 
 The lane and model are the repository's, as for every feature. See [Models and effort](/connect/models).
-
-::: warning `issues.labeling` in quellbot.yml is not read yet
-[`issues.labeling.enabled`](/configure/quellbot-yml#issues-labeling-enabled) and [`issues.labeling.instructions`](/configure/quellbot-yml#issues-labeling-instructions) are accepted and validated, but labelling does not use them today: the console switch decides whether it runs, and no extra guidance is passed to the labeller. Keeping them in your file does no harm.
-:::
 
 ## Limits and costs
 

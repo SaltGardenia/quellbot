@@ -33,9 +33,12 @@ export interface TriggerInput {
    * run ledger so the monthly cap counts all compute, not just fix runs. */
   activitySpentCents?: number;
   maxConcurrency: number;
-  /** Deployment default model tier, used when the repo config doesn't set one. */
+  /** Deployment default model tier, used when neither `model` nor the repo config's `run.modelTier` is set. */
   defaultModelTier?: 'sonnet' | 'opus';
-  /** Explicit resolved model id (repo/account/platform); wins over the tier. */
+  /**
+   * The model the caller resolved, which wins. The build passes the one its
+   * plan ran on (`planAndBuildModel`), so `run.modelTier` is already applied.
+   */
   model?: string;
 }
 
@@ -177,20 +180,12 @@ export async function evaluateTrigger(input: TriggerInput, deps: TriggerDeps): P
     };
   }
 
-  // Model tier: an explicit repo-config value wins; otherwise the deployment
-  // default; otherwise the schema default (sonnet).
-  const explicitTier =
-    rawConfig && typeof rawConfig === 'object' ? (rawConfig as { run?: { modelTier?: unknown } }).run?.modelTier : undefined;
-  const tier: 'sonnet' | 'opus' =
-    explicitTier === 'opus' || explicitTier === 'sonnet' ? explicitTier : (input.defaultModelTier ?? config.run.modelTier);
-  config.run.modelTier = tier;
-
   // Everything passed: try to claim the single active-run slot for this issue.
   // The per-run bound is the deployment safety limit. A legacy repo-config
   // `run.budgetCents` can only pull it DOWN, never up, so an old file stays
   // honoured without being a knob the product asks anyone to size.
   const budgetCents = Math.min(config.run.budgetCents ?? input.perRunCapCents, input.perRunCapCents);
-  const model = input.model ?? modelForTier(tier);
+  const model = input.model ?? modelForTier(config.run.modelTier ?? input.defaultModelTier ?? 'sonnet');
   const insert = await store.insertRunIfNoActive({
     installationId: input.installationId,
     repoId: input.repoId,

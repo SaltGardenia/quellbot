@@ -42,7 +42,14 @@ test('docs: every default and constant in the JSON Schema is the value the serve
 
 test('docs: the reference shows each setting with its default', () => {
   const page = renderConfigReference();
-  assert.match(page, /^### `trigger\.slugs`$/m);
+  assert.match(page, /^### `issues\.labeling\.enabled`$/m);
+  assert.match(page, /### `run\.modelTier`\n\n<div class="qb-key">.*<b>Default<\/b>not set/);
   assert.match(page, /### `run\.timeoutMinutes`\n\n<div class="qb-key">.*<b>Default<\/b><code>15<\/code>.*<b>Limits<\/b>2 to 30/);
   assert.match(page, /### `trigger\.label` <Badge type="warning" text="deprecated" \/>/);
+});
+
+test('docs: the reference states once how the file and the console share a setting', () => {
+  const page = renderConfigReference();
+  assert.equal(page.match(/^## The file and the console$/gm)?.length, 1);
+  assert.match(page, /the file on the default branch wins for its repository, and the console sets the default/);
 });

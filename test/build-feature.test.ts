@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { createBuildFeature } from '../src/features/build/index.ts';
 import { PLAN_MARKER } from '../src/features/build/plan-comment.ts';
 import { parseConfigYaml } from '../src/adapters/github/rest-client.ts';
+import { modelForTier } from '../src/lanes/model-catalog.ts';
 import type { CredentialProvider, IssueContext, RunResult } from '../src/ports/index.ts';
 import type { WebhookPayload } from '../src/webhooks/payload.ts';
 import { FakeRepoGitHub, FakeRunner, StaticCredential } from './helpers.ts';
@@ -300,4 +301,69 @@ test('build: a credential that dies during the plan is said on the issue', async
 
   assert.match(github.commentsOn(7).at(-1)!, /There is no model credential for this run/);
   assert.equal(github.prs.length, 0);
+});
+
+test('build: run.modelTier in quellbot.yml wins over the console model for the plan and the build', async () => {
+  const github = maintainerRepo({ rawConfig: { version: 1, run: { modelTier: 'opus' } } });
+  const runners = new ScriptedRunners(() => ({ text: '1. Guard empty input in parse().' }), new FakeRunner(fixed()));
+  const w = featureWorld({ github, runners });
+  await w.tenant.setAccountModel('acme', 'claude-account-pick');
+  await w.tenant.setRepoSettings('acme/app', { model: 'claude-repo-pick' });
+
+  await createBuildFeature(w.deps).handleTrigger('issues', 'slug_pattern', null, slugPayload());
+  await settle();
+
+  assert.equal(runners.prompts[0]!.model, modelForTier('opus'), 'the plan ran on the file tier');
+  const [run] = await w.store.listRuns(10);
+  assert.equal(run!.model, modelForTier('opus'), 'and so did the build');
+  assert.ok(
+    github
+      .commentsOn(7)
+      .find((b) => b.includes(PLAN_MARKER))!
+      .includes(modelForTier('opus')),
+  );
+});
+
+test('build: without run.modelTier the console model applies to the plan and the build', async () => {
+  const github = maintainerRepo({ rawConfig: { version: 1, run: { timeoutMinutes: 20 } } });
+  const runners = new ScriptedRunners(() => ({ text: '1. Guard empty input in parse().' }), new FakeRunner(fixed()));
+  const w = featureWorld({ github, runners });
+  await w.tenant.setRepoSettings('acme/app', { model: 'claude-repo-pick' });
+
+  await createBuildFeature(w.deps).handleTrigger('issues', 'slug_pattern', null, slugPayload());
+  await settle();
+
+  assert.equal(runners.prompts[0]!.model, 'claude-repo-pick');
+  const [run] = await w.store.listRuns(10);
+  assert.equal(run!.model, 'claude-repo-pick');
+});
+
+test('build: run.modelTier names a Claude size, so a Codex repository keeps its Codex model', async () => {
+  const github = maintainerRepo({ rawConfig: { version: 1, run: { modelTier: 'opus' } } });
+  const runners = new ScriptedRunners(() => ({ text: '1. Guard empty input in parse().' }), new FakeRunner(fixed()));
+  const w = featureWorld({ github, runners, credential: new StaticCredential(false) });
+  await w.tenant.setDefaultLane('acme', 'codex');
+  await w.tenant.setCodexCredential('acme', 'openai_api_key', 'sk-proj-test-key-0000');
+  await w.tenant.setRepoSettings('acme/app', { codexModel: 'gpt-codex-pick' });
+
+  await createBuildFeature(w.deps).handleTrigger('issues', 'slug_pattern', null, slugPayload());
+  await settle();
+
+  assert.equal(runners.prompts[0]!.lane, 'codex');
+  assert.equal(runners.prompts[0]!.model, 'gpt-codex-pick', 'never a Claude id on the Codex lane');
+  const [run] = await w.store.listRuns(10);
+  assert.equal(run!.model, 'gpt-codex-pick');
+});
+
+test('build: a retired key in quellbot.yml does not stop the build, and does not change auto-build', async () => {
+  // issues.autoBuild: false looked as if it made plans wait. The console
+  // decides that, so on an account with auto-build on the build goes ahead.
+  const github = maintainerRepo({ rawConfig: { version: 1, issues: { autoBuild: false }, trigger: { slugs: ['go:'] } } });
+  const runners = new ScriptedRunners(() => ({ text: '1. Guard empty input in parse().' }), new FakeRunner(fixed()));
+  const w = featureWorld({ github, runners });
+
+  await createBuildFeature(w.deps).handleTrigger('issues', 'slug_pattern', null, slugPayload());
+  await settle();
+
+  assert.equal(github.prs.length, 1);
 });
