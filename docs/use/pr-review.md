@@ -143,6 +143,16 @@ The formal review is only submitted when it has inline comments or its verdict i
 
 When commits are pushed to a reviewed pull request, quellbot looks at **only those commits** (the range between the old and new head), not the whole pull request again. That is what lets a pull request converge: it answers "were my earlier findings addressed, and did these commits break anything", instead of discovering fresh nits in code it already read.
 
+That range is only the pull request's own work when the branch simply moved forward. Before using it, quellbot checks the history with GitHub's compare API against the pull request's base branch:
+
+| Since the last review, the branch was | What the re-review reads |
+| --- | --- |
+| **Pushed to** with new commits | Only the new commits. |
+| **Rebased** onto a newer base branch and force-pushed, or otherwise rewritten (the old head is no longer in its history) | The whole pull request: its own diff against the base branch. |
+| **Merged with the base branch** (a merge commit from `main`, say) | The whole pull request, the same way. |
+
+In the last two cases the range from the old head to the new one also holds commits that landed on the base branch in between, in files this pull request never touched. Reviewing the pull request's own diff instead keeps every comment on code the pull request changes, and the summary says the whole pull request was re-reviewed and why. Earlier threads are still resolved and deduplicated as below.
+
 On a re-review it:
 
 1. resolves its own open review threads that the new commits addressed (it never touches a thread someone else started, and it leaves a thread open when unsure);

@@ -10,6 +10,7 @@ import { parse as parseYaml } from 'yaml';
 import type {
   CheckRun,
   CommitFile,
+  Comparison,
   FileChange,
   InlineComment,
   IssueComment,
@@ -275,18 +276,29 @@ export class RestGitHubClient implements RepoGitHub {
     return this.api(`/repos/${this.slug}/releases?per_page=${limit}`);
   }
 
-  /** Files changed between base..head (compare API), same shape as listPullFiles, for delta re-reviews. */
-  async compareFiles(base: string, head: string): Promise<PullFile[]> {
+  /**
+   * Compare base...head (compare API): how head relates to base, their merge
+   * base, and the files changed since it, the same shape as listPullFiles.
+   * A re-review uses it to tell a plain push from a rebase.
+   */
+  async compare(base: string, head: string): Promise<Comparison> {
     const r = await this.api<{
+      status?: string;
+      merge_base_commit?: { sha?: string };
       files?: Array<{ filename: string; additions?: number; deletions?: number; status?: string; patch?: string }>;
     }>(`/repos/${this.slug}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`);
-    return (r.files ?? []).map((f) => ({
-      filename: f.filename,
-      additions: f.additions ?? 0,
-      deletions: f.deletions ?? 0,
-      status: f.status ?? 'modified',
-      ...(f.patch ? { patch: f.patch } : {}),
-    }));
+    const status = r.status === 'ahead' || r.status === 'behind' || r.status === 'identical' ? r.status : 'diverged';
+    return {
+      status,
+      mergeBase: r.merge_base_commit?.sha ?? '',
+      files: (r.files ?? []).map((f) => ({
+        filename: f.filename,
+        additions: f.additions ?? 0,
+        deletions: f.deletions ?? 0,
+        status: f.status ?? 'modified',
+        ...(f.patch ? { patch: f.patch } : {}),
+      })),
+    };
   }
   /** Commit subjects between two refs (base..head), oldest first. For release-note drafting. */
   async listCommitsBetween(base: string, head: string): Promise<Array<{ sha: string; message: string; author: string }>> {

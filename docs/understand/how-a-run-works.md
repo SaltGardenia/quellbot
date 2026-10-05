@@ -152,7 +152,7 @@ sequenceDiagram
   CP->>GH: 👀 and "Reading the diff"
   CP->>GH: PR, files, quellbot.yml (base branch),<br/>failing checks, linked issue
   opt re-review
-    CP->>GH: compare before...after,<br/>list quellbot's open threads
+    CP->>GH: compare before...after and the base branch<br/>(a rebase reviews the whole PR),<br/>list quellbot's open threads
   end
   CP->>R: review task (diff fenced as data)
   R->>AI: review (no tools, 12 turns)

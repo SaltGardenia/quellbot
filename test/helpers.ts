@@ -7,6 +7,7 @@ import type {
   CheckRun,
   Clock,
   CommitFile,
+  Comparison,
   CredentialProvider,
   FileChange,
   GitHubClient,
@@ -142,12 +143,51 @@ export class FakeGitHub implements GitHubClient {
   }
 }
 
+/** A commit graph: commit sha to its parents and the files it changed; branch name to sha. */
+export interface FakeHistory {
+  commits: Record<string, { parents: string[]; files?: PullFile[] }>;
+  branches?: Record<string, string>;
+}
+
+/** Every commit reachable from `sha`, nearest first (breadth first), itself included. */
+function reachable(history: FakeHistory, sha: string): string[] {
+  const seen: string[] = [];
+  const queue = [sha];
+  while (queue.length) {
+    const c = queue.shift()!;
+    if (seen.includes(c)) continue;
+    seen.push(c);
+    queue.push(...(history.commits[c]?.parents ?? []));
+  }
+  return seen;
+}
+
+/** What GitHub's compare API answers for base...head on this history. */
+export function compareHistory(history: FakeHistory, base: string, head: string): Comparison {
+  const from = history.branches?.[base] ?? base;
+  const to = history.branches?.[head] ?? head;
+  const ofBase = reachable(history, from);
+  const ofHead = reachable(history, to);
+  const mergeBase = ofHead.find((c) => ofBase.includes(c)) ?? '';
+  const status = from === to ? 'identical' : ofHead.includes(from) ? 'ahead' : ofBase.includes(to) ? 'behind' : 'diverged';
+  const shared = reachable(history, mergeBase);
+  const files = ofHead
+    .filter((c) => !shared.includes(c))
+    .reverse()
+    .flatMap((c) => history.commits[c]?.files ?? []);
+  return { status, mergeBase, files };
+}
+
 /** What a FakeRepoGitHub answers with; everything defaults to empty. */
 export interface FakeRepoData extends FakeGitHubOptions {
   pr?: PullRequestInfo;
   files?: PullFile[];
-  /** Files between two commits, for a re-review of a push. */
-  compare?: PullFile[];
+  /**
+   * The repository's history, for the compare API: each commit's parents and
+   * the files it changed, and where each branch points. A test describes what
+   * happened (a push, a rebase) and the fake answers compares from it.
+   */
+  history?: FakeHistory;
   threads?: ReviewThread[];
   checkRuns?: CheckRun[];
   reviewComments?: ReviewComment[];
@@ -231,8 +271,8 @@ export class FakeRepoGitHub extends FakeGitHub implements RepoGitHub {
   async listPullFiles(): Promise<PullFile[]> {
     return this.data.files ?? [];
   }
-  async compareFiles(): Promise<PullFile[]> {
-    return this.data.compare ?? [];
+  async compare(base: string, head: string): Promise<Comparison> {
+    return compareHistory(this.data.history ?? { commits: {} }, base, head);
   }
   async listCheckRuns(): Promise<CheckRun[]> {
     return this.data.checkRuns ?? [];

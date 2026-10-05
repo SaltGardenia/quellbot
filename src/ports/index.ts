@@ -516,6 +516,19 @@ export interface PullFile {
   patch?: string;
 }
 
+/**
+ * Two commits compared (GitHub's compare API). `status` says how head relates
+ * to base: `ahead` or `identical` means base is an ancestor of head, while
+ * `diverged` or `behind` means it is not, as after a rebase and force-push.
+ * `files` is the change from the merge base to head, the same shape as the
+ * pull request's files.
+ */
+export interface Comparison {
+  status: 'ahead' | 'behind' | 'identical' | 'diverged';
+  mergeBase: string;
+  files: PullFile[];
+}
+
 /** A changed file of a single commit; GitHub leaves more of it optional. */
 export interface CommitFile {
   filename: string;
@@ -596,8 +609,8 @@ export interface RepoGitHub extends GitHubClient {
   // --- pull requests and reviews ---
   getPullRequest(prNumber: number): Promise<PullRequestInfo>;
   listPullFiles(prNumber: number): Promise<PullFile[]>;
-  /** Files changed between base...head, the same shape as listPullFiles. */
-  compareFiles(base: string, head: string): Promise<PullFile[]>;
+  /** How head relates to base, their merge base, and the files changed between base...head. */
+  compare(base: string, head: string): Promise<Comparison>;
   listCheckRuns(ref: string): Promise<CheckRun[]>;
   listReviewThreads(prNumber: number): Promise<ReviewThread[]>;
   resolveReviewThread(threadId: string): Promise<void>;

@@ -20,6 +20,7 @@ import { mayAsk } from '../shared/repo-config.ts';
 import { decideResolvedThreads, reviewDiff, type Finding, type OpenThread } from './analyze.ts';
 import { buildReviewExtras, isOwnComment, stripInlineChrome } from './context.ts';
 import { describePlacement, diffHunks, placeFindings } from './positions.ts';
+import { type FullReviewReason, reReviewScope } from './scope.ts';
 import {
   inlineBody,
   renderProgress,
@@ -150,21 +151,29 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
       // than the whole PR. A re-review answers two questions: were the prior
       // findings addressed, and did these commits introduce a new problem. Re-
       // scanning the full PR every time would keep surfacing pre-existing issues we
-      // never mentioned, so the PR could never converge to Approved. Falls back to
-      // the full diff when the delta is unavailable (e.g. a manual /review).
+      // never mentioned, so the PR could never converge to Approved. After a rebase
+      // or a merge from the base branch that range also holds the base branch's
+      // commits, so the PR's own diff is reviewed in full instead (see scope.ts).
+      // Falls back to the full diff when the delta is unavailable (e.g. a manual /review).
       let reviewFiles = files;
       let reviewDiffText = diff;
+      let fullReason: FullReviewReason | undefined;
       if (reReview && payload.before && payload.after && payload.before !== payload.after) {
         try {
-          const deltaAll = await github.compareFiles(payload.before, payload.after);
-          const deltaFiles = reviewCfg.ignore.length ? deltaAll.filter((f) => !matchAny(reviewCfg.ignore, f.filename)) : deltaAll;
-          const deltaDiff = collectDiff(deltaFiles);
-          if (deltaDiff.trim()) {
-            reviewFiles = deltaFiles;
-            reviewDiffText = deltaDiff;
-            log.info(
-              `${repoFullName}#${prNumber} re-review scoped to delta (${deltaFiles.length} file(s) in ${payload.before.slice(0, 7)}..${payload.after.slice(0, 7)})`,
-            );
+          const scope = await reReviewScope(github, { baseRef: prData.base.ref, before: payload.before, after: payload.after });
+          if (scope.kind === 'full') {
+            fullReason = scope.reason;
+            log.info(`${repoFullName}#${prNumber} re-review covers the whole PR (${scope.reason} since ${payload.before.slice(0, 7)})`);
+          } else {
+            const deltaFiles = reviewCfg.ignore.length ? scope.files.filter((f) => !matchAny(reviewCfg.ignore, f.filename)) : scope.files;
+            const deltaDiff = collectDiff(deltaFiles);
+            if (deltaDiff.trim()) {
+              reviewFiles = deltaFiles;
+              reviewDiffText = deltaDiff;
+              log.info(
+                `${repoFullName}#${prNumber} re-review scoped to delta (${deltaFiles.length} file(s) in ${payload.before.slice(0, 7)}..${payload.after.slice(0, 7)})`,
+              );
+            }
           }
         } catch (e) {
           log.warn('delta compare failed, reviewing full diff', { err: e });
@@ -213,7 +222,8 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
       } catch {
         /* CI status is best-effort context */
       }
-      const extras = await buildReviewExtras(github, prData, reviewFiles, reviewCfg, reReview);
+      // A whole-PR re-review is not incremental: the model sees the full diff.
+      const extras = await buildReviewExtras(github, prData, reviewFiles, reviewCfg, reReview && !fullReason);
       const result = await reviewDiff(
         ctx.cred,
         ctx.model,
@@ -305,6 +315,7 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
         progressId,
         renderSummaryComment(result, ctx.model, unplaced, {
           reReview,
+          ...(fullReason ? { fullReason } : {}),
           placedCount: placed.length,
           ...(large ? { largeAdds: adds, largeThreshold: cfg.maxAdds } : {}),
         }),

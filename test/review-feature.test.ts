@@ -8,7 +8,8 @@ import assert from 'node:assert/strict';
 import { createReviewFeature } from '../src/features/review/index.ts';
 import { REVIEW_MARKER } from '../src/features/review/render.ts';
 import type { WebhookPayload } from '../src/webhooks/payload.ts';
-import { FakeRepoGitHub } from './helpers.ts';
+import { RestGitHubClient } from '../src/adapters/github/rest-client.ts';
+import { FakeRepoGitHub, withFetch } from './helpers.ts';
 import { featureWorld, INSTALLATION, REPO, ScriptedRunners } from './feature-world.ts';
 
 const FILES = [
@@ -136,4 +137,181 @@ test('review: /review from someone without write access is ignored; from a maint
   await feature.review(prPayload({ action: 'created' }), true, 'maintainer');
   assert.ok(runners.prompts.length > 0);
   assert.equal(github.reviews.length, 1);
+});
+
+// A re-review after a push, on a small history: main forked at m0, the pull
+// request's first commit p1 was reviewed, and meanwhile another pull request
+// landed on main as m1, touching a file this one never does.
+const PR_A = FILES[0]!;
+const PR_B = { filename: 'src/b.ts', additions: 1, deletions: 0, status: 'added', patch: '@@ -0,0 +1 @@\n+export const b = 2;' };
+const OTHER = { filename: 'src/other.ts', additions: 1, deletions: 0, status: 'added', patch: '@@ -0,0 +1 @@\n+export const other = 3;' };
+const RESOLVE_ASK = 'Your earlier review comments';
+
+/** quellbot's own open thread on the pull request's first file, from the first review. */
+const PRIOR_THREAD = {
+  id: 'T1',
+  isResolved: false,
+  isOutdated: false,
+  author: 'quellbot[bot]',
+  body: '🔴 **blocker** a is never used\n\n<sub>quellbot · advisory.</sub>',
+  path: 'src/a.ts',
+  line: 1,
+};
+
+/** A model that raises one warning on every file it is shown, and resolves the first prior thread. */
+function warnOnEveryFile(): ScriptedRunners {
+  return new ScriptedRunners((call) => {
+    if (call.user.includes(RESOLVE_ASK)) return json({ resolve: [1] });
+    const shown = [PR_A, PR_B, OTHER].filter((f) => call.user.includes(`--- ${f.filename} (`));
+    return json({
+      summary: 'Checked.',
+      findings: shown.map((f) => ({ file: f.filename, line: 1, severity: 'warning', note: `look again at ${f.filename}` })),
+    });
+  });
+}
+
+/** The files the review itself was shown (not the thread-resolution check). */
+function reviewedFiles(runners: ScriptedRunners): string[] {
+  const asks = runners.prompts.filter((p) => !p.user.includes(RESOLVE_ASK));
+  return [PR_A, PR_B, OTHER].map((f) => f.filename).filter((name) => asks.some((p) => p.user.includes(`--- ${name} (`)));
+}
+
+/** Everything quellbot said on the pull request: comments, review bodies and inline notes. */
+function everythingSaid(github: FakeRepoGitHub): string {
+  return [...github.commentsOn(3), ...github.reviews.flatMap((r) => [r.body, ...r.comments.map((c) => `${c.path}: ${c.body}`)])].join('\n');
+}
+
+const pushed = (before: string, after: string) => prPayload({ action: 'synchronize', before, after });
+
+test('review: a re-review of a plain push reviews only the new commits', async () => {
+  const github = new FakeRepoGitHub({
+    files: [PR_A, PR_B],
+    threads: [PRIOR_THREAD],
+    history: {
+      commits: {
+        m0: { parents: [] },
+        p1: { parents: ['m0'], files: [PR_A] },
+        p2: { parents: ['p1'], files: [PR_B] },
+        m1: { parents: ['m0'], files: [OTHER] },
+      },
+      branches: { main: 'm1' },
+    },
+  });
+  const runners = warnOnEveryFile();
+  const w = featureWorld({ github, runners });
+
+  await createReviewFeature(w.deps).review(pushed('p1', 'p2'), true);
+
+  assert.deepEqual(reviewedFiles(runners), ['src/b.ts']);
+  assert.deepEqual(
+    github.reviews[0]!.comments.map((c) => c.path),
+    ['src/b.ts'],
+  );
+  assert.deepEqual(github.resolvedThreads, ['T1']);
+  assert.ok(github.commentsOn(3)[0]!.includes('Re-reviewed after new commits.'));
+});
+
+test('review: a rebase with no new changes comments on nothing the pull request does not touch', async () => {
+  const github = new FakeRepoGitHub({
+    files: [PR_A],
+    threads: [PRIOR_THREAD],
+    history: {
+      commits: {
+        m0: { parents: [] },
+        p1: { parents: ['m0'], files: [PR_A] },
+        m1: { parents: ['m0'], files: [OTHER] },
+        // p1 replayed onto the new main and force-pushed.
+        r1: { parents: ['m1'], files: [PR_A] },
+      },
+      branches: { main: 'm1' },
+    },
+  });
+  const runners = warnOnEveryFile();
+  const w = featureWorld({ github, runners });
+
+  await createReviewFeature(w.deps).review(pushed('p1', 'r1'), true);
+
+  assert.deepEqual(reviewedFiles(runners), ['src/a.ts']);
+  assert.ok(!everythingSaid(github).includes('src/other.ts'), 'nothing about a file that came in with the base branch');
+  assert.deepEqual(github.resolvedThreads, ['T1']);
+  assert.ok(github.commentsOn(3)[0]!.includes('rebased or force-pushed'), 'the summary says why it read the whole pull request');
+});
+
+test("review: a rebase with new changes reviews the pull request's own changes, not the base branch's", async () => {
+  const github = new FakeRepoGitHub({
+    files: [PR_A, PR_B],
+    threads: [PRIOR_THREAD],
+    history: {
+      commits: {
+        m0: { parents: [] },
+        p1: { parents: ['m0'], files: [PR_A] },
+        m1: { parents: ['m0'], files: [OTHER] },
+        r1: { parents: ['m1'], files: [PR_A] },
+        r2: { parents: ['r1'], files: [PR_B] },
+      },
+      branches: { main: 'm1' },
+    },
+  });
+  const runners = warnOnEveryFile();
+  const w = featureWorld({ github, runners });
+
+  await createReviewFeature(w.deps).review(pushed('p1', 'r2'), true);
+
+  assert.deepEqual(reviewedFiles(runners), ['src/a.ts', 'src/b.ts']);
+  assert.ok(!everythingSaid(github).includes('src/other.ts'));
+  assert.deepEqual(github.resolvedThreads, ['T1']);
+  assert.ok(github.commentsOn(3)[0]!.includes('rebased or force-pushed'));
+});
+
+test('review: a push that merges the base branch in reviews the pull request in full, not the merged commits', async () => {
+  const github = new FakeRepoGitHub({
+    files: [PR_A, PR_B],
+    history: {
+      commits: {
+        m0: { parents: [] },
+        p1: { parents: ['m0'], files: [PR_A] },
+        m1: { parents: ['m0'], files: [OTHER] },
+        x1: { parents: ['p1', 'm1'] },
+        p2: { parents: ['x1'], files: [PR_B] },
+      },
+      branches: { main: 'm1' },
+    },
+  });
+  const runners = warnOnEveryFile();
+  const w = featureWorld({ github, runners });
+
+  await createReviewFeature(w.deps).review(pushed('p1', 'p2'), true);
+
+  assert.deepEqual(reviewedFiles(runners), ['src/a.ts', 'src/b.ts']);
+  assert.ok(!everythingSaid(github).includes('src/other.ts'));
+  assert.ok(github.commentsOn(3)[0]!.includes('base branch was merged into it'));
+});
+
+test('review: the REST client reads how two commits relate and their merge base from the compare API', async () => {
+  const client = new RestGitHubClient({ owner: 'acme', repo: 'app', token: 't', log: () => {} });
+  const asked: string[] = [];
+  const answers = [
+    {
+      status: 'diverged',
+      merge_base_commit: { sha: 'm0' },
+      files: [{ filename: 'src/a.ts', additions: 1, deletions: 0, status: 'added', patch: '+a' }],
+    },
+    { status: 'something-new', merge_base_commit: { sha: 'm1' } },
+  ];
+  await withFetch(
+    (url) => {
+      asked.push(url);
+      return new Response(JSON.stringify(answers[asked.length - 1]), { status: 200 });
+    },
+    async () => {
+      assert.deepEqual(await client.compare('main', 'r1'), {
+        status: 'diverged',
+        mergeBase: 'm0',
+        files: [{ filename: 'src/a.ts', additions: 1, deletions: 0, status: 'added', patch: '+a' }],
+      });
+      // A status GitHub has not used before is not taken as "the old head is an ancestor".
+      assert.equal((await client.compare('p1', 'r1')).status, 'diverged');
+    },
+  );
+  assert.equal(asked[0], 'https://api.github.com/repos/acme/app/compare/main...r1');
 });

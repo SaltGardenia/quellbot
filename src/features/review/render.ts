@@ -3,6 +3,7 @@
  * the summary comment, the re-review delta and each inline finding.
  */
 import type { Finding, OpenThread, ReviewResult } from './analyze.ts';
+import type { FullReviewReason } from './scope.ts';
 
 const SEV_ICON: Record<Finding['severity'], string> = { blocker: '🔴', warning: '🟠', nit: '🔵', praise: '🟢' };
 const SEV_ORDER: Record<Finding['severity'], number> = { blocker: 0, warning: 1, nit: 2, praise: 3 };
@@ -113,16 +114,24 @@ function statLine(findings: Finding[], placedCount: number): string {
   return [badge === 'no findings' ? '' : `**${badge}**`, inline].filter(Boolean).join(' · ');
 }
 
+/** Why a re-review read the whole pull request instead of only the new commits. */
+const FULL_REVIEW_NOTE: Record<FullReviewReason, string> = {
+  rewritten:
+    '_Re-reviewed the whole pull request: the branch was rebased or force-pushed since my last review, so I reviewed its own diff against the base branch instead of just the new commits._',
+  'base-merged':
+    '_Re-reviewed the whole pull request: the base branch was merged into it since my last review, so I reviewed its own diff against the base branch instead of just the new commits._',
+};
+
 /** The final summary comment. Inline findings are posted separately; `unplaced` are those we could not anchor to a diff line. */
 export function renderSummaryComment(
   r: ReviewResult,
   model: string,
   unplaced: Finding[],
-  opts: { reReview: boolean; placedCount: number; largeAdds?: number; largeThreshold?: number },
+  opts: { reReview: boolean; fullReason?: FullReviewReason; placedCount: number; largeAdds?: number; largeThreshold?: number },
 ): string {
   const verdict = verdictFor(r.findings);
   const parts: string[] = [verdictBanner(verdict), ``];
-  if (opts.reReview) parts.push(`_Re-reviewed after new commits._`, ``);
+  if (opts.reReview) parts.push(opts.fullReason ? FULL_REVIEW_NOTE[opts.fullReason] : `_Re-reviewed after new commits._`, ``);
   parts.push(escapeMd(r.summary), ``);
   const stats = statLine(r.findings, opts.placedCount);
   if (stats) parts.push(stats, ``);
