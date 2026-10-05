@@ -84,7 +84,7 @@ Used only when `RUNNER_BACKEND=docker`. See [Docker](/deploy/docker).
 | Variable | Required | Default | What it does |
 | --- | --- | --- | --- |
 | `DOCKER_HOST` |  | `unix:///var/run/docker.sock` | Where the Docker Engine listens: `unix:///path/to/socket`, or `tcp://host:port` without TLS. A remote daemon over TLS is not supported; run quellbot on the Docker host instead. |
-| `SANDBOX_IMAGE` |  | `ghcr.io/abdulmunimjemal/quellbot-sandbox:latest` | The sandbox image each container starts from. To build your own: `docker build -t quellbot-sandbox:local sandbox`, then set `SANDBOX_IMAGE=quellbot-sandbox:local`. |
+| `SANDBOX_IMAGE` |  | `ghcr.io/abdulmunimjemal/quellbot-sandbox:v<version>`, the sandbox of this server's own release | The sandbox image each container starts from. To build your own: `docker build -t quellbot-sandbox:local sandbox`, then set `SANDBOX_IMAGE=quellbot-sandbox:local`. |
 | `DOCKER_RUNNER_NETWORK` |  | `quellbot-runners` | The bridge network runner containers join. Created if it does not exist. |
 | `DOCKER_RUNNER_CPUS` |  | `1` | CPUs per container. Fractions such as `1.5` are allowed. |
 | `DOCKER_RUNNER_MEMORY_MB` |  | `1024` | Memory per container, in MB. There is no swap on top. |

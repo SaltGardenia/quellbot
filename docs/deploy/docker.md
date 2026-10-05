@@ -64,11 +64,14 @@ DOMAIN=quellbot.example.com
 
 The template, [`deploy/compose.env.example`](https://github.com/abdulmunimjemal/quellbot/blob/main/deploy/compose.env.example), explains every line. Two rules for the file: one `KEY=value` per line with no quotes, and no `$` in values (Compose would read it as a variable).
 
-**3. Pull the sandbox image**, so the first run does not wait for a large download:
+**3. Pull the sandbox image**, so the first run does not wait for a large download. The server starts runs from the image published for its own release, tagged `v` plus the `version` in `package.json`:
 
 ```sh
-docker pull ghcr.io/abdulmunimjemal/quellbot-sandbox:latest
+VERSION="v$(sed -n 's/^  "version": "\(.*\)",$/\1/p' package.json)"   # the release you checked out
+docker pull "ghcr.io/abdulmunimjemal/quellbot-sandbox:$VERSION"
 ```
+
+Each release also publishes the server as `ghcr.io/abdulmunimjemal/quellbot:v<version>` (and `:latest`, the newest release), if you would rather run that image than build it from the checkout.
 
 **4. Start it.**
 
@@ -247,7 +250,7 @@ When the server starts, its log shows the runner and where containers call back 
 
 ```text
   runner: docker
-  docker runner: image ghcr.io/abdulmunimjemal/quellbot-sandbox:latest, network quellbot-runners, 1 CPU, 1024 MB, callbacks to http://quellbot:8080
+  docker runner: image ghcr.io/abdulmunimjemal/quellbot-sandbox:v0.9.0, network quellbot-runners, 1 CPU, 1024 MB, callbacks to http://quellbot:8080
 ```
 
 A line starting with `[runner]` right after it means something is wrong (the socket cannot be reached, or the callback URL will not work) and says what. During a run, `docker ps --filter label=dev.quellbot.runner` lists the runner containers; there is one per run in progress, and none once it ends.
@@ -256,7 +259,7 @@ A line starting with `[runner]` right after it means something is wrong (the soc
 - **`cannot reach Docker`**: the socket is not mounted, or the server user is not in the socket's group.
 - **Plans and reviews never arrive, builds work**: runner containers cannot reach `RUNNER_CALLBACK_URL`. Check that the server is on the runner network and that the URL uses its service name and container port.
 - **A run fails with no clear reason**: the server logs the last 40 lines of a failed container's output, with secrets redacted. Set `DOCKER_RUNNER_LOGS=all` to stream every line while you debug.
-- **The image is out of date**: the runner pulls an image only when it is missing. Pin a tag in `SANDBOX_IMAGE`, or run `docker pull` for the image you use after each upgrade.
+- **The image is out of date**: the runner pulls an image only when it is missing. By default it uses the sandbox of the server's own release, so an upgrade to a new release pulls the new image by itself. If you set `SANDBOX_IMAGE` to a moving tag such as `:latest`, run `docker pull` for it after each upgrade.
 :::
 
 ### Environment variables
@@ -265,7 +268,7 @@ A line starting with `[runner]` right after it means something is wrong (the soc
 | --- | --- | --- |
 | `RUNNER_BACKEND` | `fly-machines` | Set to `docker` to use the Docker runner for every account on this server. |
 | `DOCKER_HOST` | `unix:///var/run/docker.sock` | Where the Docker Engine listens: `unix:///path/to/socket`, or `tcp://host:port` without TLS. A remote daemon over TLS is not supported; run quellbot on the Docker host instead. |
-| `SANDBOX_IMAGE` | `ghcr.io/abdulmunimjemal/quellbot-sandbox:latest` | The sandbox image each container starts from. To build your own: `docker build -t quellbot-sandbox:local sandbox`, then set `SANDBOX_IMAGE=quellbot-sandbox:local`. |
+| `SANDBOX_IMAGE` | `ghcr.io/abdulmunimjemal/quellbot-sandbox:v<version>`, the sandbox of the server's own release | The sandbox image each container starts from. To build your own: `docker build -t quellbot-sandbox:local sandbox`, then set `SANDBOX_IMAGE=quellbot-sandbox:local`. |
 | `RUNNER_CALLBACK_URL` | `PUBLIC_URL` | Where runner containers reach the server. Plain `http` only for an address on the host (see above). The Fly runner uses it too, and needs `https`. |
 | `DOCKER_RUNNER_NETWORK` | `quellbot-runners` | The bridge network runner containers join. Created if it does not exist. |
 | `DOCKER_RUNNER_CPUS` | `1` | CPUs per container. Fractions such as `1.5` are allowed. |

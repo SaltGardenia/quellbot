@@ -344,7 +344,7 @@ export const SETTINGS: readonly Setting[] = [
     group: 'docker',
     about:
       'The sandbox image each container starts from. To build your own: `docker build -t quellbot-sandbox:local sandbox`, then set `SANDBOX_IMAGE=quellbot-sandbox:local`.',
-    default: '`ghcr.io/abdulmunimjemal/quellbot-sandbox:latest`',
+    default: "`ghcr.io/abdulmunimjemal/quellbot-sandbox:v<version>`, the sandbox of this server's own release",
   },
   {
     name: 'DOCKER_RUNNER_NETWORK',

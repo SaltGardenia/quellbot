@@ -143,7 +143,7 @@ Webhooks
 Runner
   PASS  RUNNER_BACKEND           docker
   PASS  Docker                   the Docker Engine answers at /var/run/docker.sock
-  PASS  Sandbox image            ghcr.io/abdulmunimjemal/quellbot-sandbox:latest
+  PASS  Sandbox image            ghcr.io/abdulmunimjemal/quellbot-sandbox:v0.9.0
   PASS  Callback URL             runner containers call back to http://quellbot:8080
 
 Model credentials

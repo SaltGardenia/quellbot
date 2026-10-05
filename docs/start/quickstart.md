@@ -97,10 +97,11 @@ A quick tunnel is perfect for a trial, and wrong for a team: if the `tunnel` con
 
 ## 3. Fetch the sandbox image (3 minutes, in the background)
 
-Runs start from this image. Pull it now so the first run does not wait for it:
+Runs start from this image. The server uses the one published for its own release, tagged `v` plus the `version` in `package.json`, so the server and its runners always match. Pull it now so the first run does not wait for it:
 
 ```sh
-docker pull ghcr.io/abdulmunimjemal/quellbot-sandbox:latest
+VERSION="v$(sed -n 's/^  "version": "\(.*\)",$/\1/p' package.json)"   # the release you checked out
+docker pull "ghcr.io/abdulmunimjemal/quellbot-sandbox:$VERSION"
 ```
 
 Or build it from the checkout (`docker build -t quellbot-sandbox:local sandbox`) and add `SANDBOX_IMAGE=quellbot-sandbox:local` to `.env`.
@@ -141,7 +142,7 @@ warn [boot] no GitHub App is configured yet: open https://example-words-here.try
 [boot] persistence: postgres
 [boot] alert email: off (set SMTP_HOST or RESEND_API_KEY to send alert mail)
 [boot] runner: docker
-[boot] docker runner: image ghcr.io/abdulmunimjemal/quellbot-sandbox:latest, network quellbot-runners, 1 CPU, 1024 MB, callbacks to http://quellbot:8080
+[boot] docker runner: image ghcr.io/abdulmunimjemal/quellbot-sandbox:v0.9.0, network quellbot-runners, 1 CPU, 1024 MB, callbacks to http://quellbot:8080
 [boot] model credential: UNSET (runs will be refused)
 [boot] quellbot dev listening on :8080 (app=unset, runner=docker)
 ```

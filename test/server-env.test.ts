@@ -5,6 +5,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   ConfigInvalid,
   DEV_SECRET_KEY,
@@ -13,6 +14,8 @@ import {
   loadServerConfig,
   readServerConfig,
 } from '../src/config/server-env.ts';
+
+const PACKAGE_VERSION = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
 
 type Env = Record<string, string | undefined>;
 
@@ -195,7 +198,8 @@ test('server env: the Docker runner is the deployment runner, with safe defaults
   assert.equal(c.runnerCallbackUrl, undefined);
   assert.deepEqual(c.docker, {
     host: undefined,
-    image: 'ghcr.io/abdulmunimjemal/quellbot-sandbox:latest',
+    // The sandbox of this server's own release, never a moving :latest.
+    image: `ghcr.io/abdulmunimjemal/quellbot-sandbox:v${PACKAGE_VERSION}`,
     network: 'quellbot-runners',
     cpus: 1,
     memoryMb: 1024,

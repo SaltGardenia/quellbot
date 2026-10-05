@@ -24,7 +24,7 @@ import { mailerOptionsFromEnv, type MailerOptions } from '../adapters/mail/maile
 import type { CredentialKind } from '../domain/types.ts';
 import { type LogFormat, type LogLevel, parseLogFormat, parseLogLevel } from '../shared/log.ts';
 import { type ModelDefaults, modelDefaultsFrom } from '../lanes/model-catalog.ts';
-import { repoUrlFrom } from './project.ts';
+import { RELEASE_SANDBOX_IMAGE, repoUrlFrom } from './project.ts';
 import { deploymentDefaults, type DeploymentDefaults } from './resolve.ts';
 import { SETTINGS } from './settings.ts';
 
@@ -54,8 +54,8 @@ export interface DockerRunnerSettings {
   streamLogs: boolean;
 }
 
-/** The sandbox image the Docker runner uses when SANDBOX_IMAGE names none. */
-export const DEFAULT_DOCKER_SANDBOX_IMAGE = 'ghcr.io/abdulmunimjemal/quellbot-sandbox:latest';
+/** The sandbox image the Docker runner uses when SANDBOX_IMAGE names none: this release's. */
+export const DEFAULT_DOCKER_SANDBOX_IMAGE = RELEASE_SANDBOX_IMAGE;
 
 export interface ServerConfig {
   port: number;

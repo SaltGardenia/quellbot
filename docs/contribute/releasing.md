@@ -96,23 +96,33 @@ Each step is idempotent, so re-running the job after a transient failure finishe
 
 The type prefix is dropped and the `(#123)` that a squash merge appends becomes a link. So the best changelog entry is a good pull request title: imperative, lower case, saying what changed for the user. Do not edit past sections by hand. `.github/release.yml` only shapes the notes of a release someone creates by hand in the GitHub UI.
 
-## The sandbox image
+## The images
 
-The runner image in `sandbox/` is built and published by its own workflow, `.github/workflows/sandbox-image.yml`, not by the release:
+Each release publishes two images to GHCR, both built from the tagged commit and tagged with the release:
+
+| Image | Tags | Built by |
+| --- | --- | --- |
+| The server, from `Dockerfile` | `ghcr.io/<owner>/quellbot:vX.Y.Z` and `:latest` (the newest release), with `APP_VERSION` set to the tag | the `server-image` job of the Release workflow |
+| The sandbox, from `sandbox/` | `ghcr.io/<owner>/quellbot-sandbox:vX.Y.Z` | the Release workflow, calling `.github/workflows/sandbox-image.yml` |
+
+The server and the sandbox speak one protocol, and an image older than the server cannot hand back a fix. So a server uses the sandbox of its own release by default: the Docker runner starts from `ghcr.io/abdulmunimjemal/quellbot-sandbox:v` plus the `version` in `package.json`, and the deploy workflow points a Fly deployment's runners at the sandbox of the tag it deploys. Between releases, `package.json` still names the last release, so a checkout of `main` uses that release's sandbox.
+
+The sandbox workflow also runs outside releases:
 
 | Event | What happens |
 | --- | --- |
 | A pull request that touches `sandbox/**` | The image is built, not pushed, so a broken pin or build step shows before merge. |
-| A push to `main` that touches `sandbox/**` | The image is built and pushed to `ghcr.io/<owner>/quellbot-sandbox` as `:latest` and `:<commit sha>`. |
-| **Run workflow** | The same, on demand. |
+| A push to `main` that touches `sandbox/**` | The image is built and pushed as `:latest` and `:<commit sha>`: the newest image, ahead of any release. |
+| **Run workflow**, with no tag | The same, on demand. |
+| **Run workflow**, with a tag such as `v0.10.0` | The image for that existing release is rebuilt from its tag and pushed as `:v0.10.0`. Use it for a release cut before release images existed, or after a failed build. |
 
-The package is public, so any Fly account can pull it with no registry credential. The base image is pinned by digest (Dependabot proposes updates) and both agent CLIs are pinned by version in `sandbox/Dockerfile`; to bump a CLI, change its `ARG` default.
-
-The server and the sandbox speak one protocol, and an image older than the server cannot hand back a fix. Images are tagged by commit, not by release, so a deployment that pins an image should pin the `:<sha>` of the commit its release was cut from, or a later one with no protocol change.
+The packages are public, so any Fly account can pull them with no registry credential. The base image is pinned by digest (Dependabot proposes updates) and both agent CLIs are pinned by version in `sandbox/Dockerfile`; to bump a CLI, change its `ARG` default.
 
 ## Deploying
 
-Merging and releasing never deploy anything by themselves. The project's own instance is deployed by an opt-in workflow (`.github/workflows/deploy.yml`) that does nothing unless the repository variable `DEPLOY_ENABLED` is `true`, so forks are skipped. When it is on, publishing a release opens an issue titled "Deploy vX.Y.Z to production?", and the approver (`DEPLOY_APPROVER`, or the repository owner) comments **approve** to deploy that tag to Fly, or **reject** to close it. **Run workflow** with a tag redeploys or rolls back. The image is built with `APP_VERSION` set to the tag, which `/healthz` reports.
+Merging and releasing never deploy anything by themselves. The project's own instance is deployed by an opt-in workflow (`.github/workflows/deploy.yml`) that does nothing unless the repository variable `DEPLOY_ENABLED` is `true`, so forks are skipped. When it is on, a release opens an issue titled "Deploy vX.Y.Z to production?" once its images are published, and the approver (`DEPLOY_APPROVER`, or the repository owner) comments **approve** to deploy that tag to Fly, or **reject** to close it. **Run workflow** with a tag redeploys or rolls back. The image is built with `APP_VERSION` set to the tag, which `/healthz` reports.
+
+Before it deploys, the workflow resolves the digest of `quellbot-sandbox:<tag>` (or of `DEPLOY_SANDBOX_IMAGE:<tag>`, a repository variable for a fork that publishes its own) and points the app's `SANDBOX_IMAGE_DIGEST`, and `DEFAULT_SANDBOX_IMAGE` when the app sets it, at that digest, so the runners start from the sandbox of the same release. It only updates the settings the app already has. A tag with no sandbox image fails the deploy: rebuild it with **Run workflow** on the Sandbox image workflow, then deploy again.
 
 Self-hosters upgrade their own instances; see [Upgrading](/deploy/upgrading).
 
@@ -123,7 +133,7 @@ Self-hosters upgrade their own instances; see [Upgrading](/deploy/upgrading).
 - [ ] Read the release pull request's changelog; fix wording on the release branch only.
 - [ ] CI and the review pass; squash-merge with the title unchanged.
 - [ ] The tag and the GitHub Release exist, and the release notes match the changelog section.
-- [ ] If `sandbox/` changed, the sandbox image workflow for that commit succeeded.
+- [ ] The Release run's **Sandbox image** and **Server image** jobs succeeded, so both `:vX.Y.Z` images exist.
 
 ::: check
 `git fetch --tags && git describe --tags --abbrev=0` prints the new tag, the release page shows its notes, and `curl https://<instance>/healthz` reports the new `version` once it is deployed.

@@ -170,10 +170,12 @@ Pick the image:
 ::: code-group
 
 ```sh [Published image]
-# The project's sandbox image on GHCR. Pin it by digest, so every run
+# The project's sandbox image on GHCR, from the release your server runs
+# (each release publishes it as :v<version>). Pin it by digest, so every run
 # starts from exactly the same image until you choose to upgrade.
-docker pull ghcr.io/abdulmunimjemal/quellbot-sandbox:latest
-docker inspect --format '{{index .RepoDigests 0}}' ghcr.io/abdulmunimjemal/quellbot-sandbox:latest
+VERSION="v$(sed -n 's/^  "version": "\(.*\)",$/\1/p' package.json)"   # the release you deploy
+docker pull "ghcr.io/abdulmunimjemal/quellbot-sandbox:$VERSION"
+docker inspect --format '{{index .RepoDigests 0}}' "ghcr.io/abdulmunimjemal/quellbot-sandbox:$VERSION"
 # -> ghcr.io/abdulmunimjemal/quellbot-sandbox@sha256:...
 ```
 

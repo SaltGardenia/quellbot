@@ -17,6 +17,14 @@ name: Deploy (Fly.io)
 #   DEPLOY_APPROVER         GitHub login allowed to approve; defaults to the
 #                           repository owner. Required when the repository
 #                           belongs to an organization, which cannot approve
+#   DEPLOY_SANDBOX_IMAGE    optional; the sandbox image repository, without a
+#                           tag. Defaults to ghcr.io/<owner>/quellbot-sandbox
+#
+# The sandbox image follows the release: before it deploys tag vX.Y.Z, the
+# job resolves the digest of <sandbox image>:vX.Y.Z (published by the Release
+# workflow) and points the app's SANDBOX_IMAGE_DIGEST, and DEFAULT_SANDBOX_IMAGE
+# when the app sets it, at that digest. A tag without its sandbox image fails
+# the deploy instead of running a server with a sandbox from another release.
 # Secret it needs: FLY_API_TOKEN (a repository or fly-production environment
 # secret). Add required reviewers to the fly-production environment for a
 # second approval gate.
@@ -36,6 +44,7 @@ on:
 permissions:
   contents: read
   issues: write
+  packages: read   # to resolve the release's sandbox image on GHCR
 
 # Serialize deploys so two never overlap (also a CD signal, not just hygiene).
 concurrency:
@@ -103,6 +112,7 @@ jobs:
     env:
       TAG: ${{ needs.gate.outputs.tag }}
       FLY_APP: ${{ vars.DEPLOY_FLY_APP }}
+      SANDBOX_REPO: ${{ vars.DEPLOY_SANDBOX_IMAGE }}
       PUBLIC_URL: ${{ vars.DEPLOY_PUBLIC_URL }}
       HEALTHCHECK_URL: ${{ vars.DEPLOY_HEALTHCHECK_URL }}
     steps:
@@ -114,6 +124,35 @@ jobs:
           # that could have moved since.
           ref: ${{ needs.gate.outputs.sha }}
       - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1
+      # The runners must start from the sandbox image of this same release: an
+      # image older or newer than the server may not speak its protocol.
+      - name: Point the runners at this release's sandbox image
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          test -n "$FLY_APP" || { echo "::error::set the DEPLOY_FLY_APP repository variable"; exit 1; }
+          repo=${SANDBOX_REPO:-ghcr.io/${OWNER,,}/quellbot-sandbox}
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
+          digest=$(docker buildx imagetools inspect "$repo:$TAG" --format '{{.Manifest.Digest}}') || {
+            echo "::error::$repo:$TAG does not exist; the Release workflow publishes it, or run the Sandbox image workflow with tag $TAG"; exit 1
+          }
+          image="$repo@$digest"
+          # Only the settings the app already uses: setting SANDBOX_IMAGE_DIGEST
+          # alone, on an app with no deployment runner, would leave it half set.
+          names=$(flyctl secrets list --app "$FLY_APP" --json | jq -r '.[] | .Name // .name')
+          staged=()
+          for name in SANDBOX_IMAGE_DIGEST DEFAULT_SANDBOX_IMAGE; do
+            if printf '%s\n' "$names" | grep -qx "$name"; then staged+=("$name=$image"); fi
+          done
+          if [ ${#staged[@]} -eq 0 ]; then
+            echo "the app sets no sandbox image; nothing to update"; exit 0
+          fi
+          # --stage applies them with the deploy below, in one restart.
+          flyctl secrets set --app "$FLY_APP" --stage "${staged[@]}" >/dev/null
+          echo "runners will start from $image"
       - name: Deploy to Fly.io
         run: |
           set -euo pipefail

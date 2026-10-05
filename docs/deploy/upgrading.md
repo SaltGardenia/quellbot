@@ -98,20 +98,24 @@ Nothing is half-applied. Read the error (often a constraint that old data violat
 
 ## 4. Update the sandbox image
 
-Runs start from the sandbox image, which carries the pinned Claude Code and Codex CLIs. When a release changes `sandbox/`, update it:
+Runs start from the sandbox image, which carries the pinned Claude Code and Codex CLIs and speaks the server's protocol. Every release publishes its own, tagged `v` plus its version, and the server and its runners should always come from the same release:
 
 ::: code-group
 
 ```sh [Docker Compose]
-docker pull ghcr.io/abdulmunimjemal/quellbot-sandbox:latest
+# Nothing to do with the default image: the server uses its own release's
+# sandbox and pulls it on the first run. To fetch it ahead of time:
+VERSION="v$(sed -n 's/^  "version": "\(.*\)",$/\1/p' package.json)"
+docker pull "ghcr.io/abdulmunimjemal/quellbot-sandbox:$VERSION"
 # Or, with your own build:
 docker build -t quellbot-sandbox:local sandbox
 ```
 
 ```sh [Fly.io]
-# The published image, pinned to its new digest:
-docker pull ghcr.io/abdulmunimjemal/quellbot-sandbox:latest
-fly secrets set -a <your-app> SANDBOX_IMAGE_DIGEST="$(docker inspect --format '{{index .RepoDigests 0}}' ghcr.io/abdulmunimjemal/quellbot-sandbox:latest)"
+# The new release's image, pinned to its digest:
+VERSION="v$(sed -n 's/^  "version": "\(.*\)",$/\1/p' package.json)"
+docker pull "ghcr.io/abdulmunimjemal/quellbot-sandbox:$VERSION"
+fly secrets set -a <your-app> SANDBOX_IMAGE_DIGEST="$(docker inspect --format '{{index .RepoDigests 0}}' "ghcr.io/abdulmunimjemal/quellbot-sandbox:$VERSION")"
 # Or your own build, which prints the digest:
 ./scripts/fly-deploy.sh <your-sandbox-app>
 ```

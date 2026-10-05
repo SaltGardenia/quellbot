@@ -103,7 +103,9 @@ docker compose --profile tunnel up -d tunnel
 docker compose logs tunnel 2>&1 | grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' | head -1
 # Put that address in .env as PUBLIC_URL (on Linux, also set DOCKER_GID).
 
-docker pull ghcr.io/abdulmunimjemal/quellbot-sandbox:latest
+# The sandbox image of the release you checked out, which the server uses by default.
+VERSION="v$(sed -n 's/^  "version": "\(.*\)",$/\1/p' package.json)"
+docker pull "ghcr.io/abdulmunimjemal/quellbot-sandbox:$VERSION"
 docker compose up -d --build
 ```
 
