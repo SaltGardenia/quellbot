@@ -28,13 +28,17 @@ export function isMeteredKind(kind: string | undefined | null): boolean {
   return !SUBSCRIPTION_KINDS.includes(kind ?? '');
 }
 
-/** A CredentialProvider backed by a single secret. An empty secret is not configured. */
-export function credentialFromSecret(secret: string, kind: CredentialKind): CredentialProvider {
+/**
+ * A CredentialProvider backed by a single secret. An empty secret is not
+ * configured. The kind may be either lane's, so a Codex run is checked and
+ * priced on its own credential rather than the Claude one.
+ */
+export function credentialFromSecret<K extends string = CredentialKind>(secret: string, kind: K): CredentialProvider<K> {
   let invalid = false;
   return {
     isConfigured: () => !invalid && secret.length > 0,
     kind: () => kind,
-    costModel: () => (kind === 'anthropic_api_key' ? 'metered' : 'subscription'),
+    costModel: () => (isMeteredKind(kind) ? 'metered' : 'subscription'),
     secret: () => (invalid || !secret ? null : secret),
     markInvalid: () => {
       invalid = true;

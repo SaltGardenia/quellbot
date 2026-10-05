@@ -117,7 +117,7 @@ The plan is posted, then no progress comment appears. Look for `[build] trigger 
 | `refused_config` | `.github/quellbot.yml` on the default branch does not validate. | Nothing. | Check the file against the [reference](/configure/quellbot-yml), merge a fix, reply `/build`. |
 | `refused_state` | The issue was closed, or is a pull request. | Nothing. | Reopen it. |
 | `refused_permission` | The actor lost write access between the plan and the build. | Nothing. | A maintainer replies `/build`. |
-| `refused_credential` | No Claude credential is configured. On the Codex lane this check still applies today; see [Known limitations](/understand/limitations#builds). | Nothing. | Connect a Claude credential, or set `MODEL_CREDENTIAL`. |
+| `refused_credential` | The credential for the build's lane stopped working after the plan: the Claude credential on the Claude lane, the Codex one on the Codex lane. | Nothing. | Reconnect it under **Connections**, then reply `/build`. |
 | `refused_budget` | The account's metered spend this month reached its cap. | "This account has reached its **$20.00 monthly cap**, so I did not start a run." and a console alert. | Raise the cap under **Usage**, or wait for the month to turn (UTC). |
 | `coalesced` | A build for this issue is already running. | "I am already working on this issue, so I did not start a second run." | Wait for the running build to finish. |
 

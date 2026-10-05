@@ -31,7 +31,8 @@ export interface RunDeps {
   github: GitHubClient;
   runner: RunnerBackend;
   gatewayTokens: GatewayTokenStore;
-  credential: CredentialProvider;
+  /** The credential of the lane this run is on, Claude or Codex. */
+  credential: CredentialProvider<string>;
   clock: Clock;
 }
 
@@ -251,7 +252,7 @@ export async function executeRun(input: ExecuteInput, deps: RunDeps): Promise<Ru
         costCents: run.costCents,
         model: run.model,
         baseSha,
-        subscriptionCovered: credential.kind() === 'claude_oauth_token',
+        subscriptionCovered: credential.costModel() === 'subscription',
       }),
     });
 

@@ -55,7 +55,8 @@ export interface TriggerDecision {
 export interface TriggerDeps {
   store: RunStore;
   github: GitHubClient;
-  credential: CredentialProvider;
+  /** The credential of the lane the run would use, Claude or Codex. */
+  credential: CredentialProvider<string>;
   clock: Clock;
 }
 

@@ -8,7 +8,7 @@ import { createBuildFeature } from '../src/features/build/index.ts';
 import { PLAN_MARKER } from '../src/features/build/plan-comment.ts';
 import type { RunResult } from '../src/ports/index.ts';
 import type { WebhookPayload } from '../src/webhooks/payload.ts';
-import { FakeRepoGitHub, FakeRunner } from './helpers.ts';
+import { FakeRepoGitHub, FakeRunner, StaticCredential } from './helpers.ts';
 import { featureWorld, INSTALLATION, overCapWorld, REPO, ScriptedRunners, settle } from './feature-world.ts';
 
 const ISSUE = { number: 7, title: 'fix: the parser throws on empty input', body: 'Steps: parse("")', user: { login: 'maintainer' } };
@@ -102,6 +102,32 @@ test('build: with auto-build off, a slug trigger posts the plan and waits for /b
   assert.equal(github.prs.length, 0);
   assert.equal((await w.store.listRuns(10)).length, 0);
   assert.equal((await w.activity.list('acme'))[0]!.note, 'Planned #7; awaiting /build.');
+});
+
+test('build: a Codex-only account plans and builds on its own OpenAI credential', async () => {
+  const github = maintainerRepo();
+  const runners = new ScriptedRunners(() => ({ text: '1. Guard empty input in parse().' }), new FakeRunner(fixed()));
+  // No Claude credential anywhere: not on the account, not on the deployment.
+  const w = featureWorld({ github, runners, credential: new StaticCredential(false) });
+  await w.tenant.setDefaultLane('acme', 'codex');
+  await w.tenant.setCodexCredential('acme', 'openai_api_key', 'sk-proj-test-key-0000');
+
+  await createBuildFeature(w.deps).handleTrigger('issues', 'slug_pattern', null, slugPayload());
+  await settle();
+
+  assert.equal(runners.prompts[0]?.lane, 'codex', 'the plan ran on the Codex lane');
+  assert.ok(
+    github.commentsOn(7).some((b) => b.includes(PLAN_MARKER)),
+    'the plan was posted',
+  );
+  // The build was not refused for want of a Claude credential it never needed.
+  assert.equal(runners.fixRuns.length, 1);
+  assert.equal(runners.fixRuns[0]!.cred.kind, 'openai_api_key');
+  const [run] = await w.store.listRuns(10);
+  assert.equal(run?.status, 'pr_opened');
+  assert.equal(github.prs.length, 1);
+  // An OpenAI API key is billed per token, so the cost is not shown as covered.
+  assert.doesNotMatch(github.prs[0]!.body, /subscription-covered/);
 });
 
 test('build: with no runner connected it says so on the issue and runs nothing', async () => {

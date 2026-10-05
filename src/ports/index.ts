@@ -642,10 +642,15 @@ export type StagedFile =
   | { path: string; deleted: true; mode: FixFileMode }
   | { path: string; deleted: false; mode: '100644' | '100755'; content: Buffer };
 
-/** A model credential: whether it is usable, what kind it is, and its value. */
-export interface CredentialProvider {
+/**
+ * A model credential: whether it is usable, what kind it is, and its value.
+ * `K` is the kind: a Claude-lane kind by default, or any lane's kind (the
+ * Codex lane adds `openai_api_key` and `chatgpt_token`) where the run's own
+ * lane credential is passed.
+ */
+export interface CredentialProvider<K extends string = CredentialKind> {
   isConfigured(): boolean;
-  kind(): CredentialKind;
+  kind(): K;
   /** Cost model: 'metered' for API keys (dollars), 'subscription' for OAuth. */
   costModel(): 'metered' | 'subscription';
   /**

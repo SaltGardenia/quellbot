@@ -17,7 +17,7 @@ import { loadConventions } from '../shared/conventions.ts';
 import { defaultModel } from '../../lanes/model-catalog.ts';
 import { findPlan, isQuellbotComment, renderPlanComment } from './plan-comment.ts';
 import { resolveFreshCodexCredential } from '../../tenant/codex-refresh.ts';
-import { isMeteredKind, resolveRunCredential } from '../../tenant/credentials.ts';
+import { credentialFromSecret, isMeteredKind, resolveRunCredential } from '../../tenant/credentials.ts';
 import type { WebhookPayload } from '../../webhooks/payload.ts';
 import { activityRecorder } from '../shared/activity.ts';
 import { advisoryFooter, renderComment } from '../shared/comment.ts';
@@ -103,6 +103,11 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
       }
       const modelToken = runLane === 'codex' ? codexCred!.secret : runCredential.secret();
       const modelKind = runLane === 'codex' ? codexCred!.kind : runCredential.kind();
+      // The trigger check and the run see the credential this lane runs on. A
+      // Codex-only account has no Claude credential at all, so checking the
+      // Claude one refused every build after its plan had already been posted.
+      const laneCredential: CredentialProvider<string> =
+        runLane === 'codex' ? credentialFromSecret(codexCred!.secret, codexCred!.kind) : runCredential;
       // There is no fallback anywhere below: without a runner and a credential
       // the fix does not run, and the issue says why.
       if (!placement.ok && placement.reason === 'not_connected' && config.runnerBackend === 'docker') {
@@ -314,7 +319,7 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
           // rejects it; codex's platform default ('') lets codex pick.
           model: tenant.resolveLaneModel(accountLogin, repoFullName, runLane, defaultModel('claude')),
         },
-        { store, github, credential: runCredential, clock },
+        { store, github, credential: laneCredential, clock },
       );
       log.info(`trigger verdict: ${decision.verdict}`);
       if (!decision.accepted) {
@@ -350,7 +355,7 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
           guidance: decision.accepted.guidance,
           plan: planText,
         },
-        { store, github, runner, gatewayTokens, credential: runCredential, clock },
+        { store, github, runner, gatewayTokens, credential: laneCredential, clock },
       );
       log.info(`terminal: ${terminal.status}${terminal.prNumber ? ` (PR #${terminal.prNumber})` : ''}`);
       const abort = terminal.abortReason;
