@@ -152,6 +152,20 @@ export function empty(res: ServerResponse, status: number): void {
   res.end();
 }
 
+/**
+ * An answer with a status and a one-line plain-text message, for a fetch
+ * caller that shows it. Plain text and nosniff, so the browser can never read
+ * the message as markup.
+ */
+export function text(res: ServerResponse, status: number, message: string): void {
+  res.writeHead(status, {
+    'content-type': 'text/plain; charset=utf-8',
+    'x-content-type-options': 'nosniff',
+    'content-length': Buffer.byteLength(message),
+  });
+  res.end(message);
+}
+
 export function cookie(name: string, value: string, maxAge: number, secure: boolean): string {
   // Secure keeps the session cookie off any plaintext request. Without it a
   // single http:// link to the console leaks a valid session to the network.

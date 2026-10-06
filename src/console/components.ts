@@ -136,7 +136,8 @@ export function hint(text: string): string {
 
 export function pill(status: string): string {
   const m = statusMeta(status);
-  return `<span class="pill ${m.tone}${m.live ? ' live' : ''}"><span class="dot"></span>${m.label}</span>`;
+  // An unknown status is shown as itself, so it is escaped like any stored text.
+  return `<span class="pill ${m.tone}${m.live ? ' live' : ''}"><span class="dot"></span>${escapeHtml(m.label)}</span>`;
 }
 export function statusMeta(status: string): { label: string; tone: 'ok' | 'warn' | 'bad' | 'dim'; live: boolean } {
   const map: Record<string, { label: string; tone: 'ok' | 'warn' | 'bad' | 'dim'; live?: boolean }> = {
@@ -187,6 +188,7 @@ export function flash(url: URL): string {
   if (q.get('codex') === 'bad') return banner('bad', `Codex key not saved - ${m}`);
   if (q.get('codex') === 'cleared') return banner('', 'Codex credential disconnected.');
   if (q.get('lane') === 'ok') return banner('ok', 'Model defaults saved.');
+  if (q.get('lane') === 'bad') return banner('bad', m);
   if (q.get('repo') === 'ok') return banner('ok', 'Repository settings saved.');
   if (q.get('repo') === 'bad') return banner('bad', m);
   return '';

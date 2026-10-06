@@ -186,7 +186,7 @@ function accountLanes(deps: DashboardDeps, login: string, snap: Snapshot): LaneI
       icon: 'anthropic',
       ok: Boolean(claude),
       isDefault: def === 'claude',
-      value: claude ? `${credLabel(claude.kind)} &middot; ${escapeHtml(claude.lastFour)}` : 'no credential connected',
+      value: claude ? `${escapeHtml(credLabel(claude.kind))} &middot; ${escapeHtml(claude.lastFour)}` : 'no credential connected',
       share: claude ? share(total - onCodex) : null,
     });
   if (codex || def === 'codex')
@@ -196,7 +196,7 @@ function accountLanes(deps: DashboardDeps, login: string, snap: Snapshot): LaneI
       icon: 'terminal',
       ok: Boolean(codex),
       isDefault: def === 'codex',
-      value: codex ? `${credLabel(codex.kind)} &middot; ${escapeHtml(codex.lastFour)}` : 'no credential connected',
+      value: codex ? `${escapeHtml(credLabel(codex.kind))} &middot; ${escapeHtml(codex.lastFour)}` : 'no credential connected',
       share: codex ? share(onCodex) : null,
     });
   return out;

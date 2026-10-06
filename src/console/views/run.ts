@@ -1,5 +1,5 @@
 import type { RunDetail } from '../types.ts';
-import { dur, escapeAttr, escapeHtml, money, rel, usd } from '../format.ts';
+import { dur, escapeAttr, escapeHtml, money, rel, safeHref, usd } from '../format.ts';
 import { hint, icon, isLive, pill, statusMeta, statusTone } from '../components.ts';
 
 /** The detail page for a review, CI triage or reply: what it was, and where it lives. */
@@ -14,6 +14,7 @@ function viewActivityDetail(r: RunDetail): string {
       } as Record<string, string>
     )[r.kind ?? ''] ?? '';
   const ref = r.prNumber ? `${escapeHtml(r.repo)}#${r.prNumber}` : escapeHtml(r.repo);
+  const link = safeHref(r.url);
   const fact = (k: string, v: string) => `<div class="frow"><span class="t">${k}</span><span class="a mono">${v}</span></div>`;
   return `<a href="/app/runs" class="backlink mb16"><span class="arr">&larr;</span>All runs</a>
   <div class="runhead">
@@ -26,8 +27,8 @@ function viewActivityDetail(r: RunDetail): string {
       <div class="cardhead"><span class="cardtitle">What happened</span></div>
       <p class="dim sm" style="margin:0 0 12px">${blurb}</p>
       ${
-        r.url
-          ? `<a class="btn btns sm" href="${escapeAttr(r.url)}" target="_blank" rel="noopener">Open on GitHub${icon('external-link', 14)}</a>`
+        link
+          ? `<a class="btn btns sm" href="${escapeAttr(link)}" target="_blank" rel="noopener">Open on GitHub${icon('external-link', 14)}</a>`
           : `<p class="faint sm" style="margin:0">No link was recorded for this one.</p>`
       }
     </div>
@@ -89,8 +90,8 @@ export function viewRunDetail(r: RunDetail): string {
   // reading as though the PR were still waiting on someone.
   const prOutcome = r.prState === 'merged' ? 'merged' : r.prState === 'closed' ? 'closed' : 'pull request';
   const resultKind = r.prNumber ? prOutcome : r.status === 'no_fix' ? 'no-fix comment' : 'comment';
-  const resultUrl = r.prNumber ? `https://github.com/${r.repo}/pull/${r.prNumber}` : (r.url ?? '');
-  const resultLabel = r.prNumber ? `${r.repo} PR #${r.prNumber}` : r.url ? `${r.repo} ${resultKind}` : '';
+  const resultUrl = r.prNumber ? `https://github.com/${r.repo}/pull/${r.prNumber}` : safeHref(r.url);
+  const resultLabel = r.prNumber ? `${r.repo} PR #${r.prNumber}` : resultUrl ? `${r.repo} ${resultKind}` : '';
   return `
   <a href="/app/runs" class="backlink mb16"><span class="arr">←</span>All runs</a>
   <div class="row-c gap12 mb6">${pill(r.status)}<span class="kick accent">${kind}</span><span class="runid">${escapeHtml(r.id.slice(0, 14))}</span></div>

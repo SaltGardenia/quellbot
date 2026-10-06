@@ -4,7 +4,7 @@
  */
 import { APP_EVENTS, APP_PERMISSIONS, type AppCredentials, appEnvVars, appUrls } from '../../adapters/github/app-manifest.ts';
 import { icon, LOGO_LOCKUP } from '../components.ts';
-import { escapeAttr, escapeHtml } from '../format.ts';
+import { escapeAttr, escapeHtml, safeHref } from '../format.ts';
 import { HEAD } from '../layout.ts';
 
 /** What each permission is for, in the words the setup page shows. */
@@ -35,7 +35,7 @@ function permissionList(): string {
   const rows = Object.entries(APP_PERMISSIONS)
     .map(
       ([name, level]) =>
-        `<li><span class="mono">${escapeHtml(name)}</span><span class="pill ${level === 'write' ? 'warn' : 'dim'}">${level}</span><span class="dim">${escapeHtml(WHY[name] ?? '')}</span></li>`,
+        `<li><span class="mono">${escapeHtml(name)}</span><span class="pill ${level === 'write' ? 'warn' : 'dim'}">${escapeHtml(level)}</span><span class="dim">${escapeHtml(WHY[name] ?? '')}</span></li>`,
     )
     .join('');
   return `<ul class="permlist">${rows}</ul>`;
@@ -127,7 +127,7 @@ export function githubAppCreatedPage(c: AppCredentials, theme: 'dark' | 'light')
       <li><a href="${escapeAttr(install)}">Install the App</a> on the repositories quellbot should work on.</li>
       <li>Sign in to the <a href="/app">console</a> and connect a model.</li>
     </ol>
-    <p class="faint sm mt14">Treat the private key like a password. If it leaks, generate a new one in the <a href="${escapeAttr(c.htmlUrl)}">App's settings</a> and delete the old one.</p>`;
+    <p class="faint sm mt14">Treat the private key like a password. If it leaks, generate a new one in the <a href="${escapeAttr(safeHref(c.htmlUrl))}">App's settings</a> and delete the old one.</p>`;
   const side = `<div class="kick accent">Check it worked</div>
     <h2>Run the doctor.</h2>
     <p class="lead">After the restart, <span class="mono">quellbot doctor</span> signs in as the App, lists its installations, and checks every permission and event against what quellbot needs.</p>

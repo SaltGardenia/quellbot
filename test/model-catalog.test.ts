@@ -6,9 +6,12 @@ import {
   defaultModel,
   defaultTier,
   effortLevels,
+  effortProblem,
+  isAllowedModelId,
   knownModels,
   modelDefaultsFrom,
   modelForTier,
+  modelIdProblem,
 } from '../src/lanes/model-catalog.ts';
 import { TenantStore } from '../src/tenant/store.ts';
 
@@ -65,6 +68,30 @@ test('catalog: lanes list their models and efforts', () => {
 test('catalog: callers get copies, so editing one cannot change the catalog', () => {
   knownModels('codex')[1]!.id = 'changed';
   assert.notEqual(knownModels('codex')[1]?.id, 'changed');
+});
+
+test('catalog: every catalog model may be saved on its own lane', () => {
+  for (const lane of ['claude', 'codex'] as const) for (const m of knownModels(lane)) assert.equal(modelIdProblem(lane, m.id), null, m.id);
+  for (const e of effortLevels('codex')) assert.equal(effortProblem(e), null, e);
+});
+
+test('catalog: a custom model id must look like one for its lane', () => {
+  for (const id of ['claude-opus-6', 'claude-sonnet-5-20270101', 'claude-3.7-x']) assert.ok(isAllowedModelId('claude', id), id);
+  for (const id of ['gpt-6', 'o5-mini', 'ft:gpt-5.6-terra:acme:x:AbC1', 'codex_mini']) assert.ok(isAllowedModelId('codex', id), id);
+  const refused: Array<['claude' | 'codex', string]> = [
+    ['claude', 'gpt-5.6-sol'], // a Codex id on the Claude lane
+    ['claude', 'Claude-Opus-5'],
+    ['claude', 'claude-'],
+    ['claude', 'claude-opus 5'],
+    ['codex', '-m'], // would read as a CLI flag
+    ['codex', 'gpt"5'],
+    ['codex', '<script>'],
+    ['codex', 'javascript:alert(1)'],
+    ['codex', 'x'.repeat(101)],
+  ];
+  for (const [lane, id] of refused) assert.match(modelIdProblem(lane, id) ?? '', /was not saved/, id);
+  assert.equal(modelIdProblem('codex', ''), null, 'blank is inherit');
+  assert.match(effortProblem('turbo') ?? '', /low, medium, high/);
 });
 
 test('precedence: repo beats account beats deployment beats the built-in default', async () => {

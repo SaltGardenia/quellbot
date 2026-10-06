@@ -1,6 +1,6 @@
 import type { DashboardDeps } from '../types.ts';
 import { HEAD, minimalPage } from '../layout.ts';
-import { escapeHtml } from '../format.ts';
+import { escapeAttr, escapeHtml } from '../format.ts';
 import { icon, LOGO_LOCKUP } from '../components.ts';
 
 /** One row of a NumberedSteps list; `last` drops the connecting stem. */
@@ -20,7 +20,7 @@ export function signinPage(deps: DashboardDeps, theme: 'dark' | 'light', next: s
         ? `<div class="card bad-note">This server has no GitHub App yet, so there is nothing to sign in with.</div><a class="ghbtn mt14" href="/setup/github-app">${icon('github', 20)} Create the GitHub App</a>`
         : misconfigured
           ? `<div class="card bad-note">This deployment hasn't finished OAuth setup yet - an operator must set the GitHub App client secret.</div>`
-          : `<a class="ghbtn" href="${ghHref}">${icon('github', 20)} Continue with GitHub</a>`
+          : `<a class="ghbtn" href="${escapeAttr(ghHref)}">${icon('github', 20)} Continue with GitHub</a>`
     }
     <div class="hr-label"><span></span><span class="mono">What happens next</span><span></span></div>
     <div class="numsteps">

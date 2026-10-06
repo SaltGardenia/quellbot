@@ -5,8 +5,9 @@
 import type { Route, SignedInCtx } from '../http.ts';
 import type { DashboardDeps } from '../types.ts';
 import type { CredentialKind } from '../../domain/types.ts';
-import { empty, isXhr, redirect, safeAppPath, withParam } from '../http.ts';
+import { empty, isXhr, redirect, safeAppPath, text, withParam } from '../http.ts';
 import { DEFAULT_ACCOUNT_TRIGGERS } from '../../tenant/store.ts';
+import { effortProblem, modelIdProblem } from '../../lanes/model-catalog.ts';
 
 /**
  * The repos (lowercased "owner/repo") the signed-in account actually has the
@@ -24,6 +25,23 @@ async function ownedRepos(deps: DashboardDeps, account: string): Promise<Set<str
 }
 
 /**
+ * The first reason a form's model and effort fields cannot be saved, or null
+ * when they all can. Each field is checked against its own lane, and a field
+ * the form did not carry is not checked, because it is not being written.
+ */
+function modelFieldsProblem(f: {
+  model?: string | undefined;
+  codexModel?: string | undefined;
+  effort?: string | undefined;
+}): string | null {
+  return (
+    modelIdProblem('claude', (f.model ?? '').trim()) ??
+    modelIdProblem('codex', (f.codexModel ?? '').trim()) ??
+    effortProblem((f.effort ?? '').trim())
+  );
+}
+
+/**
  * The account's model defaults have ONE writer, because they are one
  * setting: a model only means anything on the lane it belongs to. Both the
  * page that calls this "Default model" and the page that calls it "Model
@@ -35,6 +53,12 @@ async function saveModelDefaults({ res, deps, account, body }: SignedInCtx): Pro
   // Back to whichever page this was posted from, rather than always to
   // Connections: saving from Repositories used to bounce the user away.
   const back = safeAppPath(body['to']) ?? '/app/connections';
+  // Refuse the whole form, not just the bad field, so a save never half lands.
+  const problem = modelFieldsProblem({ model: body['model'], codexModel: body['codexModel'], effort: body['codexEffort'] });
+  if (problem) {
+    redirect(res, withParam(back, 'lane=bad&msg=' + encodeURIComponent(problem)));
+    return;
+  }
   if (body['defaultLane'] !== undefined) await deps.tenant.setDefaultLane(account, body['defaultLane'] === 'codex' ? 'codex' : 'claude');
   if (body['model'] !== undefined) await deps.tenant.setAccountModel(account, (body['model'] ?? '').trim() || null);
   if (body['codexModel'] !== undefined || body['codexEffort'] !== undefined) {
@@ -48,22 +72,30 @@ async function saveModelDefaults({ res, deps, account, body }: SignedInCtx): Pro
   redirect(res, withParam(back, 'lane=ok'));
 }
 
-async function saveRepo({ req, res, deps, account, body }: SignedInCtx): Promise<void> {
+/**
+ * Refuse a repository form. The modal posts with fetch and shows the message
+ * itself; a plain form post lands back on Repositories with it in the banner.
+ */
+function refuseRepo({ req, res }: SignedInCtx, status: number, message: string): void {
+  if (isXhr(req)) text(res, status, message);
+  else redirect(res, '/app/repositories?repo=bad&msg=' + encodeURIComponent(message));
+}
+
+async function saveRepo(ctx: SignedInCtx): Promise<void> {
+  const { req, res, deps, account, body } = ctx;
   const repo = (body['repo'] ?? '').trim();
   if (!repo.includes('/')) {
-    if (isXhr(req)) empty(res, 400);
-    else redirect(res, '/app/repositories?repo=bad&msg=' + encodeURIComponent('Repository must be in owner/repo form.'));
+    refuseRepo(ctx, 400, 'Repository must be in owner/repo form.');
     return;
   }
   // Only ever write settings for a repo this account owns (App installed on it).
   if (!(await ownedRepos(deps, account)).has(repo.toLowerCase())) {
-    if (isXhr(req)) empty(res, 403);
-    else
-      redirect(
-        res,
-        '/app/repositories?repo=bad&msg=' +
-          encodeURIComponent('You can only configure repositories the quellbot App is installed on for your account.'),
-      );
+    refuseRepo(ctx, 403, 'You can only configure repositories the quellbot App is installed on for your account.');
+    return;
+  }
+  const problem = modelFieldsProblem({ model: body['model'], codexModel: body['codexModel'], effort: body['effort'] });
+  if (problem) {
+    refuseRepo(ctx, 400, problem);
     return;
   }
   const patch: Record<string, unknown> = { accountLogin: account };

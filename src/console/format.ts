@@ -61,3 +61,19 @@ export function escapeHtml(s: string): string {
 }
 /** The same escape, named for where it is used: inside an attribute value. */
 export const escapeAttr = escapeHtml;
+/**
+ * A link target that is safe to put in an `href`: an absolute http(s) URL, or
+ * '' for anything else. Escaping keeps a value inside its attribute, but a
+ * `javascript:` URL is dangerous without breaking out of anything, so a link
+ * built from stored data (a run's GitHub URL, say) goes through this as well
+ * as `escapeAttr`.
+ */
+export function safeHref(url: string | null | undefined): string {
+  if (!url) return '';
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : '';
+  } catch {
+    return '';
+  }
+}

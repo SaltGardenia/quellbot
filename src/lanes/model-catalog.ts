@@ -118,6 +118,49 @@ export function isCodexEffort(v: unknown): v is string {
   return typeof v === 'string' && (CODEX_EFFORTS as readonly string[]).includes(v);
 }
 
+/**
+ * What a model id the catalog does not name must look like to be saved.
+ *
+ * The lists above are a starting point, so a newer id has to be accepted
+ * without a release. But a saved id is handed to the lane CLI as an argument
+ * and printed in the console, so it is held to a strict shape rather than
+ * taken as free text: letters, digits, dots and hyphens (plus colons and
+ * underscores for OpenAI's fine-tuned ids), never starting with a hyphen,
+ * never a space, a quote or an angle bracket. A Claude id also has to be one:
+ * the Anthropic catalog names every model `claude-...`.
+ */
+const CUSTOM_MODEL_IDS: Readonly<Record<CatalogLane, RegExp>> = {
+  claude: /^claude-[a-z0-9][a-z0-9.-]{0,90}$/,
+  codex: /^[a-z0-9][a-z0-9._:-]{0,99}$/i,
+};
+
+/** What a lane's model ids look like, for the message that refuses one. */
+const MODEL_ID_EXAMPLE: Readonly<Record<CatalogLane, string>> = {
+  claude: `a Claude model id such as ${TIER_MODELS.sonnet}`,
+  codex: 'an OpenAI model id such as gpt-5.6-terra',
+};
+
+/** Whether a model id may be saved for a lane: one the catalog names, or a custom id of the right shape. */
+export function isAllowedModelId(lane: CatalogLane, id: string): boolean {
+  return knownModels(lane).some((m) => m.id === id) || CUSTOM_MODEL_IDS[lane].test(id);
+}
+
+/**
+ * Why a model id cannot be saved for a lane, or null when it can. A blank id
+ * means "inherit the default" and is always allowed.
+ */
+export function modelIdProblem(lane: CatalogLane, id: string): string | null {
+  if (!id || isAllowedModelId(lane, id)) return null;
+  const name = lane === 'codex' ? 'Codex' : 'Claude';
+  return `That ${name} model was not saved: pick one from the list, or use ${MODEL_ID_EXAMPLE[lane]} (letters, digits, dots and hyphens).`;
+}
+
+/** Why a Codex effort cannot be saved, or null when it can. A blank effort means "inherit". */
+export function effortProblem(effort: string): string | null {
+  if (!effort || isCodexEffort(effort)) return null;
+  return `That Codex effort was not saved: use one of ${CODEX_EFFORTS.join(', ')}.`;
+}
+
 /** The deployment's Claude tier: `DEFAULT_MODEL_TIER=opus`, otherwise sonnet. */
 export function defaultTier(d: ModelDefaults = configured): ModelTier {
   return d.tier;

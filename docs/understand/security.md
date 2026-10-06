@@ -125,6 +125,7 @@ flowchart TB
 - **Runner callback tokens.** Each prompt task and each fix slot has its own 256-bit token, compared in constant time, valid only until the run settles.
 - **Logs.** Every log line passes through `redactString` (`src/shared/redact.ts`), which replaces Anthropic keys and tokens, OpenAI API keys, GitHub tokens, bearer tokens and private keys with `[REDACTED]`, and drops fields whose names look like secrets.
 - **The console.** Sessions are HMAC-signed cookies. Only members of an account the instance serves can sign in, and membership is re-checked with GitHub every five minutes.
+- **What the console prints.** Repository names, run titles, model ids, statuses and every other stored value are escaped before they reach a page, and a link built from stored data is only rendered when it is an `http` or `https` URL. Model ids and Codex efforts are checked when they are saved: the console accepts a model from its lane's catalog or an id of the same shape (a Claude id starts with `claude-`), and refuses anything else with a message rather than storing it.
 
 ## Known limitations
 

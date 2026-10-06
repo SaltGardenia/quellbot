@@ -252,6 +252,7 @@ export function viewRepos(
             .map((e) => `<option value="${e}">${e}</option>`)
             .join('')}</select></div>
         </div>
+        <p class="testline bad mt18" id="modalerr" role="alert" hidden></p>
         <div class="formactions mt22"><button class="btn btnp sm" type="submit" id="modalsave">Save</button><button type="button" class="btn btng sm" id="modalcancel">Cancel</button></div>
       </form>
     </div>

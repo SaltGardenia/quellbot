@@ -46,6 +46,8 @@ For **plans and builds on the Claude lane**, one setting comes before all of the
 
 All the model names quellbot knows about live in one file, `src/lanes/model-catalog.ts`. If you run a fork and want a different built-in list or default, that is the only file to change.
 
+The console only saves a model it can recognise: one from the lane's list, or a newer id of the same shape, so a model released after your quellbot version still works. A Claude id starts with `claude-` and uses lower-case letters, digits, dots and hyphens; a Codex id uses letters, digits, dots, hyphens, underscores and colons. An effort must be one of the levels below. Anything else, such as a Codex model on the Claude lane or a value with spaces or quotes, is refused with a message saying why, and nothing on that form is saved.
+
 ## Set the default for a whole deployment
 
 Set these on the quellbot server, wherever you set its other environment variables, then restart it. They apply to every account and repository that has not picked a model of its own.

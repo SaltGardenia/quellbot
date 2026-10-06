@@ -59,11 +59,11 @@ export function viewSetup(deps: DashboardDeps, login: string, snap: Snapshot, in
     'Connect a model',
     'The command verifies your credential live against the provider, then stores it encrypted. It is handed to a machine in your own cloud for one run at a time.',
     cred && codex
-      ? `Claude (${credLabel(cred.kind)}) and Codex (${credLabel(codex.kind)}) connected.`
+      ? `Claude (${escapeHtml(credLabel(cred.kind))}) and Codex (${escapeHtml(credLabel(codex.kind))}) connected.`
       : cred
-        ? `Claude connected (${credLabel(cred.kind)}).`
+        ? `Claude connected (${escapeHtml(credLabel(cred.kind))}).`
         : codex
-          ? `Codex connected (${credLabel(codex.kind)}).`
+          ? `Codex connected (${escapeHtml(credLabel(codex.kind))}).`
           : '',
     `<p class="sbodyp">Claude or Codex, your own account. You pay your provider directly and quellbot never marks it up.</p>
      ${

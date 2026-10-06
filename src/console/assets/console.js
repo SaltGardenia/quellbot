@@ -385,6 +385,8 @@ window.addEventListener('DOMContentLoaded', function () {
     setv('f_lane', s.lane);
     setv('f_effort', s.effort);
     laneFields();
+    var er = document.getElementById('modalerr');
+    if (er) er.hidden = true;
     document.getElementById('modaltitle').textContent = repo ? 'Configure ' + repo : 'Add a repository';
     modal.hidden = false;
   }
@@ -421,19 +423,29 @@ window.addEventListener('DOMContentLoaded', function () {
         return;
       }
       var sv = document.getElementById('modalsave');
+      var er = document.getElementById('modalerr');
+      // A refused save says why, as text: the server's message is never markup.
+      function fail(msg) {
+        sv.disabled = false;
+        sv.textContent = 'Save';
+        if (er) {
+          er.textContent = msg || 'Not saved. Check the fields and try again.';
+          er.hidden = false;
+        }
+      }
+      if (er) er.hidden = true;
       sv.disabled = true;
       sv.textContent = 'Saving\u2026';
       post('/app/api/repo', d)
         .then(function (r) {
           if (r.ok) location.reload();
-          else {
-            sv.disabled = false;
-            sv.textContent = 'Save';
-          }
+          else
+            r.text().then(fail, function () {
+              fail('');
+            });
         })
         .catch(function () {
-          sv.disabled = false;
-          sv.textContent = 'Save';
+          fail('Not saved: the server could not be reached.');
         });
     });
   applyFilter();

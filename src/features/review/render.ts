@@ -139,7 +139,14 @@ export function renderSummaryComment(
   r: ReviewResult,
   model: string,
   unplaced: Finding[],
-  opts: { reReview: boolean; fullReason?: FullReviewReason; placedCount: number; largeAdds?: number; largeThreshold?: number; verbosity?: Verbosity },
+  opts: {
+    reReview: boolean;
+    fullReason?: FullReviewReason;
+    placedCount: number;
+    largeAdds?: number;
+    largeThreshold?: number;
+    verbosity?: Verbosity;
+  },
 ): string {
   const verbosity = opts.verbosity ?? 'normal';
   const verdict = verdictFor(r.findings);
