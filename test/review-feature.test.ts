@@ -12,6 +12,7 @@ import type { WebhookPayload } from '../src/webhooks/payload.ts';
 import { RestGitHubClient } from '../src/adapters/github/rest-client.ts';
 import { FakeRepoGitHub, withFetch } from './helpers.ts';
 import { featureWorld, INSTALLATION, REPO, ScriptedRunners } from './feature-world.ts';
+import { promptStamp } from '../src/prompts/index.ts';
 
 const FILES = [
   { filename: 'src/a.ts', additions: 2, deletions: 0, status: 'added', patch: '@@ -0,0 +1,2 @@\n+const a = 1;\n+const b = 2;' },
@@ -54,6 +55,16 @@ test('review: posts inline findings, requests changes on a blocker, and records 
   const rows = await w.activity.list('acme');
   assert.equal(rows[0]!.note, 'Reviewed PR #3');
   assert.equal(rows[0]!.costCents, 5);
+  // The summary, the formal review and each inline finding name the prompt
+  // that wrote them, and so does the activity row.
+  const stamp = `prompt \`${promptStamp('review')}\``;
+  assert.ok(onPr[0]!.includes(stamp), 'summary');
+  assert.ok(review!.body.includes(stamp), 'formal review');
+  assert.ok(
+    review!.comments.every((c) => c.body.includes(stamp)),
+    'inline findings',
+  );
+  assert.equal(rows[0]!.prompt, promptStamp('review'));
 });
 
 test('review: a re-review resolves the addressed thread and approves', async () => {
@@ -82,6 +93,10 @@ test('review: a re-review resolves the addressed thread and approves', async () 
   assert.equal(github.reviews[0]!.event, 'APPROVE');
   // The summary plus a fresh delta comment, so the author is notified.
   assert.equal(github.commentsOn(3).length, 2);
+  // The delta also names the thread check, because it decided what was fixed.
+  const delta = github.commentsOn(3).find((b) => b.includes('quellbot re-review'))!;
+  assert.ok(delta.includes(`prompt \`${promptStamp('review')}\` + \`${promptStamp('resolve-threads')}\``), delta);
+  assert.equal((await w.activity.list('acme'))[0]!.prompt, `${promptStamp('review')}, ${promptStamp('resolve-threads')}`);
 });
 
 const WITH_WALKTHROUGH = json({

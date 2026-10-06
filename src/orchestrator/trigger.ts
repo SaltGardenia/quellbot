@@ -10,6 +10,7 @@ import type { GitHubClient, CredentialProvider, RunStore, Clock } from '../ports
 import { validateConfig, DEFAULT_CONFIG, modelForTier, type RepoConfig } from '../config/schema.ts';
 import { canTrigger, type TriggerSource, type TriggerVerdict } from '../domain/types.ts';
 import type { ConfigError } from '../shared/errors.ts';
+import { promptStamp } from '../prompts/index.ts';
 
 export interface TriggerInput {
   deliveryGuid: string;
@@ -195,6 +196,9 @@ export async function evaluateTrigger(input: TriggerInput, deps: TriggerDeps): P
     model,
     budgetCents,
     timeoutS: config.run.timeoutMinutes * 60,
+    // The build prompt drives every fix run; recording its version lets a change in
+    // behaviour be traced to the wording that caused it.
+    prompt: promptStamp('build'),
   });
 
   if (insert.kind === 'coalesced') {

@@ -17,6 +17,8 @@ export interface ActivityInput {
   model: string;
   note: string;
   url?: string | undefined;
+  /** The prompts that produced it, from `promptStamp`, joined with ", ". */
+  prompt?: string | undefined;
 }
 
 export type RecordActivity = (account: string, repo: string, kind: ActivityKind, ref: string, input: ActivityInput) => Promise<void>;
@@ -35,6 +37,7 @@ export function activityRecorder(activity: Pick<ActivityStore, 'record'>): Recor
         model: input.model,
         note: input.note,
         ...(input.url ? { url: input.url } : {}),
+        ...(input.prompt ? { prompt: input.prompt } : {}),
       });
     } catch (err) {
       log.error('failed', { err });

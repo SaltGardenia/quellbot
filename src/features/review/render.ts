@@ -5,6 +5,7 @@
 import type { RepoConfig } from '../../config/schema.ts';
 import type { Finding, OpenThread, ReviewResult } from './analyze.ts';
 import type { FullReviewReason } from './scope.ts';
+import { promptNote } from '../../prompts/index.ts';
 
 /** `comments.verbosity` from the repository's quellbot.yml. */
 export type Verbosity = RepoConfig['comments']['verbosity'];
@@ -78,9 +79,14 @@ function verdictBanner(v: ReviewVerdict): string {
   return `## 🟠 Review comments`;
 }
 
+/** " · prompt `review@3`" for a footer, or '' when no prompt is named. */
+function promptPart(prompts: readonly string[]): string {
+  return prompts.length ? ` · ${promptNote(prompts)}` : '';
+}
+
 /** Short body attached to the formal review (APPROVE/REQUEST_CHANGES/COMMENT); the full write-up lives in the summary comment. */
-export function renderReviewStub(verdict: ReviewVerdict, model: string): string {
-  return `${verdictBanner(verdict)}\n\n<sub>quellbot review · model \`${model}\` · full summary in the comment below · advisory only, a human still decides.</sub>`;
+export function renderReviewStub(verdict: ReviewVerdict, model: string, prompts: readonly string[] = []): string {
+  return `${verdictBanner(verdict)}\n\n<sub>quellbot review · model \`${model}\`${promptPart(prompts)} · full summary in the comment below · advisory only, a human still decides.</sub>`;
 }
 
 const SEV_PLURAL: Record<Finding['severity'], string> = { blocker: 'Blockers', warning: 'Warnings', nit: 'Nits', praise: 'Praise' };
@@ -169,7 +175,7 @@ export function renderSummaryComment(
   if (accordion) parts.push(accordion, ``);
   else if (!opts.placedCount && !r.findings.length) parts.push(`_No specific findings. This looks clean._`, ``);
   parts.push(
-    `<sub>Automated review by quellbot · model \`${model}\` · advisory only, a human still decides. Mention @quellbot to discuss.</sub>`,
+    `<sub>Automated review by quellbot · model \`${model}\`${promptPart(r.prompts ?? [])} · advisory only, a human still decides. Mention @quellbot to discuss.</sub>`,
     REVIEW_MARKER,
   );
   return parts.join('\n');
@@ -187,6 +193,8 @@ export function renderReReviewDelta(opts: {
   newFindings: Finding[];
   placedCount: number;
   model: string;
+  /** The prompts behind this update: the review, plus the thread check when one ran. */
+  prompts?: readonly string[];
 }): string {
   const threadLine = (t: OpenThread): string => `- \`${t.file}${t.line ? `:${t.line}` : ''}\` - ${escapeMd(t.note)}`;
   // Verdict for the update: new blockers request changes; anything still open is
@@ -225,7 +233,7 @@ export function renderReReviewDelta(opts: {
     parts.push(`Nothing changed in my findings: the previous review still stands and these commits introduced no new issues.`, ``);
   }
   parts.push(
-    `<sub>${verdict === 'approve' ? '✅ Approving. ' : verdict === 'request_changes' ? '🔴 Requesting changes. ' : ''}quellbot re-review · model \`${opts.model}\` · advisory only, a human still decides.</sub>`,
+    `<sub>${verdict === 'approve' ? '✅ Approving. ' : verdict === 'request_changes' ? '🔴 Requesting changes. ' : ''}quellbot re-review · model \`${opts.model}\`${promptPart(opts.prompts ?? [])} · advisory only, a human still decides.</sub>`,
   );
   return parts.join('\n');
 }
@@ -246,10 +254,10 @@ function renderWalkthrough(rows?: Array<{ file: string; change: string }>, open 
 }
 
 /** Body for a single inline review comment anchored to a diff line. */
-export function inlineBody(f: Finding): string {
+export function inlineBody(f: Finding, prompts: readonly string[] = []): string {
   const head = `${SEV_ICON[f.severity]} **${SEV_LABEL[f.severity]}** ${escapeMd(f.note)}`;
   const suggestion = suggestionBlock(f);
-  return `${head}${suggestion}\n\n<sub>quellbot · advisory. Reply and mention @quellbot to discuss.</sub>`;
+  return `${head}${suggestion}\n\n<sub>quellbot · advisory${promptPart(prompts)}. Reply and mention @quellbot to discuss.</sub>`;
 }
 
 /**

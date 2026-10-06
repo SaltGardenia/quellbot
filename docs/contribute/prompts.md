@@ -65,6 +65,8 @@ You are quellbot, triaging a failed CI run ...
 - A missing variable, an unknown partial, a cycle of partials, a malformed tag or bad frontmatter is a hard error.
 - `name` must match the file name, `version` is a whole number you bump on every change to the rendered text, and `purpose` is one plain sentence.
 
+The version is how a change in behaviour is traced back to its wording. Every comment a prompt wrote ends with its stamp, such as ``prompt `review@3` ``. A build records `build@N` in its run record and its pull request, every other action records its stamps in the activity ledger, and the console's run page shows them. A stamp comes from `promptStamp` in `src/prompts/index.ts`, so bumping `version` is all it takes.
+
 ## Rules every prompt follows
 
 1. **It ends with the security clause**, by including the `security` partial, naming exactly which inputs are untrusted. The clause carries the trust rule, so a prompt never restates it and never calls any input "trusted" on its own.

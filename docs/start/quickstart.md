@@ -138,7 +138,9 @@ warn [boot] no GitHub App is configured yet: open https://example-words-here.try
 [boot] migration applied: 0002_drop_hosted_account_state
 [boot] migration applied: 0003_drop_lifecycle_email_columns
 [boot] migration applied: 0004_installation_accounts
-[boot] migrations: applied 4
+[boot] migration applied: 0005_drop_gateway_leftovers
+[boot] migration applied: 0006_prompt_stamp
+[boot] migrations: applied 6
 [boot] persistence: postgres
 [boot] alert email: off (set SMTP_HOST or RESEND_API_KEY to send alert mail)
 [boot] runner: docker

@@ -18,6 +18,7 @@ import { resolveEngine } from '../shared/engine.ts';
 import { webhookTarget } from '../shared/preamble.ts';
 import { mayAsk } from '../shared/repo-config.ts';
 import { answerComment } from './answer.ts';
+import { promptStamp } from '../../prompts/index.ts';
 
 const log = logger('reply');
 
@@ -52,7 +53,7 @@ function conversation(payload: WebhookPayload, questionOverride?: string): Reply
       return cs.map((c) => `${c.user?.login ?? '?'}: ${c.body ?? ''}`).join('\n\n---\n\n');
     },
     post: (github, prNumber, body) => github.postIssueComment(prNumber, body).then(() => {}),
-    footer: (model) => advisoryFooter(model),
+    footer: (model) => advisoryFooter(model, [promptStamp('reply')]),
     note: (n) => `Replied on PR #${n}`,
     log: { capped: 'reply skipped (budget cap) on', replied: 'replied to @mention on', error: 'comment reply error:' },
   };
@@ -76,7 +77,7 @@ function inline(payload: WebhookPayload): ReplyPlace {
         .join('\n\n---\n\n');
     },
     post: (github, prNumber, body) => github.replyToReviewComment(prNumber, rootId, body),
-    footer: () => advisoryFooter(),
+    footer: () => advisoryFooter(undefined, [promptStamp('reply')]),
     note: (n) => `Replied inline on PR #${n}`,
     log: {
       capped: 'inline reply skipped (budget cap) on',
@@ -162,6 +163,7 @@ export function createReplyFeature(deps: FeatureDeps): ReplyFeature {
         model: ctx.model,
         note: place.note(prNumber),
         url: `https://github.com/${repoFullName}/pull/${prNumber}`,
+        prompt: promptStamp('reply'),
       });
     } catch (err) {
       log.error(place.log.error, { err });

@@ -514,10 +514,11 @@ test('postgres migrations: a fresh database gets the whole schema in one boot', 
         '0003_drop_lifecycle_email_columns',
         '0004_installation_accounts',
         '0005_drop_gateway_leftovers',
+        '0006_prompt_stamp',
       ],
       fromLegacy: false,
     });
-    assert.deepEqual(await recorded(sql), [1, 2, 3, 4, 5]);
+    assert.deepEqual(await recorded(sql), [1, 2, 3, 4, 5, 6]);
 
     const s = await shape(sql, schema);
     // The first-boot bug: repo_settings.lane/effort were altered in before the
@@ -525,6 +526,14 @@ test('postgres migrations: a fresh database gets the whole schema in one boot', 
     assert.ok(s.some((l) => l.startsWith('col repo_settings.lane ')));
     assert.ok(s.some((l) => l.startsWith('col repo_settings.effort ')));
     assert.ok(s.some((l) => l.startsWith('col runs.pr_state ')));
+    assert.ok(
+      s.some((l) => l.startsWith('col runs.prompt text null=YES')),
+      'runs record their prompt',
+    );
+    assert.ok(
+      s.some((l) => l.startsWith('col activity.prompt text null=YES')),
+      'and so does activity',
+    );
     assert.ok(!s.some((l) => /^col (invites|email_invites)\./.test(l)));
     assert.ok(!s.some((l) => l.startsWith('col repo_settings.budget_cents ')));
     assert.ok(
@@ -564,8 +573,9 @@ test('postgres migrations: two instances booting at once apply each migration ex
       '0003_drop_lifecycle_email_columns',
       '0004_installation_accounts',
       '0005_drop_gateway_leftovers',
+      '0006_prompt_stamp',
     ]);
-    assert.deepEqual(await recorded(sql), [1, 2, 3, 4, 5]);
+    assert.deepEqual(await recorded(sql), [1, 2, 3, 4, 5, 6]);
   });
 });
 
@@ -581,7 +591,7 @@ test('postgres migrations: an instance already at 0002 drops the lifecycle email
     await sql`insert into alerts (account, type, message, email_sent_at) values ('alice', 'budget_cap_reached', 'm', now())`;
 
     assert.deepEqual(await migrate(sql), {
-      applied: ['0003_drop_lifecycle_email_columns', '0004_installation_accounts', '0005_drop_gateway_leftovers'],
+      applied: ['0003_drop_lifecycle_email_columns', '0004_installation_accounts', '0005_drop_gateway_leftovers', '0006_prompt_stamp'],
       fromLegacy: false,
     });
     const s = await shape(sql, schema);
@@ -655,10 +665,11 @@ test('postgres migrations: a database from the old schema.sql converges to the f
           '0003_drop_lifecycle_email_columns',
           '0004_installation_accounts',
           '0005_drop_gateway_leftovers',
+          '0006_prompt_stamp',
         ],
         fromLegacy: true,
       });
-      assert.deepEqual(await recorded(sql), [0, 1, 2, 3, 4, 5]);
+      assert.deepEqual(await recorded(sql), [0, 1, 2, 3, 4, 5, 6]);
       assert.deepEqual(await shape(sql, schema), fresh);
 
       // Kept columns keep their data.
@@ -728,7 +739,7 @@ test('postgres migrations: an instance at 0004 drops the gateway leftovers and k
               values (1, 2, 3, 'main', 'claude-sonnet-5', 100, 37, 600, 'budget_exceeded', 'budget_exceeded', 'budget_exceeded', now()) returning id`;
     await sql`insert into gateway_tokens (token_hash, run_id, budget_cents, expires_at) values ('\\x01', ${run!['id']}, 100, now())`;
 
-    assert.deepEqual(await migrate(sql), { applied: ['0005_drop_gateway_leftovers'], fromLegacy: false });
+    assert.deepEqual(await migrate(sql), { applied: ['0005_drop_gateway_leftovers', '0006_prompt_stamp'], fromLegacy: false });
     const s = await shape(sql, schema);
     assert.ok(!s.some((l) => l.startsWith('col gateway_tokens.')), 'the gateway token table is gone');
     assert.ok(!s.some((l) => l.startsWith('col runs.abort_reason ')), 'and so is the abort reason');
@@ -789,7 +800,7 @@ test('postgres migrations: per-login settings carry over to their installation a
     // An organisation install that only webhooks ever saw: no accounts row.
     await sql`insert into installations_map (installation_id, account_login) values (104, 'Acme')`;
 
-    assert.deepEqual((await migrate(sql)).applied, ['0004_installation_accounts', '0005_drop_gateway_leftovers']);
+    assert.deepEqual((await migrate(sql)).applied, ['0004_installation_accounts', '0005_drop_gateway_leftovers', '0006_prompt_stamp']);
 
     const logins = (await sql`select login from accounts order by login`).map((r) => r['login']);
     assert.deepEqual(logins, ['abdulmunimjemal', 'abdulmunimjundurahman', 'acme', 'octo-teammate']);
@@ -871,6 +882,62 @@ test('postgres migrations: per-login settings carry over to their installation a
  * same rotating refresh token, both refresh, and only one result may be kept.
  * The row lock makes the check and the write one step.
  */
+test('postgres migrations: an instance at 0005 gains the prompt columns, and its older rows read as unrecorded', opts, async () => {
+  const { migrate, runMigrations, loadMigrations, loadLegacyBaseline, pgMigrationClient } = await import('../src/db/migrate.ts');
+  const { PgRunStore, PgActivityStore } = await import('../src/adapters/postgres/stores.ts');
+  await inScratchSchema('stamp', async (sql) => {
+    // The release before this one, with a run and a review already recorded.
+    const upTo5 = loadMigrations().filter((m) => m.version <= 5);
+    await runMigrations(pgMigrationClient(sql), upTo5, loadLegacyBaseline());
+    const [old] = await sql`insert into runs (installation_id, repo_id, issue_number, base_branch, model, budget_cents, timeout_s, status)
+      values (5, 50, 1, 'main', 'claude-sonnet-5', 100, 600, 'pr_opened') returning id`;
+    await sql`insert into activity (account, repo, kind, ref, model, note) values ('acme', 'acme/app', 'review', '3', 'm', 'Reviewed PR #3')`;
+
+    assert.deepEqual((await migrate(sql)).applied, ['0006_prompt_stamp']);
+
+    const runs = new PgRunStore(sql);
+    const activity = new PgActivityStore(sql);
+    // Nothing is backfilled: an older row says it does not know.
+    assert.equal((await runs.getRun(String(old!['id'])))?.prompt, null);
+    assert.equal((await activity.list('acme'))[0]!.prompt, undefined);
+    assert.equal((await runs.getRun(String(old!['id'])))?.status, 'pr_opened', 'and keeps everything else');
+
+    // A new run and a new review keep the prompt that produced them.
+    const created = await runs.insertRunIfNoActive({
+      installationId: 5n,
+      repoId: 50n,
+      issueNumber: 2,
+      triggerEventId: '',
+      baseBranch: 'main',
+      model: 'claude-sonnet-5',
+      budgetCents: 100,
+      timeoutS: 600,
+      prompt: 'build@4',
+    });
+    assert.equal(created.kind, 'created');
+    const runId = created.kind === 'created' ? created.run.id : '';
+    assert.equal(created.kind === 'created' ? created.run.prompt : '', 'build@4');
+    await runs.transitionRun(runId, 'preparing');
+    assert.equal((await runs.getRun(runId))?.prompt, 'build@4', 'a transition does not lose it');
+
+    await activity.record({
+      account: 'acme',
+      repo: 'acme/app',
+      kind: 'review',
+      ref: '4',
+      costCents: 0,
+      model: 'm',
+      note: 'Reviewed PR #4',
+      prompt: 'review@3, review-synth@1',
+    });
+    const [newest] = await activity.list('acme');
+    assert.equal(newest!.prompt, 'review@3, review-synth@1');
+    assert.equal((await activity.get('acme', newest!.id))?.prompt, 'review@3, review-synth@1');
+
+    assert.deepEqual((await migrate(sql)).applied, [], 'a second boot is a no-op');
+  });
+});
+
 test('postgres tenant: two instances swapping one codex chain, exactly one wins', opts, async () => {
   const { migrate } = await import('../src/db/migrate.ts');
   const { TenantStore } = await import('../src/tenant/store.ts');

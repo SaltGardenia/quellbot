@@ -27,6 +27,7 @@ import { webhookTarget } from '../shared/preamble.ts';
 import { planAndBuildModel } from '../shared/repo-config.ts';
 import { acknowledgeRun, replyAlreadyRunning } from './ack.ts';
 import { runPlan } from './plan.ts';
+import { promptStamp } from '../../prompts/index.ts';
 
 const log = logger('build');
 
@@ -288,6 +289,7 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
               issueNumber,
               model: runModel || 'default',
               awaitingApproval: waitForApproval,
+              prompt: promptStamp('plan'),
             }),
           )
           .catch(() => {});
@@ -295,6 +297,7 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
           costUsd: planned.costUsd,
           model: runModel ?? '',
           note: waitForApproval ? `Planned #${issueNumber}; awaiting /build.` : `Planned #${issueNumber}.`,
+          prompt: promptStamp('plan'),
         });
         if (waitForApproval) {
           log.info(`${planKey}: plan posted, awaiting /build`);

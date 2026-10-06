@@ -12,6 +12,7 @@ import type { CredentialProvider, IssueContext, RunResult } from '../src/ports/i
 import type { WebhookPayload } from '../src/webhooks/payload.ts';
 import { FakeRepoGitHub, FakeRunner, StaticCredential } from './helpers.ts';
 import { featureWorld, INSTALLATION, overCapWorld, REPO, ScriptedRunners, settle } from './feature-world.ts';
+import { promptStamp } from '../src/prompts/index.ts';
 
 const ISSUE = { number: 7, title: 'fix: the parser throws on empty input', body: 'Steps: parse("")', user: { login: 'maintainer' } };
 
@@ -74,6 +75,7 @@ test('build: a slug trigger posts a plan, then runs the fix and opens a pull req
   assert.ok(plan, 'a plan comment was posted');
   assert.ok(plan.includes('Guard empty input'));
   assert.ok(plan.includes('Implementing this now'));
+  assert.ok(plan.includes(`prompt \`${promptStamp('plan')}\``), 'the plan footer names the plan prompt');
   // The fix ran on the resolved runner. The plan and the fix both cloned with
   // the read-only token for this one repository, never the control plane's
   // own installation token.
@@ -86,11 +88,17 @@ test('build: a slug trigger posts a plan, then runs the fix and opens a pull req
   const [run] = await w.store.listRuns(10);
   assert.equal(run!.status, 'pr_opened');
   assert.equal(github.progressViews.at(-1)!.status, 'pr_opened');
-  // The plan is recorded as activity at its reported cost.
+  // The run records the build prompt that drove it, and the pull request and
+  // the finished progress comment both name it.
+  assert.equal(run!.prompt, promptStamp('build'));
+  assert.ok(github.prs[0]!.body.includes(`- Prompt: \`${promptStamp('build')}\``));
+  assert.equal(github.progressViews.at(-1)!.prompt, promptStamp('build'));
+  // The plan is recorded as activity at its reported cost, with its prompt.
   const rows = await w.activity.list('acme');
   assert.equal(rows.length, 1);
   assert.equal(rows[0]!.note, 'Planned #7.');
   assert.equal(rows[0]!.costCents, 12);
+  assert.equal(rows[0]!.prompt, promptStamp('plan'));
 });
 
 test('build: a fix the provider stopped raises the alert for it, and one stopped by a limit says so', async () => {

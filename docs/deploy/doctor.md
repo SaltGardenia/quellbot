@@ -126,7 +126,7 @@ Environment
 
 Database
   PASS  Connection               connected (Postgres 16)
-  PASS  Migrations               up to date (0004_installation_accounts)
+  PASS  Migrations               up to date (0006_prompt_stamp)
 
 GitHub App
   PASS  Credentials              signed in as acme-quellbot (acme-quellbot, id 123456)

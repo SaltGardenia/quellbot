@@ -70,6 +70,7 @@ function activityDetail(a: Activity): RunDetail {
     prNumber: a.prNumber ?? null,
     kind: a.kind,
     ...(a.url ? { url: a.url } : {}),
+    ...(a.prompt ? { prompt: a.prompt } : {}),
     events: [],
     policyVerdict: null,
     report: null,
@@ -346,6 +347,7 @@ export function createDashboardData(deps: ConsoleDataDeps): DashboardData {
         report: r.report ?? null,
         baseBranch: r.baseBranch,
         branchName: r.branchName ?? null,
+        ...(r.prompt ? { prompt: r.prompt } : {}),
         infraUsd: flyRunCostUsd(runDurationSec(row), deps.flyRate),
         subsidized: accountSubsidized(login),
       };

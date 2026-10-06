@@ -6,7 +6,7 @@
  */
 import type { EngineCred, EngineRun } from '../../ports/index.ts';
 import { fence } from '../../prompts/fence.ts';
-import { renderPrompt } from '../../prompts/index.ts';
+import { promptStamp, renderPrompt } from '../../prompts/index.ts';
 import { askForJson } from '../shared/model-json.ts';
 import { prTextSections } from '../shared/pr-text.ts';
 
@@ -27,6 +27,8 @@ export interface ReviewResult {
   walkthrough?: Array<{ file: string; change: string }>;
   usage?: { inputTokens: number; outputTokens: number };
   costUsd?: number; // the CLI's own total_cost_usd (folds in cache pricing)
+  /** The prompts that wrote it, as `promptStamp` names them. Set by reviewDiff, never taken from the model. */
+  prompts?: string[];
 }
 
 /** Extra context that raises review quality (all optional; all untrusted data). */
@@ -159,7 +161,8 @@ export async function reviewDiff(
 
   if (pr.diff.length <= SINGLE_PASS_CHARS) {
     const withFiles = `${conv}${ci}${extraSections(extras, true)}${prText}`;
-    return reviewOnePass(cred, model, `${withFiles}Unified diff:\n${fence('diff', pr.diff)}`, run);
+    const one = await reviewOnePass(cred, model, `${withFiles}Unified diff:\n${fence('diff', pr.diff)}`, run);
+    return one ? { ...one, prompts: [promptStamp('review')] } : null;
   }
 
   // Large PR: pack whole files into batches, biggest first, capped at MAX_BATCHES.
@@ -177,7 +180,7 @@ export async function reviewDiff(
 
   const findings = results.flatMap((r) => r.findings).slice(0, MERGED_FINDINGS_CAP);
   const walkthrough = mergeWalkthrough(results.flatMap((r) => r.walkthrough ?? []));
-  const summary = await synthesizeSummary(
+  const { summary, synthesized } = await synthesizeSummary(
     cred,
     model,
     results.map((r) => r.summary),
@@ -195,6 +198,7 @@ export async function reviewDiff(
     ...(walkthrough.length ? { walkthrough } : {}),
     ...(totals.inputTokens || totals.outputTokens ? { usage: totals } : {}),
     ...(costUsd > 0 ? { costUsd } : {}),
+    prompts: synthesized ? [promptStamp('review'), promptStamp('review-synth')] : [promptStamp('review')],
   };
 }
 
@@ -285,26 +289,33 @@ export function packBatches(segments: string[], budget: number): string[] {
 
 const SYSTEM_SYNTH = renderPrompt('review-synth');
 
-/** Fold per-batch verdicts into one summary; falls back to a deterministic join if the model call fails. */
+/**
+ * Fold per-batch verdicts into one summary; falls back to a deterministic join
+ * if the model call fails. `synthesized` says whether the synthesis prompt
+ * wrote it, so the comment names that prompt only when it did.
+ */
 async function synthesizeSummary(
   cred: EngineCred,
   model: string,
   summaries: string[],
   omittedBatches: number,
   run: EngineRun,
-): Promise<string> {
+): Promise<{ summary: string; synthesized: boolean }> {
   const note =
     omittedBatches > 0
       ? ` Note: this PR was large, so ${omittedBatches} lower-impact file group${omittedBatches > 1 ? 's were' : ' was'} not reviewed in detail.`
       : '';
-  if (summaries.length === 1) return summaries[0]! + note;
+  if (summaries.length === 1) return { summary: summaries[0]! + note, synthesized: false };
   // The part summaries are an earlier model step's output, and a diff can steer
   // a model, so they are fenced as data too.
   const joined = summaries.map((s, i) => `Part ${i + 1}:\n${fence('part_summary', s)}`).join('\n\n');
   const res = await run(cred, model, SYSTEM_SYNTH, joined);
   const synth = res?.text?.trim();
-  if (synth) return synth + note;
-  return `Reviewed this large PR in ${summaries.length} parts.${note}\n\n${summaries.map((s, i) => `- Part ${i + 1}: ${s}`).join('\n')}`;
+  if (synth) return { summary: synth + note, synthesized: true };
+  return {
+    summary: `Reviewed this large PR in ${summaries.length} parts.${note}\n\n${summaries.map((s, i) => `- Part ${i + 1}: ${s}`).join('\n')}`,
+    synthesized: false,
+  };
 }
 
 export interface OpenThread {

@@ -73,6 +73,10 @@ The Claude lane passes the system prompt with `--append-system-prompt` and the u
 
 The build prompt is rendered on the control plane too, from `prompts/build.md`, with the issue and the plan fenced like any other untrusted text. The sandbox fetches it over the task callback, so the sandbox script holds no prompt text of its own, and the issue and the plan never travel in the sandbox's environment. Both lanes get the same working method (understand, reproduce, fix minimally, test, verify); only the last step differs, because the Claude image ships a `verifier` subagent and Codex reviews its own diff against the same checklist.
 
+## Which prompt wrote it
+
+Every prompt carries a version that goes up whenever its wording changes, and quellbot says which one it used. A comment's small-print footer names its prompts, such as ``prompt `review@3` `` (or ``prompt `review@3` + `resolve-threads@3` `` on a re-review that checked earlier threads). A build's pull request lists its prompt under **Cost & model**, and the console shows the prompt on every run's detail page. When a review or a build behaves differently from last week, that is where to look first.
+
 ## What fencing does not do
 
 Fencing makes injected text much less likely to steer the model, but a model can still be fooled, so quellbot never relies on it alone:

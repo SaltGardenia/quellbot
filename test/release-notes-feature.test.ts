@@ -8,6 +8,7 @@ import { createReleaseNotesFeature } from '../src/features/release-notes/index.t
 import type { WebhookPayload } from '../src/webhooks/payload.ts';
 import { FakeRepoGitHub } from './helpers.ts';
 import { featureWorld, INSTALLATION, overCapWorld, REPO, ScriptedRunners } from './feature-world.ts';
+import { promptStamp } from '../src/prompts/index.ts';
 
 const published: WebhookPayload = {
   action: 'published',
@@ -38,7 +39,10 @@ test('release notes: drafts notes on the tag from the commits since the last rel
   assert.equal(sha, 'v1.1.0');
   assert.ok(body.startsWith('### quellbot · release notes draft for v1.1.0\n\n## Fixes'));
   assert.ok(body.includes('Drafted from 2 commit(s) since v1.0.0'));
-  assert.equal((await w.activity.list('acme'))[0]!.note, 'Drafted release notes for v1.1.0');
+  assert.ok(body.includes(`prompt \`${promptStamp('release-notes')}\``), 'the footer names the prompt');
+  const [row] = await w.activity.list('acme');
+  assert.equal(row!.note, 'Drafted release notes for v1.1.0');
+  assert.equal(row!.prompt, promptStamp('release-notes'));
 });
 
 test('release notes: the first release has nothing to compare against, so nothing is drafted', async () => {

@@ -7,6 +7,8 @@
  * re-run does not silently re-plan something they already approved.
  */
 
+import { promptNote } from '../../prompts/index.ts';
+
 /** Hidden marker identifying a quellbot plan comment. Mirrors REVIEW_MARKER. */
 export const PLAN_MARKER = '<!-- quellbot-plan -->';
 
@@ -86,6 +88,8 @@ export function renderPlanComment(opts: {
   model: string;
   /** When true, nothing is built until a maintainer replies `/build`. */
   awaitingApproval: boolean;
+  /** The plan prompt's stamp, such as `plan@2`. */
+  prompt: string;
 }): string {
   const footer = opts.awaitingApproval
     ? `Reply **\`/build\`** to implement this plan. Nothing has been changed yet.`
@@ -98,7 +102,7 @@ export function renderPlanComment(opts: {
     '---',
     footer,
     '',
-    `<sub>quellbot · plan for #${opts.issueNumber} · model \`${opts.model}\`. Edit or delete this comment to make quellbot plan again.</sub>`,
+    `<sub>quellbot · plan for #${opts.issueNumber} · model \`${opts.model}\` · ${promptNote([opts.prompt])}. Edit or delete this comment to make quellbot plan again.</sub>`,
     BODY_MARK,
     PLAN_MARKER,
   ].join('\n');

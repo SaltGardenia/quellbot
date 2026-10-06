@@ -5,6 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createReplyFeature } from '../src/features/reply/index.ts';
+import { promptStamp } from '../src/prompts/index.ts';
 import type { WebhookPayload } from '../src/webhooks/payload.ts';
 import { FakeRepoGitHub } from './helpers.ts';
 import { featureWorld, INSTALLATION, overCapWorld, REPO, ScriptedRunners } from './feature-world.ts';
@@ -46,11 +47,15 @@ test('reply: a mention in the conversation gets an answer with the model named, 
 
   const [answer] = github.commentsOn(3);
   assert.ok(answer!.startsWith('Because lookups are by key.'));
-  assert.match(answer!, /quellbot · advisory · model `[^`]*`\.<\/sub>$/);
+  // The footer names the model and the prompt version that wrote the answer.
+  assert.ok(answer!.endsWith(`· prompt \`${promptStamp('reply')}\`.</sub>`), answer);
+  assert.match(answer!, /quellbot · advisory · model `[^`]*` · prompt `reply@\d+`\.<\/sub>$/);
   // The model saw the question and the thread so far.
   assert.ok(runners.prompts[0]!.user.includes('why a Map here?'));
   assert.ok(runners.prompts[0]!.user.includes('earlier note'));
-  assert.equal((await w.activity.list('acme'))[0]!.note, 'Replied on PR #3');
+  const [row] = await w.activity.list('acme');
+  assert.equal(row!.note, 'Replied on PR #3');
+  assert.equal(row!.prompt, promptStamp('reply'), 'the activity row records the prompt too');
 });
 
 test('reply: a mention on an inline comment is answered in that thread', async () => {
@@ -63,7 +68,10 @@ test('reply: a mention on an inline comment is answered in that thread', async (
   assert.deepEqual(github.comments, []);
   assert.equal(github.replies.length, 1);
   assert.equal(github.replies[0]!.inReplyTo, 77);
-  assert.equal(github.replies[0]!.body, 'Yes, the input is validated above.\n\n<sub>quellbot · advisory.</sub>');
+  assert.equal(
+    github.replies[0]!.body,
+    `Yes, the input is validated above.\n\n<sub>quellbot · advisory · prompt \`${promptStamp('reply')}\`.</sub>`,
+  );
   assert.ok(runners.prompts[0]!.user.includes('src/a.ts'));
   assert.equal((await w.activity.list('acme'))[0]!.note, 'Replied inline on PR #3');
 });

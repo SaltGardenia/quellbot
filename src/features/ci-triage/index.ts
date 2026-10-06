@@ -11,6 +11,7 @@ import type { FeatureDeps } from '../shared/deps.ts';
 import { collectDiff } from '../shared/diff.ts';
 import { resolveEngine } from '../shared/engine.ts';
 import { webhookTarget } from '../shared/preamble.ts';
+import { promptStamp } from '../../prompts/index.ts';
 
 const log = logger('ci');
 
@@ -113,6 +114,7 @@ export function createCiTriageFeature(deps: FeatureDeps): CiTriageFeature {
         model: ctx.model,
         note: `Triaged failed ${run.name ?? 'CI'}`,
         url: run.html_url,
+        prompt: promptStamp('ci-triage'),
       });
     } catch (err) {
       log.error('triage failed', { err });

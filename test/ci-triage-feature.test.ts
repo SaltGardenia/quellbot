@@ -8,6 +8,7 @@ import { createCiTriageFeature } from '../src/features/ci-triage/index.ts';
 import type { WebhookPayload } from '../src/webhooks/payload.ts';
 import { FakeRepoGitHub } from './helpers.ts';
 import { featureWorld, INSTALLATION, REPO, ScriptedRunners } from './feature-world.ts';
+import { promptStamp } from '../src/prompts/index.ts';
 
 const SHA = 'abc1234def5678abc1234def5678abc1234def56';
 const failedRun: WebhookPayload = {
@@ -40,6 +41,9 @@ test('ci triage: a failed run on an open PR is explained on the PR and recorded'
   assert.equal(row!.kind, 'ci_triage');
   assert.equal(row!.prNumber, 3);
   assert.equal(row!.url, 'https://github.com/acme/app/actions/runs/9');
+  // The footer and the record name the prompt version that wrote the triage.
+  assert.ok(comment!.includes(`prompt \`${promptStamp('ci-triage')}\``));
+  assert.equal(row!.prompt, promptStamp('ci-triage'));
 });
 
 test('ci triage: with no open PR the failure is a deploy failure, noted on the commit', async () => {

@@ -4,6 +4,7 @@
  * terminal state.
  */
 import type { RunStatus, SubPhase } from '../domain/types.ts';
+import { promptNote } from '../prompts/index.ts';
 
 export interface RunReport {
   outcome: 'fixed' | 'no_fix' | 'crashed';
@@ -33,6 +34,8 @@ export function renderPrBody(input: {
   model: string;
   baseSha: string;
   subscriptionCovered: boolean;
+  /** The run's prompt stamp, such as `build@3`. */
+  prompt?: string | null;
 }): string {
   const { issueNumber, report, costCents, model, baseSha, subscriptionCovered } = input;
   const cost = subscriptionCovered ? `≈${dollars(costCents)} (subscription-covered)` : dollars(costCents);
@@ -56,7 +59,9 @@ export function renderPrBody(input: {
     lines.push('', '_Not verified:_ ' + report.verification.notVerified.join('; '));
   }
   lines.push('');
-  lines.push(`## Cost & model`, `- Model: \`${model}\``, `- Cost: ${cost}`, `- Base: \`${baseSha.slice(0, 12)}\``, '');
+  lines.push(`## Cost & model`, `- Model: \`${model}\``);
+  if (input.prompt) lines.push(`- Prompt: \`${input.prompt}\``);
+  lines.push(`- Cost: ${cost}`, `- Base: \`${baseSha.slice(0, 12)}\``, '');
   lines.push('---', '_Opened automatically by [quellbot](https://quellbot.dev). Review before merging._');
   return lines.join('\n');
 }
@@ -89,8 +94,11 @@ export function renderProgressComment(input: {
   costCents?: number;
   prUrl?: string;
   failure?: { reason: string; detail: string };
+  prompt?: string | null;
 }): string {
   const { status, subPhase, costCents, prUrl, failure } = input;
+  // A finished run names the prompt that drove it, like every other comment.
+  const stamp = input.prompt ? `\n\n<sub>quellbot · ${promptNote([input.prompt])}</sub>` : '';
 
   if (status === 'pr_opened' && prUrl) {
     return [
@@ -100,7 +108,8 @@ export function renderProgressComment(input: {
       costCents !== undefined ? `\nCost: ${dollars(costCents)}` : '',
     ]
       .join('\n')
-      .trim();
+      .trim()
+      .concat(stamp);
   }
 
   const terminalLabel = TERMINAL_LABELS[status];
@@ -109,7 +118,7 @@ export function renderProgressComment(input: {
     const parts = [`### quellbot: ${terminalLabel}`, ''];
     if (failure) parts.push(failure.detail, '');
     if (costCents !== undefined) parts.push(`Cost: ${dollars(costCents)}`);
-    return parts.join('\n').trim();
+    return parts.join('\n').trim() + stamp;
   }
 
   // In-progress checklist.

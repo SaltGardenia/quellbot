@@ -74,6 +74,7 @@ function mapRun(r: any): RunRecord {
     report: r.report,
     errorCode: r.error_code,
     supersededBy: r.superseded_by,
+    prompt: r.prompt ?? null,
     createdAt: new Date(r.created_at),
     finishedAt: r.finished_at ? new Date(r.finished_at) : null,
   };
@@ -109,8 +110,8 @@ export class PgRunStore implements RunStore {
   async insertRunIfNoActive(run: NewRun): Promise<InsertRunResult> {
     try {
       const rows = await this.sql`
-        insert into runs (installation_id, repo_id, issue_number, trigger_event_id, base_branch, model, budget_cents, timeout_s)
-        values (${String(run.installationId)}, ${String(run.repoId)}, ${run.issueNumber}, ${run.triggerEventId}, ${run.baseBranch}, ${run.model}, ${run.budgetCents}, ${run.timeoutS})
+        insert into runs (installation_id, repo_id, issue_number, trigger_event_id, base_branch, model, budget_cents, timeout_s, prompt)
+        values (${String(run.installationId)}, ${String(run.repoId)}, ${run.issueNumber}, ${run.triggerEventId}, ${run.baseBranch}, ${run.model}, ${run.budgetCents}, ${run.timeoutS}, ${run.prompt ?? null})
         returning *`;
       return { kind: 'created', run: mapRun(rows[0]) };
     } catch (err) {
@@ -437,8 +438,8 @@ export class PgActivityStore implements ActivityStore {
     this.sql = sql;
   }
   async record(a: Omit<Activity, 'id' | 'createdAt'>): Promise<void> {
-    await this.sql`insert into activity (account, repo, kind, ref, pr_number, cost_cents, model, note, url)
-      values (${a.account.toLowerCase()}, ${a.repo}, ${a.kind}, ${a.ref}, ${a.prNumber ?? null}, ${a.costCents}, ${a.model}, ${a.note}, ${a.url ?? null})`;
+    await this.sql`insert into activity (account, repo, kind, ref, pr_number, cost_cents, model, note, url, prompt)
+      values (${a.account.toLowerCase()}, ${a.repo}, ${a.kind}, ${a.ref}, ${a.prNumber ?? null}, ${a.costCents}, ${a.model}, ${a.note}, ${a.url ?? null}, ${a.prompt ?? null})`;
   }
   async list(account: string, limit = 100): Promise<Activity[]> {
     const rows = await this.sql`select * from activity where account = ${account.toLowerCase()} order by created_at desc limit ${limit}`;
@@ -613,6 +614,7 @@ function rowToActivity(r: Record<string, unknown>): Activity {
     model: r['model'] as string,
     note: r['note'] as string,
     ...(r['url'] ? { url: r['url'] as string } : {}),
+    ...(r['prompt'] ? { prompt: r['prompt'] as string } : {}),
     createdAt: new Date(r['created_at'] as string),
   };
 }

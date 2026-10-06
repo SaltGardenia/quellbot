@@ -122,6 +122,7 @@ export async function executeRun(input: ExecuteInput, deps: RunDeps): Promise<Ru
     await progress(deps, run, {
       status: terminal.status,
       costCents: terminal.costCents,
+      ...(terminal.prompt ? { prompt: terminal.prompt } : {}),
       ...(prUrl ? { prUrl } : {}),
       ...(failure ? { failure } : {}),
     });
@@ -253,6 +254,7 @@ export async function executeRun(input: ExecuteInput, deps: RunDeps): Promise<Ru
         model: run.model,
         baseSha,
         subscriptionCovered: credential.costModel() === 'subscription',
+        prompt: run.prompt,
       }),
     });
 

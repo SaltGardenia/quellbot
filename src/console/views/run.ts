@@ -36,6 +36,7 @@ function viewActivityDetail(r: RunDetail): string {
       <div class="cardhead"><span class="cardtitle">Cost</span></div>
       <div class="bignum">${money(r.costCents)}<span class="dim sm" style="font-size:13px;font-weight:400"> this one</span></div>
       ${fact('Model', escapeHtml(r.model))}
+      ${fact('Prompt', escapeHtml(r.prompt || 'not recorded'))}
       ${fact('Repository', escapeHtml(r.repo))}
       ${fact('When', escapeHtml(new Date(r.createdAt).toISOString().replace('T', ' ').slice(0, 19) + ' UTC'))}
     </div>
@@ -119,6 +120,7 @@ export function viewRunDetail(r: RunDetail): string {
         <div class="row-c gap8" style="align-items:baseline;margin-bottom:12px"><span class="statnum">${money(r.costCents)}</span><span class="dim" style="font-size:13px">${r.subsidized ? 'subscription' : 'this run'}</span></div>
         <div class="kv"><span>Model</span><span>${escapeHtml(r.model.replace('claude-', ''))}</span></div>
         <div class="kv"><span>Lane</span><span>${escapeHtml(laneOfModel(r.model))}</span></div>
+        <div class="kv"><span>Prompt</span><span>${escapeHtml(r.prompt || 'not recorded')}</span></div>
         <div class="kv"><span>Branch</span><span>${escapeHtml(r.branchName || '-')}</span></div>
         <div class="kv"><span>Base</span><span>${escapeHtml(r.baseBranch || '-')}</span></div>
         ${r.infraUsd ? `<div class="kv"><span>Fly infra</span><span>${usd(r.infraUsd)} <span class="faint">est</span></span></div>` : ''}

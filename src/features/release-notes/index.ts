@@ -5,7 +5,7 @@
  * `releaseNotes.enabled: false` on its default branch, and the monthly cap
  * holds it like any other model call.
  */
-import { renderPrompt } from '../../prompts/index.ts';
+import { promptNote, promptStamp, renderPrompt } from '../../prompts/index.ts';
 import { logger } from '../../shared/log.ts';
 import { releaseNotesUserPrompt } from './prompt.ts';
 import type { WebhookPayload } from '../../webhooks/payload.ts';
@@ -71,7 +71,7 @@ export function createReleaseNotesFeature(deps: FeatureDeps): ReleaseNotesFeatur
       const body = renderComment({
         heading: `quellbot · release notes draft for ${tag}`,
         body: res.text.trim(),
-        footer: `<sub>Drafted from ${commits.length} commit(s) since ${prev} · advisory only, paste into the release if useful.${rel.html_url ? ` <a href="${rel.html_url}">View the release</a>.` : ''}</sub>`,
+        footer: `<sub>Drafted from ${commits.length} commit(s) since ${prev} · ${promptNote([promptStamp('release-notes')])} · advisory only, paste into the release if useful.${rel.html_url ? ` <a href="${rel.html_url}">View the release</a>.` : ''}</sub>`,
       });
       if (tagSha) await github.createCommitComment(tag, body);
       log.info(`${repoFullName} ${tag}: notes drafted (${commits.length} commits since ${prev})`);
@@ -81,6 +81,7 @@ export function createReleaseNotesFeature(deps: FeatureDeps): ReleaseNotesFeatur
         model: ctx.model,
         note: `Drafted release notes for ${tag}`,
         url: rel.html_url,
+        prompt: promptStamp('release-notes'),
       });
     } catch (err) {
       log.error('drafting failed', { err });

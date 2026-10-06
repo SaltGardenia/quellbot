@@ -5,12 +5,19 @@
  * between features.
  */
 
+import { promptNote } from '../../prompts/index.ts';
+
 /** The words that mark a comment as quellbot's advisory output. */
 export const ADVISORY_MARK = 'quellbot · advisory';
 
-/** The small-print footer: advisory, and which model wrote it when that is worth saying. */
-export function advisoryFooter(model?: string): string {
-  return model ? `<sub>${ADVISORY_MARK} · model \`${model}\`.</sub>` : `<sub>${ADVISORY_MARK}.</sub>`;
+/**
+ * The small-print footer: advisory, which model wrote it when that is worth
+ * saying, and which prompt versions (`promptStamp`) produced it, so a change
+ * in what quellbot says can be traced to the prompt wording behind it.
+ */
+export function advisoryFooter(model?: string, prompts: readonly string[] = []): string {
+  const parts = [ADVISORY_MARK, model ? `model \`${model}\`` : '', promptNote(prompts)].filter(Boolean);
+  return `<sub>${parts.join(' · ')}.</sub>`;
 }
 
 export interface CommentParts {

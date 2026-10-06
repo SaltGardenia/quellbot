@@ -68,6 +68,8 @@ export interface RunRecord {
   report: unknown | null;
   errorCode: string | null;
   supersededBy: string | null;
+  /** The prompt that drove the run, as `promptStamp` writes it (`build@3`); null on a run from before it was recorded. */
+  prompt: string | null;
   createdAt: Date;
   finishedAt: Date | null;
 }
@@ -81,6 +83,8 @@ export interface NewRun {
   model: string;
   budgetCents: number;
   timeoutS: number;
+  /** The prompt the run will be driven by, such as `build@3`. */
+  prompt?: string;
 }
 
 export type InsertRunResult = { kind: 'created'; run: RunRecord } | { kind: 'coalesced'; activeRunId: string };
@@ -238,6 +242,8 @@ export interface Activity {
   model: string;
   note: string; // short human summary for the activity feed
   url?: string; // GitHub link (PR/commit) for the row
+  /** The prompts that produced it, such as `review@3` or `review@3, review-synth@1`. Absent on older rows. */
+  prompt?: string;
   createdAt: Date;
 }
 
@@ -443,6 +449,8 @@ export interface ProgressView {
   costCents?: number;
   prUrl?: string;
   failure?: { reason: string; detail: string };
+  /** The run's prompt stamp, named in the footer once the run has finished. */
+  prompt?: string | null;
 }
 
 /** Everything quellbot does against GitHub. */

@@ -86,6 +86,8 @@ export interface SeedRun {
   /** How far to move the clock first. 0 seeds a row sharing the previous row's
    *  instant, which is what exercises the id half of the keyset. */
   advanceMs?: number;
+  /** The prompt stamp the run records, as the trigger writes it. */
+  prompt?: string;
 }
 
 /**
@@ -104,6 +106,7 @@ export async function seedRun(w: World, o: SeedRun): Promise<string> {
     model: o.model ?? 'claude-sonnet-5',
     budgetCents: 100,
     timeoutS: 600,
+    ...(o.prompt ? { prompt: o.prompt } : {}),
   });
   assert.equal(res.kind, 'created');
   const id = res.kind === 'created' ? res.run.id : '';

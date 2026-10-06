@@ -206,3 +206,11 @@ export function promptStamp(name: PromptName): string {
   const { version } = promptMeta(name);
   return `${name}@${version}`;
 }
+
+/**
+ * Stamps as a comment footer names them, such as "prompt `review@3`". A
+ * comment several prompts wrote names each of them; none gives ''.
+ */
+export function promptNote(stamps: readonly string[]): string {
+  return stamps.length ? `prompt ${stamps.map((s) => `\`${s}\``).join(' + ')}` : '';
+}

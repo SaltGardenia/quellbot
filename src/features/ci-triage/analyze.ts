@@ -7,7 +7,7 @@
  */
 import type { EngineCred, EngineRun } from '../../ports/index.ts';
 import { fence } from '../../prompts/fence.ts';
-import { renderPrompt } from '../../prompts/index.ts';
+import { promptNote, promptStamp, renderPrompt } from '../../prompts/index.ts';
 
 const SYSTEM_CI = renderPrompt('ci-triage');
 
@@ -69,6 +69,6 @@ export function renderCiComment(analysis: string, model: string, runUrl: string,
     analysis,
     note,
     ``,
-    `<sub>Automated triage of a failed workflow · model \`${model}\` · advisory only.${link}</sub>`,
+    `<sub>Automated triage of a failed workflow · model \`${model}\` · ${promptNote([promptStamp('ci-triage')])} · advisory only.${link}</sub>`,
   ].join('\n');
 }

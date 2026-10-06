@@ -15,6 +15,7 @@ import type { FeatureDeps } from '../shared/deps.ts';
 import { resolveEngine } from '../shared/engine.ts';
 import { webhookTarget } from '../shared/preamble.ts';
 import { defaultBranchConfig, fileOverConsole } from '../shared/repo-config.ts';
+import { promptStamp } from '../../prompts/index.ts';
 
 const log = logger('labels');
 
@@ -66,6 +67,7 @@ export function createIssueLabelsFeature(deps: FeatureDeps): IssueLabelsFeature 
         costUsd: answer?.costUsd,
         model: ctx.model,
         note: `Triaged #${issueNumber}: ${labels.join(', ')}.`,
+        prompt: promptStamp('issue-labels'),
       });
     } catch (e) {
       log.warn(`${repoFullName}#${issueNumber}: ${(e as Error).message.slice(0, 120)}`);

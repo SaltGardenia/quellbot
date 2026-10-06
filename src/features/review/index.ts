@@ -31,6 +31,7 @@ import {
   verdictEvent,
   verdictFor,
 } from './render.ts';
+import { promptStamp } from '../../prompts/index.ts';
 
 const log = logger('review');
 
@@ -257,6 +258,11 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
         return;
       }
 
+      // Every comment this review posts names the prompts that wrote it.
+      const prompts = result.prompts ?? [];
+      // A re-review's thread check decides what counts as fixed, so the update names it too.
+      const updatePrompts = reReview && priorThreads.length ? [...prompts, promptStamp('resolve-threads')] : prompts;
+
       // On a re-review, first resolve the prior threads these commits addressed.
       // Doing this before the verdict lets the review Approve once everything is
       // handled and nothing new was introduced. Only ever resolve a thread we
@@ -291,7 +297,7 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
           path: f.file,
           line: multiLine ? f.endLine! : f.line!,
           side: 'RIGHT' as const,
-          body: inlineBody(f),
+          body: inlineBody(f, prompts),
           ...(multiLine ? { start_line: f.line!, start_side: 'RIGHT' as const } : {}),
         };
       });
@@ -306,7 +312,7 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
       // adds no value beyond the summary comment, so we skip that case.
       if (placed.length || event !== 'COMMENT') {
         try {
-          await github.createReviewWithComments(prNumber, renderReviewStub(verdict, ctx.model), placed, event);
+          await github.createReviewWithComments(prNumber, renderReviewStub(verdict, ctx.model, prompts), placed, event);
         } catch (e) {
           log.warn('inline/verdict post failed, folding into summary', { err: e });
           unplaced = [...placement.inline, ...placement.summary];
@@ -336,7 +342,17 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
       if (reReview && verbosity !== 'quiet') {
         const newFindings = result.findings.filter((f) => f.severity !== 'praise' && !priorKeys.has(`${f.file}:${f.line ?? ''}`));
         await github
-          .postIssueComment(prNumber, renderReReviewDelta({ fixed, remaining, newFindings, placedCount: placed.length, model: ctx.model }))
+          .postIssueComment(
+            prNumber,
+            renderReReviewDelta({
+              fixed,
+              remaining,
+              newFindings,
+              placedCount: placed.length,
+              model: ctx.model,
+              prompts: updatePrompts,
+            }),
+          )
           .catch((e) => {
             log.warn('re-review delta failed', { err: e });
           });
@@ -348,6 +364,7 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
         model: ctx.model,
         note: `Reviewed PR #${prNumber}`,
         url: `https://github.com/${repoFullName}/pull/${prNumber}`,
+        prompt: updatePrompts.join(', '),
       });
     } catch (err) {
       log.error('review failed', { err });

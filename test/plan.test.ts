@@ -15,7 +15,7 @@ const BOT = 'quellbot';
 const own = (c: { user?: { login?: string } | undefined }) => isQuellbotComment(c as never, BOT);
 
 function planComment(id: number, plan: string, login = 'quellbot[bot]') {
-  return { id, body: renderPlanComment({ plan, issueNumber: 7, model: 'm', awaitingApproval: false }), user: { login } };
+  return { id, body: renderPlanComment({ plan, issueNumber: 7, model: 'm', awaitingApproval: false, prompt: 'plan@1' }), user: { login } };
 }
 
 test('plan: a posted plan is found again and reads back as the plan text', () => {
@@ -52,17 +52,23 @@ test('plan: an emptied-out plan reads as absent, so /build re-plans instead of b
 });
 
 test('plan: the comment tells the reader whether anything is about to happen', () => {
-  const waiting = renderPlanComment({ plan: 'p', issueNumber: 4, model: 'm', awaitingApproval: true });
+  const waiting = renderPlanComment({ plan: 'p', issueNumber: 4, model: 'm', awaitingApproval: true, prompt: 'plan@1' });
   assert.match(waiting, /\/build/);
   assert.match(waiting, /Nothing has been changed yet/);
   assert.ok(!/\/fix/.test(waiting), 'the retired /fix spelling is never suggested');
 
-  const proceeding = renderPlanComment({ plan: 'p', issueNumber: 4, model: 'm', awaitingApproval: false });
+  const proceeding = renderPlanComment({ plan: 'p', issueNumber: 4, model: 'm', awaitingApproval: false, prompt: 'plan@1' });
   assert.match(proceeding, /Implementing this now/);
 });
 
 test('plan: chrome stripping leaves a plan that happens to contain headings intact', () => {
-  const body = renderPlanComment({ plan: '### Approach\n\nRewrite the loop.', issueNumber: 1, model: 'm', awaitingApproval: false });
+  const body = renderPlanComment({
+    plan: '### Approach\n\nRewrite the loop.',
+    issueNumber: 1,
+    model: 'm',
+    awaitingApproval: false,
+    prompt: 'plan@1',
+  });
   const text = stripPlanChrome(body);
   assert.match(text, /### Approach/, "the plan's own headings survive");
   assert.match(text, /Rewrite the loop\./);

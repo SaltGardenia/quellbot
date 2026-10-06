@@ -118,8 +118,18 @@ literal.
 
 Each prompt's name and version are exported (`promptMeta`, `promptStamp` in
 `src/prompts/index.ts`), so a run or a comment can say which wording produced
-it, for example `review@2`. Stamping that into run records and comment footers
-is a follow-up.
+it, for example `review@2`:
+
+- every comment a prompt wrote names it in its footer, as ``prompt `review@2` ``
+  (a review that also needed `review-synth` or `resolve-threads` names those
+  too);
+- a build run records `build@N` in its run record, its pull request body and
+  its finished progress comment, and every review, reply, triage, plan, label
+  or release notes action records its stamps in the activity ledger;
+- the console's run page shows the stamp for each run.
+
+So when quellbot starts behaving differently, the footer of the comment says
+which prompt version to look at.
 
 ## Changing a prompt
 

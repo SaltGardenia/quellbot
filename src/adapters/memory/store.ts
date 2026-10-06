@@ -123,6 +123,7 @@ export class MemoryRunStore implements RunStore {
       report: null,
       errorCode: null,
       supersededBy: null,
+      prompt: run.prompt ?? null,
       createdAt: this.clock.now(),
       finishedAt: null,
     };

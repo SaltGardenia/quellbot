@@ -95,7 +95,7 @@ A banner at the top lists any setup step still missing: installing the App, conn
 
 Every piece of work quellbot did, newest first, grouped by day. Filter chips narrow it to **Active**, **Fixes**, **Reviews**, **CI triage**, **Replies** or **Blocked**, and a picker narrows it to one repository. The search box finds runs by repository or title.
 
-Open a build run to see its detail page: its status and how long it took, the issue it came from, the pull request it produced (and whether that was merged or closed), the files it changed, the **policy gate** result (for a blocked run, each rule that fired and the file it fired on), its cost, and an event log of each state change. The agent's own output stays in the runner; what reaches you is what it wrote in the pull request. A review, triage or reply gets a simpler page with its result, model and cost.
+Open a build run to see its detail page: its status and how long it took, the issue it came from, the pull request it produced (and whether that was merged or closed), the files it changed, the **policy gate** result (for a blocked run, each rule that fired and the file it fired on), its cost, the prompt version that drove it (such as `build@4`; older runs say "not recorded"), and an event log of each state change. The agent's own output stays in the runner; what reaches you is what it wrote in the pull request. A review, triage or reply gets a simpler page with its result, model, prompt version and cost.
 
 ### Repositories
 

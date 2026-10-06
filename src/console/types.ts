@@ -46,6 +46,8 @@ export interface RunDetail extends RunRow {
   branchName: string | null;
   infraUsd?: number; // estimated Fly infra cost for this run
   subsidized?: boolean; // model cost was covered by a flat subscription
+  /** The prompts that produced it, such as `build@3`; absent on a row from before they were recorded. */
+  prompt?: string;
 }
 
 /**

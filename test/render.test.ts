@@ -62,6 +62,29 @@ test('progress: pr_opened links the PR', () => {
   assert.ok(out.includes('$0.07'));
 });
 
+test('progress: every finished run names the prompt that drove it; a run still going does not', () => {
+  for (const status of TERMINAL_STATUSES) {
+    const out = renderProgressComment({ status, prompt: 'build@4', ...(status === 'pr_opened' ? { prUrl: 'https://example/pr/1' } : {}) });
+    assert.ok(out.endsWith('<sub>quellbot · prompt `build@4`</sub>'), `${status}: ${out}`);
+  }
+  assert.ok(!renderProgressComment({ status: 'running', prompt: 'build@4' }).includes('build@4'));
+  // A run from before prompts were recorded has nothing to name.
+  assert.ok(!renderProgressComment({ status: 'no_fix', prompt: null }).includes('prompt'));
+});
+
+test('PR body: names the build prompt next to the model', () => {
+  const body = renderPrBody({
+    issueNumber: 7,
+    report: REPORT,
+    costCents: 12,
+    model: 'claude-sonnet-5',
+    baseSha: 'abcdef1234567890',
+    subscriptionCovered: false,
+    prompt: 'build@4',
+  });
+  assert.ok(body.includes('- Model: `claude-sonnet-5`\n- Prompt: `build@4`\n- Cost: $0.12'), body);
+});
+
 test('progress: in-progress shows the checklist with current phase bolded', () => {
   const out = renderProgressComment({ status: 'running', subPhase: 'fixing' });
   assert.ok(out.includes('working on this'));
