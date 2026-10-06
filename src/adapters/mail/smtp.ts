@@ -13,9 +13,12 @@
  *   - With a user and password set, a server that offers no TLS is refused
  *     before any credential is sent. Without credentials (a local relay on
  *     port 25) plain text is allowed.
+ *   - The certificate chain and the host name are always checked. Both checks
+ *     are set after the caller's own TLS options, so no option can turn either
+ *     one off.
  */
 import { connect as netConnect, isIP, type Socket } from 'node:net';
-import { connect as tlsConnect, type ConnectionOptions } from 'node:tls';
+import { checkServerIdentity, connect as tlsConnect, type ConnectionOptions, type PeerCertificate } from 'node:tls';
 import { randomUUID } from 'node:crypto';
 
 export interface SmtpConfig {
@@ -25,7 +28,11 @@ export interface SmtpConfig {
   secure?: boolean | undefined;
   user?: string | undefined;
   password?: string | undefined;
-  /** Extra TLS options, e.g. a private CA. Certificates are always verified: `rejectUnauthorized` here is ignored. */
+  /**
+   * Extra TLS options, e.g. a private CA. Certificates are always verified:
+   * `rejectUnauthorized` and `checkServerIdentity` here are ignored, so the
+   * chain and the host name are checked whatever this carries.
+   */
   tls?: ConnectionOptions | undefined;
   /** Whole-conversation deadline. Default 15 seconds. */
   timeoutMs?: number | undefined;
@@ -118,7 +125,7 @@ class Connection {
     // error on the raw socket from becoming an uncaught exception.
     raw.on('error', () => {});
     const secure = await new Promise<Socket>((resolve, reject) => {
-      const s = tlsConnect({ ...extra, socket: raw, ...(isIP(host) ? {} : { servername: host }), rejectUnauthorized: true });
+      const s = tlsConnect({ ...extra, socket: raw, ...(isIP(host) ? {} : { servername: host }), ...verified(host) });
       s.once('secureConnect', () => {
         s.removeListener('error', reject);
         resolve(s);
@@ -128,6 +135,16 @@ class Connection {
     });
     this.attach(secure);
   }
+}
+
+/**
+ * The two certificate checks, pinned. Spread these AFTER any caller options:
+ * a `checkServerIdentity` that returns nothing would accept a certificate for
+ * any host, which is as good as no check at all. The name checked is always
+ * the configured host, whatever `servername` the options carry.
+ */
+function verified(host: string): Pick<ConnectionOptions, 'rejectUnauthorized' | 'checkServerIdentity'> {
+  return { rejectUnauthorized: true, checkServerIdentity: (_name: string, cert: PeerCertificate) => checkServerIdentity(host, cert) };
 }
 
 async function expect(conn: Connection, codes: readonly number[], step: string): Promise<Reply> {
@@ -220,7 +237,7 @@ export async function sendSmtp(cfg: SmtpConfig, msg: SmtpMessage): Promise<void>
         host: cfg.host,
         port: cfg.port,
         ...(isIP(cfg.host) ? {} : { servername: cfg.host }),
-        rejectUnauthorized: true,
+        ...verified(cfg.host),
       })
     : netConnect({ host: cfg.host, port: cfg.port });
   const conn = new Connection(socket);

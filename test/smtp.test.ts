@@ -22,7 +22,7 @@ import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { sendSmtp, buildMessage, envelopeAddress, type SmtpMessage } from '../src/adapters/mail/smtp.ts';
 
-function makeCert(): { key: string; cert: string } | null {
+function makeCert(subject = '/CN=localhost', names = 'IP:127.0.0.1,DNS:localhost'): { key: string; cert: string } | null {
   const dir = mkdtempSync(join(tmpdir(), 'qb-smtp-'));
   try {
     execFileSync(
@@ -40,9 +40,9 @@ function makeCert(): { key: string; cert: string } | null {
         '-days',
         '1',
         '-subj',
-        '/CN=localhost',
+        subject,
         '-addext',
-        'subjectAltName=IP:127.0.0.1,DNS:localhost',
+        `subjectAltName=${names}`,
       ],
       { stdio: 'ignore' },
     );
@@ -56,6 +56,8 @@ function makeCert(): { key: string; cert: string } | null {
   }
 }
 const CERT = makeCert();
+/** A certificate for some other host: trusted when its own CA is passed, but never valid for 127.0.0.1. */
+const OTHER_HOST = makeCert('/CN=mail.example.org', 'DNS:mail.example.org');
 const needsTls = { skip: CERT ? false : 'the openssl command is not available to make a test certificate' };
 
 interface FakeOptions {
@@ -67,6 +69,8 @@ interface FakeOptions {
   rejectRcpt?: boolean;
   /** Accept the connection and never say anything. */
   silent?: boolean;
+  /** The certificate to serve; the localhost one by default. */
+  cert?: { key: string; cert: string };
 }
 
 interface Session {
@@ -131,7 +135,7 @@ async function fakeSmtp(o: FakeOptions): Promise<{ port: number; session: Sessio
         } else if (verb === 'STARTTLS') {
           say('220 go ahead');
           sock.removeListener('data', onData);
-          const upgraded = new TLSSocket(sock, { isServer: true, secureContext: createSecureContext(CERT!) });
+          const upgraded = new TLSSocket(sock, { isServer: true, secureContext: createSecureContext(o.cert ?? CERT!) });
           upgraded.on('error', () => {});
           handle(upgraded, true);
           return;
@@ -169,7 +173,7 @@ async function fakeSmtp(o: FakeOptions): Promise<{ port: number; session: Sessio
     handle(sock, Boolean(o.implicit));
     sock.write('220 fake.example ESMTP\r\n');
   };
-  const server: Server = o.implicit ? tlsServer({ key: CERT!.key, cert: CERT!.cert }, onConnect) : netServer(onConnect);
+  const server: Server = o.implicit ? tlsServer(o.cert ?? CERT!, onConnect) : netServer(onConnect);
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   return {
     port: (server.address() as AddressInfo).port,
@@ -290,6 +294,20 @@ test('smtp: passing rejectUnauthorized: false cannot turn certificate checks off
           MSG,
         ),
       );
+      assert.equal(srv.session.auth, null, `no credential reached the server (${implicit ? 'implicit TLS' : 'STARTTLS'})`);
+    } finally {
+      await srv.close();
+    }
+  }
+});
+
+test('smtp: passing checkServerIdentity cannot accept a certificate for another host', needsTls, async () => {
+  for (const implicit of [false, true]) {
+    const srv = await fakeSmtp({ starttls: !implicit, implicit, auth: 'PLAIN', cert: OTHER_HOST! });
+    try {
+      // The chain is trusted (its own CA is passed), so only the host name check stands between the password and this server.
+      const tls = { ca: OTHER_HOST!.cert, checkServerIdentity: () => undefined, servername: 'mail.example.org' };
+      await assert.rejects(sendSmtp({ host: '127.0.0.1', port: srv.port, secure: implicit, user: 'bot', password: 'pw', tls }, MSG));
       assert.equal(srv.session.auth, null, `no credential reached the server (${implicit ? 'implicit TLS' : 'STARTTLS'})`);
     } finally {
       await srv.close();

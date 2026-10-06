@@ -45,7 +45,7 @@ pull request or a comment that a person decides on. It never merges.
 | | |
 | --- | --- |
 | **[Plan and build](docs/use/plan-and-build.md)** | A new issue titled `quell: ...` (or `/build` on any issue) gets a plan, then a pull request from a `quellbot/` branch. |
-| **[PR review](docs/use/pr-review.md)** | Every pull request gets inline findings with committable suggestions, one summary kept up to date, and an Approve or Request changes verdict. |
+| **[PR review](docs/use/pr-review.md)** | Every pull request gets inline findings with committable suggestions, one summary kept up to date, and by default an Approve or Request changes verdict. |
 | **[Replies](docs/use/replies.md)** | Mention your App on a pull request (for example `@acme-quellbot`) and it answers in the thread, grounded in the diff. |
 | **[CI triage](docs/use/ci-triage.md)** | A failed GitHub Actions run gets a comment with what failed, the likely cause and one concrete thing to try. |
 | **[Release notes](docs/use/release-notes.md)** | Publishing a release gets a drafted changelog, grouped and credited, as a comment you copy from. |

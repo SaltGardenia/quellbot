@@ -12,14 +12,14 @@ This page covers when to choose a key over a ChatGPT subscription, creating one,
 | What limits you | Your API rate limits and the spend limit you set with OpenAI | The plan's Codex usage limits, shared with your own use |
 | quellbot's monthly cap | Applied: work is held once the account reaches it | Not applied |
 | Cost per run in the console | Yes | No |
-| Can be rejected and need reconnecting | No, works until you delete it | Yes, if its refresh chain is spent or revoked |
+| Can be rejected and need reconnecting | Only when it expires or is deleted | Yes, if its refresh chain is spent or revoked |
 | Model picker | Built-in list plus your organisation's live list | Built-in list only |
 | Best for | Daily use, automation kept apart from personal plans, visible spend | A team already paying for ChatGPT, moderate use |
 
 ## Create a key
 
 1. Sign in to the [OpenAI platform](https://platform.openai.com/) with the organisation that should pay.
-2. Optional but recommended: create a **project** just for quellbot, and set a monthly **budget** or usage limit on it. That is the hard ceiling; quellbot's own monthly cap is a softer one on top.
+2. Optional but recommended: create a **project** just for quellbot, and set a monthly **budget** on it. Check what the budget does when it is reached: a budget that only sends an alert lets requests continue, so it is not a ceiling. Only a limit that stops requests is a hard ceiling. quellbot's own monthly cap is a soft one on top.
 3. Under **API keys**, create a secret key in that project. Name it after your quellbot server, for example `quellbot-prod`.
 4. Copy the key. It starts with `sk-` (project keys start with `sk-proj-`) and is shown only once.
 
@@ -83,10 +83,10 @@ There is no server-wide fallback for the Codex lane. Each account connects its o
 | `200` | API key accepted by OpenAI. | Yes |
 | `401` | OpenAI rejected this API key (401). | No |
 | `429` | Key authenticated, but OpenAI is rate-limiting (429). | Yes |
-| Anything else, such as `403` | Key authenticated (OpenAI returned ...). | Yes: OpenAI recognised the key |
+| Anything else, such as `403` or a `5xx` | Key authenticated (OpenAI returned ...). | Yes |
 | No answer | Could not reach OpenAI: ... | No |
 
-A `401` is the only answer that means the key is wrong. A `429` means the key is real but the organisation is rate limited or out of quota right now. A `403` usually means a restricted key without permission to list models. In both cases the key is stored, and the detail tells you what to fix before the first run.
+A `401` is the only answer that refuses the key. A `429` means the key is real but the organisation is rate limited or out of quota right now. A `403` usually means a restricted key without permission to list models. A `5xx` means OpenAI itself failed, and says nothing either way about the key. In every one of these cases the key is stored, and the detail tells you what to fix before the first run. If the detail names a `5xx`, press **Test connection** once OpenAI has recovered: the key has not been proven yet.
 
 **Stores it encrypted.** The key is encrypted with AES-256-GCM under a key derived from your server's `SECRET_KEY` (`src/shared/crypto.ts`). The console shows only `openai_api_key` and its last four characters.
 
@@ -94,9 +94,9 @@ A `401` is the only answer that means the key is wrong. A `429` means the key is
 
 **Lists your models.** With a key, the Codex model picker adds every chat model your organisation can use, fetched live from OpenAI, to the built-in list. See [Models and effort](/connect/models).
 
-**Meters it.** Every run's cost is recorded and shown under **Usage & budget**, and counts toward the account's monthly cap. Once the cap is reached, new work of every kind is held. See [Budgets and alerts](/use/budgets).
+**Meters it.** Every run's cost is recorded and shown under **Usage & budget**, and counts toward the account's monthly cap. Once the cap is reached, new work of every kind that runs on a metered credential, this key included, is held. Work on a lane that uses a subscription is not held by the cap, so an account with this key and a Claude subscription keeps working on the Claude lane. See [Budgets and alerts](/use/budgets).
 
-A key does not rotate, so none of the ChatGPT refresh machinery applies to it.
+A key does not rotate, so none of the ChatGPT refresh machinery applies to it. It can still expire: OpenAI lets a key carry an expiry date, and an organisation can enforce a maximum key lifetime. Once it expires, OpenAI answers `401` and Codex runs fail until you connect a new key, so note the date when you create it.
 
 ### What it never does
 

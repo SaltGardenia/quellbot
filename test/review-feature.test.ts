@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createReviewFeature } from '../src/features/review/index.ts';
 import { REVIEW_MARKER } from '../src/features/review/render.ts';
+import { configureModelDefaults, modelDefaultsFrom } from '../src/lanes/model-catalog.ts';
 import type { WebhookPayload } from '../src/webhooks/payload.ts';
 import { RestGitHubClient } from '../src/adapters/github/rest-client.ts';
 import { FakeRepoGitHub, withFetch } from './helpers.ts';
@@ -210,6 +211,20 @@ test('review: /review from someone without write access is ignored; from a maint
   await feature.review(prPayload({ action: 'created' }), true, 'maintainer');
   assert.ok(runners.prompts.length > 0);
   assert.equal(github.reviews.length, 1);
+});
+
+test('review: a deployment DEFAULT_MODEL is the model a review runs on when nobody picked one', async () => {
+  configureModelDefaults(modelDefaultsFrom({ DEFAULT_MODEL: 'claude-opus-5-20270101', DEFAULT_MODEL_TIER: 'sonnet' }));
+  try {
+    const github = new FakeRepoGitHub({ files: FILES });
+    const runners = new ScriptedRunners(() => json({ summary: 'Fine.', findings: [] }));
+    const w = featureWorld({ github, runners });
+    await createReviewFeature(w.deps).review(prPayload());
+    assert.ok(runners.prompts.length > 0, 'the review ran');
+    for (const call of runners.prompts) assert.equal(call.model, 'claude-opus-5-20270101');
+  } finally {
+    configureModelDefaults(modelDefaultsFrom({}));
+  }
 });
 
 // A re-review after a push, on a small history: main forked at m0, the pull

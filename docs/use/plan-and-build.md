@@ -246,7 +246,9 @@ The agent runs your tests and a self-review inside the runner before it hands it
 
 ## The policy gate
 
-Every change goes through a deterministic check on the control plane before anything is published. It is code, not model judgement, and it runs after the agent has finished, so a model that was talked into something by a hostile issue still cannot publish it.
+Every change goes through a deterministic check on the control plane before any branch moves or any pull request opens. It is code, not model judgement, and it runs after the agent has finished, so a model that was talked into something by a hostile issue still cannot get it onto a branch.
+
+The check runs on the commit quellbot has already written to GitHub, so a blocked change is not entirely unpublished. A file on a protected path, a symlink and a submodule are never written to GitHub at all, and nor is a change with too many files. The rest of a blocked change already exists as a commit that no branch points at: quellbot never posts its id, but someone with read access who learns it can fetch it until GitHub cleans it up. See [Known limitations](/understand/security#known-limitations).
 
 The gate refuses a change that:
 

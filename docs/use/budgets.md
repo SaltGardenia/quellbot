@@ -85,7 +85,7 @@ How the SMTP client handles TLS:
 - On port 465, or with `SMTP_SECURE=true`, the connection is encrypted from the start.
 - Otherwise quellbot upgrades with STARTTLS whenever the server offers it.
 - With a login set, quellbot refuses to send the password to a server that offers no TLS, and the alert is not sent. Without a login (a relay on the same host or private network) it sends in plain text.
-- Server certificates are always verified.
+- Server certificates are always verified: the chain must be trusted and the certificate must name `SMTP_HOST`. Neither check can be switched off.
 
 It logs in with `AUTH PLAIN` or `AUTH LOGIN`, which is what common providers offer. Addresses must be plain ASCII. Providers that only accept OAuth logins for SMTP are not supported; use an app password or Resend.
 

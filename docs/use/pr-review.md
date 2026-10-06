@@ -186,7 +186,7 @@ On a re-review it:
 </div>
 </div>
 
-When everything is addressed and nothing new turned up, the re-review approves.
+When everything is addressed and nothing new turned up, the re-review approves. With `review.verdicts: false` it only says so in its summary comment and submits no approval.
 
 ## Large pull requests
 

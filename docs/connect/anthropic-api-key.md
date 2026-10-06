@@ -85,10 +85,10 @@ MODEL_CREDENTIAL_KIND=anthropic_api_key
 | --- | --- | --- |
 | `200` | API key accepted by Anthropic. | Yes |
 | `401` | Anthropic rejected this API key (401). | No |
-| Anything else, such as `403` or `429` | Key authenticated (Anthropic returned ...). | Yes: Anthropic recognised the key |
+| Anything else, such as `403`, `429` or a `5xx` | Key authenticated (Anthropic returned ...). | Yes |
 | No answer | Could not reach Anthropic: ... | No |
 
-A `401` is the only answer that means the key is wrong. A `403` or `429` means Anthropic knows the key but refused this request, for example because of the workspace's permissions, credit or rate limit. The key is stored, and the detail tells you what to look at before the first run.
+A `401` is the only answer that refuses the key. A `403` or `429` means Anthropic knows the key but refused this request, for example because of the workspace's permissions, credit or rate limit. A `5xx` means Anthropic itself failed, and says nothing either way about the key. In every one of these cases the key is stored, and the detail tells you what to look at before the first run. If the detail names a `5xx`, press **Test connection** once Anthropic has recovered: the key has not been proven yet.
 
 **Stores it encrypted.** The key is encrypted with AES-256-GCM under a key derived from your server's `SECRET_KEY` (`src/shared/crypto.ts`). The console shows only `anthropic_api_key`, its last four characters and **API key · metered**.
 
@@ -114,7 +114,7 @@ A key does not rotate or expire, so there is no refresh cycle. It works until yo
 2. Connect it, with the CLI or on **Connections, Claude**. It replaces the old one as soon as it is verified.
 3. Delete the old key in the Anthropic Console. Runs already in flight finish on the key they started with, so wait for any running build to end first.
 
-**Disconnect**: open **Paste a token or API key instead** on the Claude tab and press **Disconnect**. Runs on the Claude lane stop until a credential is connected again.
+**Disconnect**: open **Paste a token or API key instead** on the Claude tab and press **Disconnect**. Runs on the Claude lane stop until a credential is connected again, unless the server sets `MODEL_CREDENTIAL`: then they fall back to that server-wide credential and carry on, billed to whoever owns it. To stop them too, connect a different credential, or have the operator remove `MODEL_CREDENTIAL`.
 
 **Revoke**: delete the key in the Anthropic Console. This stops it everywhere at once, including any copy you may have missed. Do this straight away if you think a key has leaked.
 

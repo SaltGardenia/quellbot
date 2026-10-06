@@ -120,7 +120,7 @@ MODEL_CREDENTIAL_KIND=claude_oauth_token
 | Anything else | Token authenticated (Anthropic returned ...). | Yes |
 | No answer | Could not reach Anthropic: ... | No |
 
-Only a `401` means the token itself is bad. Everything else means Anthropic recognised it, so it is stored, and the detail tells you what to look at.
+Only a `401` refuses the token. Any other answer stores it, and the detail tells you what to look at. A `403` or `429` means Anthropic knows the token but refused this request, for example because of the plan's usage limits. A `5xx` means Anthropic itself failed and proves nothing about the token, so press **Test connection** once Anthropic has recovered.
 
 **Stores it encrypted.** The token is encrypted with AES-256-GCM under a key derived from your server's `SECRET_KEY` before it touches the database (`src/shared/crypto.ts`). The console only ever shows its kind and last four characters. Only the control plane holds `SECRET_KEY`, so only it can decrypt.
 
@@ -143,7 +143,7 @@ A Claude subscription token does not rotate. Unlike a [ChatGPT subscription](/co
 
 **Rotate** (for example, before it expires, or when someone leaves the team): press **Reconnect Claude** on **Connections, Claude** and run the new command. The new token replaces the old one as soon as it is verified. Runs already in flight finish on the token they started with.
 
-**Disconnect**: open **Paste a token or API key instead** on the Claude tab and press **Disconnect**. Runs on the Claude lane stop until a credential is connected again.
+**Disconnect**: open **Paste a token or API key instead** on the Claude tab and press **Disconnect**. Runs on the Claude lane stop until a credential is connected again, unless the server sets `MODEL_CREDENTIAL`: then they fall back to that server-wide credential and carry on, billed to whoever owns it. To stop them too, connect a different credential, or have the operator remove `MODEL_CREDENTIAL`.
 
 **Revoke at the source.** Disconnecting removes the token from quellbot but does not cancel it. To cut it off everywhere, revoke it from your Claude account's settings as well (check Anthropic's help pages for where token and session management currently lives).
 

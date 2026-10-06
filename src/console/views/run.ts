@@ -124,8 +124,8 @@ export function viewRunDetail(r: RunDetail): string {
         ${r.infraUsd ? `<div class="kv"><span>Fly infra</span><span>${usd(r.infraUsd)} <span class="faint">est</span></span></div>` : ''}
       </div>
       <div class="card">
-        <div class="cardhead"><span class="cardtitle">Policy gate ${hint('Deterministic checks on the diff before anything reaches your repo, not model judgement. A blocked run never reaches your remote.')}</span>${gatePill}</div>
-        <p class="dim mb12" style="margin:0;font-size:13px;line-height:1.55">Deterministic checks, run before any push.</p>
+        <div class="cardhead"><span class="cardtitle">Policy gate ${hint('Deterministic checks on the diff before any branch moves, not model judgement. A blocked change never reaches a branch or a pull request.')}</span>${gatePill}</div>
+        <p class="dim mb12" style="margin:0;font-size:13px;line-height:1.55">Deterministic checks, run before any branch moves.</p>
         ${
           (pv.reasons ?? []).length
             ? (pv.reasons ?? [])
