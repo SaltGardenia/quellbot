@@ -176,7 +176,7 @@ To start containers, the quellbot server needs the Docker socket. Anything that 
 :::
 
 - **Containers share the host's kernel.** A runner container is isolated by Linux namespaces and cgroups, not by a separate kernel. A kernel exploit from inside a container reaches the host. On Fly, every run is its own Firecracker microVM with its own kernel, which is a much stronger boundary.
-- **Egress is not locked down.** A runner container can reach anything the host can reach: the internet, your local network, the other containers on the runner network (including the quellbot server), and, on a cloud VM, the provider's metadata endpoint. The container holds your model credential and a short-lived clone token while it runs, so an agent that a malicious issue or pull request manages to steer could send them somewhere. Deny-by-default egress is planned for both runners and tracked in [issue #127](https://github.com/abdulmunimjemal/quellbot/issues/127). Until it lands, only let quellbot work on repositories whose issue and pull request authors you would trust with that credential, and prefer a credential you can revoke quickly.
+- **Egress is locked inside the container, not by the host.** As on Fly, the sandbox image's init script installs a firewall in the container's own network namespace and an allowlisting proxy, so the agent can reach its model provider, the server's callback URL and, for a build, the registries in `SANDBOX_EGRESS_REGISTRIES`; `github.com` only while the repository is cloned; and nothing else: not the internet, not your local network, not the other containers on the runner network, not a cloud metadata endpoint, not DNS. To install the firewall the container starts as root with four capabilities (`NET_ADMIN`, `SETUID`, `SETGID`, `SETPCAP`, plus `CHOWN` when `DOCKER_RUNNER_USER` is set); the init script drops all of them, and switches to the unprivileged user, before the agent starts. The host kernel needs nftables support, which every current Linux distribution and Docker Desktop have. See [Runner egress](/understand/security#runner-egress) for exactly what is allowed and what it does not stop.
 
 What the Docker runner does enforce on every container:
 
@@ -188,21 +188,20 @@ What the Docker runner does enforce on every container:
 | Process count | `DOCKER_RUNNER_PIDS` (default 512) |
 | Wall-clock limit | the run's own timeout; the container is killed at its deadline, and one left behind by a server restart is removed on the next run |
 | No host mounts | no bind mounts and no volumes, so the Docker socket is never inside a runner |
-| No privileges | every Linux capability dropped, `no-new-privileges`, never privileged |
-| Non-root | the sandbox image runs as its `runner` user; the server warns in its log if an image would run as root |
+| No privileges for the agent | every Linux capability dropped and `no-new-privileges` set, never privileged. With egress locked, the container keeps the setup capabilities above only until the init script drops them |
+| Non-root | the agent runs as the image's `runner` user, or `DOCKER_RUNNER_USER`; it never runs as root |
+| Deny-by-default egress | the firewall and proxy above; `SANDBOX_EGRESS=open` turns them off, starts the container as the run user with no capability at all, and logs a warning at boot |
 | Its own network | containers join a dedicated bridge network (`DOCKER_RUNNER_NETWORK`) instead of the default one |
 | Secrets | passed only in the environment of the create call: never on a command line, never in a label, and redacted from anything the server logs |
 
 Anyone who can run `docker inspect` on the host can read a running container's environment, secrets included. With socket access that person is already root on the host, so this adds no new exposure, but it is one more reason to keep the host to quellbot alone.
 
-On a cloud VM, you can at least keep runners away from the metadata endpoint with a host firewall rule. Find the runner network's subnet with `docker network inspect quellbot-runners`, then:
+On a cloud VM, a host firewall rule is a cheap second layer that holds even with `SANDBOX_EGRESS=open`. Find the runner network's subnet with `docker network inspect quellbot-runners`, then:
 
 ```bash
 # Drop traffic from runner containers to the cloud metadata service.
 sudo iptables -I DOCKER-USER -s <runner-subnet> -d 169.254.169.254 -j DROP
 ```
-
-This is a partial mitigation, not the egress lockdown.
 
 ### Why Fly.io is recommended
 

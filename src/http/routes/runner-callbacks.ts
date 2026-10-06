@@ -21,8 +21,18 @@ export interface RunnerCallbackDeps {
   codexWriteback: CodexWritebackSlots;
   tenant: TenantStore;
   rateLimited: RateGuard;
+  /**
+   * SANDBOX_EGRESS=locked: hand a task only to a sandbox whose init script
+   * says it locked egress down (the X-Quellbot-Egress header). A sandbox from
+   * an image older than the lockdown would otherwise run the agent on
+   * untrusted text with the network open, without anyone noticing.
+   */
+  requireEgressLock?: boolean | undefined;
   log?: (m: string) => void;
 }
+
+/** The header a sandbox fetches its task with: `locked` once its init script locked egress down. */
+export const EGRESS_HEADER = 'x-quellbot-egress';
 
 const TASK = '/runner/task/';
 const RESULT = '/runner/result/';
@@ -31,6 +41,7 @@ const CODEX_AUTH = '/runner/codex-auth/';
 
 export function runnerCallbackRoutes(deps: RunnerCallbackDeps): Route[] {
   const log = deps.log ?? logger('runner-callback').info;
+  const warn = deps.log ?? logger('runner-callback').warn;
   const logError = (m: string, err: unknown) => logger('runner-callback').error(m, { err });
   return [
     {
@@ -38,8 +49,17 @@ export function runnerCallbackRoutes(deps: RunnerCallbackDeps): Route[] {
       matches: (req, { path }) => req.method === 'GET' && path.startsWith(TASK),
       handle(req, res, { path, url }) {
         if (deps.rateLimited(req, res, 'runner')) return;
-        const payload = deps.runnerTasks.fetch(path.slice(TASK.length), queryToken(url));
+        const id = path.slice(TASK.length);
+        const payload = deps.runnerTasks.fetch(id, queryToken(url));
         if (!payload) return json(res, 404, { error: 'unknown_task' });
+        if (deps.requireEgressLock && req.headers[EGRESS_HEADER] !== 'locked') {
+          // Settle the run now instead of at its timeout: it will not get a task.
+          deps.runnerTasks.refuse(id);
+          warn(
+            'refused a task to a sandbox that did not lock its egress down: its image is older than this server, or was built without sandbox/init.sh. Rebuild or update the sandbox image (or set SANDBOX_EGRESS=open, which leaves runners unprotected).',
+          );
+          return json(res, 409, { error: 'egress_not_locked' });
+        }
         return json(res, 200, payload);
       },
     },

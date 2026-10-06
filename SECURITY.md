@@ -59,9 +59,19 @@ The main threats, and the answer to each:
   symlinks and oversized diffs. The runner cannot push: it hands the changed
   files back, and the control plane gates them before any branch moves, so a
   blocked change never becomes a pull request and never reaches a branch. The
-  gate limits proposed changes only. It does not contain an injected agent
-  inside the runner or protect the credentials the runner holds; see Known
-  limitations.
+  gate limits proposed changes only; what contains an injected agent inside
+  the runner is the egress lockdown below.
+- **An injected agent sending out what it can read.** Runner egress is
+  deny-by-default. At boot, before anything untrusted runs, the sandbox image
+  installs a firewall that lets only its own allowlisting proxy leave the
+  machine, and the proxy lets a connection through only to the run's model
+  provider, the control plane's callback URL, `github.com` while the
+  repository is cloned (closed before the agent starts) and, for a build, the
+  package registries the deployment allows (`SANDBOX_EGRESS_REGISTRIES`). DNS
+  and every other host are refused. The agent runs as an unprivileged user
+  with no capabilities, so it cannot undo any of this, and the control plane
+  hands no task to a runner that did not lock itself down. The details are in
+  the [security model](docs/understand/security.md#runner-egress).
 - **Changes nobody approved.** quellbot never pushes to a default branch and
   never merges. Its work arrives as a pull request or a comment that a person
   decides on.
@@ -98,18 +108,22 @@ The main threats, and the answer to each:
 
 These are real gaps today. We would rather you know them than find out later.
 
-- **Sandbox network egress is not locked down.** The design calls for
-  deny-by-default egress from runners, so that a prompt-injected agent has
-  nowhere to send what it can read. That is **not built yet**: the runner image
-  (`sandbox/Dockerfile`) installs no firewall rules, and a runner can reach any
-  host on the internet. An agent that follows injected instructions could send
-  out the model credential in its environment, or the code of the repository
-  it cloned (its clone token is read-only and covers that repository alone).
-  The lockdown is tracked in
-  [#127](https://github.com/abdulmunimjemal/quellbot/issues/127). Until it
-  lands, only enable quellbot on repositories whose issues and pull requests
-  come from people you trust, and prefer an API key with a spend limit that you
-  can rotate, or a dedicated subscription, over a personal account.
+- **An allowed host can still carry data out.** Egress is filtered by host
+  name; the proxy cannot see inside the encrypted connection, so it cannot tell
+  your account at a provider from an attacker's. An agent that follows
+  injected instructions and is handed an attacker's own API key or registry
+  token could send the code it cloned to that attacker's account at the model
+  provider, or publish it to a package registry a build may reach. Set
+  `SANDBOX_EGRESS_REGISTRIES=none` if your builds install nothing, only enable
+  quellbot on repositories whose issues and pull requests come from people you
+  trust, and prefer an API key with a spend limit that you can rotate, or a
+  dedicated subscription, over a personal account.
+- **The lockdown lives in the sandbox image.** The firewall and the proxy are
+  installed by the image's own init script, not by Fly's or Docker's network.
+  `SANDBOX_EGRESS=open` turns them off (the server warns at boot), and a custom
+  image without them is refused its task. On Docker the host kernel needs
+  nftables support, and each container holds a few setup capabilities until
+  the init script drops them.
 - **A blocked change can leave an unreferenced commit behind.** To gate a fix
   on GitHub's own diff, the control plane writes the runner's files as a commit
   that no branch points at, and gates that. Workflow files, other hard-denied
@@ -137,8 +151,7 @@ so and the gap is described under Known limitations above.
    infrastructure, plus a short-lived, read-only clone token for the one
    repository it works on, with deny-by-default egress.
    Work that executes repository code runs in an ephemeral machine that is
-   destroyed after the run. (The egress part is not built yet; see Known
-   limitations.)
+   destroyed after the run.
 4. All pushes go through the policy gate, and the hard-deny paths are not
    configurable. A runner cannot push at all; only the control plane moves a
    branch, and only after the gate has passed the change.
@@ -170,4 +183,6 @@ so and the gap is described under Known limitations above.
 - Keep the control plane's environment (App key, webhook secret,
   `SECRET_KEY`, database URL) in a secret store, never in the image or the repository.
 - Set a spend limit with Anthropic or OpenAI in addition to quellbot's budget.
+- Keep `SANDBOX_EGRESS` at its default (`locked`), and narrow
+  `SANDBOX_EGRESS_REGISTRIES` to what your builds install from.
 - Upgrade when a release carries a security fix.

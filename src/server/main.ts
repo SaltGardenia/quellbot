@@ -11,6 +11,7 @@
 import { createInstallationClients } from '../adapters/github/installation-client.ts';
 import { createMailer } from '../adapters/mail/mailer.ts';
 import { SystemClock } from '../adapters/memory/store.ts';
+import { describeEgress } from '../adapters/runner/egress.ts';
 import { createRunners, dockerBootReport } from '../adapters/runner/select.ts';
 import { RunnerTaskRegistry } from '../adapters/runner/task-registry.ts';
 import { loadDotEnv, loadServerConfig } from '../config/server-env.ts';
@@ -95,6 +96,7 @@ const startWork = createFeatures({
     docker: config.docker,
     publicUrl: config.publicUrl,
     runnerCallbackUrl: config.runnerCallbackUrl,
+    egress: config.egress,
     runnerTasks,
     codexWriteback,
     limits: { maxTurns: config.defaults.maxModelCallsPerRun, perRunCapCents: config.defaults.perRunCapCents },
@@ -130,6 +132,7 @@ if (!config.setupMode)
   );
 log.info(`alert email: ${mailer.summary}`);
 log.info(`runner: ${config.runnerBackend}`);
+(config.egress.mode === 'open' ? log.warn : log.info)(describeEgress(config.egress));
 if (config.runnerBackend === 'docker') {
   const report = await dockerBootReport(config);
   for (const line of report.info) log.info(line);
@@ -160,7 +163,7 @@ const server = createHttpServer({
         triggers: (owner, repoFullName) => tenant.resolveTriggers(owner, repoFullName, { slugs: DEFAULT_ACCOUNT_TRIGGERS.slugs }),
       },
     }),
-    ...runnerCallbackRoutes({ runnerTasks, codexWriteback, tenant, rateLimited }),
+    ...runnerCallbackRoutes({ runnerTasks, codexWriteback, tenant, rateLimited, requireEgressLock: config.egress.mode === 'locked' }),
     connectRoute({ connectTokens, tenant, rateLimited, defaultSandboxImage: config.defaultSandboxImage }),
   ],
 });

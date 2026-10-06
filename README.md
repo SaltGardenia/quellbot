@@ -160,12 +160,14 @@ explains them.
 
 Be clear about the gaps today:
 
-- **Runner egress is not locked down yet.** A runner can reach any host while
-  it holds your model credential and a read-only clone token for one
-  repository. The lockdown is tracked in
-  [#127](https://github.com/abdulmunimjemal/quellbot/issues/127). Until it
-  lands, enable quellbot only on repositories whose issue and pull request
-  authors you trust, and prefer a credential with a spend limit you can rotate.
+- **Runner egress is deny-by-default, by host name.** A runner reaches only
+  its model provider, quellbot's own callback URL, `github.com` while it
+  clones, and for builds the package registries you allow; the agent runs
+  unprivileged and cannot undo that. An allowed host can still carry data to
+  an attacker's account on the same service, so enable quellbot on
+  repositories whose issue and pull request authors you trust, and prefer a
+  credential with a spend limit you can rotate. See
+  [Runner egress](docs/understand/security.md#runner-egress).
 - **The Docker runner shares a kernel with its host**, and the server's access
   to the Docker socket is root on that machine. Read
   [the Docker security notes](docs/deploy/docker.md#security-read-this-before-you-choose-it)

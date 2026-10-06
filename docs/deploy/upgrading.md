@@ -124,6 +124,10 @@ fly secrets set -a <your-app> SANDBOX_IMAGE_DIGEST="$(docker inspect --format '{
 
 The Docker runner pulls an image only when it is missing, so an image tag you already have is not refreshed on its own. Runs in progress finish on the image they started with.
 
+::: warning A sandbox image from before the egress lockdown is refused
+With `SANDBOX_EGRESS=locked` (the default) the server hands a run its task only when the sandbox reports that it locked its egress down, which images from before the lockdown do not. Such a run fails, and the server log says `refused a task to a sandbox that did not lock its egress down`. Update the sandbox image together with the server: the deployment's own (`SANDBOX_IMAGE`, `SANDBOX_IMAGE_DIGEST`), and any image an account set on its own Fly runner in the console. If you build your own image, rebuild it from the new `sandbox/`.
+:::
+
 ## 5. Check
 
 ```sh

@@ -17,7 +17,8 @@ These are design decisions, not gaps. No setting changes them.
 
 The [Security model](/understand/security#known-limitations) has the full detail. In short:
 
-- **Runner egress is not locked down.** A runner can reach any host on the internet. A prompt-injected agent could send out the credential in its environment or the code it cloned. Tracked in [#127](https://github.com/abdulmunimjemal/quellbot/issues/127).
+- **Egress is filtered by host name, so an allowed host can still carry data out.** A runner reaches only its model provider, the server's callback URL, `github.com` while it clones, and for builds the package registries you allow (see [Runner egress](/understand/security#runner-egress)). But a prompt-injected agent handed an attacker's own API key or registry token could send the code it cloned to that attacker's account at the model provider, or publish it to an allowed registry. `SANDBOX_EGRESS_REGISTRIES=none` closes the registries.
+- **Builds cannot fetch from anywhere else.** A test that downloads from a host that is not on the list (a git dependency on GitHub, a CDN, an API) fails inside the sandbox. Add the host to `SANDBOX_EGRESS_REGISTRIES` if you trust it; the sandbox log names every host it refused.
 - **A blocked change may leave an unreferenced commit** in the repository until GitHub garbage-collects it, when it was blocked for a reason other than its paths or file types.
 - **Automatic reviews need no permission**, so on a public repository anyone opening a pull request spends your budget on a review. Asking for one (`/review`, `/explain`, a mention) takes write access unless the repository sets `review.allowAnyCommenter`.
 - **The secret scan and log redaction cover a fixed list of formats.** Anthropic, OpenAI, GitHub, AWS and Google keys and private key blocks are on it; a format that is not is neither refused nor redacted.
@@ -80,7 +81,7 @@ Every other key takes effect. Where the file and the console can both make a cho
 ::: check
 Before you rely on quellbot for a repository, confirm that:
 
-1. Its issues and pull requests come from people you trust, until egress is locked down.
+1. Its issues and pull requests come from people you trust, since an injected agent can still reach the hosts a run is allowed.
 2. Your model provider has a spend limit set, besides quellbot's monthly cap.
 3. Its `quellbot.yml`, if any, uses only the keys that take effect, and validates against the [reference](/configure/quellbot-yml).
 :::

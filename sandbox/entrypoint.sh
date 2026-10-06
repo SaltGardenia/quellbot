@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # quellbot sandbox entrypoint. Runs inside a throwaway sandbox: an ephemeral Fly
-# Machine, or a Docker container with the Docker runner.
+# Machine, or a Docker container with the Docker runner. sandbox/init.sh runs
+# first, as root: it locks egress down, clones the repository, and then runs
+# this script as the unprivileged run user, with every capability dropped.
 #
 # MODE selects the flow (default "fix"):
 #   fix     - clone the repo, run the agent, hand the changed files back to the
@@ -28,6 +30,8 @@
 #     CLAUDE_CODE_OAUTH_TOKEN                     (subscription OAuth)
 #   Model auth (codex lane):
 #     CODEX_AUTH_KIND (openai_api_key|chatgpt_token) + CODEX_AUTH_SECRET
+#   QUELLBOT_EGRESS locked or open, set by init.sh (never by the server)
+#   QUELLBOT_STARTED_AT when the sandbox started (epoch seconds), set by init.sh
 #
 # The task (JSON): {lane, model, effort?, maxTurns, maxBudgetUsd?, prompt} for
 # a fix run, and {lane, model, effort?, maxTurns, maxBudgetUsd?, systemPrompt,
@@ -45,6 +49,43 @@
 set -uo pipefail
 
 fail() { echo "QUELLBOT_RESULT=error"; echo "reason: $1" >&2; exit 1; }
+
+# --- The wall clock. TIME_LIMIT_S is how long this whole sandbox may run.
+# Every step that could hang runs under `timeout` with what is left of it,
+# less a reserve for reporting back, so a run stops at its limit even when the
+# control plane that started it is gone. A step cut off exits with 124. The
+# clock starts when the sandbox does: init.sh sets QUELLBOT_STARTED_AT before
+# its own setup, so the time the lockdown and the clone take counts too. ---
+STARTED_AT="${QUELLBOT_STARTED_AT:-$(date +%s)}"
+bounded() { # $1 = seconds to keep in reserve, then the command
+  local reserve="$1" left
+  shift
+  if [ -z "${TIME_LIMIT_S:-}" ]; then "$@"; return; fi
+  left=$((STARTED_AT + TIME_LIMIT_S - $(date +%s) - reserve))
+  [ "$left" -ge 1 ] || left=1
+  timeout -k 10 "$left" "$@"
+}
+
+# The read-only clone of the run's repository into /work/repo. The init script
+# calls this (as `quellbot-entrypoint clone`) while GitHub is still reachable,
+# and leaves the result in /run/quellbot/clone, a file only root can write;
+# without one (a sandbox that started unprivileged) the clone happens here.
+# A build keeps more of the clock in reserve than a plan, for its hand-back.
+clone_repo() {
+  if [ -f /run/quellbot/clone ]; then
+    [ "$(cat /run/quellbot/clone)" = ok ] && [ -d /work/repo/.git ]
+    return
+  fi
+  : "${REPO:?}" "${BASE_BRANCH:?}" "${CLONE_TOKEN:?}"
+  local reserve=30
+  [ "${MODE:-fix}" = fix ] && reserve=60
+  bounded "$reserve" git clone --depth 1 --branch "$BASE_BRANCH" \
+    "https://x-access-token:${CLONE_TOKEN}@github.com/${REPO}.git" /work/repo 2>/dev/null
+}
+if [ "${1:-}" = clone ]; then
+  clone_repo
+  exit
+fi
 
 # The ChatGPT refresh token ROTATES ON EVERY USE, so a rotation the
 # codex CLI performs inside this machine would die with the machine and strand
@@ -86,7 +127,10 @@ codex_auth() { # $1 = CODEX_HOME (already created)
 # turn limit, and on the claude lane with an API key its spend limit). A
 # transient failure is retried; an unknown or expired task is not.
 fetch_task() {
-  TASK="$(curl -fsS --max-time 30 --retry 3 --retry-delay 2 "$TASK_URL" 2>/dev/null)" || return 1
+  # The header says whether init.sh locked egress down. A server that requires
+  # the lockdown hands no task to a sandbox that did not, so an outdated image
+  # never runs the agent on untrusted text with the network open.
+  TASK="$(curl -fsS --max-time 30 --retry 3 --retry-delay 2 -H "X-Quellbot-Egress: ${QUELLBOT_EGRESS:-open}" "$TASK_URL" 2>/dev/null)" || return 1
   T_LANE="$(printf '%s' "$TASK" | jq -r '.lane // "claude"')"
   T_MODEL="$(printf '%s' "$TASK" | jq -r '.model // ""')"
   T_EFFORT="$(printf '%s' "$TASK" | jq -r '.effort // ""')"
@@ -95,20 +139,6 @@ fetch_task() {
   BUDGET_ARGS=()
   [ -n "$T_MAX_BUDGET" ] && BUDGET_ARGS=(--max-budget-usd "$T_MAX_BUDGET")
   return 0
-}
-
-# --- The wall clock. TIME_LIMIT_S is how long this whole sandbox may run.
-# Every step that could hang runs under `timeout` with what is left of it,
-# less a reserve for reporting back, so a run stops at its limit even when the
-# control plane that started it is gone. A step cut off exits with 124. ---
-STARTED_AT="$(date +%s)"
-bounded() { # $1 = seconds to keep in reserve, then the command
-  local reserve="$1" left
-  shift
-  if [ -z "${TIME_LIMIT_S:-}" ]; then "$@"; return; fi
-  left=$((STARTED_AT + TIME_LIMIT_S - $(date +%s) - reserve))
-  [ "$left" -ge 1 ] || left=1
-  timeout -k 10 "$left" "$@"
 }
 
 # --- What a run used, and why it stopped early. Each prints one JSON object
@@ -185,9 +215,7 @@ if [ "${MODE:-fix}" = "prompt" ] || [ "${MODE:-fix}" = "plan" ]; then
   P_WORKDIR=/work/empty
   mkdir -p /work/empty
   if [ "$MODE" = "plan" ]; then
-    : "${REPO:?}" "${BASE_BRANCH:?}" "${CLONE_TOKEN:?}"
-    if bounded 30 git clone --depth 1 --branch "$BASE_BRANCH" \
-        "https://x-access-token:${CLONE_TOKEN}@github.com/${REPO}.git" /work/repo 2>/dev/null; then
+    if clone_repo; then
       P_WORKDIR=/work/repo
     else
       post_result ""; exit 0
@@ -269,8 +297,7 @@ unset TASK
 # MODEL may be empty on the codex lane (codex picks its own default); claude requires it.
 [ "$LANE" = "codex" ] || [ -n "$MODEL" ] || fail "the task named no model"
 
-REMOTE="https://x-access-token:${CLONE_TOKEN}@github.com/${REPO}.git"
-bounded 60 git clone --depth 1 --branch "$BASE_BRANCH" "$REMOTE" /work/repo 2>/dev/null || fail "clone failed"
+clone_repo || fail "clone failed"
 cd /work/repo
 # What the change is measured against, even if the agent commits on its own.
 BASE_SHA="$(git rev-parse HEAD)"

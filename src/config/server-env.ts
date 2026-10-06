@@ -20,6 +20,7 @@
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { loadPrivateKey } from '../adapters/github/app-auth.ts';
+import { DEFAULT_REGISTRIES, type EgressSettings, registryHosts } from '../adapters/runner/egress.ts';
 import { mailerOptionsFromEnv, type MailerOptions } from '../adapters/mail/mailer.ts';
 import type { CredentialKind } from '../domain/types.ts';
 import { type LogFormat, type LogLevel, parseLogFormat, parseLogLevel } from '../shared/log.ts';
@@ -81,6 +82,8 @@ export interface ServerConfig {
    */
   runnerCallbackUrl: string | undefined;
   docker: DockerRunnerSettings;
+  /** What runners may reach on the network (SANDBOX_EGRESS, SANDBOX_EGRESS_REGISTRIES). */
+  egress: EgressSettings;
   databaseUrl: string | undefined;
   appSlug: string;
   /** The @-handle replies answer to, lowercased. */
@@ -168,6 +171,14 @@ export function readDockerSettings(env: Source): DockerRunnerSettings {
     pidsLimit: Math.round(positive(env['DOCKER_RUNNER_PIDS'], 512)),
     user: env['DOCKER_RUNNER_USER']?.trim() || undefined,
     streamLogs: env['DOCKER_RUNNER_LOGS']?.trim() === 'all',
+  };
+}
+
+/** What runners may reach, from SANDBOX_EGRESS and SANDBOX_EGRESS_REGISTRIES. Locked unless set to open. */
+export function readEgressSettings(env: Source): EgressSettings {
+  return {
+    mode: env['SANDBOX_EGRESS']?.trim().toLowerCase() === 'open' ? 'open' : 'locked',
+    registries: registryHosts(env['SANDBOX_EGRESS_REGISTRIES']?.trim() || DEFAULT_REGISTRIES),
   };
 }
 
@@ -287,6 +298,12 @@ export function loadServerConfig(env: Source, readKey: (path: string) => string 
       warnings.push(`SECRET_KEY is shorter than ${MIN_SECRET_KEY_LENGTH} characters; a longer random key is much harder to guess`);
   }
 
+  const egress = readEgressSettings(env);
+  if (egress.mode === 'open')
+    warnings.push(
+      'SANDBOX_EGRESS=open: runner egress is NOT locked down. Every runner can reach any host on the internet while it holds the model credential and a clone token, so a prompt-injected agent can send them out. Unset it to lock egress again.',
+    );
+
   const port = Number.parseInt(set(env, 'PORT') ?? '8788', 10);
   const appSlug = set(env, 'GITHUB_APP_SLUG')?.trim() ?? 'quellbot';
   const rawRate = set(env, 'FLY_MACHINE_USD_PER_SEC');
@@ -308,6 +325,7 @@ export function loadServerConfig(env: Source, readKey: (path: string) => string 
     publicUrl: (set(env, 'PUBLIC_URL')?.trim() ?? `http://localhost:${port}`).replace(/\/+$/, ''),
     runnerCallbackUrl: set(env, 'RUNNER_CALLBACK_URL')?.trim(),
     docker: readDockerSettings(env),
+    egress,
     databaseUrl: set(env, 'DATABASE_URL')?.trim(),
     appSlug,
     botHandle: (set(env, 'BOT_HANDLE')?.trim() ?? appSlug).toLowerCase(),

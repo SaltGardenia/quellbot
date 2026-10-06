@@ -6,7 +6,8 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DockerSandbox, pullQuery } from '../src/adapters/runner/docker.ts';
+import { DockerSandbox, EGRESS_SETUP_CAPS, pullQuery } from '../src/adapters/runner/docker.ts';
+import type { EgressSettings } from '../src/adapters/runner/egress.ts';
 import { DockerEngine, dockerEndpoint } from '../src/adapters/runner/docker-engine.ts';
 import { SandboxRunner } from '../src/adapters/runner/sandbox-runner.ts';
 import { RunnerTaskRegistry } from '../src/adapters/runner/task-registry.ts';
@@ -43,14 +44,16 @@ function runner(
   e: FakeDockerEngine,
   logs: string[] = [],
   callbackBase: string | null = 'http://quellbot:8788',
-  over: { user?: string; streamLogs?: boolean } = {},
+  over: { user?: string; streamLogs?: boolean; egress?: EgressSettings } = {},
 ) {
+  const { egress, ...backend } = over;
   return new SandboxRunner({
-    backend: sandbox(e, logs, over),
+    backend: sandbox(e, logs, backend),
     image: IMAGE,
     tasks: new RunnerTaskRegistry(),
     codexWriteback: new CodexWritebackSlots(),
     callbackBase,
+    egress,
     resources: { cpus: 2, memoryMb: 2048 },
     pollIntervalMs: 10,
     log: (m) => logs.push(m),
@@ -111,12 +114,13 @@ test('docker: a fix container is locked down, sized, on its own network, and rem
       HostConfig: Record<string, unknown>;
     };
     assert.equal(cfg.Image, IMAGE);
-    assert.equal(cfg.User, undefined, "the image's own non-root user");
+    assert.equal(cfg.User, '0:0', 'root only for the init script, which drops to the run user before the agent starts');
     assert.equal(cfg.Labels['dev.quellbot.runner'], 'true');
     const h = cfg.HostConfig;
     assert.equal(h['AutoRemove'], true);
     assert.equal(h['Privileged'], false);
     assert.deepEqual(h['CapDrop'], ['ALL']);
+    assert.deepEqual(h['CapAdd'], ['NET_ADMIN', 'SETGID', 'SETPCAP', 'SETUID'], 'only what the firewall and the drop need');
     assert.deepEqual(h['SecurityOpt'], ['no-new-privileges:true']);
     assert.deepEqual(h['Binds'], []);
     assert.deepEqual(h['Mounts'], []);
@@ -152,18 +156,41 @@ test('docker: secrets go only into the Env of the create call', async () => {
   }
 });
 
-test('docker: DOCKER_RUNNER_USER overrides the image user, and a root image is warned about once', async () => {
+function lastCreate(e: FakeDockerEngine): { User?: string; Env: string[]; HostConfig: Record<string, unknown> } {
+  return JSON.parse(e.requests.filter((x) => x.path.startsWith('/containers/create')).at(-1)!.body);
+}
+
+test('docker: with egress open the container starts as the run user with no capability at all', async () => {
   const e = await engine();
-  e.images.set(IMAGE, { User: '' });
   try {
-    const logs: string[] = [];
-    const r = runner(e, logs);
-    await r.startFix(fix());
-    await r.startFix(fix());
-    assert.equal(logs.filter((l) => l.includes('runs as root')).length, 1);
+    const open = { egress: { mode: 'open' as const, registries: [] } };
+    e.images.set(IMAGE, { User: '' }); // the sandbox image itself starts as root, for the lockdown
+    await runner(e, [], 'http://quellbot:8788', open).startFix(fix());
+    const cfg = lastCreate(e);
+    assert.equal(cfg.User, 'runner', 'never root: there is nothing to set up');
+    assert.equal(cfg.HostConfig['CapAdd'], undefined);
+    assert.deepEqual(cfg.HostConfig['CapDrop'], ['ALL']);
+    assert.ok(cfg.Env.includes('EGRESS=open'));
+
+    e.images.set(IMAGE, { User: 'builder' });
+    await runner(e, [], 'http://quellbot:8788', open).startFix(fix());
+    assert.equal(lastCreate(e).User, undefined, "an image's own non-root user is kept");
+
+    await runner(e, [], 'http://quellbot:8788', { ...open, user: '1001:1001' }).startFix(fix());
+    assert.equal(lastCreate(e).User, '1001:1001', 'DOCKER_RUNNER_USER wins');
+  } finally {
+    e.close();
+  }
+});
+
+test('docker: with egress locked DOCKER_RUNNER_USER is who the init script drops to, never who the container starts as', async () => {
+  const e = await engine();
+  try {
     await runner(e, [], 'http://quellbot:8788', { user: '1001:1001' }).startFix(fix());
-    const last = e.requests.filter((x) => x.path.startsWith('/containers/create')).at(-1)!;
-    assert.equal((JSON.parse(last.body) as { User?: string }).User, '1001:1001');
+    const cfg = lastCreate(e);
+    assert.equal(cfg.User, '0:0');
+    assert.ok(cfg.Env.includes('SANDBOX_USER=1001:1001'));
+    assert.deepEqual(cfg.HostConfig['CapAdd'], [...EGRESS_SETUP_CAPS, 'CHOWN'], 'to hand /work to that user');
   } finally {
     e.close();
   }
@@ -221,7 +248,14 @@ test('docker: the wall clock holds even when nobody waits on the container', asy
   const e = await engine(() => new Promise(() => {}));
   try {
     const logs: string[] = [];
-    await sandbox(e, logs).start({ image: IMAGE, env: {}, resources: { cpus: 1, memoryMb: 512 }, timeoutMs: 100, label: 'orphan' });
+    await sandbox(e, logs).start({
+      image: IMAGE,
+      env: {},
+      resources: { cpus: 1, memoryMb: 512 },
+      timeoutMs: 100,
+      label: 'orphan',
+      egress: 'locked',
+    });
     await new Promise((r) => setTimeout(r, 300));
     assert.equal(e.containers.size, 0);
     assert.ok(logs.some((l) => l.includes('reached its deadline')));
@@ -312,7 +346,14 @@ test('docker: RUNNER_BACKEND=docker runs every account on the host, whatever Fly
 
 test('docker: a build runs end to end: plan over the callbacks, then a fix handed back and staged', async () => {
   const cb = await callbackServer();
-  const spec = (env: Record<string, string>) => ({ image: IMAGE, env, resources: { cpus: 1, memoryMb: 1 }, timeoutMs: 1, label: '' });
+  const spec = (env: Record<string, string>) => ({
+    image: IMAGE,
+    env,
+    resources: { cpus: 1, memoryMb: 1 },
+    timeoutMs: 1,
+    label: '',
+    egress: 'locked' as const,
+  });
   const e = await engine(async (env) => {
     assert.equal(env['CLONE_TOKEN'], CLONE);
     if (env['MODE'] === 'plan') {

@@ -16,6 +16,7 @@ import { logger } from '../../shared/log.ts';
 import type { TenantStore } from '../../tenant/store.ts';
 import { DockerSandbox } from './docker.ts';
 import { DockerEngine, dockerEndpoint, dockerUnreachable } from './docker-engine.ts';
+import type { EgressSettings } from './egress.ts';
 import { SandboxFixBackend } from './fix-backend.ts';
 import { FlyMachinesSandbox } from './fly-machines.ts';
 import { type RunLimits, SandboxRunner } from './sandbox-runner.ts';
@@ -31,6 +32,8 @@ export interface RunnerDeps {
   publicUrl: string;
   /** Where a sandbox reaches the control plane, when not at the public URL. */
   runnerCallbackUrl?: string | undefined;
+  /** What sandboxes may reach on the network; locked, with the default registries, when absent. */
+  egress?: EgressSettings | undefined;
   runnerTasks: RunnerTaskRegistry;
   /** Mints the one-time slot a run returns a rotated ChatGPT sign-in through. */
   codexWriteback: { create(account: string, startedFrom: string): { id: string; token: string } };
@@ -142,6 +145,7 @@ export function createRunners(deps: RunnerDeps): Runners {
       tasks: deps.runnerTasks,
       codexWriteback: deps.codexWriteback,
       callbackBase,
+      egress: deps.egress,
       limits: deps.limits,
       log,
     });

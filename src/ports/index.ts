@@ -762,6 +762,12 @@ export interface SandboxSpec {
   timeoutMs: number;
   /** What the run is, for logs. Never a secret. */
   label: string;
+  /**
+   * `locked`: the sandbox must start with the privileges its init script
+   * needs to lock egress down (it drops them before the agent runs).
+   * `open`: SANDBOX_EGRESS=open, nothing to lock.
+   */
+  egress: 'locked' | 'open';
 }
 
 /**

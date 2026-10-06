@@ -39,6 +39,9 @@ export class FlyMachinesSandbox implements SandboxBackend {
     const { apiToken, app } = this.cfg;
     await ensureFlyApp(apiToken, app, { orgSlug: this.cfg.orgSlug, log: this.log });
     this.log(`creating machine for ${spec.label}`);
+    // Nothing to ask for egress: a Machine runs the image as root, in its own
+    // VM, so the image's init script installs the firewall and drops to the
+    // run user itself, whatever spec.egress says (EGRESS in the env tells it).
     const created = await flyApi<{ id: string }>(apiToken, `/apps/${app}/machines`, 'POST', {
       config: {
         image: spec.image,

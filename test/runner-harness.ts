@@ -23,13 +23,20 @@ export interface CallbackServer {
 }
 
 /** The control plane's runner callbacks, listening on 127.0.0.1. */
-export async function callbackServer(): Promise<CallbackServer> {
+export async function callbackServer(opts: { requireEgressLock?: boolean; log?: (m: string) => void } = {}): Promise<CallbackServer> {
   const runnerTasks = new RunnerTaskRegistry();
   const codexWriteback = new CodexWritebackSlots();
   const tenant = new TenantStore('k');
   const server: Server = createHttpServer({
     publicUrl: 'http://localhost',
-    routes: runnerCallbackRoutes({ runnerTasks, codexWriteback, tenant, rateLimited: rateGuard(), log: () => {} }),
+    routes: runnerCallbackRoutes({
+      runnerTasks,
+      codexWriteback,
+      tenant,
+      rateLimited: rateGuard(),
+      requireEgressLock: opts.requireEgressLock,
+      log: opts.log ?? (() => {}),
+    }),
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

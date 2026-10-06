@@ -84,6 +84,6 @@ Fencing makes injected text much less likely to steer the model, but a model can
 - Review, CI triage and reply runs can neither write files nor run commands: the worst a steered model can do is write a misleading comment.
 - Planning runs can only read the repository.
 - A build hands its changed files back to the control plane, which gates them before any branch moves. quellbot never pushes to a default branch, never touches `.github/workflows/`, and never merges.
-- Runner machines exist for one run and are destroyed after it. Their network egress is **not** restricted yet ([#127](https://github.com/abdulmunimjemal/quellbot/issues/127)), so an injected instruction could still send out what the runner can read; see [Known limitations](/understand/limitations#security-gaps).
+- Runner machines exist for one run and are destroyed after it, and their egress is deny-by-default: they reach their model provider, quellbot's callbacks and, for builds, the allowed registries, nothing else. An injected instruction could still send what the runner can read to an attacker's account on one of those hosts; see [Known limitations](/understand/limitations#security-gaps).
 
 If you find a way to get injected text treated as an instruction, please report it as described in the repository's `SECURITY.md`.

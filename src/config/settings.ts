@@ -8,6 +8,7 @@
  * (`pnpm docs:environment`), so the reference cannot drift from the code.
  */
 import { CODEX_EFFORTS } from '../lanes/model-catalog.ts';
+import { checkRegistries, DEFAULT_REGISTRIES, REGISTRY_PRESETS } from '../adapters/runner/egress.ts';
 import { HARD_CAPS } from './resolve.ts';
 import { FLY_USD_PER_SEC_DEFAULT } from '../shared/cost.ts';
 
@@ -95,6 +96,13 @@ export const SETTING_GROUPS: readonly SettingGroup[] = [
 
 /** The runner backends quellbot knows. */
 export const KNOWN_RUNNER_BACKENDS: readonly string[] = ['fly-machines', 'docker'];
+
+/** The registry names SANDBOX_EGRESS_REGISTRIES knows, as Markdown code. */
+function presetList(): string {
+  return Object.keys(REGISTRY_PRESETS)
+    .map((n) => `\`${n}\``)
+    .join(', ');
+}
 
 // --- checks ----------------------------------------------------------------
 
@@ -302,6 +310,21 @@ export const SETTINGS: readonly Setting[] = [
       'Where a runner reaches the server. A Docker runner on the same host usually needs an address on the Docker network; the Fly runner needs `https`.',
     default: '`PUBLIC_URL`',
     check: httpUrl,
+  },
+  {
+    name: 'SANDBOX_EGRESS',
+    group: 'runner',
+    about:
+      "What a runner may reach on the network. `locked` refuses everything except the run's model provider, `github.com` while the sandbox clones (before the agent starts), the server's callback URL and, for builds, the registries in `SANDBOX_EGRESS_REGISTRIES`; DNS and direct connections are refused too. `open` turns that off and the server logs a warning at boot: use it only to debug, never on repositories strangers can write to. See [Security model](/understand/security#runner-egress).",
+    default: '`locked`',
+    check: oneOf(['locked', 'open']),
+  },
+  {
+    name: 'SANDBOX_EGRESS_REGISTRIES',
+    group: 'runner',
+    about: `The package registries a build may download dependencies from, for its tests. A comma-separated list of ${presetList()} (each one its default hosts, listed on [Security model](/understand/security#runner-egress)), and host names: \`registry.example.com\`, \`*.example.com\` or \`host:port\` (port 443 when none is named). \`none\` allows no registry. Plans, reviews, CI triage and replies never get one.`,
+    default: `\`${DEFAULT_REGISTRIES}\``,
+    check: checkRegistries,
   },
   {
     name: 'FLY_API_TOKEN',

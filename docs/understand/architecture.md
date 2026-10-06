@@ -35,7 +35,7 @@ flowchart TB
 | Part | What it is | What it holds | What it never does |
 | --- | --- | --- | --- |
 | **Control plane** | One always-on Node process (`src/server/main.ts`) and its Postgres database. | The GitHub App's private key, the webhook secret, `SECRET_KEY`, the database URL, and every connected credential, encrypted at rest. | Run a model or an agent CLI. Merge. Push to a default branch. |
-| **Runner** | A throwaway Fly Machine or Docker container started from the sandbox image (`sandbox/Dockerfile`). | For one run only: your model credential and a read-only clone token for one repository. | Push, open a pull request, or reach any repository other than the one it was started for. |
+| **Runner** | A throwaway Fly Machine or Docker container started from the sandbox image (`sandbox/Dockerfile`). | For one run only: your model credential and a read-only clone token for one repository. | Push, open a pull request, or reach any repository other than the one it was started for. Reach any host but its model provider, the control plane and, for a build, the allowed registries ([Runner egress](/understand/security#runner-egress)). |
 | **GitHub** | Your repositories, and the GitHub App your team created. | The code, and everything quellbot posts. | Nothing changes there except through the control plane's own token, after its checks. |
 
 ## The control plane

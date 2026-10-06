@@ -217,10 +217,9 @@ more detail.
    trigger a run.
 3. A runner carries only the user's own model credential, on the user's own
    infrastructure, plus a short-lived, read-only clone token for the one
-   repository it works on. Egress is meant to be
-   deny-by-default; that lockdown is not built yet (see
-   [#127](https://github.com/abdulmunimjemal/quellbot/issues/127)), so never
-   add anything that relies on the sandbox being offline.
+   repository it works on, with deny-by-default egress: a sandbox reaches only
+   the hosts `src/adapters/runner/egress.ts` allows for its run. A new host a
+   run needs goes on that list, never around the proxy.
 4. Every push goes through the policy gate. The hard-deny paths (workflows,
    CODEOWNERS, submodules and the like) are not configurable. A runner cannot
    push: it hands its files back, and the control plane gates them before it

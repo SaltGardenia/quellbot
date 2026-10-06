@@ -154,9 +154,10 @@ snapshot under `test/fixtures/prompts/` with `UPDATE_PROMPT_SNAPSHOTS=1`. See
 2. Only an actor with write/maintain/admin permission can trigger a run.
 3. A runner carries only the user's **own** credential, on the user's **own**
    infra, plus a short-lived, read-only clone token for that one repository
-   (`InstallationClients.cloneToken`), with deny-by-default egress.
-   The egress lockdown is not built yet (issue #127); never write code that
-   assumes the runner is offline.
+   (`InstallationClients.cloneToken`), with deny-by-default egress: the
+   allowlist in `src/adapters/runner/egress.ts`, enforced in the sandbox by
+   `sandbox/init.sh` and `sandbox/egress-proxy.ts`. Never let the agent run
+   with privileges, and never add a way around the proxy.
 4. All pushes go through the policy gate; hard-deny paths are not configurable.
    A runner never holds a token that can write: it hands its files back, the
    control plane stages them as an unreferenced commit, gates its diff, and

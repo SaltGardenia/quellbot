@@ -10,16 +10,20 @@
  *   (never on a command line, never in a label, never logged);
  * - AutoRemove, so it is deleted when it exits;
  * - memory (no swap), CPU and process-count limits;
- * - no host mounts and no privileges: every capability dropped and
- *   no-new-privileges set, running as the image's own non-root user;
+ * - no host mounts and no privileges for the agent: it runs as a non-root
+ *   user with every capability dropped and no-new-privileges set. With egress
+ *   locked the container starts as root with the few capabilities the
+ *   sandbox's init script needs to install its firewall and drop to that
+ *   user (see `sandbox/init.sh`); none of them survive into the agent;
  * - a dedicated bridge network, so it shares no network with unrelated
  *   containers on the host;
  * - a wall-clock limit: a timer kills it at its deadline, and the deadline is
  *   also stamped on the container so a later run reaps it if the control plane
  *   restarted in between.
  *
- * What it does not do is lock down egress: a container can reach anything the
- * host can. See docs/deploy/docker.md for the trade-offs.
+ * Egress is locked inside the container, the same way as on Fly: a firewall
+ * in the container's own network namespace lets only the sandbox's
+ * allowlisting proxy out. See docs/deploy/docker.md for the trade-offs.
  */
 import { randomBytes } from 'node:crypto';
 import type { SandboxBackend, SandboxHandle, SandboxSpec, SandboxStatus } from '../../ports/index.ts';
@@ -51,7 +55,6 @@ export class DockerSandbox implements SandboxBackend {
   readonly name = 'docker';
   readonly description = 'a throwaway Docker container';
   private readonly log: (msg: string) => void;
-  private warnedRoot = new Set<string>();
 
   private readonly cfg: DockerSandboxConfig;
 
@@ -65,15 +68,15 @@ export class DockerSandbox implements SandboxBackend {
     await this.reapExpired();
     await this.ensureNetwork();
     const imageUser = await this.ensureImage(spec.image);
-    if (!this.cfg.user && isRootUser(imageUser) && !this.warnedRoot.has(spec.image)) {
-      this.warnedRoot.add(spec.image);
-      this.log(`warning: ${spec.image} runs as root; build it with a USER, or set DOCKER_RUNNER_USER`);
-    }
 
     const deadline = Date.now() + spec.timeoutMs;
     const name = `quellbot-run-${randomBytes(6).toString('hex')}`;
     this.log(`creating container ${name} for ${spec.label}`);
-    const created = await engine.json<{ Id: string }>('POST', `/containers/create?name=${name}`, containerConfig(spec, this.cfg, deadline));
+    const created = await engine.json<{ Id: string }>(
+      'POST',
+      `/containers/create?name=${name}`,
+      containerConfig(spec, this.cfg, deadline, imageUser),
+    );
     const container = new DockerContainer(engine, created.Id, name, secretRedactor(spec.env), this.cfg.streamLogs === true, this.log);
     // Attach to its output and its exit before starting it, so even a
     // container that fails at once is seen, output included.
@@ -138,18 +141,36 @@ export class DockerSandbox implements SandboxBackend {
   }
 }
 
-/** The create-container body: the whole security posture of a runner container, in one place. */
+/**
+ * What the sandbox's init script needs, as root, to lock egress down: install
+ * the firewall in the container's own network namespace, and switch users
+ * with every capability (the bounding set too) dropped. Changing /work's
+ * owner is only needed for a DOCKER_RUNNER_USER other than the image's.
+ */
+export const EGRESS_SETUP_CAPS = ['NET_ADMIN', 'SETGID', 'SETPCAP', 'SETUID'];
+
+/**
+ * The create-container body: the whole security posture of a runner container, in one place.
+ * `imageUser` is the user the image names, '' for root.
+ */
 export function containerConfig(
   spec: SandboxSpec,
   cfg: Pick<DockerSandboxConfig, 'network' | 'user' | 'pidsLimit'>,
   deadline: number,
+  imageUser = '',
 ): Record<string, unknown> {
   const memory = Math.round(spec.resources.memoryMb * 1024 * 1024);
+  const locked = spec.egress === 'locked';
+  // Locked: start as root for the init script, which drops to the run user
+  // (DOCKER_RUNNER_USER, else the image's runner) before anything untrusted
+  // runs. Open: start as that user directly, with nothing to drop.
+  const user = locked ? '0:0' : (cfg.user ?? (isRootUser(imageUser) ? 'runner' : undefined));
+  const env = { ...spec.env, ...(locked && cfg.user ? { SANDBOX_USER: cfg.user } : {}) };
   return {
     Image: spec.image,
-    Env: Object.entries(spec.env).map(([k, v]) => `${k}=${v}`),
+    Env: Object.entries(env).map(([k, v]) => `${k}=${v}`),
     Labels: { [RUNNER_LABEL]: 'true', [DEADLINE_LABEL]: String(deadline) },
-    ...(cfg.user ? { User: cfg.user } : {}),
+    ...(user ? { User: user } : {}),
     HostConfig: {
       AutoRemove: true,
       NetworkMode: cfg.network,
@@ -159,6 +180,7 @@ export function containerConfig(
       PidsLimit: cfg.pidsLimit,
       Privileged: false,
       CapDrop: ['ALL'],
+      ...(locked ? { CapAdd: [...EGRESS_SETUP_CAPS, ...(cfg.user ? ['CHOWN'] : [])] } : {}),
       SecurityOpt: ['no-new-privileges:true'],
       Binds: [],
       Mounts: [],

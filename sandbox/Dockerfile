@@ -3,8 +3,9 @@
 # image, clones the target repo with a read-only token, runs the agent inside,
 # and hands the changed files back to the control plane, which gates them
 # before anything reaches a branch. The image carries the toolchain; all per-run inputs (task,
-# tokens) arrive as environment variables at create time. It runs as the
-# non-root `runner` user, which the Docker runner relies on.
+# tokens) arrive as environment variables at create time. It starts as root
+# for the egress lockdown (init.sh), then runs the agent as the non-root
+# `runner` user with no capabilities.
 #
 # The base image and both agent CLIs are pinned, so two builds of the same
 # commit run the same Node and the same agent versions. Neither CLI has npm
@@ -35,12 +36,21 @@ RUN apt-get update \
 RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@openai/codex@${CODEX_VERSION}" \
   && npm cache clean --force
 
-# Deny-by-default egress (allow only the model APIs and package registries) is
-# not built yet; see SECURITY.md. Nothing here may assume the sandbox is offline.
-
-RUN useradd -m runner
+# Deny-by-default egress. The image starts as root only so init.sh can install
+# the firewall (nftables) and start the allowlisting proxy (egress-proxy.ts, as
+# its own `egress` user); it then runs everything else as `runner`, with every
+# capability dropped and no-new-privs set, so the agent cannot undo either.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends nftables \
+  && rm -rf /var/lib/apt/lists/*
+RUN useradd -m runner \
+  && useradd --system --no-create-home --shell /usr/sbin/nologin egress \
+  && mkdir -p /work && chown runner:runner /work
+COPY egress-proxy.ts /usr/local/lib/quellbot/egress-proxy.ts
+COPY init.sh /usr/local/bin/quellbot-init
 COPY entrypoint.sh /usr/local/bin/quellbot-entrypoint
-RUN chmod +x /usr/local/bin/quellbot-entrypoint
+RUN chmod 755 /usr/local/bin/quellbot-init /usr/local/bin/quellbot-entrypoint \
+  && chmod 644 /usr/local/lib/quellbot/egress-proxy.ts
 
 # The working method itself is in the build prompt (prompts/build.md), which
 # the control plane renders and both lanes read. The claude lane also gets a
@@ -48,6 +58,13 @@ RUN chmod +x /usr/local/bin/quellbot-entrypoint
 # is fetched from a plugin marketplace, at build time or at run time.
 COPY --chown=runner:runner claude-home/ /home/runner/.claude/
 
-USER runner
+# Traffic the CLIs would send besides the model calls (telemetry, error
+# reports, update checks) has nowhere to go with egress locked, and an
+# updater has nothing to do in a pinned, throwaway image.
+ENV CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+
+# No USER line: init.sh needs root for the lockdown and drops to `runner`
+# itself. The Docker runner starts the container as `runner` directly only
+# when SANDBOX_EGRESS=open.
 WORKDIR /work
-ENTRYPOINT ["/usr/local/bin/quellbot-entrypoint"]
+ENTRYPOINT ["/usr/local/bin/quellbot-init"]

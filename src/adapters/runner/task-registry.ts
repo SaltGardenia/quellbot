@@ -127,6 +127,12 @@ export class RunnerTaskRegistry {
     this.prompts.finish(id, null);
   }
 
+  /** Close whichever slot this id names, prompt or fix, with no result: its sandbox may not have its task. */
+  refuse(id: string): void {
+    this.prompts.finish(id, null);
+    this.fixes.finish(id, null);
+  }
+
   /** Register a fix run: its task to fetch, and a slot that settles when the machine posts its files. */
   createFix(payload: RunnerFixPayload, timeoutMs: number): { id: string; token: string; wait: Promise<FixUpload | null> } {
     return this.fixes.create(payload, timeoutMs);

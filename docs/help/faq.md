@@ -81,7 +81,7 @@ No. A runner holds no token that can write, and the control plane only ever move
 
 ### Is it safe on a public repository?
 
-Strangers cannot start a plan or a build, and cannot ask for a review or an answer: those take write access. They can open pull requests that get reviewed automatically, which spends your budget, and they can write issue and pull request text that tries to steer the model. quellbot fences that text as data and gates every change, but runner egress is not locked down yet, so on a public repository prefer a credential with a provider spend limit. See [Known limitations](/understand/limitations).
+Strangers cannot start a plan or a build, and cannot ask for a review or an answer: those take write access. They can open pull requests that get reviewed automatically, which spends your budget, and they can write issue and pull request text that tries to steer the model. quellbot fences that text as data, gates every change, and lets a runner reach only its model provider, its callbacks and the registries you allow, but an injected agent could still send code to an attacker's account on one of those, so on a public repository prefer a credential with a provider spend limit. See [Known limitations](/understand/limitations).
 
 ## How it behaves
 

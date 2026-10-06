@@ -188,8 +188,8 @@ What this does:
 - A build may touch at most 8 files and 300 lines, so every pull request stays small enough to review line by line.
 - Reviews are assertive: they surface minor improvements too, and request changes on a blocker.
 
-::: warning Until runner egress is locked down
-A runner can still reach the internet ([#127](https://github.com/abdulmunimjemal/quellbot/issues/127)). On a repository like this, enable quellbot only where issues and pull requests come from people you trust. See [Security model](/understand/security#known-limitations).
+::: warning What egress still allows
+A runner reaches only its model provider, quellbot's callback URL and the package registries you allow, but an injected agent could still send code to an attacker's account on one of those. On a repository like this, enable quellbot only where issues and pull requests come from people you trust, and consider `SANDBOX_EGRESS_REGISTRIES=none`. See [Security model](/understand/security#known-limitations).
 :::
 
 ## A docs-only repository

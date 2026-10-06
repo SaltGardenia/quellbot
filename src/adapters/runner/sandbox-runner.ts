@@ -19,6 +19,8 @@
  *   can stop at one, a spend limit. The sandbox reports back what the run
  *   cost and why it stopped, if it stopped early;
  * - the codex writeback slot, so a ChatGPT sign-in the run rotates comes back;
+ * - what the sandbox may reach on the network (`egress.ts`), also set after
+ *   any per-repository env;
  * - watching the sandbox, so one that dies without answering fails fast, and
  *   removing it however the run ended.
  *
@@ -41,6 +43,7 @@ import type {
 import type { CodexWritebackSlots } from '../../server/codex-writeback.ts';
 import { codexTimeoutMs } from '../../lanes/codex-cli.ts';
 import { logger } from '../../shared/log.ts';
+import { DEFAULT_EGRESS, type EgressSettings, egressEnv } from './egress.ts';
 import type { RunnerTaskLimits, RunnerTaskRegistry } from './task-registry.ts';
 
 /** One shared vCPU and 1 GB, the size every run has used on Fly. */
@@ -116,6 +119,8 @@ export interface SandboxRunnerOptions {
    */
   callbackBase: string | null;
   resources?: SandboxResources | undefined;
+  /** What sandboxes may reach (SANDBOX_EGRESS, SANDBOX_EGRESS_REGISTRIES); locked by default. */
+  egress?: EgressSettings | undefined;
   /** How often a prompt run checks its sandbox is still alive (default 4000ms). */
   pollIntervalMs?: number | undefined;
   /** The deployment's per-run limits; the configuration defaults when absent. */
@@ -153,6 +158,10 @@ export class SandboxRunner implements Runner {
     return this.opts.resources ?? DEFAULT_SANDBOX_RESOURCES;
   }
 
+  private get egress(): EgressSettings {
+    return this.opts.egress ?? DEFAULT_EGRESS;
+  }
+
   async startFix(task: FixTask): Promise<FixExit> {
     const { run } = task;
     if (!this.base) return { exited: false, error: 'the sandbox has no callback URL to hand its change back to' };
@@ -182,6 +191,8 @@ export class SandboxRunner implements Runner {
       ...timeLimitEnv(timeoutMs),
       ...modelAuthEnv(task),
       ...this.writebackEnv(task.accountLogin, task),
+      // A build clones, and installs what its tests need.
+      ...egressEnv(this.egress, { lane: task.lane, credKind: task.cred.kind, callbackBase: this.base, clones: true, installs: true }),
     };
     // A start failure throws to the caller, which records the run as failed.
     let sandbox: SandboxHandle;
@@ -192,6 +203,7 @@ export class SandboxRunner implements Runner {
         resources: this.resources,
         timeoutMs,
         label: `${run.repoFullName}#${run.issue.number}`,
+        egress: this.egress.mode,
       });
     } catch (err) {
       this.opts.tasks.cancelFix(slot.id);
@@ -241,6 +253,14 @@ export class SandboxRunner implements Runner {
       ...timeLimitEnv(budget),
       ...modelAuthEnv(task),
       ...this.writebackEnv(task.accountLogin, task),
+      // A plan clones to read the code; no prompt run executes anything, so none installs.
+      ...egressEnv(this.egress, {
+        lane: task.lane,
+        credKind: task.cred.kind,
+        callbackBase: this.base,
+        clones: Boolean(task.repo),
+        installs: false,
+      }),
     };
     let sandbox: SandboxHandle;
     try {
@@ -250,6 +270,7 @@ export class SandboxRunner implements Runner {
         resources: this.resources,
         timeoutMs: budget,
         label: `prompt task ${id.slice(0, 8)}`,
+        egress: this.egress.mode,
       });
     } catch (e) {
       this.log(`${backend.name} sandbox start failed: ${(e as Error).message.slice(0, 160)}`);
