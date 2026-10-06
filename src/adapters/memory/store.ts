@@ -1,5 +1,5 @@
 /**
- * In-memory implementations of RunStore and GatewayTokenStore. These are real,
+ * In-memory implementations of the run, activity and alert stores. These are real,
  * correct adapters (used by tests and by `dev` mode before Postgres is wired),
  * and they encode the same invariants the Postgres adapter must enforce:
  * delivery-GUID dedup, one active run per (repo, issue), and state-machine-guarded
@@ -11,7 +11,6 @@ import type {
   AlertType,
   Activity,
   ActivityStore,
-  GatewayTokenStore,
   InsertRunResult,
   NewRun,
   NewTriggerEvent,
@@ -37,7 +36,6 @@ import {
   windowStartUtc,
 } from '../../domain/feed.ts';
 import { assertTransition } from '../../domain/state-machine.ts';
-import { sha256Hex, generateToken } from '../../shared/crypto.ts';
 import type { Clock } from '../../ports/index.ts';
 
 interface RunEvent {
@@ -124,7 +122,6 @@ export class MemoryRunStore implements RunStore {
       policyVerdict: null,
       report: null,
       errorCode: null,
-      abortReason: null,
       supersededBy: null,
       createdAt: this.clock.now(),
       finishedAt: null,
@@ -204,11 +201,6 @@ export class MemoryRunStore implements RunStore {
       n += 1;
     }
     return n;
-  }
-
-  async recordAbort(runId: string, reason: string): Promise<void> {
-    const r = this.runs.get(runId);
-    if (r) r.abortReason = reason;
   }
 
   async listRuns(limit = 100): Promise<RunRecord[]> {
@@ -344,29 +336,6 @@ export class MemoryRunStore implements RunStore {
     const r = this.runs.get(runId);
     if (!r) throw new Error(`run ${runId} not found`);
     return r;
-  }
-}
-
-interface TokenRow {
-  runId: string;
-  budgetCents: number;
-  revoked: boolean;
-  expiresAt: Date;
-}
-
-export class MemoryGatewayTokenStore implements GatewayTokenStore {
-  private readonly byHash = new Map<string, TokenRow>();
-
-  async mint(runId: string, budgetCents: number, expiresAt: Date): Promise<{ token: string }> {
-    const token = generateToken();
-    this.byHash.set(sha256Hex(token), { runId, budgetCents, revoked: false, expiresAt });
-    return { token };
-  }
-
-  async revoke(runId: string): Promise<void> {
-    for (const row of this.byHash.values()) {
-      if (row.runId === runId) row.revoked = true;
-    }
   }
 }
 

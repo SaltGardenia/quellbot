@@ -213,6 +213,8 @@ While a prompt run waits, the control plane polls its sandbox every four seconds
 
 The clone token is minted for the one repository the run is about, with `contents: read` and nothing else, and expires within the hour (`cloneTokenScope` in `src/adapters/github/installation-client.ts`). Every write to GitHub is made by the control plane with its own installation token, which never leaves it.
 
+Every sandbox is held to its run's limits by the sandbox itself: `TIME_LIMIT_S` in its environment is a wall clock that every step runs under, and the task carries the CLI's turn limit and, on an Anthropic API key, its spend limit (see [Budgets and alerts](/use/budgets#limits-on-a-single-run)). Whatever happens, the sandbox reports back what the run cost, its token usage, and why it stopped early if it did: the provider rejected or rate-limited the credential, or the run reached a limit. The control plane adds the cost to the run, ends a stopped build for the reason it reported, and raises the matching alert.
+
 A sandbox reaches the control plane at `RUNNER_CALLBACK_URL`, or at `PUBLIC_URL` when that is unset. A Fly Machine calls back over the internet, so the URL must be `https`; a Docker container may also use plain `http` to an address on the same host, such as the server's compose service name, `host.docker.internal` or a private address. Run a sandbox image from the same quellbot release as the server, since the two share this protocol: an older image expects the issue in its environment or tries to push, and its builds fail.
 
 A Codex run on a ChatGPT sign-in may rotate its refresh token inside the sandbox, so it also gets a one-use `CODEX_WRITEBACK_URL` to return the rotated sign-in to. Without it the stored token would be spent and the next run would fail.
@@ -228,7 +230,7 @@ All state is in one Postgres database (16 or newer), created by numbered migrati
 | `activity` | Reviews, CI triage, replies, labels and release notes, with their model and cost. |
 | `accounts`, `installations_map`, `account_triggers`, `repo_settings` | Installation accounts, their settings, and per-repository overrides. |
 | `account_credentials`, `account_codex_credentials`, `account_fly` | Connected model and runner credentials, encrypted with AES-256-GCM under `SECRET_KEY`. |
-| `alerts`, `counters`, `repo_names`, `gateway_tokens` | Console alerts, operator counters, repository names for links, and per-run tokens. |
+| `alerts`, `counters`, `repo_names` | Console alerts, operator counters, and repository names for links. |
 
 See [Database](/deploy/database) and [Backups](/deploy/backups) for running it.
 

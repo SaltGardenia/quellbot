@@ -14,6 +14,10 @@
  *   script carries no prompt text of its own;
  * - the fix result: the same slot, which the sandbox posts the files it
  *   changed to (it holds no token that could push them);
+ * - the limits the sandbox holds its CLI to: a wall clock for the whole
+ *   sandbox (TIME_LIMIT_S), and in the task a turn limit and, where the CLI
+ *   can stop at one, a spend limit. The sandbox reports back what the run
+ *   cost and why it stopped, if it stopped early;
  * - the codex writeback slot, so a ChatGPT sign-in the run rotates comes back;
  * - watching the sandbox, so one that dies without answering fails fast, and
  *   removing it however the run ended.
@@ -22,6 +26,7 @@
  * the task payload a sandbox fetches carries no credential. Untrusted text
  * (the issue, the plan) travels only in the task, never in the env.
  */
+import { deploymentDefaults } from '../../config/resolve.ts';
 import type {
   FixExit,
   FixTask,
@@ -36,7 +41,7 @@ import type {
 import type { CodexWritebackSlots } from '../../server/codex-writeback.ts';
 import { codexTimeoutMs } from '../../lanes/codex-cli.ts';
 import { logger } from '../../shared/log.ts';
-import type { RunnerTaskRegistry } from './task-registry.ts';
+import type { RunnerTaskLimits, RunnerTaskRegistry } from './task-registry.ts';
 
 /** One shared vCPU and 1 GB, the size every run has used on Fly. */
 export const DEFAULT_SANDBOX_RESOURCES: SandboxResources = { cpus: 1, memoryMb: 1024 };
@@ -46,6 +51,48 @@ const CLAUDE_PROMPT_TIMEOUT_MS = 280_000;
 
 /** Room for the sandbox to boot and call back, beyond the model's own budget. */
 const PROMPT_ALLOWANCE_MS = 45_000;
+
+/** The most turns a review, CI triage, reply or labelling run takes: its prompt holds everything it needs. */
+const PROMPT_TURNS = 12;
+
+/** The most turns a planning run takes: it reads the repository first. */
+const PLAN_TURNS = 40;
+
+/**
+ * The deployment's per-run limits: the most turns a build may take
+ * (MAX_MODEL_CALLS_PER_RUN; plans and prompt runs take fewer) and the most a
+ * prompt run may spend on an API key (DEFAULT_PER_RUN_CAP_CENTS). A build is
+ * held to its own run's budget, which is never more than that.
+ */
+export interface RunLimits {
+  maxTurns: number;
+  perRunCapCents: number;
+}
+
+/** The limits a deployment gets when it sets none. */
+function defaultRunLimits(): RunLimits {
+  const d = deploymentDefaults({});
+  return { maxTurns: d.maxModelCallsPerRun, perRunCapCents: d.perRunCapCents };
+}
+
+/**
+ * The limits one run's CLI is held to. Only the claude lane can stop at a
+ * spend limit, and only an API key is billed per token; a subscription run is
+ * bounded by its turns and its wall clock. The codex CLI has neither a turn
+ * nor a spend flag, so the entrypoint holds it to the wall clock.
+ */
+function taskLimits(auth: Pick<RunnerModelAuth, 'lane' | 'cred'>, maxTurns: number, budgetCents: number): RunnerTaskLimits {
+  const metered = auth.lane === 'claude' && auth.cred.kind === 'anthropic_api_key';
+  return {
+    maxTurns: Math.max(1, Math.floor(maxTurns)),
+    ...(metered ? { maxBudgetUsd: Math.max(0.01, budgetCents / 100) } : {}),
+  };
+}
+
+/** The sandbox's whole-run wall clock, in seconds, for its env. */
+const timeLimitEnv = (timeoutMs: number): { TIME_LIMIT_S: string } => ({
+  TIME_LIMIT_S: String(Math.max(1, Math.floor(timeoutMs / 1000))),
+});
 
 /** The env carrying the lane and the credential, the same for fix and prompt runs. */
 export function modelAuthEnv(auth: Pick<RunnerModelAuth, 'lane' | 'cred'>): Record<string, string> {
@@ -71,6 +118,8 @@ export interface SandboxRunnerOptions {
   resources?: SandboxResources | undefined;
   /** How often a prompt run checks its sandbox is still alive (default 4000ms). */
   pollIntervalMs?: number | undefined;
+  /** The deployment's per-run limits; the configuration defaults when absent. */
+  limits?: RunLimits | undefined;
   log?: ((m: string) => void) | undefined;
 }
 
@@ -79,11 +128,13 @@ export class SandboxRunner implements Runner {
   private readonly base: string | null;
 
   private readonly opts: SandboxRunnerOptions;
+  private readonly limits: RunLimits;
 
   constructor(opts: SandboxRunnerOptions) {
     this.opts = opts;
     this.log = opts.log ?? logger('runner').info;
     this.base = opts.callbackBase ? opts.callbackBase.replace(/\/+$/, '') : null;
+    this.limits = opts.limits ?? defaultRunLimits();
   }
 
   /**
@@ -114,6 +165,7 @@ export class SandboxRunner implements Runner {
         model: run.model,
         ...(task.lane === 'codex' && task.effort ? { effort: task.effort } : {}),
         prompt: task.prompt,
+        ...taskLimits(task, this.limits.maxTurns, run.budgetCents),
       },
       timeoutMs + PROMPT_ALLOWANCE_MS,
     );
@@ -127,6 +179,7 @@ export class SandboxRunner implements Runner {
       TASK_URL: `${this.base}/runner/task/${slot.id}?token=${slot.token}`,
       RESULT_URL: `${this.base}/runner/fix/${slot.id}?token=${slot.token}`,
       CLONE_TOKEN: task.cloneToken,
+      ...timeLimitEnv(timeoutMs),
       ...modelAuthEnv(task),
       ...this.writebackEnv(task.accountLogin, task),
     };
@@ -173,6 +226,7 @@ export class SandboxRunner implements Runner {
         ...(task.effort ? { effort: task.effort } : {}),
         systemPrompt: task.systemPrompt,
         userPrompt: task.userPrompt,
+        ...taskLimits(task, Math.min(task.repo ? PLAN_TURNS : PROMPT_TURNS, this.limits.maxTurns), this.limits.perRunCapCents),
       },
       budget,
     );
@@ -184,6 +238,7 @@ export class SandboxRunner implements Runner {
       ...(task.repo ? { REPO: task.repo.fullName, BASE_BRANCH: task.repo.baseBranch, CLONE_TOKEN: task.repo.cloneToken } : {}),
       TASK_URL: `${this.base}/runner/task/${id}?token=${token}`,
       RESULT_URL: `${this.base}/runner/result/${id}?token=${token}`,
+      ...timeLimitEnv(budget),
       ...modelAuthEnv(task),
       ...this.writebackEnv(task.accountLogin, task),
     };
@@ -207,14 +262,16 @@ export class SandboxRunner implements Runner {
     watching.settled = true;
     // Best-effort cleanup; the backend removes a sandbox that exits on its own.
     void sandbox.destroy();
-    if (!result || !result.text) {
+    if (!result || (!result.text && !result.problem)) {
       this.log(`task ${id.slice(0, 8)} returned no result`);
       return null;
     }
+    if (result.problem) this.log(`task ${id.slice(0, 8)} stopped early: ${result.problem}`);
     return {
       text: result.text,
       ...(result.usage ? { usage: result.usage } : {}),
       ...(typeof result.costUsd === 'number' ? { costUsd: result.costUsd } : {}),
+      ...(result.problem ? { problem: result.problem } : {}),
     };
   }
 

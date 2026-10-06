@@ -26,13 +26,14 @@ The [Security model](/understand/security#known-limitations) has the full detail
 
 | What you might expect | What the code does today |
 | --- | --- |
-| A per-run dollar limit (`DEFAULT_PER_RUN_CAP_CENTS`) stops an expensive build. | Not enforced. Runners do not report a build's cost back, so nothing can stop a build on cost. A build is bounded by `run.timeoutMinutes` (15 by default, 30 at most) and the CLI's 40-turn limit. |
-| `MAX_MODEL_CALLS_PER_RUN` caps model calls. | Read and validated, but nothing enforces it on a runner. |
+| A per-run dollar limit (`DEFAULT_PER_RUN_CAP_CENTS`) stops an expensive build. | Only on the Claude lane with an Anthropic API key: the Claude Code CLI stops the run once it has spent the limit. It checks between model calls, so a run can go over by its last call. A subscription run has no dollar limit (it is a flat price), and the Codex CLI has no spend setting, so a Codex run on an OpenAI key is bounded by `run.timeoutMinutes` alone. |
+| `MAX_MODEL_CALLS_PER_RUN` caps model calls. | It is a build's turn limit (40 by default), which the Claude Code CLI stops at; plans take at most 40 turns and other runs at most 12. The Codex CLI has no turn setting, so it does not apply there. |
 | `DEFAULT_MAX_CONCURRENCY` limits how many runs work at once. | Read and validated, but not enforced. The only limit is one active build per issue. |
-| A build's pull request and console row show what it cost. | A build reports `$0.00`. The planning run's cost is recorded (under activity), and so are reviews, replies and CI triage, from the cost the CLI reports. |
+| A build's pull request and console row show what it cost. | They do on the Claude lane: the runner reports the cost the CLI computed, and it counts toward the monthly cap. The Codex CLI reports tokens but no dollar cost, so a Codex run shows `$0.00`. A run cut off by its time limit reports no cost. |
 | The monthly cap holds every feature. | It does: plans, builds, reviews, CI triage, replies, issue labels and release notes all check it before their model call. |
+| A per-run limit holds even against a prompt-injected agent. | Not fully. The agent holds the credential, so injected instructions could call the model outside the CLI's turn and spend limits. The wall clock still ends the sandbox; the same root cause as the egress gap above. |
 | The monthly cap always holds. | It is a soft stop, checked before work starts, so work already running can take the month over it. If spend cannot be read, the check lets the work through rather than stopping everything. Set a spend limit with your provider for a hard ceiling. |
-| A rejected credential or a rate limit raises an alert. | Runners do not report these back, so those alerts do not fire yet. The run ends as **Errored** or **No confident fix found** with a comment. The monthly cap alert does fire. |
+| A rejected credential or a rate limit raises an alert. | It does, for every kind of run, because the runner reports both back. A rejected credential can take about three minutes to show, while the CLI retries first. |
 
 See [Budgets and alerts](/use/budgets).
 

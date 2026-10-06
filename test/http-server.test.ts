@@ -156,7 +156,10 @@ test('http: a rotated chain the store cannot keep is refused, and the run may se
 test('http: a runner fetches its prompt and posts a clamped result with the task token', async () => {
   const w = await world();
   try {
-    const { id, token, wait } = w.runnerTasks.create({ lane: 'claude', model: 'm', systemPrompt: 's', userPrompt: 'u' }, 5000);
+    const { id, token, wait } = w.runnerTasks.create(
+      { lane: 'claude', model: 'm', systemPrompt: 's', userPrompt: 'u', maxTurns: 12 },
+      5000,
+    );
     assert.equal((await fetch(`${w.base}/runner/task/${id}?token=wrong`)).status, 404);
     const task = await fetch(`${w.base}/runner/task/${id}?token=${token}`);
     assert.equal(task.status, 200);

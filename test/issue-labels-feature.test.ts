@@ -32,6 +32,37 @@ test('issue labels: applies taxonomy labels, creates the missing ones, and drops
   assert.equal(row!.costCents, 1);
 });
 
+test('issue labels: a credential the provider rejected raises the reconnect alert, and labels nothing', async () => {
+  const github = new FakeRepoGitHub({ repoLabels: ['bug'] });
+  const runners = new ScriptedRunners(() => ({ text: '', problem: 'credential_invalid' }));
+  const w = featureWorld({ github, runners });
+
+  await createIssueLabelsFeature(w.deps).label(opened);
+
+  assert.deepEqual(github.labelsAdded, []);
+  const alerts = await w.alerts.list('acme');
+  assert.deepEqual(
+    alerts.map((a) => [a.type, a.repo]),
+    [['credential_invalid', 'acme/app']],
+  );
+  assert.match(alerts[0]!.message, /rejected the connected credential/);
+});
+
+test('issue labels: a rate limit raises its alert; a run stopped by its own limit raises none', async () => {
+  for (const [problem, expected] of [
+    ['rate_limited', ['rate_limited']],
+    ['turn_limit', []],
+  ] as const) {
+    const w = featureWorld({ github: new FakeRepoGitHub(), runners: new ScriptedRunners(() => ({ text: '', problem })) });
+    await createIssueLabelsFeature(w.deps).label(opened);
+    assert.deepEqual(
+      (await w.alerts.list('acme')).map((a) => a.type),
+      expected,
+      problem,
+    );
+  }
+});
+
 test('issue labels: an account that turned labelling off gets nothing', async () => {
   const github = new FakeRepoGitHub();
   const runners = new ScriptedRunners(() => ({ text: 'bug' }));

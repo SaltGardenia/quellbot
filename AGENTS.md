@@ -163,7 +163,10 @@ snapshot under `test/fixtures/prompts/` with `UPDATE_PROMPT_SNAPSHOTS=1`. See
    only then moves the branch. Never give a runner a write token.
 5. Budget: the per-run bound is a hard stop; the monthly cap is a soft stop that
    holds new work of every kind (plan, build, review, CI triage, reply,
-   labels, release notes): every model call checks it first.
+   labels, release notes): every model call checks it first. The runner
+   enforces the per-run bound (a wall clock, the CLI's turn limit, and on an
+   Anthropic API key its spend limit) and reports what each run cost and why
+   it stopped; every run path goes through `SandboxRunner`, which sets them.
 6. Never push to a default branch, never merge, never edit `.github/workflows/**`.
 7. Replayed webhook deliveries produce exactly one run.
 8. **The control plane runs no model or CLI compute.** If no runner resolves,

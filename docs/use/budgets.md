@@ -4,12 +4,15 @@ quellbot bounds what each run can do and what an account spends in a month. When
 
 ## Limits on a single run
 
-Every run happens on a throwaway runner, and two things stop it:
+Every run happens on a throwaway runner, and the runner itself stops it at the first of these limits it reaches:
 
-- **A time limit.** `run.timeoutMinutes` in `quellbot.yml`, 15 minutes by default. When it passes, quellbot stops waiting and ends the run.
-- **A turn limit.** The agent gets a fixed number of turns: 40 for a build, fewer for a plan, review, CI triage or reply.
+- **A time limit.** `run.timeoutMinutes` in `quellbot.yml`, 15 minutes by default, for a build; a few minutes for a plan, review, CI triage or reply. The runner holds every step to it, so a run stops on time even if the quellbot server restarts while it works.
+- **A turn limit.** A build may take `MAX_MODEL_CALLS_PER_RUN` turns (model calls), 40 by default. A plan takes at most 40, and a review, CI triage, reply or labelling run at most 12.
+- **A spend limit.** On an Anthropic API key, a run stops once it has spent `DEFAULT_PER_RUN_CAP_CENTS` (100 cents by default, at most 500), or a repository's lower `run.budgetCents`. The check comes between model calls, so a run can go over by the cost of its last call.
 
-The per-run dollar limit (`DEFAULT_PER_RUN_CAP_CENTS`) and model call limit (`MAX_MODEL_CALLS_PER_RUN`) are still read, but runners do not enforce them yet: a run's cost is only known when it reports back. Until they do, the monthly cap below and a spend limit at your model provider are what bound spending.
+A subscription is a flat monthly price, so a run on one has no spend limit, only the time and turn limits. The Codex CLI has no turn or spend setting, so a Codex run is bounded by its time limit.
+
+A build stopped by a limit publishes nothing and says on the issue which limit it reached. Whatever the outcome, the runner reports what the run cost; that is the cost shown on its card, and it counts toward the monthly cap.
 
 ## The monthly cap
 
@@ -32,13 +35,11 @@ quellbot raises an alert when something went wrong that a person has to know abo
 | Monthly cap reached | A build was refused because the month's spend reached the cap | Yes |
 | Credential needs reconnecting | A run stopped because the model credential was rejected (expired or revoked) | Yes |
 | Rate limited | A run hit the model provider's rate or usage limit | No |
-| Run stopped by a limit | A run hit its spend or model call limit | No |
+| Run stopped by a limit | A build hit its spend or turn limit | No |
 
 Only the two alerts that need you to act are emailed, and each kind is sent at most once a day per account, however many runs trip it.
 
-::: info Which alerts fire today
-Runners do not yet report a rejected credential, a rate limit or a stopped run back to quellbot as an alert, so today the monthly cap alert is the one you will see. A run that fails for one of those reasons still ends with a comment on the issue or pull request.
-:::
+The runner tells quellbot when the model provider rejected the credential or rate-limited it, so those two alerts fire for every kind of run: builds, plans, reviews, CI triage, replies and labels. A review or reply that reaches its own turn or time limit raises no alert; it just posts nothing.
 
 ## Alert email
 

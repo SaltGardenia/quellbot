@@ -79,6 +79,18 @@ export function overCap(subsidized: boolean, monthlyCapCents: number, spendCents
   return spendCents >= monthlyCapCents;
 }
 
+/**
+ * The cost of one sandbox run (a build, a review, a reply) in whole cents. The
+ * CLI's own reported cost wins (it folds in cache read and write pricing); a
+ * token-count estimate is the fallback only when the CLI reported none. Cents
+ * round UP, so a budget never under-counts, but a float like 0.12 * 100 =
+ * 12.000000000000002 is not pushed into the next cent.
+ */
+export function reportedCostCents(input: { costUsd?: number | undefined; usage?: TokenUsage | undefined; model: string }): number {
+  if (typeof input.costUsd === 'number' && input.costUsd > 0) return Math.ceil(input.costUsd * 100 - 1e-9);
+  return input.usage && isPriced(input.model) ? computeCostCents(input.usage, input.model) : 0;
+}
+
 /** Compute the integer-cent cost of one usage record, rounded up (never free). */
 export function computeCostCents(usage: TokenUsage, model: string): number {
   const p = priceFor(model);

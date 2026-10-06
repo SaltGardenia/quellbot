@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { evaluateTrigger } from '../src/orchestrator/trigger.ts';
 import { executeRun, type RunDeps } from '../src/orchestrator/run.ts';
-import { MemoryRunStore, MemoryGatewayTokenStore } from '../src/adapters/memory/store.ts';
+import { MemoryRunStore } from '../src/adapters/memory/store.ts';
 import { FixedClock, FakeGitHub, FakeRunner, StaticCredential } from './helpers.ts';
 import type { IssueContext, RunResult, FileChange } from '../src/ports/index.ts';
 
@@ -57,7 +57,6 @@ function fixedResult(over: Partial<RunResult> = {}): RunResult {
 async function harness(runner: FakeRunner, opts: { defaultBranch?: string } = {}) {
   const clock = new FixedClock(new Date('2026-08-17T12:00:00Z'));
   const store = new MemoryRunStore(clock);
-  const gatewayTokens = new MemoryGatewayTokenStore();
   const github = new FakeGitHub({ permissions: { maintainer: 'write' }, issue: ISSUE, rawConfig: null, ...opts });
   const credential = new StaticCredential(true, 'claude_oauth_token');
 
@@ -82,7 +81,7 @@ async function harness(runner: FakeRunner, opts: { defaultBranch?: string } = {}
   assert.equal(decision.verdict, 'accepted');
   const accepted = decision.accepted!;
 
-  const deps: RunDeps = { store, github, runner, gatewayTokens, credential, clock };
+  const deps: RunDeps = { store, github, runner, credential, clock };
   const terminal = await executeRun(
     { runId: accepted.runId, repoFullName: 'acme/repo', config: accepted.config, guidance: accepted.guidance },
     deps,
@@ -187,7 +186,6 @@ test('e2e: agent crash ends in error with a terminal comment', async () => {
 test('an acknowledged run edits that comment rather than opening a second one', async () => {
   const clock = new FixedClock(new Date('2026-08-17T12:00:00Z'));
   const store = new MemoryRunStore(clock);
-  const gatewayTokens = new MemoryGatewayTokenStore();
   const github = new FakeGitHub({ permissions: { maintainer: 'write' }, issue: ISSUE, rawConfig: null });
   const credential = new StaticCredential(true, 'claude_oauth_token');
 
@@ -218,10 +216,38 @@ test('an acknowledged run edits that comment rather than opening a second one', 
 
   await executeRun(
     { runId: accepted.runId, repoFullName: 'acme/repo', config: accepted.config, guidance: accepted.guidance },
-    { store, github, runner: new FakeRunner(fixedResult()), gatewayTokens, credential, clock },
+    { store, github, runner: new FakeRunner(fixedResult()), credential, clock },
   );
 
   assert.equal(github.commentsCreated, allocatedByAck, 'the run never allocated a second comment');
   assert.equal(github.progressViews[0]?.status, 'queued', 'the author sees queued before anything is built');
   assert.ok(github.progressViews.length > 1, 'and the same comment is updated as the run moves on');
+});
+
+test('e2e: what the runner reports it spent is the run cost, and the run is held to its budget', async () => {
+  const runner = new FakeRunner(fixedResult({ costUsd: 0.37 }));
+  const { terminal } = await harness(runner);
+  assert.equal(terminal.status, 'pr_opened');
+  assert.equal(terminal.costCents, 37);
+  assert.equal(runner.lastTask?.budgetCents, 100, 'the sandbox is told the run budget');
+});
+
+test('e2e: a run the sandbox stopped ends for the reason it reported, still charged, with no PR', async () => {
+  const cases = [
+    ['credential_invalid', 'provider_error', 'credential_invalid'],
+    ['rate_limited', 'provider_error', 'rate_limited'],
+    ['budget_exceeded', 'budget_exceeded', 'budget_exceeded'],
+    ['turn_limit', 'budget_exceeded', 'runaway_stopped'],
+    ['timed_out', 'timeout', 'timed_out'],
+  ] as const;
+  for (const [problem, status, errorCode] of cases) {
+    // Whatever the interrupted agent left behind, the reason it stopped wins.
+    const { terminal, github } = await harness(new FakeRunner(fixedResult({ problem, costUsd: 1.04 })));
+    assert.equal(terminal.status, status, problem);
+    assert.equal(terminal.errorCode, errorCode, problem);
+    assert.equal(terminal.costCents, 104, `${problem}: the spend still counts against the budget`);
+    assert.equal(github.prs.length, 0, problem);
+    assert.equal(github.pushed.length, 0, problem);
+    assert.equal(github.progressViews.at(-1)?.failure?.reason, errorCode, problem);
+  }
 });

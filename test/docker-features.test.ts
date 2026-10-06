@@ -284,6 +284,7 @@ test('docker features: a plan runs in a container with the repository checked ou
       cloneToken: 'ghs_clone',
       issue: { number: 7, title: 'fix: crash', body: 'Steps' },
       guidance: null,
+      notify: async () => {},
     });
     assert.equal(plan?.text, '1. Guard empty input in parse().');
     const { env, task } = d.tasks[0]!;

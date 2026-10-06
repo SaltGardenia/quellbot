@@ -8,14 +8,13 @@
  * coalesce onto a run that is about to be terminated.
  */
 import { isActive } from '../domain/types.ts';
-import type { GatewayTokenStore, InstallationClients, RunRecord, RunStore } from '../ports/index.ts';
+import type { InstallationClients, RunRecord, RunStore } from '../ports/index.ts';
 import { logger } from '../shared/log.ts';
 
 const reconcileLog = logger('reconcile');
 
 export interface ReconcileDeps {
   store: RunStore;
-  gatewayTokens: GatewayTokenStore;
   /** repo id -> "owner/repo", to find the run's progress comment. */
   repoNames: Map<string, string>;
   github: InstallationClients;
@@ -26,14 +25,14 @@ export interface ReconcileDeps {
 /**
  * Terminate every run left in an active status. For each: stamp it 'error'
  * (which frees the one-active-run index so the issue can be re-triggered),
- * revoke any still-valid runner token, and best-effort update the stuck
+ * and best-effort update the stuck
  * "quellbot is working..." comment with an honest failure. Every GitHub call
  * is guarded, and it is a no-op on an empty store.
  */
 export async function reconcileInterruptedRuns(deps: ReconcileDeps): Promise<void> {
   const log = deps.log ?? reconcileLog.info;
   const logError = deps.logError ?? reconcileLog.error;
-  const { store, gatewayTokens, repoNames, github: clients } = deps;
+  const { store, repoNames, github: clients } = deps;
   let runs: RunRecord[];
   try {
     runs = (await store.listRuns(500)).filter((r) => isActive(r.status));
@@ -49,8 +48,6 @@ export async function reconcileInterruptedRuns(deps: ReconcileDeps): Promise<voi
     } catch (err) {
       logError(`transition ${r.id} failed: ${(err as Error).message}`);
     }
-    // Stop any orphaned runner still spending against a valid run token.
-    await gatewayTokens.revoke(r.id).catch(() => {});
     // Best-effort honest comment on the run's progress comment.
     if (clients.configured && r.progressCommentId) {
       const full = repoNames.get(String(r.repoId));

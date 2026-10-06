@@ -15,9 +15,18 @@
  */
 import { generateToken, timingSafeEqualStr } from '../../shared/crypto.ts';
 import type { LaneId } from '../../lanes/index.ts';
-import type { FixUpload } from '../../ports/index.ts';
+import type { FixUpload, SandboxReport } from '../../ports/index.ts';
 
-export interface RunnerTaskPayload {
+/**
+ * The limits a sandbox enforces on its CLI run. `maxBudgetUsd` is set only
+ * where the CLI can stop at it (the claude lane on an API key).
+ */
+export interface RunnerTaskLimits {
+  maxTurns: number;
+  maxBudgetUsd?: number;
+}
+
+export interface RunnerTaskPayload extends RunnerTaskLimits {
   lane: LaneId;
   model: string;
   effort?: string;
@@ -25,18 +34,16 @@ export interface RunnerTaskPayload {
   userPrompt: string;
 }
 
-/** What a fix sandbox fetches: the rendered build prompt and the model to run it on. */
-export interface RunnerFixPayload {
+/** What a fix sandbox fetches: the rendered build prompt, the model to run it on, and its limits. */
+export interface RunnerFixPayload extends RunnerTaskLimits {
   lane: LaneId;
   model: string;
   effort?: string;
   prompt: string;
 }
 
-export interface RunnerTaskResult {
+export interface RunnerTaskResult extends SandboxReport {
   text: string;
-  costUsd?: number;
-  usage?: { inputTokens: number; outputTokens: number };
 }
 
 interface Pending<P, R> {

@@ -62,7 +62,7 @@ try {
   log.error(`database migration failed: ${e.message}`);
   process.exit(1);
 }
-const { store, gatewayTokens, alerts, activity, tenant } = db;
+const { store, alerts, activity, tenant } = db;
 
 // repo id -> "owner/repo", hydrated so PR links resolve after a restart and
 // kept warm as webhooks arrive.
@@ -71,7 +71,7 @@ const repoNames = new Map<string, string>(Object.entries(await store.repoNameMap
 // Terminate runs a restart orphaned BEFORE accepting webhooks, so a re-trigger
 // in the boot window cannot coalesce onto a run about to be terminated.
 const github = createInstallationClients({ appId: config.appId, privateKey: config.privateKey, clock });
-await reconcileInterruptedRuns({ store, gatewayTokens, repoNames, github });
+await reconcileInterruptedRuns({ store, repoNames, github });
 
 const mailer = createMailer(config.mail);
 const runnerTasks = new RunnerTaskRegistry();
@@ -81,7 +81,6 @@ const connectTokens = new ConnectTokenStore();
 const startWork = createFeatures({
   tenant,
   store,
-  gatewayTokens,
   activity,
   credential,
   clock,
@@ -98,6 +97,7 @@ const startWork = createFeatures({
     runnerCallbackUrl: config.runnerCallbackUrl,
     runnerTasks,
     codexWriteback,
+    limits: { maxTurns: config.defaults.maxModelCallsPerRun, perRunCapCents: config.defaults.perRunCapCents },
   }),
   budget: createBudgetGate({ tenant, credential, store, activity, clock, defaults: config.defaults }),
   notify: createNotifier({ alerts, mailer, tenant, clock, publicUrl: config.publicUrl }),

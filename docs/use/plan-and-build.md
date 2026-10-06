@@ -192,7 +192,7 @@ stateDiagram-v2
 | **No confident fix found** | The agent made no change it could stand behind. quellbot says what it investigated rather than open a weak pull request. |
 | **Blocked by policy** | The change broke a rule in the policy gate. No branch was moved and no pull request was opened. |
 | **Budget exceeded** | The run was stopped by a per-run limit. |
-| **Model provider error** | The model credential was rejected, or the provider's rate or usage limit was hit. Runners do not report these back yet, so today such a run usually ends as **Errored** or **No confident fix found**. |
+| **Model provider error** | The model credential was rejected, or the provider's rate or usage limit was hit. The runner reports which, and the console raises the matching alert. |
 | **Errored** | The runner failed, timed out, or the server restarted mid-run. |
 
 ## The pull request

@@ -171,6 +171,14 @@ test('the shipped migrations drop the lifecycle email stamps and nothing else', 
   ]);
 });
 
+test('the shipped migrations drop the gateway tokens and the abort reason and nothing else', () => {
+  // Executed against a real database in pg.integration.test.ts.
+  const drop = loadMigrations().find((m) => m.name === '0005_drop_gateway_leftovers');
+  assert.ok(drop, '0005_drop_gateway_leftovers ships');
+  const statements = drop.sql.split('\n').filter((l) => l.trim() && !l.trim().startsWith('--'));
+  assert.deepEqual(statements, ['drop table if exists gateway_tokens;', 'alter table runs drop column if exists abort_reason;']);
+});
+
 test('runMigrations: a legacy database runs the baseline, 0001 and the shipped follow-ups in that order', async () => {
   const db = new FakeDb();
   db.legacyTables = true;

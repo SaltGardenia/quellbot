@@ -11,7 +11,7 @@
  */
 import { HARD_CAPS } from '../../config/resolve.ts';
 import { buildPrompt } from '../../prompts/build.ts';
-import type { FileChange, FixTask, RepoGitHub, Runner, RunnerBackend, RunResult, RunTask } from '../../ports/index.ts';
+import type { FileChange, FixTask, FixUpload, RepoGitHub, Runner, RunnerBackend, RunResult, RunTask } from '../../ports/index.ts';
 import { splitUpload, unstagedChanges } from './fix-upload.ts';
 
 /** Everything a fix task needs except the run itself, its prompt and its deadline. */
@@ -32,20 +32,23 @@ export class SandboxFixBackend implements RunnerBackend {
     this.where = where;
   }
 
-  async execute(task: RunTask, opts?: { deadline: Date; gatewayToken: string }): Promise<RunResult> {
+  async execute(task: RunTask, opts?: { deadline: Date }): Promise<RunResult> {
     const deadline = opts?.deadline ?? new Date(Date.now() + task.config.run.timeoutMinutes * 60_000);
     const prompt = buildPrompt(task, this.setup.lane);
     const exit = await this.runner.startFix({ ...this.setup, run: task, prompt, deadline });
     // A sandbox that exits without handing anything back failed: the agent
     // crashed, or the runner image predates this protocol.
     if (!exit.exited || !exit.upload) return crashed(this.where);
-    if (exit.upload.outcome === 'no_fix') {
+    const used = usedBy(exit.upload);
+    // A run stopped by a limit or by the provider publishes nothing, whatever
+    // it left behind: the orchestrator ends it for the reason it reported.
+    if (exit.upload.outcome === 'no_fix' || used.problem) {
       return {
         outcome: 'no_fix',
         report: { outcome: 'no_fix', summary: 'The sandbox produced no changes.', noFix: { reason: 'could_not_verify' } },
         changes: [],
         bundlePath: null,
-        usage: { inputTokens: 0, outputTokens: 0 },
+        ...used,
       };
     }
     const files = exit.upload.files;
@@ -80,7 +83,7 @@ export class SandboxFixBackend implements RunnerBackend {
         },
         changes,
         bundlePath,
-        usage: { inputTokens: 0, outputTokens: 0 }, // the model is billed to the account's own credential, not metered here
+        ...used,
       };
     } catch {
       return crashed(this.where);
@@ -91,6 +94,15 @@ export class SandboxFixBackend implements RunnerBackend {
     /* the sandbox is removed when execute() returns; a mid-run cancel is not
        supported yet */
   }
+}
+
+/** What the run used and why it stopped, as the sandbox reported it. */
+function usedBy(upload: FixUpload): Pick<RunResult, 'usage' | 'costUsd' | 'problem'> {
+  return {
+    usage: upload.usage ?? { inputTokens: 0, outputTokens: 0 },
+    ...(upload.costUsd !== undefined ? { costUsd: upload.costUsd } : {}),
+    ...(upload.problem ? { problem: upload.problem } : {}),
+  };
 }
 
 function crashed(where: string): RunResult {

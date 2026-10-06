@@ -253,8 +253,10 @@ stateDiagram-v2
 | `pr_opened` | **Pull request opened** with a link | The change passed the gate and the pull request is open. |
 | `no_fix` | **No confident fix found** | The sandbox changed nothing, or the agent was not confident. Says what was investigated. |
 | `policy_blocked` | **Blocked by policy** | The gate refused the change. No branch was moved and no pull request was opened. |
-| `error` | **Errored** | The sandbox crashed or ran past `run.timeoutMinutes`, a restart interrupted the run, or something unexpected failed. |
-| `budget_exceeded`, `provider_error` | **Budget exceeded**, **Model provider error** | Reserved for limits a runner reports. Runners do not report these yet; see [Known limitations](/understand/limitations#spend-and-limits). |
+| `error` | **Errored** | The sandbox crashed without reporting why, a restart interrupted the run, or something unexpected failed. |
+| `timeout` | **timeout** | The runner stopped the agent at `run.timeoutMinutes` and reported it. Nothing was published. |
+| `budget_exceeded` | **Budget exceeded** | The runner stopped the agent at its spend limit or its turn limit (`MAX_MODEL_CALLS_PER_RUN`). Nothing was published. |
+| `provider_error` | **Model provider error** | The provider rejected the credential or rate-limited it, as the runner reported; a credential alert or a rate-limit alert is raised too. |
 
 A restart while a run is active ends it as `error` at the next boot, with "This run was interrupted by a restart/deploy and did not finish. Re-trigger to try again." on its comment.
 

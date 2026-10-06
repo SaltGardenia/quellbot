@@ -6,6 +6,7 @@
  * the prompt carries no credential.
  */
 import { FIX_UPLOAD_MAX_BYTES, parseFixUpload } from '../../adapters/runner/fix-upload.ts';
+import { parseSandboxReport } from '../../adapters/runner/run-report.ts';
 import type { RunnerTaskRegistry } from '../../adapters/runner/task-registry.ts';
 import type { CodexWritebackSlots } from '../../server/codex-writeback.ts';
 import { normalizeCodexAuthJson } from '../../lanes/codex-cli.ts';
@@ -51,25 +52,18 @@ export function runnerCallbackRoutes(deps: RunnerCallbackDeps): Route[] {
         const token = queryToken(url);
         readTextBody(req)
           .then((raw) => {
-            let body: { text?: unknown; costUsd?: unknown; usage?: { inputTokens?: unknown; outputTokens?: unknown } };
+            let body: { text?: unknown };
             try {
               body = JSON.parse(raw || '{}');
             } catch {
               return json(res, 400, { error: 'bad_body' });
             }
+            if (!body || typeof body !== 'object') return json(res, 400, { error: 'bad_body' });
+            // Everything here comes from the runner: the report is bounded
+            // and checked by the same reader a fix upload goes through.
             const result = {
               text: typeof body.text === 'string' ? body.text : '',
-              // costUsd comes from the runner, so it is untrusted. Clamp a
-              // finite value into [0,100] rather than dropping it: an
-              // unexpectedly large report should still charge the capped cost
-              // (not $0), and a negative one can't credit the account.
-              // Non-finite is dropped.
-              ...(typeof body.costUsd === 'number' && Number.isFinite(body.costUsd)
-                ? { costUsd: Math.min(100, Math.max(0, body.costUsd)) }
-                : {}),
-              ...(body.usage && typeof body.usage.inputTokens === 'number' && typeof body.usage.outputTokens === 'number'
-                ? { usage: { inputTokens: body.usage.inputTokens, outputTokens: body.usage.outputTokens } }
-                : {}),
+              ...parseSandboxReport(body as Record<string, unknown>),
             };
             const ok = deps.runnerTasks.submit(id, token, result);
             return json(res, ok ? 200 : 404, { ok });

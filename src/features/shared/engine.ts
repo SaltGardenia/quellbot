@@ -13,6 +13,7 @@ import { logger } from '../../shared/log.ts';
 import { resolveRunCredential } from '../../tenant/credentials.ts';
 import { loadConventions } from './conventions.ts';
 import type { FeatureDeps } from './deps.ts';
+import { alertingRun } from './notify.ts';
 
 const log = logger('engine');
 
@@ -26,7 +27,7 @@ export interface EngineContext {
 
 /** Null means the feature is off for this repo: no credential, or no runner. */
 export async function resolveEngine(
-  deps: Pick<FeatureDeps, 'tenant' | 'credential' | 'runners'>,
+  deps: Pick<FeatureDeps, 'tenant' | 'credential' | 'runners' | 'notify'>,
   github: Pick<RepoGitHub, 'getFileText'>,
   accountLogin: string,
   repoFullName: string,
@@ -68,6 +69,8 @@ export async function resolveEngine(
     log.warn(`features off: account=@${accountLogin} repo=${repoFullName} lane=${lane} reason=${why}`);
     return null;
   }
-  const run: EngineRun = (c, m, sys, usr, opts) => onRunner(c, m, sys, usr, { ...opts, ...(effort ? { effort } : {}) });
+  // A rejected credential or a rate limit the sandbox reports raises its alert.
+  const alerting = alertingRun(onRunner, deps.notify, accountLogin, repoFullName);
+  const run: EngineRun = (c, m, sys, usr, opts) => alerting(c, m, sys, usr, { ...opts, ...(effort ? { effort } : {}) });
   return { cred, model, run, lane, ...(conventions ? { conventions } : {}) };
 }

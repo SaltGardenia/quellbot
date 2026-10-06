@@ -149,6 +149,7 @@ test('fly: a fix run creates an auto-destroy machine sized for the run, waits, t
           guidance: null,
           config: DEFAULT_CONFIG,
           model: 'claude-sonnet-5',
+          budgetCents: 100,
         },
       });
       assert.deepEqual(exit, { exited: true, upload: null }, 'a machine that posts nothing hands nothing back');

@@ -188,7 +188,7 @@ The `features off` line says exactly why model work is off for an account:
 | "Fly rejected this token (401)." or "Fly rejected this token for app "..." (403)." | The Fly token is wrong, expired, or cannot see that app. | Create a token with access to the sandbox app and reconnect. |
 | "Could not reach Anthropic: ...", "Could not reach OpenAI: ...", "Could not reach Fly: ..." | The server cannot reach the provider. | Check the server's outbound network and DNS. |
 
-A credential that dies between runs shows up as runs ending **Errored** or **No confident fix found**, because runners do not report a rejection back yet. Test it under **Connections**.
+A credential that dies between runs shows up as runs ending **Model provider error** and a **Credential needs reconnecting** alert, once the CLI has given up retrying (about three minutes on the Claude lane). Test it under **Connections**.
 
 ## The runner did not start
 

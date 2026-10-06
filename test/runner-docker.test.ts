@@ -68,6 +68,7 @@ function runTask(over: Partial<RunTask> = {}): RunTask {
     plan: null,
     config: DEFAULT_CONFIG,
     model: 'claude-sonnet-5',
+    budgetCents: 100,
     ...over,
   };
 }
@@ -370,7 +371,7 @@ test('docker: a build runs end to end: plan over the callbacks, then a fix hande
       cloneToken: CLONE,
       github,
     });
-    const result = await backend.execute(runTask(), { deadline: new Date(Date.now() + 5_000), gatewayToken: 'g' });
+    const result = await backend.execute(runTask(), { deadline: new Date(Date.now() + 5_000) });
     assert.equal(result.outcome, 'fixed');
     assert.deepEqual(staged, [['src/parse.ts']]);
     assert.equal(result.bundlePath, `commit://${'f'.repeat(40)}`);

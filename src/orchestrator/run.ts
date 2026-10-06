@@ -6,16 +6,17 @@
  * run's branch is moved only after the gate has passed the change.
  *
  * Every exit path - success, no-fix, policy block, crash - routes through
- * `finish`, so a run always reaches a terminal status, always edits the
- * progress comment one last time, and always revokes the run's token.
+ * `finish`, so a run always reaches a terminal status and always edits the
+ * progress comment one last time. What the sandbox reports it spent is added
+ * to the run's cost, which the monthly cap counts, whatever the outcome.
  */
 import type {
   Clock,
   CredentialProvider,
   GitHubClient,
-  GatewayTokenStore,
   ProgressView,
   RunnerBackend,
+  RunProblem,
   RunStore,
   RunRecord,
   RunTask,
@@ -23,6 +24,7 @@ import type {
 import type { RepoConfig } from '../config/schema.ts';
 import type { RunStatus } from '../domain/types.ts';
 import { fixBranch, isPublishableBranch, runPolicyGate, type PolicyLimits } from '../domain/policy.ts';
+import { reportedCostCents } from '../shared/cost.ts';
 import { renderPrBody, renderProgressComment, type RunReport } from './render.ts';
 import { HARD_CAPS } from '../config/resolve.ts';
 
@@ -30,11 +32,45 @@ export interface RunDeps {
   store: RunStore;
   github: GitHubClient;
   runner: RunnerBackend;
-  gatewayTokens: GatewayTokenStore;
   /** The credential of the lane this run is on, Claude or Codex. */
   credential: CredentialProvider<string>;
   clock: Clock;
 }
+
+/**
+ * How a run that stopped early ends: its terminal status, the error code the
+ * console and the alerts read, and what the progress comment says.
+ */
+export const PROBLEM_ENDINGS: Record<RunProblem, { status: RunStatus; errorCode: string; detail: string }> = {
+  credential_invalid: {
+    status: 'provider_error',
+    errorCode: 'credential_invalid',
+    detail:
+      'The model provider rejected the connected credential (expired or revoked). Reconnect it in the console under Connections, then re-trigger.',
+  },
+  rate_limited: {
+    status: 'provider_error',
+    errorCode: 'rate_limited',
+    detail: "This run hit the model provider's rate or usage limit. Try again in a little while.",
+  },
+  budget_exceeded: {
+    status: 'budget_exceeded',
+    errorCode: 'budget_exceeded',
+    detail:
+      "This run was stopped by the per-run spend limit, which bounds what a single run can spend. Split the issue into smaller pieces and re-trigger, or raise the deployment's `DEFAULT_PER_RUN_CAP_CENTS`.",
+  },
+  turn_limit: {
+    status: 'budget_exceeded',
+    errorCode: 'runaway_stopped',
+    detail:
+      "The run was stopped after reaching its turn limit (the runaway guard). Split the issue into smaller pieces and re-trigger, or raise the deployment's `MAX_MODEL_CALLS_PER_RUN`.",
+  },
+  timed_out: {
+    status: 'timeout',
+    errorCode: 'timed_out',
+    detail: 'The run reached its time limit (`run.timeoutMinutes` in `quellbot.yml`) before it finished.',
+  },
+};
 
 export interface ExecuteInput {
   runId: string;
@@ -74,7 +110,7 @@ async function progress(deps: RunDeps, run: RunRecord, view: ProgressView): Prom
 
 /** Execute a prepared run and return its terminal record. */
 export async function executeRun(input: ExecuteInput, deps: RunDeps): Promise<RunRecord> {
-  const { store, github, runner, gatewayTokens, credential, clock } = deps;
+  const { store, github, runner, credential, clock } = deps;
   const loaded = await store.getRun(input.runId);
   if (!loaded) throw new Error(`run ${input.runId} not found`);
   let run = loaded;
@@ -89,12 +125,11 @@ export async function executeRun(input: ExecuteInput, deps: RunDeps): Promise<Ru
       ...(prUrl ? { prUrl } : {}),
       ...(failure ? { failure } : {}),
     });
-    await gatewayTokens.revoke(run.id).catch(() => {});
     return terminal;
   };
 
   try {
-    // 1. preparing: pin base SHA, mint the budgeted run token.
+    // 1. preparing: pin the base SHA.
     run = await store.transitionRun(run.id, 'preparing');
     await progress(deps, run, { status: run.status });
 
@@ -111,8 +146,6 @@ export async function executeRun(input: ExecuteInput, deps: RunDeps): Promise<Ru
     const baseSha = resolvedBaseSha ?? baseBranch;
     if (!run.baseSha && resolvedBaseSha) await store.setBaseSha(run.id, resolvedBaseSha);
 
-    const token = await gatewayTokens.mint(run.id, run.budgetCents, new Date(clock.now().getTime() + run.timeoutS * 1000 + 60_000));
-
     // 2. running.
     run = await store.transitionRun(run.id, 'running', { subPhase: 'analyzing' });
     await progress(deps, run, { status: run.status, subPhase: run.subPhase });
@@ -127,56 +160,23 @@ export async function executeRun(input: ExecuteInput, deps: RunDeps): Promise<Ru
       plan: input.plan ?? null,
       config: input.config,
       model: run.model,
+      budgetCents: run.budgetCents,
     };
     const deadline = new Date(clock.now().getTime() + run.timeoutS * 1000);
-    const result = await runner.execute(task, { deadline, gatewayToken: token.token });
+    const result = await runner.execute(task, { deadline });
     const report = result.report as RunReport;
 
-    // An abort recorded against the run (budget, runaway, dead credential, rate
-    // limit) is the true reason it ended; it wins over whatever the interrupted agent
-    // returned, so the maintainer gets an accurate, actionable comment.
-    const afterRun = await store.getRun(run.id);
-    switch (afterRun?.abortReason) {
-      case 'credential_invalid':
-        return finish(
-          'provider_error',
-          { errorCode: 'credential_invalid' },
-          {
-            reason: 'credential_invalid',
-            detail:
-              'The connected Claude token is no longer valid (expired or revoked). Reconnect it in the console under Connections, then re-trigger.',
-          },
-        );
-      case 'rate_limited':
-        return finish(
-          'provider_error',
-          { errorCode: 'rate_limited' },
-          {
-            reason: 'rate_limited',
-            detail: 'This run hit an Anthropic rate or usage limit. Try again in a little while.',
-          },
-        );
-      case 'budget_exceeded':
-        return finish(
-          'budget_exceeded',
-          { errorCode: 'budget_exceeded' },
-          {
-            reason: 'budget_exceeded',
-            detail:
-              'This run was stopped by the per-run safety limit, which bounds what a single run can spend. Split the issue into smaller pieces and re-trigger, or write to support if it should have fit.',
-          },
-        );
-      case 'runaway_stopped':
-        return finish(
-          'budget_exceeded',
-          { errorCode: 'runaway_stopped' },
-          {
-            reason: 'runaway_stopped',
-            detail: 'The run was stopped after reaching the maximum number of model calls (runaway guard).',
-          },
-        );
-      default:
-        break;
+    // What the run spent counts against the budget however it ended.
+    const spentCents = reportedCostCents({ costUsd: result.costUsd, usage: result.usage, model: run.model });
+    if (spentCents > 0) await store.addCost(run.id, spentCents);
+
+    // A run the sandbox stopped early (a rejected credential, a rate limit, a
+    // spend, turn or time limit) ends for that reason, whatever the
+    // interrupted agent left behind, so the maintainer gets an accurate,
+    // actionable comment.
+    if (result.problem) {
+      const ending = PROBLEM_ENDINGS[result.problem];
+      return finish(ending.status, { errorCode: ending.errorCode }, { reason: ending.errorCode, detail: ending.detail });
     }
 
     if (result.outcome === 'crashed') {

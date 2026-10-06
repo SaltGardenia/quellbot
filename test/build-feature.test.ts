@@ -93,6 +93,31 @@ test('build: a slug trigger posts a plan, then runs the fix and opens a pull req
   assert.equal(rows[0]!.costCents, 12);
 });
 
+test('build: a fix the provider stopped raises the alert for it, and one stopped by a limit says so', async () => {
+  for (const [problem, alert] of [
+    ['credential_invalid', 'credential_invalid'],
+    ['rate_limited', 'rate_limited'],
+    ['budget_exceeded', 'run_failed'],
+    ['turn_limit', 'run_failed'],
+  ] as const) {
+    const github = maintainerRepo();
+    const runners = new ScriptedRunners(() => ({ text: '1. Guard empty input in parse().' }), new FakeRunner({ ...fixed(), problem }));
+    const w = featureWorld({ github, runners });
+
+    await createBuildFeature(w.deps).handleTrigger('issues', 'slug_pattern', null, slugPayload());
+    await settle();
+
+    assert.equal(github.prs.length, 0, problem);
+    const [run] = await w.store.listRuns(10);
+    const alerts = await w.alerts.list('acme');
+    assert.deepEqual(
+      alerts.map((a) => [a.type, a.runId]),
+      [[alert, run!.id]],
+      problem,
+    );
+  }
+});
+
 test('build: with auto-build off, a slug trigger posts the plan and waits for /build', async () => {
   const github = maintainerRepo();
   const runners = new ScriptedRunners(() => ({ text: 'The plan.' }));

@@ -41,7 +41,7 @@ Set a monthly cap under **Usage & budget**. Once metered spend reaches it, every
 
 ### Why does a pull request say "Cost: $0.00"?
 
-Runners do not report a build's cost back yet, so a build records nothing. Planning, reviews, replies and CI triage do record their cost. See [Known limitations](/understand/limitations#spend-and-limits).
+The build ran on a lane that reports no dollar cost (Codex reports tokens only), or it was cut off by its time limit before the CLI could report one, or it ran on a sandbox image older than the server. A Claude build on a current image records the cost the CLI reported. See [Known limitations](/understand/limitations#spend-and-limits).
 
 ## Models and credentials
 

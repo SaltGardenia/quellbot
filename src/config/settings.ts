@@ -436,7 +436,7 @@ export const SETTINGS: readonly Setting[] = [
   {
     name: 'DEFAULT_PER_RUN_CAP_CENTS',
     group: 'budgets',
-    about: `The most one run may spend, in cents: a deployment safety limit, not an account setting. At most ${HARD_CAPS.perRunCapCents}.`,
+    about: `The most one run on an Anthropic API key may spend, in cents: the runner stops the run when it is reached. A deployment safety limit, not an account setting. At most ${HARD_CAPS.perRunCapCents}.`,
     default: '`100`',
     check: integer(0),
   },
@@ -450,8 +450,9 @@ export const SETTINGS: readonly Setting[] = [
   {
     name: 'MAX_MODEL_CALLS_PER_RUN',
     group: 'budgets',
-    about: 'A runaway guard for subscription runs: the most model calls one run may make. At most 1000.',
-    default: '`100`',
+    about:
+      'The runaway guard: the most turns (model calls) one build may take before the runner stops it. Plans, reviews and replies take fewer. At most 1000.',
+    default: '`40`',
     check: integer(0),
   },
 

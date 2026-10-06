@@ -65,9 +65,13 @@ The main threats, and the answer to each:
 - **Changes nobody approved.** quellbot never pushes to a default branch and
   never merges. Its work arrives as a pull request or a comment that a person
   decides on.
-- **Runaway spend.** Each run is bounded by a time limit and a turn limit, and
-  a monthly cap holds new work once spending crosses it. The monthly cap is a soft stop, so set a spend
-  limit with your model provider as well.
+- **Runaway spend.** The runner stops each run at its time limit and its turn
+  limit, and a run on an Anthropic API key at its per-run spend limit; it
+  reports back what the run cost, which counts toward the monthly cap. The
+  monthly cap holds new work once spending crosses it. It is a soft stop, so
+  set a spend limit with your model provider as well. The turn and spend
+  limits bind the CLI; an injected agent holds the credential and could spend
+  outside it until the wall clock ends the sandbox.
 - **Model work on the control plane.** The control plane never runs a model or
   an agent CLI itself. If no runner is connected, those features are off.
 
@@ -141,6 +145,11 @@ so and the gap is described under Known limitations above.
 5. Budget: the per-run bound is a hard stop; the monthly cap is a soft stop
    that holds new work of every kind (plan, build, review, CI triage, reply,
    labels, release notes).
+   The runner enforces the per-run bound itself: a wall clock on every step,
+   the CLI's turn limit, and on an Anthropic API key the CLI's spend limit
+   (checked between model calls, so a run can overshoot by its last call). The
+   Codex CLI has no turn or spend setting, so on the Codex lane the wall clock
+   is the bound.
 6. quellbot never pushes to a default branch, never merges, and never edits
    `.github/workflows/**`. The App does not request the `workflows`
    permission. The control plane only ever moves a branch under `quellbot/`,

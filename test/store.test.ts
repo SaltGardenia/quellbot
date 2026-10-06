@@ -6,7 +6,7 @@ import { RunnerTaskRegistry } from '../src/adapters/runner/task-registry.ts';
 import { FixedClock } from './helpers.ts';
 import type { ActivityKind } from '../src/ports/index.ts';
 
-const PAYLOAD = { lane: 'claude' as const, model: 'claude-sonnet-5', systemPrompt: 'sys', userPrompt: 'usr' };
+const PAYLOAD = { lane: 'claude' as const, model: 'claude-sonnet-5', systemPrompt: 'sys', userPrompt: 'usr', maxTurns: 12 };
 
 test('RunnerTaskRegistry: fetch + submit round-trip resolves the waiter', async () => {
   const reg = new RunnerTaskRegistry();

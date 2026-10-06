@@ -4,6 +4,7 @@
  */
 import type { LaneId } from '../../lanes/index.ts';
 import type { EngineCred, Runners } from '../../ports/index.ts';
+import { alertingRun, type Notify } from '../shared/notify.ts';
 import { fence, maintainerInstruction } from '../../prompts/fence.ts';
 import { renderPrompt } from '../../prompts/index.ts';
 import { logger } from '../../shared/log.ts';
@@ -47,6 +48,8 @@ export interface PlanInput {
   issue: { number: number; title: string; body?: string | null | undefined };
   guidance: string | null;
   conventions?: string | undefined;
+  /** Raises the alert for a rejected credential or a rate limit the sandbox reports. */
+  notify: Notify;
 }
 
 /**
@@ -55,15 +58,16 @@ export interface PlanInput {
  * nothing runs on the control plane instead.
  */
 export async function runPlan(runners: Runners, opts: PlanInput): Promise<{ text: string; costUsd?: number } | null> {
-  const run = runners.promptRun(opts.accountLogin, opts.repoFullName, opts.lane, {
+  const onRunner = runners.promptRun(opts.accountLogin, opts.repoFullName, opts.lane, {
     fullName: opts.repoFullName,
     baseBranch: opts.baseBranch,
     cloneToken: opts.cloneToken,
   });
-  if (!run) {
+  if (!onRunner) {
     log.info(`${opts.repoFullName}#${opts.issue.number}: no runner resolved; cannot plan`);
     return null;
   }
+  const run = alertingRun(onRunner, opts.notify, opts.accountLogin, opts.repoFullName);
   const r = await run(
     opts.cred,
     opts.model,

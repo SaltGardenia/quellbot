@@ -3,7 +3,7 @@
  * in-memory stores, a fake GitHub and scripted runners, so a test drives a
  * whole feature from a webhook payload and asserts what it posted and recorded.
  */
-import { MemoryActivityStore, MemoryAlertStore, MemoryGatewayTokenStore, MemoryRunStore } from '../src/adapters/memory/store.ts';
+import { MemoryActivityStore, MemoryAlertStore, MemoryRunStore } from '../src/adapters/memory/store.ts';
 import { deploymentDefaults } from '../src/config/resolve.ts';
 import { createBudgetGate } from '../src/features/shared/budget.ts';
 import type { FeatureDeps } from '../src/features/shared/deps.ts';
@@ -104,7 +104,6 @@ export function featureWorld(opts: WorldOptions = {}) {
   const store = new MemoryRunStore(clock);
   const activity = new MemoryActivityStore(clock);
   const alerts = new MemoryAlertStore(clock);
-  const gatewayTokens = new MemoryGatewayTokenStore();
   const tenant = new TenantStore('test-key', undefined, () => clock.now());
   const credential = opts.credential ?? new StaticCredential(true, 'claude_oauth_token');
   const github = opts.github ?? new FakeRepoGitHub();
@@ -113,7 +112,6 @@ export function featureWorld(opts: WorldOptions = {}) {
   const deps: FeatureDeps = {
     tenant,
     store,
-    gatewayTokens,
     activity,
     credential,
     clock,

@@ -21,6 +21,7 @@
 #   REPO            owner/repo (fix and plan)
 #   BASE_BRANCH     branch to clone (fix and plan)
 #   CLONE_TOKEN     short-lived, read-only GitHub token for this one repository
+#   TIME_LIMIT_S    the wall clock for the whole sandbox, in seconds
 #   LANE            model lane: claude (default) or codex
 #   Model auth (claude lane), one of:
 #     ANTHROPIC_API_KEY                           (API key)
@@ -28,8 +29,12 @@
 #   Model auth (codex lane):
 #     CODEX_AUTH_KIND (openai_api_key|chatgpt_token) + CODEX_AUTH_SECRET
 #
-# The task (JSON): {lane, model, effort?, prompt} for a fix run, and
-# {lane, model, effort?, systemPrompt, userPrompt} for a plan or prompt run.
+# The task (JSON): {lane, model, effort?, maxTurns, maxBudgetUsd?, prompt} for
+# a fix run, and {lane, model, effort?, maxTurns, maxBudgetUsd?, systemPrompt,
+# userPrompt} for a plan or prompt run.
+#
+# Every result carries what the run used and why it stopped early, if it did:
+# {costUsd, usage, problem}, next to the answer or the files.
 #
 # Fix output: POSTs the changed files to RESULT_URL as JSON, then prints a
 # final marker
@@ -76,29 +81,101 @@ codex_auth() { # $1 = CODEX_HOME (already created)
   printf '%s' "$CODEX_AUTH_SECRET" | codex login --with-api-key >/dev/null 2>&1
 }
 
-# Fetch this run's task into TASK and read the fields every mode uses into
-# T_LANE, T_MODEL and T_EFFORT. A transient failure is retried; an unknown or
-# expired task is not.
+# Fetch this run's task into TASK and read the fields every mode uses: the
+# lane, the model, the codex effort, and the limits the CLI is held to (its
+# turn limit, and on the claude lane with an API key its spend limit). A
+# transient failure is retried; an unknown or expired task is not.
 fetch_task() {
   TASK="$(curl -fsS --max-time 30 --retry 3 --retry-delay 2 "$TASK_URL" 2>/dev/null)" || return 1
   T_LANE="$(printf '%s' "$TASK" | jq -r '.lane // "claude"')"
   T_MODEL="$(printf '%s' "$TASK" | jq -r '.model // ""')"
   T_EFFORT="$(printf '%s' "$TASK" | jq -r '.effort // ""')"
+  T_MAX_TURNS="$(printf '%s' "$TASK" | jq -r '.maxTurns // ""')"
+  T_MAX_BUDGET="$(printf '%s' "$TASK" | jq -r '.maxBudgetUsd // ""')"
+  BUDGET_ARGS=()
+  [ -n "$T_MAX_BUDGET" ] && BUDGET_ARGS=(--max-budget-usd "$T_MAX_BUDGET")
+  return 0
 }
 
-# --- Prompt mode and plan mode. Both fetch a prompt
-# from the control plane, run the lane CLI, and POST the result (text + the CLI's
-# self-reported cost) back; neither ever pushes. They differ in ONE thing: plan
-# mode clones the repository first and lets the agent READ it, because a plan
-# written from the issue text alone is exactly the plausible, non-specific plan
-# the feature exists to avoid.
+# --- The wall clock. TIME_LIMIT_S is how long this whole sandbox may run.
+# Every step that could hang runs under `timeout` with what is left of it,
+# less a reserve for reporting back, so a run stops at its limit even when the
+# control plane that started it is gone. A step cut off exits with 124. ---
+STARTED_AT="$(date +%s)"
+bounded() { # $1 = seconds to keep in reserve, then the command
+  local reserve="$1" left
+  shift
+  if [ -z "${TIME_LIMIT_S:-}" ]; then "$@"; return; fi
+  left=$((STARTED_AT + TIME_LIMIT_S - $(date +%s) - reserve))
+  [ "$left" -ge 1 ] || left=1
+  timeout -k 10 "$left" "$@"
+}
+
+# --- What a run used, and why it stopped early. Each prints one JSON object
+# for the result callback: {costUsd, usage, problem}. The problem is the limit
+# the run reached (turn_limit, budget_exceeded, timed_out) or what the provider
+# said about the credential (credential_invalid, rate_limited), else null. The
+# control plane treats all of it as untrusted and bounds it. ---
+claude_report() { # $1 = the CLI's --output-format json result, $2 = its exit status
+  local out=""
+  [ -s "$1" ] && out="$(jq -c --argjson rc "$2" '
+    ((.result // "") | tostring) as $said
+    | { costUsd: (.total_cost_usd // null),
+        usage: (if (.usage | type) == "object"
+                then { inputTokens: ((.usage.input_tokens // 0) + (.usage.cache_creation_input_tokens // 0) + (.usage.cache_read_input_tokens // 0)),
+                       outputTokens: (.usage.output_tokens // 0) }
+                else null end),
+        problem: (if $rc == 124 then "timed_out"
+                  elif .subtype == "error_max_turns" then "turn_limit"
+                  elif .subtype == "error_max_budget_usd" then "budget_exceeded"
+                  elif .api_error_status == 401 or .api_error_status == 403 then "credential_invalid"
+                  elif .api_error_status == 429 then "rate_limited"
+                  elif .is_error == true and ($said | test("usage limit|rate limit"; "i")) then "rate_limited"
+                  elif .is_error == true and ($said | test("invalid api key|failed to authenticate|oauth token"; "i")) then "credential_invalid"
+                  else null end) }' "$1" 2>/dev/null)"
+  [ -n "$out" ] || out="$(jq -nc --argjson rc "$2" '{costUsd: null, usage: null, problem: (if $rc == 124 then "timed_out" else null end)}')"
+  printf '%s' "$out"
+}
+codex_report() { # $1 = the CLI's --json event stream, $2 = its exit status
+  local out=""
+  [ -s "$1" ] && out="$(jq -Rsc --argjson rc "$2" '
+    [split("\n")[] | fromjson? | objects] as $events
+    | ([$events[] | select(.type == "turn.completed") | .usage] | last) as $u
+    | ([$events[] | select(.type == "error" or .type == "turn.failed") | (.message // .error.message // "") | tostring] | join(" ")) as $said
+    | { costUsd: null,
+        usage: (if ($u | type) == "object" then { inputTokens: ($u.input_tokens // 0), outputTokens: ($u.output_tokens // 0) } else null end),
+        problem: (if $rc == 124 then "timed_out"
+                  elif ($said | test("\\b401\\b|unauthori[sz]ed|invalid_api_key|invalid api key|refresh token|token expired|token_expired"; "i")) then "credential_invalid"
+                  elif ($said | test("\\b429\\b|too many requests|rate limit|usage_limit_reached|usage limit|quota"; "i")) then "rate_limited"
+                  else null end) }' "$1" 2>/dev/null)"
+  [ -n "$out" ] || out="$(jq -nc --argjson rc "$2" '{costUsd: null, usage: null, problem: (if $rc == 124 then "timed_out" else null end)}')"
+  printf '%s' "$out"
+}
+problem_of() { printf '%s' "$1" | jq -r '.problem // ""' 2>/dev/null; }
+
+# The same feature lockdown as the control plane (src/lanes/codex-cli.ts):
+# elicitation surfaces ask a human something and `codex exec` has nobody to
+# answer, which hangs the run outright; the rest reach outside the task.
+CODEX_DISABLED=(auth_elicitation tool_call_mcp_elicitation guardian_approval
+  browser_use browser_use_external browser_use_full_cdp_access
+  computer_use in_app_browser plugins remote_plugin plugin_sharing
+  skill_mcp_dependency_install hooks apps multi_agent multi_agent_v2
+  shell_tool unified_exec shell_snapshot)
+
+# --- Prompt mode and plan mode. Both fetch a prompt from the control plane,
+# run the lane CLI, and POST the answer back with what the run used; neither
+# ever pushes. They differ in ONE thing: plan mode clones the repository first
+# and lets the agent READ it, because a plan written from the issue text alone
+# is exactly the plausible, non-specific plan the feature exists to avoid.
 #
 # Always POST once so the control plane resolves promptly instead of waiting for
-# its timeout; empty text is the failure signal it treats as null. ---
+# its timeout; empty text with no problem is the failure signal it treats as null. ---
 if [ "${MODE:-fix}" = "prompt" ] || [ "${MODE:-fix}" = "plan" ]; then
   : "${TASK_URL:?}" "${RESULT_URL:?}"
-  post_result() { # $1=text $2=costUsd-or-null
-    jq -n --arg t "$1" --argjson c "${2:-null}" '{text:$t, costUsd:$c}' \
+  post_result() { # $1 = text, $2 = the report JSON
+    local report="${2:-}"
+    [ -n "$report" ] || report='{}'
+    jq -n --arg t "$1" --argjson r "$report" '{text: $t} + $r' \
       | curl -fsS --max-time 30 -X POST -H 'Content-Type: application/json' --data @- "$RESULT_URL" >/dev/null 2>&1 || true
   }
 
@@ -109,24 +186,21 @@ if [ "${MODE:-fix}" = "prompt" ] || [ "${MODE:-fix}" = "plan" ]; then
   mkdir -p /work/empty
   if [ "$MODE" = "plan" ]; then
     : "${REPO:?}" "${BASE_BRANCH:?}" "${CLONE_TOKEN:?}"
-    if git clone --depth 1 --branch "$BASE_BRANCH" \
+    if bounded 30 git clone --depth 1 --branch "$BASE_BRANCH" \
         "https://x-access-token:${CLONE_TOKEN}@github.com/${REPO}.git" /work/repo 2>/dev/null; then
       P_WORKDIR=/work/repo
     else
-      post_result "" null; exit 0
+      post_result ""; exit 0
     fi
   fi
 
-  fetch_task || { post_result "" null; exit 0; }
-  P_LANE="$T_LANE"
-  P_MODEL="$T_MODEL"
-  P_EFFORT="$T_EFFORT"
+  fetch_task || { post_result ""; exit 0; }
   P_SYS="$(printf '%s' "$TASK" | jq -r '.systemPrompt // ""')"
   P_USR="$(printf '%s' "$TASK" | jq -r '.userPrompt // ""')"
 
   P_TEXT=""
-  P_COST="null"
-  if [ "$P_LANE" = "codex" ]; then
+  P_REPORT=""
+  if [ "$T_LANE" = "codex" ]; then
     if command -v codex >/dev/null 2>&1 && [ -n "${CODEX_AUTH_SECRET:-}" ]; then
       export CODEX_HOME=/work/codex-home
       mkdir -p "$CODEX_HOME"
@@ -136,22 +210,15 @@ if [ "${MODE:-fix}" = "prompt" ] || [ "${MODE:-fix}" = "plan" ]; then
         # workdir decides what it can see: the clone when planning, an empty
         # directory otherwise (a self-contained prompt in the app tree turns into
         # a filesystem crawl). -s read-only keeps planning from editing anything.
-        # Same feature lockdown as the control plane (src/lanes/codex-cli.ts):
-        # elicitation surfaces ask a human something and `codex exec` has nobody
-        # to answer, which hangs the run outright; the rest reach outside the task.
-        CX=(exec --ignore-user-config -s read-only --skip-git-repo-check -C "$P_WORKDIR")
-        for f in auth_elicitation tool_call_mcp_elicitation guardian_approval \
-                 browser_use browser_use_external browser_use_full_cdp_access \
-                 computer_use in_app_browser plugins remote_plugin plugin_sharing \
-                 skill_mcp_dependency_install hooks apps multi_agent multi_agent_v2 \
-                 shell_tool unified_exec shell_snapshot; do
-          CX+=(--disable "$f")
-        done
+        # The codex CLI has no turn or spend flag; the wall clock bounds it.
+        CX=(exec --ignore-user-config -s read-only --skip-git-repo-check -C "$P_WORKDIR" --json)
+        for f in "${CODEX_DISABLED[@]}"; do CX+=(--disable "$f"); done
         CX+=(-o /work/cx-out.txt)
-        [ -n "$P_EFFORT" ] && CX+=(-c "model_reasoning_effort=${P_EFFORT}")
-        [ -n "$P_MODEL" ] && CX+=(-m "$P_MODEL")
+        [ -n "$T_EFFORT" ] && CX+=(-c "model_reasoning_effort=${T_EFFORT}")
+        [ -n "$T_MODEL" ] && CX+=(-m "$T_MODEL")
         CX+=(-)
-        printf '%s\n\n%s' "$P_SYS" "$P_USR" | codex "${CX[@]}" >/dev/null 2>&1 || true
+        printf '%s\n\n%s' "$P_SYS" "$P_USR" | bounded 15 codex "${CX[@]}" > /work/cx-events.jsonl 2>/dev/null
+        P_REPORT="$(codex_report /work/cx-events.jsonl "$?")"
         P_TEXT="$(cat /work/cx-out.txt 2>/dev/null || true)"
       fi
     fi
@@ -163,23 +230,25 @@ if [ "${MODE:-fix}" = "prompt" ] || [ "${MODE:-fix}" = "plan" ]; then
     # instruction has nothing to write with and nowhere to send anything.
     if [ "$MODE" = "plan" ]; then
       DENY='Bash,Edit,Write,WebFetch,WebSearch,NotebookEdit'
-      TURNS=40
+      TURNS="${T_MAX_TURNS:-40}"
     else
       DENY='Bash,Read,Edit,Write,Glob,Grep,WebFetch,WebSearch,Task,TodoWrite,NotebookEdit'
-      TURNS=12
+      TURNS="${T_MAX_TURNS:-12}"
     fi
     cd "$P_WORKDIR"
-    RESP="$(printf '%s' "$P_USR" | claude -p --output-format json --model "$P_MODEL" --max-turns "$TURNS" \
-      --disallowedTools "$DENY" \
-      --append-system-prompt "$P_SYS" 2>/dev/null)" || true
-    if printf '%s' "$RESP" | jq -e '.subtype == "success" and (.result | type == "string")' >/dev/null 2>&1; then
-      P_TEXT="$(printf '%s' "$RESP" | jq -r '.result')"
-      P_COST="$(printf '%s' "$RESP" | jq -r '.total_cost_usd // "null"')"
+    printf '%s' "$P_USR" | bounded 15 claude -p --output-format json --model "$T_MODEL" --max-turns "$TURNS" \
+      "${BUDGET_ARGS[@]}" --disallowedTools "$DENY" \
+      --append-system-prompt "$P_SYS" > /work/agent.json 2>/dev/null
+    P_REPORT="$(claude_report /work/agent.json "$?")"
+    # A run that errored (a rejected key, a limit) can still say "success" with
+    # its error as the result; only a clean result is an answer.
+    if jq -e '.subtype == "success" and .is_error != true and (.result | type == "string")' /work/agent.json >/dev/null 2>&1; then
+      P_TEXT="$(jq -r '.result' /work/agent.json)"
     fi
   fi
 
   codex_writeback "${CODEX_HOME:-/work/codex-home}"
-  post_result "$P_TEXT" "$P_COST"
+  post_result "$P_TEXT" "$P_REPORT"
   exit 0
 fi
 
@@ -188,11 +257,12 @@ fi
 
 # The task carries the build prompt the control plane rendered from
 # prompts/build.md, with the issue, the plan and any maintainer guidance
-# already in it, and the model to run it on.
+# already in it, the model to run it on, and its limits.
 fetch_task || fail "could not fetch the task"
 LANE="$T_LANE"
 MODEL="$T_MODEL"
 EFFORT="$T_EFFORT"
+MAX_TURNS="${T_MAX_TURNS:-40}"
 PROMPT="$(printf '%s' "$TASK" | jq -r '.prompt // ""')"
 unset TASK
 [ -n "$PROMPT" ] || fail "the task carried no prompt"
@@ -200,14 +270,15 @@ unset TASK
 [ "$LANE" = "codex" ] || [ -n "$MODEL" ] || fail "the task named no model"
 
 REMOTE="https://x-access-token:${CLONE_TOKEN}@github.com/${REPO}.git"
-git clone --depth 1 --branch "$BASE_BRANCH" "$REMOTE" /work/repo 2>/dev/null || fail "clone failed"
+bounded 60 git clone --depth 1 --branch "$BASE_BRANCH" "$REMOTE" /work/repo 2>/dev/null || fail "clone failed"
 cd /work/repo
 # What the change is measured against, even if the agent commits on its own.
 BASE_SHA="$(git rev-parse HEAD)"
 
 # Run the agent on the selected lane. This machine or container IS the sandbox,
 # so both CLIs run with their in-CLI guards bypassed: isolation comes from the
-# sandbox boundary, not the CLI.
+# sandbox boundary, not the CLI. The agent stops a minute before the wall
+# clock, which leaves time to hand the change back.
 if [ "$LANE" = "codex" ]; then
   command -v codex >/dev/null 2>&1 || fail "codex lane selected but the codex CLI is not in this sandbox image; rebuild the image or switch the repo back to the claude lane"
   : "${CODEX_AUTH_SECRET:?}"
@@ -215,26 +286,48 @@ if [ "$LANE" = "codex" ]; then
   mkdir -p "$CODEX_HOME"
   codex_auth "$CODEX_HOME" || fail "codex auth failed: for a ChatGPT subscription paste the contents of ~/.codex/auth.json (from \`codex login\`), not a raw token"
   unset CODEX_AUTH_SECRET
-  CODEX_ARGS=(exec --ignore-user-config --skip-git-repo-check -C /work/repo --dangerously-bypass-approvals-and-sandbox)
+  # The codex CLI has no turn or spend flag; the wall clock bounds it.
+  CODEX_ARGS=(exec --ignore-user-config --skip-git-repo-check -C /work/repo --dangerously-bypass-approvals-and-sandbox --json -o /work/agent-last.txt)
   [ -n "$MODEL" ] && CODEX_ARGS+=(-m "$MODEL")
   [ -n "$EFFORT" ] && CODEX_ARGS+=(-c "model_reasoning_effort=${EFFORT}")
-  printf '%s' "$PROMPT" | codex "${CODEX_ARGS[@]}" - || fail "agent run failed"
+  printf '%s' "$PROMPT" | bounded 60 codex "${CODEX_ARGS[@]}" - > /work/agent.jsonl
+  AGENT_RC=$?
+  REPORT="$(codex_report /work/agent.jsonl "$AGENT_RC")"
+  cat /work/agent-last.txt 2>/dev/null || true
   codex_writeback "$CODEX_HOME"
 else
   # Auth is the API key or subscription token the control plane put in the env.
   # The prompt goes in on stdin, so its size is not bounded by the argument limit.
-  printf '%s' "$PROMPT" | claude -p --permission-mode bypassPermissions --max-turns 40 --model "$MODEL" \
-    || fail "agent run failed"
+  printf '%s' "$PROMPT" | bounded 60 claude -p --output-format json --permission-mode bypassPermissions \
+    --max-turns "$MAX_TURNS" "${BUDGET_ARGS[@]}" --model "$MODEL" > /work/agent.json
+  AGENT_RC=$?
+  REPORT="$(claude_report /work/agent.json "$AGENT_RC")"
+  jq -r '.result // empty' /work/agent.json 2>/dev/null || true
+  jq -e '.is_error == true' /work/agent.json >/dev/null 2>&1 && AGENT_RC=1
 fi
 
+# A run stopped by a limit or by the provider hands back nothing, whatever it
+# left behind, and says why. A failure nobody can explain is an error.
+STOPPED="$(problem_of "$REPORT")"
+if [ -n "$STOPPED" ]; then
+  jq -nc --argjson r "$REPORT" '{outcome: "no_fix"} + $r' > /work/stopped.json
+  curl -fsS --max-time 30 -X POST -H 'Content-Type: application/json' \
+    --data-binary @/work/stopped.json "$RESULT_URL" >/dev/null 2>&1 || fail "could not report the result"
+  echo "QUELLBOT_RESULT=no_fix"
+  echo "stopped: $STOPPED" >&2
+  exit 0
+fi
+[ "$AGENT_RC" -eq 0 ] || fail "agent run failed"
+
 # Hand the change back as files: every path that differs from the base
-# commit, with its git mode and its content (base64), or a deletion. The
-# control plane validates this, so a malformed upload is refused rather than
-# guessed at.
+# commit, with its git mode and its content (base64), or a deletion, and what
+# the run used (REPORT). The control plane validates this, so a malformed
+# upload is refused rather than guessed at.
 post_fix() { # $1 = file holding the JSON body
   curl -fsS --max-time 120 -X POST -H 'Content-Type: application/json' \
     --data-binary @"$1" "$RESULT_URL" >/dev/null 2>&1
 }
+[ -n "${REPORT:-}" ] || REPORT='{}'
 UPLOAD=/work/upload
 mkdir -p "$UPLOAD"
 : > "$UPLOAD/files.jsonl"
@@ -253,13 +346,13 @@ while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
 done < <(git diff --cached --raw -z --no-renames --no-abbrev "$BASE_SHA")
 
 if [ ! -s "$UPLOAD/files.jsonl" ]; then
-  printf '{"outcome":"no_fix"}' > "$UPLOAD/upload.json"
+  jq -nc --argjson r "$REPORT" '{outcome: "no_fix"} + $r' > "$UPLOAD/upload.json" || fail "could not build the result"
   post_fix "$UPLOAD/upload.json" || fail "could not report the result"
   echo "QUELLBOT_RESULT=no_fix"
   exit 0
 fi
 
-jq -sc '{outcome:"fixed", files:.}' "$UPLOAD/files.jsonl" > "$UPLOAD/upload.json" || fail "could not build the upload"
+jq -sc --argjson r "$REPORT" '{outcome: "fixed", files: .} + $r' "$UPLOAD/files.jsonl" > "$UPLOAD/upload.json" || fail "could not build the upload"
 post_fix "$UPLOAD/upload.json" || fail "could not hand the change back"
 
 echo "QUELLBOT_RESULT=fixed"

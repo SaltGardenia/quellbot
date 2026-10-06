@@ -18,7 +18,7 @@ import { DockerSandbox } from './docker.ts';
 import { DockerEngine, dockerEndpoint, dockerUnreachable } from './docker-engine.ts';
 import { SandboxFixBackend } from './fix-backend.ts';
 import { FlyMachinesSandbox } from './fly-machines.ts';
-import { SandboxRunner } from './sandbox-runner.ts';
+import { type RunLimits, SandboxRunner } from './sandbox-runner.ts';
 import type { RunnerTaskRegistry } from './task-registry.ts';
 
 export interface RunnerDeps {
@@ -34,6 +34,8 @@ export interface RunnerDeps {
   runnerTasks: RunnerTaskRegistry;
   /** Mints the one-time slot a run returns a rotated ChatGPT sign-in through. */
   codexWriteback: { create(account: string, startedFrom: string): { id: string; token: string } };
+  /** The deployment's per-run turn and spend limits, which every sandbox enforces. */
+  limits?: RunLimits | undefined;
   log?: (m: string) => void;
 }
 
@@ -140,6 +142,7 @@ export function createRunners(deps: RunnerDeps): Runners {
       tasks: deps.runnerTasks,
       codexWriteback: deps.codexWriteback,
       callbackBase,
+      limits: deps.limits,
       log,
     });
     return { runner, where: backend.description, canCallBack: callbackBase !== null };

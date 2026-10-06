@@ -4,15 +4,7 @@
  */
 import type { DeploymentDefaults } from '../../config/resolve.ts';
 import type { ServerConfig } from '../../config/server-env.ts';
-import type {
-  ActivityStore,
-  Clock,
-  CredentialProvider,
-  GatewayTokenStore,
-  InstallationClients,
-  Runners,
-  RunStore,
-} from '../../ports/index.ts';
+import type { ActivityStore, Clock, CredentialProvider, InstallationClients, Runners, RunStore } from '../../ports/index.ts';
 import type { TenantStore } from '../../tenant/store.ts';
 import type { BudgetGate } from './budget.ts';
 import type { Notify } from './notify.ts';
@@ -20,7 +12,6 @@ import type { Notify } from './notify.ts';
 export interface FeatureDeps {
   tenant: TenantStore;
   store: RunStore;
-  gatewayTokens: GatewayTokenStore;
   activity: ActivityStore;
   /** The deployment credential, the fallback when an account has none. */
   credential: CredentialProvider;

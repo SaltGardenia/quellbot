@@ -112,9 +112,9 @@ Deployment defaults for spend. A value above the hard ceiling is lowered to it. 
 | Variable | Required | Default | What it does |
 | --- | --- | --- | --- |
 | `DEFAULT_MONTHLY_CAP_CENTS` |  | `2000` | The monthly cap for an account that has not set its own, in cents. At most 20000. |
-| `DEFAULT_PER_RUN_CAP_CENTS` |  | `100` | The most one run may spend, in cents: a deployment safety limit, not an account setting. At most 500. |
+| `DEFAULT_PER_RUN_CAP_CENTS` |  | `100` | The most one run on an Anthropic API key may spend, in cents: the runner stops the run when it is reached. A deployment safety limit, not an account setting. At most 500. |
 | `DEFAULT_MAX_CONCURRENCY` |  | `1` | How many runs may work at once. At most 4. |
-| `MAX_MODEL_CALLS_PER_RUN` |  | `100` | A runaway guard for subscription runs: the most model calls one run may make. At most 1000. |
+| `MAX_MODEL_CALLS_PER_RUN` |  | `40` | The runaway guard: the most turns (model calls) one build may take before the runner stops it. Plans, reviews and replies take fewer. At most 1000. |
 
 ## Alert email
 

@@ -1,0 +1,6 @@
+{"type":"thread.started","thread_id":"01a1052c-0c1d-7a2e-b3f4-5a6b7c8d9e0f"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"reasoning","text":"Looking at parse()."}}
+not a json line, which the reader skips
+{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"Guarded the empty input."}}
+{"type":"turn.completed","usage":{"input_tokens":24763,"cached_input_tokens":24448,"output_tokens":122}}

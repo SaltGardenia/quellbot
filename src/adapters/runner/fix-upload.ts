@@ -10,6 +10,7 @@
 import { matchAny } from '../../domain/glob.ts';
 import { type FileChange, HARD_DENY } from '../../domain/policy.ts';
 import type { FixFile, FixFileMode, FixUpload, StagedFile } from '../../ports/index.ts';
+import { parseSandboxReport } from './run-report.ts';
 
 /**
  * The largest upload accepted. The policy gate caps a change at 40 files and
@@ -34,7 +35,11 @@ function validPath(path: unknown): path is string {
   return path.split('/').every((seg) => seg !== '' && seg !== '.' && seg !== '..' && seg.toLowerCase() !== '.git');
 }
 
-/** Parse a posted upload. Null when it is not one well-formed upload. */
+/**
+ * Parse a posted upload: the files, plus what the run reported about itself
+ * (its cost, usage, and why it stopped early). Null when it is not one
+ * well-formed upload.
+ */
 export function parseFixUpload(raw: string): FixUpload | null {
   let body: { outcome?: unknown; files?: unknown };
   try {
@@ -43,7 +48,8 @@ export function parseFixUpload(raw: string): FixUpload | null {
     return null;
   }
   if (!body || typeof body !== 'object') return null;
-  if (body.outcome === 'no_fix') return { outcome: 'no_fix' };
+  const report = parseSandboxReport(body as Record<string, unknown>);
+  if (body.outcome === 'no_fix') return { outcome: 'no_fix', ...report };
   if (body.outcome !== 'fixed' || !Array.isArray(body.files) || body.files.length > MAX_UPLOAD_ENTRIES) return null;
   const files: FixFile[] = [];
   const seen = new Set<string>();
@@ -64,7 +70,7 @@ export function parseFixUpload(raw: string): FixUpload | null {
       files.push(mode === '120000' ? { path, deleted: false, mode, content } : { path, deleted: false, mode, content });
     }
   }
-  return files.length ? { outcome: 'fixed', files } : { outcome: 'no_fix' };
+  return files.length ? { outcome: 'fixed', files, ...report } : { outcome: 'no_fix', ...report };
 }
 
 /** A change the gate refuses for its path or type alone, before any diff exists. */

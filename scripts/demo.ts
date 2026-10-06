@@ -9,7 +9,7 @@
  */
 import { evaluateTrigger } from '../src/orchestrator/trigger.ts';
 import { executeRun } from '../src/orchestrator/run.ts';
-import { MemoryRunStore, MemoryGatewayTokenStore } from '../src/adapters/memory/store.ts';
+import { MemoryRunStore } from '../src/adapters/memory/store.ts';
 import { renderProgressComment, renderPrBody } from '../src/orchestrator/render.ts';
 import { credentialFromSecret } from '../src/tenant/credentials.ts';
 import type {
@@ -113,7 +113,6 @@ const runner: RunnerBackend = {
 const credential: CredentialProvider = credentialFromSecret('demo-token', 'claude_oauth_token');
 
 const store = new MemoryRunStore(clock);
-const gatewayTokens = new MemoryGatewayTokenStore();
 
 console.log('== quellbot demo: labeled issue -> pull request ==\n');
 
@@ -141,7 +140,7 @@ if (!decision.accepted) process.exit(0);
 
 const terminal = await executeRun(
   { runId: decision.accepted.runId, repoFullName: 'acme/repo', config: decision.accepted.config, guidance: null },
-  { store, github, runner, gatewayTokens, credential, clock },
+  { store, github, runner, credential, clock },
 );
 
 console.log(`\n-- progress comment lifecycle (${progressLog.length} edits to one comment) --`);

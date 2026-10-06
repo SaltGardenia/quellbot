@@ -12,9 +12,9 @@ import { InvalidTransitionError } from '../src/shared/errors.ts';
 const URL = process.env['DATABASE_URL'];
 const opts = { skip: URL ? false : 'set DATABASE_URL to run Postgres integration tests' };
 
-test('postgres: run lifecycle + run token + tenant persistence', opts, async () => {
+test('postgres: run lifecycle + tenant persistence', opts, async () => {
   const postgres = (await import('postgres')).default;
-  const { PgRunStore, PgGatewayTokenStore } = await import('../src/adapters/postgres/stores.ts');
+  const { PgRunStore } = await import('../src/adapters/postgres/stores.ts');
   const { TenantStore } = await import('../src/tenant/store.ts');
   const { PgTenantRepository } = await import('../src/adapters/postgres/tenant.ts');
   const sql = postgres(URL!);
@@ -74,21 +74,6 @@ test('postgres: run lifecycle + run token + tenant persistence', opts, async () 
     assert.equal(running.costCents, 42);
     const done = await store.transitionRun(runId, 'no_fix');
     assert.ok(done.finishedAt);
-
-    // per-run token: minted for the run, revoked when it ends
-    const gw = new PgGatewayTokenStore(sql);
-    await gw.mint(runId, 50, new Date(Date.now() + 60_000));
-    const revokedBefore = await sql`select revoked from gateway_tokens where run_id = ${runId}`;
-    assert.deepEqual(
-      revokedBefore.map((r) => r['revoked']),
-      [false],
-    );
-    await gw.revoke(runId);
-    const revokedAfter = await sql`select revoked from gateway_tokens where run_id = ${runId}`;
-    assert.deepEqual(
-      revokedAfter.map((r) => r['revoked']),
-      [true],
-    );
 
     // listRuns + counters
     await store.bumpCounter('policy_blocks');
@@ -523,10 +508,16 @@ test('postgres migrations: a fresh database gets the whole schema in one boot', 
   const { PgTenantRepository } = await import('../src/adapters/postgres/tenant.ts');
   await inScratchSchema('fresh', async (sql, schema) => {
     assert.deepEqual(await migrate(sql), {
-      applied: ['0001_initial', '0002_drop_hosted_account_state', '0003_drop_lifecycle_email_columns', '0004_installation_accounts'],
+      applied: [
+        '0001_initial',
+        '0002_drop_hosted_account_state',
+        '0003_drop_lifecycle_email_columns',
+        '0004_installation_accounts',
+        '0005_drop_gateway_leftovers',
+      ],
       fromLegacy: false,
     });
-    assert.deepEqual(await recorded(sql), [1, 2, 3, 4]);
+    assert.deepEqual(await recorded(sql), [1, 2, 3, 4, 5]);
 
     const s = await shape(sql, schema);
     // The first-boot bug: repo_settings.lane/effort were altered in before the
@@ -540,6 +531,8 @@ test('postgres migrations: a fresh database gets the whole schema in one boot', 
       !s.some((l) => /^col accounts\.(role|invited_by|plan_id|dodo_customer_id|deleted_at|terms_version|terms_accepted_at) /.test(l)),
     );
     assert.ok(!s.some((l) => /^col accounts\.(welcome_email_at|first_result_email_at) /.test(l)), 'the lifecycle email stamps are dropped');
+    assert.ok(!s.some((l) => l.startsWith('col gateway_tokens.')), 'the gateway token table is gone');
+    assert.ok(!s.some((l) => l.startsWith('col runs.abort_reason ')), 'and so is the abort reason');
     assert.ok(
       s.some((l) => l.startsWith('col accounts.email ')),
       'the alert address stays',
@@ -570,8 +563,9 @@ test('postgres migrations: two instances booting at once apply each migration ex
       '0002_drop_hosted_account_state',
       '0003_drop_lifecycle_email_columns',
       '0004_installation_accounts',
+      '0005_drop_gateway_leftovers',
     ]);
-    assert.deepEqual(await recorded(sql), [1, 2, 3, 4]);
+    assert.deepEqual(await recorded(sql), [1, 2, 3, 4, 5]);
   });
 });
 
@@ -587,7 +581,7 @@ test('postgres migrations: an instance already at 0002 drops the lifecycle email
     await sql`insert into alerts (account, type, message, email_sent_at) values ('alice', 'budget_cap_reached', 'm', now())`;
 
     assert.deepEqual(await migrate(sql), {
-      applied: ['0003_drop_lifecycle_email_columns', '0004_installation_accounts'],
+      applied: ['0003_drop_lifecycle_email_columns', '0004_installation_accounts', '0005_drop_gateway_leftovers'],
       fromLegacy: false,
     });
     const s = await shape(sql, schema);
@@ -660,10 +654,11 @@ test('postgres migrations: a database from the old schema.sql converges to the f
           '0002_drop_hosted_account_state',
           '0003_drop_lifecycle_email_columns',
           '0004_installation_accounts',
+          '0005_drop_gateway_leftovers',
         ],
         fromLegacy: true,
       });
-      assert.deepEqual(await recorded(sql), [0, 1, 2, 3, 4]);
+      assert.deepEqual(await recorded(sql), [0, 1, 2, 3, 4, 5]);
       assert.deepEqual(await shape(sql, schema), fresh);
 
       // Kept columns keep their data.
@@ -694,7 +689,6 @@ test('postgres migrations: a database from the old schema.sql converges to the f
         ['activity', "account = 'dora'"],
         ['runs', 'installation_id = 77'],
         ['run_events', `run_id = '${doraRun!['id']}'`],
-        ['gateway_tokens', `run_id = '${doraRun!['id']}'`],
       ] as const) {
         assert.equal(
           (await sql.unsafe(`select count(*)::int as n from ${table} where ${where}`))[0]!['n'],
@@ -719,6 +713,33 @@ test('postgres migrations: a database from the old schema.sql converges to the f
       assert.deepEqual((await migrate(sql)).applied, [], 'a second boot is a no-op');
     });
   }
+});
+
+test('postgres migrations: an instance at 0004 drops the gateway leftovers and keeps its runs', opts, async () => {
+  const { migrate, runMigrations, loadMigrations, loadLegacyBaseline, pgMigrationClient } = await import('../src/db/migrate.ts');
+  const { PgRunStore } = await import('../src/adapters/postgres/stores.ts');
+  await inScratchSchema('at0004', async (sql, schema) => {
+    // The release before this one: everything up to 0004, with a finished run
+    // that still has a gateway token and an abort reason recorded.
+    const upTo4 = loadMigrations().filter((m) => m.version <= 4);
+    await runMigrations(pgMigrationClient(sql), upTo4, loadLegacyBaseline());
+    const [run] =
+      await sql`insert into runs (installation_id, repo_id, issue_number, base_branch, model, budget_cents, cost_cents, timeout_s, status, error_code, abort_reason, finished_at)
+              values (1, 2, 3, 'main', 'claude-sonnet-5', 100, 37, 600, 'budget_exceeded', 'budget_exceeded', 'budget_exceeded', now()) returning id`;
+    await sql`insert into gateway_tokens (token_hash, run_id, budget_cents, expires_at) values ('\\x01', ${run!['id']}, 100, now())`;
+
+    assert.deepEqual(await migrate(sql), { applied: ['0005_drop_gateway_leftovers'], fromLegacy: false });
+    const s = await shape(sql, schema);
+    assert.ok(!s.some((l) => l.startsWith('col gateway_tokens.')), 'the gateway token table is gone');
+    assert.ok(!s.some((l) => l.startsWith('col runs.abort_reason ')), 'and so is the abort reason');
+
+    // The run keeps its status, error code and cost, and the store reads it.
+    const kept = await new PgRunStore(sql).getRun(String(run!['id']));
+    assert.equal(kept?.status, 'budget_exceeded');
+    assert.equal(kept?.errorCode, 'budget_exceeded');
+    assert.equal(kept?.costCents, 37);
+    assert.deepEqual((await migrate(sql)).applied, [], 'a second boot is a no-op');
+  });
 });
 
 /**
@@ -768,7 +789,7 @@ test('postgres migrations: per-login settings carry over to their installation a
     // An organisation install that only webhooks ever saw: no accounts row.
     await sql`insert into installations_map (installation_id, account_login) values (104, 'Acme')`;
 
-    assert.deepEqual((await migrate(sql)).applied, ['0004_installation_accounts']);
+    assert.deepEqual((await migrate(sql)).applied, ['0004_installation_accounts', '0005_drop_gateway_leftovers']);
 
     const logins = (await sql`select login from accounts order by login`).map((r) => r['login']);
     assert.deepEqual(logins, ['abdulmunimjemal', 'abdulmunimjundurahman', 'acme', 'octo-teammate']);

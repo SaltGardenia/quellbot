@@ -20,6 +20,7 @@ import { resolveFreshCodexCredential } from '../../tenant/codex-refresh.ts';
 import { credentialFromSecret, isMeteredKind, resolveRunCredential } from '../../tenant/credentials.ts';
 import type { WebhookPayload } from '../../webhooks/payload.ts';
 import { activityRecorder } from '../shared/activity.ts';
+import { alertRunProblem } from '../shared/notify.ts';
 import { advisoryFooter, renderComment } from '../shared/comment.ts';
 import type { FeatureDeps } from '../shared/deps.ts';
 import { webhookTarget } from '../shared/preamble.ts';
@@ -37,7 +38,7 @@ export interface BuildFeature {
 const money = (cents: number): string => `$${(cents / 100).toFixed(2)}`;
 
 export function createBuildFeature(deps: FeatureDeps): BuildFeature {
-  const { tenant, store, gatewayTokens, activity, credential, clock, defaults, notify, runners, config } = deps;
+  const { tenant, store, activity, credential, clock, defaults, notify, runners, config } = deps;
   const { publicUrl, botHandle } = config;
   const recordActivity = activityRecorder(activity);
 
@@ -259,6 +260,7 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
           issue: { number: issueNumber, title: payload.issue?.title ?? '', body: payload.issue?.body },
           guidance,
           conventions,
+          notify,
         }).finally(() => planningNow.delete(planKey));
         if (!planned) {
           await github
@@ -376,28 +378,17 @@ export function createBuildFeature(deps: FeatureDeps): BuildFeature {
           guidance: decision.accepted.guidance,
           plan: planText,
         },
-        { store, github, runner, gatewayTokens, credential: laneCredential, clock },
+        { store, github, runner, credential: laneCredential, clock },
       );
       log.info(`terminal: ${terminal.status}${terminal.prNumber ? ` (PR #${terminal.prNumber})` : ''}`);
-      const abort = terminal.abortReason;
-      const runId = decision.accepted.runId;
-      if (abort === 'credential_invalid')
-        await notify(
-          accountLogin,
-          'credential_invalid',
-          `A run on ${repoFullName}#${issueNumber} was stopped: the connected Claude token is no longer valid. Reconnect it in Connections.`,
-          { repo: repoFullName, runId },
-        );
-      else if (abort === 'rate_limited')
-        await notify(accountLogin, 'rate_limited', `A run on ${repoFullName}#${issueNumber} hit an Anthropic rate or usage limit.`, {
-          repo: repoFullName,
-          runId,
-        });
-      else if (abort === 'budget_exceeded' || abort === 'runaway_stopped')
-        await notify(accountLogin, 'run_failed', `A run on ${repoFullName}#${issueNumber} was stopped by the per-run safety limit.`, {
-          repo: repoFullName,
-          runId,
-        });
+      // Alert on what the sandbox reported stopped the run.
+      const stoppedBy = terminal.errorCode;
+      const what = `A run on ${repoFullName}#${issueNumber}`;
+      const extra = { repo: repoFullName, runId: decision.accepted.runId };
+      if (stoppedBy === 'credential_invalid' || stoppedBy === 'rate_limited')
+        await alertRunProblem(notify, accountLogin, stoppedBy, what, extra);
+      else if (stoppedBy === 'budget_exceeded' || stoppedBy === 'runaway_stopped')
+        await notify(accountLogin, 'run_failed', `${what} was stopped by the per-run safety limit.`, extra);
     } catch (err) {
       log.error('run failed', { err });
     }

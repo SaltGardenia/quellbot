@@ -53,6 +53,7 @@ function runTask(over: Partial<RunTask> = {}): RunTask {
     plan: '1. guard',
     config: DEFAULT_CONFIG,
     model: 'claude-sonnet-5',
+    budgetCents: 100,
     ...over,
   };
 }
@@ -87,6 +88,7 @@ test('protocol: a prompt run fetches its task and posts its answer over the call
       effort: 'high',
       systemPrompt: 'sys',
       userPrompt: 'review this diff',
+      maxTurns: 12,
     });
     const spec = backend.specs[0]!;
     assert.equal(spec.image, 'ghcr.io/example/quellbot-sandbox:test');
@@ -249,6 +251,76 @@ test('protocol: an API-key codex fix gets its effort but no writeback slot', asy
   }
 });
 
+test('protocol: every run carries its limits: a wall clock, a turn limit, and a spend limit where the CLI can stop at one', async () => {
+  const cb = await callbackServer();
+  try {
+    const tasks: Array<Record<string, unknown>> = [];
+    const backend = new ScriptedSandboxBackend(async (spec) => {
+      const task = (await (await fetch(spec.env['TASK_URL']!)).json()) as Record<string, unknown>;
+      tasks.push(task);
+      if ('prompt' in task) await handingBack({ outcome: 'no_fix' })(spec);
+      else await answering('ok')(spec);
+    });
+    const r = runner(cb, backend, { limits: { maxTurns: 30, perRunCapCents: 250 } });
+    const KEY = { kind: 'anthropic_api_key', secret: ['sk', 'ant', 'api03', 'test'].join('-') };
+    // A build on an API key: its own run budget, and the deployment's turn limit.
+    await r.startFix(fix({ cred: KEY, run: runTask({ budgetCents: 80 }) }));
+    // A build on a subscription: no spend limit to stop at, only turns.
+    await r.startFix(fix());
+    // A codex build: the CLI has no spend or turn flag of its own.
+    await r.startFix(fix({ lane: 'codex', cred: { kind: 'openai_api_key', secret: 'sk-openai' } }));
+    // A review and a plan on an API key: fewer turns, and the per-run cap.
+    await r.startPrompt(prompt({ cred: KEY }));
+    await r.startPrompt(prompt({ cred: KEY, repo: { fullName: 'acme/app', baseBranch: 'main', cloneToken: 'ghs_clone' } }));
+    assert.deepEqual(
+      tasks.map((t) => ({ maxTurns: t['maxTurns'], maxBudgetUsd: t['maxBudgetUsd'] })),
+      [
+        { maxTurns: 30, maxBudgetUsd: 0.8 },
+        { maxTurns: 30, maxBudgetUsd: undefined },
+        { maxTurns: 30, maxBudgetUsd: undefined },
+        { maxTurns: 12, maxBudgetUsd: 2.5 },
+        { maxTurns: 30, maxBudgetUsd: 2.5 },
+      ],
+    );
+    // The wall clock is the sandbox's own, in seconds: the run's deadline for
+    // a build, the model's budget plus room to call back for a prompt run.
+    const limits = backend.specs.map((s) => Number(s.env['TIME_LIMIT_S']));
+    assert.ok(limits.slice(0, 3).every((s) => s >= 1 && s <= 5));
+    assert.equal(limits[3], 50);
+  } finally {
+    cb.close();
+  }
+});
+
+test('protocol: a prompt run reports what it used and why it stopped, and only a known problem counts', async () => {
+  const cb = await callbackServer();
+  try {
+    const posting = (body: unknown) =>
+      new ScriptedSandboxBackend(async (spec) => {
+        await fetch(spec.env['TASK_URL']!);
+        await fetch(spec.env['RESULT_URL']!, { method: 'POST', body: JSON.stringify(body) });
+      });
+    const ask = (body: unknown) => runner(cb, posting(body)).startPrompt(prompt());
+    assert.deepEqual(await ask({ text: 'LGTM', costUsd: 0.4, usage: { inputTokens: 1200.4, outputTokens: 30 }, problem: null }), {
+      text: 'LGTM',
+      costUsd: 0.4,
+      usage: { inputTokens: 1200, outputTokens: 30 },
+    });
+    // The provider rejected the credential: no text, and the reason comes back.
+    assert.deepEqual(await ask({ text: '', costUsd: 0, problem: 'credential_invalid' }), {
+      text: '',
+      costUsd: 0,
+      problem: 'credential_invalid',
+    });
+    // An unknown problem, a negative cost or a malformed usage is not believed.
+    assert.equal(await ask({ text: '', problem: 'please_refund' }), null);
+    assert.deepEqual(await ask({ text: 'ok', costUsd: -5, usage: { inputTokens: -1, outputTokens: 2 } }), { text: 'ok', costUsd: 0 });
+    assert.deepEqual(await ask({ text: 'ok', costUsd: 1e9 }), { text: 'ok', costUsd: 100 });
+  } finally {
+    cb.close();
+  }
+});
+
 test('protocol: a fix run fetches its build prompt, waits for the sandbox, then removes it', async () => {
   const cb = await callbackServer();
   try {
@@ -263,7 +335,7 @@ test('protocol: a fix run fetches its build prompt, waits for the sandbox, then 
       exit.upload.files.map((f) => ({ path: f.path, text: 'content' in f ? f.content.toString() : null })),
       [{ path: 'src/parse.ts', text: 'guarded\n' }],
     );
-    assert.deepEqual(tasks, [{ lane: 'claude', model: 'claude-sonnet-5', prompt: 'the rendered build prompt' }]);
+    assert.deepEqual(tasks, [{ lane: 'claude', model: 'claude-sonnet-5', prompt: 'the rendered build prompt', maxTurns: 40 }]);
     const spec = backend.specs[0]!;
     assert.ok(spec.env['TASK_URL']!.startsWith(`${cb.base}/runner/task/`));
     assert.ok(spec.env['RESULT_URL']!.startsWith(`${cb.base}/runner/fix/`));
@@ -393,7 +465,39 @@ function fixBackend(backend: ScriptedSandboxBackend, cb: CallbackServer, github 
   );
 }
 
-const DEADLINE = () => ({ deadline: new Date(Date.now() + 5_000), gatewayToken: 'g' });
+const DEADLINE = () => ({ deadline: new Date(Date.now() + 5_000) });
+
+test('protocol: a fix reports what it cost; a run stopped by a limit stages nothing and says why', async () => {
+  const cb = await callbackServer();
+  try {
+    const github = stagingGitHub();
+    const files = [uploaded('src/parse.ts', 'if (!s) return;\n')];
+    const used = { costUsd: 0.37, usage: { inputTokens: 9000, outputTokens: 700 } };
+    const ok = await fixBackend(new ScriptedSandboxBackend(handingBack({ outcome: 'fixed', files, ...used })), cb, github).execute(
+      runTask(),
+      DEADLINE(),
+    );
+    assert.equal(ok.outcome, 'fixed');
+    assert.equal(ok.costUsd, 0.37);
+    assert.deepEqual(ok.usage, used.usage);
+    assert.equal(ok.problem, undefined);
+
+    for (const problem of ['budget_exceeded', 'turn_limit', 'timed_out', 'credential_invalid', 'rate_limited'] as const) {
+      const stopped = await fixBackend(
+        new ScriptedSandboxBackend(handingBack({ outcome: 'fixed', files, costUsd: 1.02, problem })),
+        cb,
+        github,
+      ).execute(runTask(), DEADLINE());
+      assert.equal(stopped.outcome, 'no_fix', problem);
+      assert.equal(stopped.problem, problem);
+      assert.equal(stopped.costUsd, 1.02, 'a stopped run still reports its spend');
+      assert.equal(stopped.bundlePath, null);
+    }
+    assert.equal(github.staged.length, 1, 'only the run that finished was staged');
+  } finally {
+    cb.close();
+  }
+});
 
 test('protocol: the handed-back files are staged as an unreferenced commit and read back for the gate', async () => {
   const cb = await callbackServer();
@@ -486,10 +590,7 @@ test('protocol: a no-fix upload is no fix; no upload, or a sandbox that timed ou
     const silent = await fixBackend(new ScriptedSandboxBackend(), cb).execute(runTask(), DEADLINE());
     assert.equal(silent.outcome, 'crashed');
     const stuck = new ScriptedSandboxBackend(async () => {}, { neverExits: true });
-    assert.equal(
-      (await fixBackend(stuck, cb).execute(runTask(), { deadline: new Date(Date.now() + 20), gatewayToken: 'g' })).outcome,
-      'crashed',
-    );
+    assert.equal((await fixBackend(stuck, cb).execute(runTask(), { deadline: new Date(Date.now() + 20) })).outcome, 'crashed');
     assert.equal(cb.runnerTasks.size, 0);
   } finally {
     cb.close();

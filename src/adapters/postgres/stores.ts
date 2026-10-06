@@ -1,5 +1,5 @@
 /**
- * Postgres-backed RunStore and GatewayTokenStore. Same invariants as the
+ * Postgres-backed run, activity and alert stores. Same invariants as the
  * in-memory adapters, now durable and safe across instances:
  *   - delivery-GUID dedup via a primary-key insert,
  *   - one active run per (repo, issue) via a partial unique index,
@@ -14,7 +14,6 @@ import type {
   ActivityStore,
   ActivityKind,
   AlertType,
-  GatewayTokenStore,
   InsertRunResult,
   NewRun,
   NewTriggerEvent,
@@ -44,7 +43,6 @@ import {
   windowStartUtc,
 } from '../../domain/feed.ts';
 import { assertTransition } from '../../domain/state-machine.ts';
-import { generateToken, sha256 } from '../../shared/crypto.ts';
 
 type Sql = ReturnType<typeof postgres>;
 
@@ -75,7 +73,6 @@ function mapRun(r: any): RunRecord {
     policyVerdict: r.policy_verdict,
     report: r.report,
     errorCode: r.error_code,
-    abortReason: r.abort_reason,
     supersededBy: r.superseded_by,
     createdAt: new Date(r.created_at),
     finishedAt: r.finished_at ? new Date(r.finished_at) : null,
@@ -210,10 +207,6 @@ export class PgRunStore implements RunStore {
         and pr_number = ${o.prNumber}
       returning id`;
     return rows.length;
-  }
-
-  async recordAbort(runId: string, reason: string): Promise<void> {
-    await this.sql`update runs set abort_reason = ${reason} where id = ${runId}`;
   }
 
   async listRuns(limit = 100): Promise<RunRecord[]> {
@@ -399,26 +392,6 @@ export class PgRunStore implements RunStore {
   async repoNameMap(): Promise<Record<string, string>> {
     const rows = await this.sql`select repo_id, full_name from repo_names`;
     return Object.fromEntries(rows.map((r: any) => [String(r.repo_id), r.full_name as string]));
-  }
-}
-
-export class PgGatewayTokenStore implements GatewayTokenStore {
-  private readonly sql: Sql;
-
-  constructor(sql: Sql) {
-    this.sql = sql;
-  }
-
-  async mint(runId: string, budgetCents: number, expiresAt: Date): Promise<{ token: string }> {
-    const token = generateToken();
-    await this.sql`
-      insert into gateway_tokens (token_hash, run_id, budget_cents, expires_at)
-      values (${sha256(token)}, ${runId}, ${budgetCents}, ${expiresAt})`;
-    return { token };
-  }
-
-  async revoke(runId: string): Promise<void> {
-    await this.sql`update gateway_tokens set revoked = true where run_id = ${runId}`;
   }
 }
 

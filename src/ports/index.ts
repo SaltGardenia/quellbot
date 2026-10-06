@@ -67,8 +67,6 @@ export interface RunRecord {
   policyVerdict: unknown | null;
   report: unknown | null;
   errorCode: string | null;
-  /** Why a run was aborted from outside the agent (budget, runaway, credential, rate limit). */
-  abortReason: string | null;
   supersededBy: string | null;
   createdAt: Date;
   finishedAt: Date | null;
@@ -189,10 +187,6 @@ export interface RunStore {
    * many rows it touched (0 = we have no run for that pull request).
    */
   setPrState(o: { installationId: bigint; repoId: bigint; prNumber: number; state: PrState; at: Date }): Promise<number>;
-  /** Record why a run was aborted; the orchestrator maps it to a
-   * terminal state + comment (credential_invalid, rate_limited, budget_exceeded,
-   * runaway_stopped). */
-  recordAbort(runId: string, reason: string): Promise<void>;
   /** Most-recent runs first, SYSTEM-WIDE (boot reconciliation
    *  only). Every per-account read goes through listRunsPage instead. */
   listRuns(limit?: number): Promise<RunRecord[]>;
@@ -214,13 +208,6 @@ export interface RunStore {
   rememberRepoName(repoId: bigint, fullName: string): Promise<void>;
   /** All known repo id -> "owner/repo" mappings. */
   repoNameMap(): Promise<Record<string, string>>;
-}
-
-/** Per-run gateway token store. Runs still mint and revoke a token, but no
- * model gateway reads it since runners call the model directly. */
-export interface GatewayTokenStore {
-  mint(runId: string, budgetCents: number, expiresAt: Date): Promise<{ token: string }>;
-  revoke(runId: string): Promise<void>;
 }
 
 export type AlertType = 'credential_invalid' | 'budget_cap_reached' | 'rate_limited' | 'run_failed';
@@ -692,6 +679,8 @@ export interface RunTask {
   plan?: string | null;
   config: RepoConfig;
   model: string;
+  /** The run's spend limit in cents; on an Anthropic API key the CLI stops at it. */
+  budgetCents: number;
 }
 
 /** The sandbox's result: file changes + a structured report (validated). */
@@ -706,11 +695,15 @@ export interface RunResult {
    */
   bundlePath: string | null;
   usage: TokenUsage;
+  /** The CLI's own reported cost in USD, when it reported one. */
+  costUsd?: number;
+  /** Why the run stopped early, as the sandbox reported it. */
+  problem?: RunProblem;
 }
 
 /** What the orchestrator runs a fix on. `SandboxFixBackend` is the real one. */
 export interface RunnerBackend {
-  execute(task: RunTask, opts: { deadline: Date; gatewayToken: string }): Promise<RunResult>;
+  execute(task: RunTask, opts: { deadline: Date }): Promise<RunResult>;
   cancel(runId: string): Promise<void>;
 }
 
@@ -726,6 +719,24 @@ export interface RunnerBackend {
 // branch; a codex run on a ChatGPT sign-in returns its rotated chain to
 // CODEX_WRITEBACK_URL. The only thing a backend decides is how a sandbox
 // starts, stops and is cleaned up.
+
+/**
+ * Why a sandbox run stopped before the agent finished, as the sandbox
+ * reported it: the provider rejected the credential, or rate-limited it, or
+ * the run reached its spend limit, its turn limit or its wall clock.
+ */
+export type RunProblem = 'credential_invalid' | 'rate_limited' | 'budget_exceeded' | 'turn_limit' | 'timed_out';
+
+/**
+ * What a sandbox reports about its model run besides the output itself.
+ * Untrusted: the control plane bounds the numbers and accepts only a known
+ * problem.
+ */
+export interface SandboxReport {
+  costUsd?: number;
+  usage?: { inputTokens: number; outputTokens: number };
+  problem?: RunProblem;
+}
 
 /** CPU and memory a sandbox may use. */
 export interface SandboxResources {
@@ -808,8 +819,8 @@ export type FixFile =
   | { path: string; deleted: false; mode: '120000'; content: Buffer }
   | { path: string; deleted: false; mode: '160000'; sha: string };
 
-/** What a fix sandbox handed back: the files it changed, or that it changed nothing. */
-export type FixUpload = { outcome: 'fixed'; files: FixFile[] } | { outcome: 'no_fix' };
+/** What a fix sandbox handed back: the files it changed, or that it changed nothing, and what the run used. */
+export type FixUpload = ({ outcome: 'fixed'; files: FixFile[] } | { outcome: 'no_fix' }) & SandboxReport;
 
 /**
  * How a fix sandbox ended. The result is the upload it posted, or null when
@@ -831,18 +842,22 @@ export interface PromptTask extends RunnerModelAuth {
   extraEnv?: Record<string, string> | undefined;
 }
 
-/** A prompt run's answer, as the sandbox posted it to the result callback. */
-export interface PromptResult {
+/**
+ * A prompt run's answer, as the sandbox posted it to the result callback. The
+ * text is empty only when the run stopped for a reported problem.
+ */
+export interface PromptResult extends SandboxReport {
   text: string;
-  usage?: { inputTokens: number; outputTokens: number };
-  costUsd?: number;
 }
 
 /** The runner contract: the same two calls on every backend. */
 export interface Runner {
   /** Run a fix to completion. Throws when the sandbox could not be started. */
   startFix(task: FixTask): Promise<FixExit>;
-  /** Run one model call. Null on any failure, which callers treat as "no answer". */
+  /**
+   * Run one model call. Null on a failure the sandbox did not explain, which
+   * callers treat as "no answer"; a result with a problem and no text when it did.
+   */
   startPrompt(task: PromptTask): Promise<PromptResult | null>;
 }
 
@@ -861,6 +876,8 @@ export interface EngineResult {
   text: string;
   usage?: { inputTokens: number; outputTokens: number };
   costUsd?: number;
+  /** Why the run stopped early; the text is empty when it is set. */
+  problem?: RunProblem;
 }
 
 /** One runner call shape shared by every lane. */

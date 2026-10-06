@@ -4,7 +4,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { activityCostCents } from '../src/features/shared/activity.ts';
+import { reportedCostCents } from '../src/shared/cost.ts';
 import { advisoryFooter, renderComment } from '../src/features/shared/comment.ts';
 import { webhookTarget } from '../src/features/shared/preamble.ts';
 import { mayAsk } from '../src/features/shared/repo-config.ts';
@@ -26,10 +26,10 @@ test('comment chrome: heading, body, footer and marker in the one layout', () =>
 });
 
 test('activity cost: the CLI cost wins, rounds up, and never over-counts a float', () => {
-  assert.equal(activityCostCents({ costUsd: 0.12, model: 'x' }), 12);
-  assert.equal(activityCostCents({ costUsd: 0.121, model: 'x' }), 13);
-  assert.equal(activityCostCents({ costUsd: 0, model: 'x' }), 0);
-  assert.equal(activityCostCents({ model: 'x' }), 0);
+  assert.equal(reportedCostCents({ costUsd: 0.12, model: 'x' }), 12);
+  assert.equal(reportedCostCents({ costUsd: 0.121, model: 'x' }), 13);
+  assert.equal(reportedCostCents({ costUsd: 0, model: 'x' }), 0);
+  assert.equal(reportedCostCents({ model: 'x' }), 0);
 });
 
 test('preamble: resolves the target, keeps the repo name, and honours the switches', async () => {

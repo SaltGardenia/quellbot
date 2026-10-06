@@ -21,7 +21,7 @@ export interface DeploymentDefaults {
   perRunCapCents: number;
   monthlyCapCents: number;
   maxConcurrency: number;
-  /** Runaway guard for subscription (OAuth) runs: max model calls per run. */
+  /** The runaway guard: the most turns (model calls) a build may take. Plans and prompt runs take fewer. */
   maxModelCallsPerRun: number;
 }
 
@@ -38,7 +38,7 @@ export function deploymentDefaults(env: Readonly<Record<string, string | undefin
     perRunCapCents: num('DEFAULT_PER_RUN_CAP_CENTS', 100, HARD_CAPS.perRunCapCents), // deployment safety limit, not a user setting
     monthlyCapCents: num('DEFAULT_MONTHLY_CAP_CENTS', 2000, HARD_CAPS.monthlyCapCents),
     maxConcurrency: num('DEFAULT_MAX_CONCURRENCY', 1, HARD_CAPS.maxConcurrency),
-    maxModelCallsPerRun: num('MAX_MODEL_CALLS_PER_RUN', 100, 1000),
+    maxModelCallsPerRun: num('MAX_MODEL_CALLS_PER_RUN', 40, 1000),
   };
 }
 
