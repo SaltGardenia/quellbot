@@ -9,6 +9,14 @@
 import { ConfigError } from '../shared/errors.ts';
 import type { CredentialKind } from '../domain/types.ts';
 
+/**
+ * The writing styles a repository can pick with `comments.style`, each a file
+ * in `prompts/styles/`. 'plain' (the default) keeps the house rule of no em
+ * dashes; 'natural' sets no punctuation rule.
+ */
+export const COMMENT_STYLES = ['plain', 'natural'] as const;
+export type CommentStyle = (typeof COMMENT_STYLES)[number];
+
 /** One of a repository's own review rules (`review.rules` in quellbot.yml). */
 export interface RepoReviewRule {
   /** Globs; the rule applies to a review that touches a file matching any of them. */
@@ -56,6 +64,8 @@ export interface RepoConfig {
   comments: {
     /** How much the review summary on a pull request says. */
     verbosity: 'quiet' | 'normal' | 'detailed';
+    /** The writing rule for the text the model writes in quellbot's comments. */
+    style: CommentStyle;
   };
   review: {
     /** Extra guidance for the reviewer: maintainer guidance, but fenced, since a PR branch can change it. */
@@ -99,7 +109,7 @@ export const DEFAULT_CONFIG: RepoConfig = {
   },
   verify: { testCommands: [], setupCommands: [] },
   paths: { allow: [], deny: [], maxChangedFiles: 40, maxChangedLines: 3000 },
-  comments: { verbosity: 'normal' },
+  comments: { verbosity: 'normal', style: 'plain' },
   review: { instructions: '', profile: 'default', ignore: [], verdicts: true, allowAnyCommenter: false, rules: [] },
   releaseNotes: { enabled: true },
 };
@@ -331,6 +341,12 @@ export function validateConfig(input: unknown): ValidationResult {
         return fail('comments.verbosity', "must be 'quiet', 'normal', or 'detailed'");
       }
       cfg.comments.verbosity = c['verbosity'] as RepoConfig['comments']['verbosity'];
+    }
+    if (c['style'] !== undefined) {
+      if (!COMMENT_STYLES.includes(c['style'] as CommentStyle)) {
+        return fail('comments.style', `must be ${COMMENT_STYLES.map((s) => `'${s}'`).join(' or ')}`);
+      }
+      cfg.comments.style = c['style'] as CommentStyle;
     }
   }
 

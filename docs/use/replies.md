@@ -89,7 +89,7 @@ Replies are advisory in the plainest sense: quellbot cannot push commits, edit c
 
 ## Configuration
 
-There are no `quellbot.yml` keys for replies. What they depend on:
+The one `quellbot.yml` key for replies is [`comments.style`](/configure/quellbot-yml#comments-style), read from the default branch: `plain` (the default) tells the model never to use em dashes, and `natural` sets no punctuation rule. What replies depend on:
 
 - **Pull request review** on, under **Triggers** in the console.
 - The repository enabled under **Repositories**.

@@ -16,7 +16,7 @@ import type { FeatureDeps } from '../shared/deps.ts';
 import { collectDiff } from '../shared/diff.ts';
 import { resolveEngine } from '../shared/engine.ts';
 import { webhookTarget } from '../shared/preamble.ts';
-import { mayAsk } from '../shared/repo-config.ts';
+import { defaultBranchConfig, mayAsk } from '../shared/repo-config.ts';
 import { answerComment } from './answer.ts';
 import { promptStamp } from '../../prompts/index.ts';
 
@@ -140,6 +140,7 @@ export function createReplyFeature(deps: FeatureDeps): ReplyFeature {
       } catch {
         /* thread context is best-effort */
       }
+      const { style } = (await defaultBranchConfig(github, repoId)).comments;
       const answer = await answerComment(
         ctx.cred,
         ctx.model,
@@ -152,6 +153,7 @@ export function createReplyFeature(deps: FeatureDeps): ReplyFeature {
           question: place.question,
         },
         ctx.run,
+        style,
       );
       if (!answer) return;
       await place.post(github, prNumber, renderComment({ heading: null, body: answer.text, footer: place.footer(ctx.model) }));

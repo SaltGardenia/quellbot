@@ -19,9 +19,10 @@
  * scanned for tags, so untrusted text that happens to contain `{{x}}` cannot
  * pull in a partial or another variable.
  */
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { COMMENT_STYLES, type CommentStyle } from '../config/schema.ts';
 
 /** Every prompt file quellbot ships. A test keeps this list and `prompts/` in step. */
 export const PROMPT_NAMES = [
@@ -53,6 +54,10 @@ export interface PromptLibrary {
   meta(name: string): PromptMeta;
   /** The loaded prompt names (partials excluded), sorted. */
   names(): string[];
+  /** The text of one writing style from `styles/`. Throws on an unknown style. */
+  style(name: string): string;
+  /** The loaded writing style names, sorted. */
+  styles(): string[];
 }
 
 interface Template extends PromptMeta {
@@ -144,11 +149,15 @@ function partialRefs(body: string): string[] {
   return [...body.matchAll(TAG)].filter((m) => m[1]).map((m) => m[2]!);
 }
 
-/** Load every prompt in `dir` and its `_partials/`, and check every partial reference. */
+/**
+ * Load every prompt in `dir`, its `_partials/` and its writing styles in
+ * `styles/` (optional), and check every partial reference.
+ */
 export function loadPromptLibrary(dir: string): PromptLibrary {
   const read = (sub: string): Map<string, Template> => {
     const out = new Map<string, Template>();
     const path = join(dir, sub);
+    if (sub === 'styles' && !existsSync(path)) return out;
     for (const file of readdirSync(path).sort()) {
       if (!file.endsWith('.md') || file === 'README.md') continue;
       const t = parsePromptFile(readFileSync(join(path, file), 'utf8'), join(sub, file));
@@ -174,6 +183,13 @@ export function loadPromptLibrary(dir: string): PromptLibrary {
   for (const [name, t] of prompts) check(name, t.body, []);
   for (const [name, body] of partials) check(`_partials/${name}`, body, [name]);
 
+  // A style is inserted as a variable's value, so it is plain text: a tag in
+  // it would reach the model as a literal `{{`.
+  const styles = read('styles');
+  for (const [name, t] of styles) {
+    if (t.body.includes('{{')) throw new PromptError(`styles/${name}.md: a writing style is plain text and cannot hold a {{ tag`);
+  }
+
   const get = (name: string): Template => {
     const t = prompts.get(name);
     if (!t) throw new PromptError(`unknown prompt "${name}"`);
@@ -186,6 +202,12 @@ export function loadPromptLibrary(dir: string): PromptLibrary {
       return meta;
     },
     names: () => [...prompts.keys()].sort(),
+    style: (name) => {
+      const t = styles.get(name);
+      if (!t) throw new PromptError(`unknown writing style "${name}"`);
+      return t.body;
+    },
+    styles: () => [...styles.keys()].sort(),
   };
 }
 
@@ -197,9 +219,23 @@ function lib(): PromptLibrary {
   return (library ??= loadPromptLibrary(PROMPTS_DIR));
 }
 
-/** Render one of quellbot's prompts. Throws on a missing variable. */
-export function renderPrompt(name: PromptName, vars: PromptVars = {}): string {
-  return lib().render(name, vars);
+/**
+ * Render one of quellbot's prompts in a writing style (`comments.style`,
+ * 'plain' unless the repository chose another). The style fills the
+ * `writingStyle` variable of the `writing-style` partial. Throws on a missing
+ * variable.
+ */
+export function renderPrompt(name: PromptName, vars: PromptVars = {}, style: CommentStyle = 'plain'): string {
+  return lib().render(name, { ...vars, writingStyle: lib().style(style) });
+}
+
+/**
+ * A system prompt rendered once for every writing style, at load, so a broken
+ * prompt in any style stops the server at boot rather than on the first
+ * repository that picks it.
+ */
+export function promptPerStyle(render: (style: CommentStyle) => string): Readonly<Record<CommentStyle, string>> {
+  return Object.fromEntries(COMMENT_STYLES.map((s) => [s, render(s)])) as Record<CommentStyle, string>;
 }
 
 /** A prompt's name, version and purpose. */

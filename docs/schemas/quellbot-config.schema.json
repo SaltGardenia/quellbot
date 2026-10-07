@@ -195,7 +195,7 @@
     "comments": {
       "type": "object",
       "additionalProperties": false,
-      "description": "How quellbot writes its review summaries on pull requests. Other comments keep one layout.",
+      "description": "How quellbot writes its comments: how much a review summary says, and the writing style of the text the model writes.",
       "properties": {
         "verbosity": {
           "enum": [
@@ -205,6 +205,14 @@
           ],
           "default": "normal",
           "description": "How much the review summary says around its findings. 'quiet' leaves the walkthrough out, and a re-review updates the summary without posting a second comment. 'normal' folds the walkthrough and every finding section except the blockers. 'detailed' opens them all. No setting hides a finding. Read from the pull request's base branch."
+        },
+        "style": {
+          "enum": [
+            "plain",
+            "natural"
+          ],
+          "default": "plain",
+          "description": "The writing style of the text the model writes in quellbot's comments: reviews and their summaries, replies, CI triage and release notes drafts. 'plain' (the default) tells the model never to use em dashes and to use commas, periods, colons or plain hyphens instead. 'natural' sets no punctuation rule, so the model writes as it naturally would. quellbot's own fixed wording around the text is the same either way. A review reads it from the pull request's base branch; replies, CI triage and release notes read it from the default branch."
         }
       }
     },

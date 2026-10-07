@@ -251,6 +251,7 @@ review:
       instructions: Every handler validates its input.
 comments:
   verbosity: normal         # quiet | normal | detailed
+  style: plain              # plain (no em dashes) | natural (no punctuation rule)
 ```
 
 [`comments.verbosity`](/configure/quellbot-yml#comments-verbosity) sets how much the summary says around its findings:
@@ -262,6 +263,8 @@ comments:
 | `detailed` | The walkthrough and every finding section open | The same as `normal` |
 
 No setting hides a finding: inline comments and the findings listed in the summary are the same at every level.
+
+[`comments.style`](/configure/quellbot-yml#comments-style) sets how the model writes: `plain`, the default, tells it never to use em dashes; `natural` sets no punctuation rule. It applies to the review and its summary, and, read from the default branch, to replies, CI triage and release notes drafts.
 
 If the file is invalid, the review still runs with the defaults. A broken config never stops a review.
 

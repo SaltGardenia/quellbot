@@ -1,6 +1,6 @@
 ---
 name: writing-style
-version: 1
-purpose: The house writing style for any text the model writes.
+version: 2
+purpose: The writing style for any text the model writes, as the repository chose it with comments.style; the text of each style is in prompts/styles/.
 ---
-Do not use em dashes in any text you write; use commas, periods, colons, or plain hyphens.
+{{writingStyle}}

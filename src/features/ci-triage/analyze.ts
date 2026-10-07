@@ -5,11 +5,12 @@
  * the model only produces a comment, and every input is treated as untrusted
  * data (the system prompt tells the model to ignore instructions inside it).
  */
+import type { CommentStyle } from '../../config/schema.ts';
 import type { EngineCred, EngineRun } from '../../ports/index.ts';
 import { fence } from '../../prompts/fence.ts';
-import { promptNote, promptStamp, renderPrompt } from '../../prompts/index.ts';
+import { promptNote, promptPerStyle, promptStamp, renderPrompt } from '../../prompts/index.ts';
 
-const SYSTEM_CI = renderPrompt('ci-triage');
+const SYSTEM_CI = promptPerStyle((style) => renderPrompt('ci-triage', {}, style));
 
 /** What the triage is told about a failed run. */
 export interface CiContext {
@@ -41,14 +42,15 @@ export function ciUserPrompt(ctx: CiContext): string {
   );
 }
 
-/** Analyse a failed CI run. Returns the triage markdown, or null on failure. */
+/** Analyse a failed CI run, in the repository's writing style. Returns the triage markdown, or null on failure. */
 export async function analyzeCiFailure(
   cred: EngineCred,
   model: string,
   ctx: CiContext,
   run: EngineRun,
+  style: CommentStyle = 'plain',
 ): Promise<{ text: string; usage?: { inputTokens: number; outputTokens: number }; costUsd?: number } | null> {
-  const res = await run(cred, model, SYSTEM_CI, ciUserPrompt(ctx));
+  const res = await run(cred, model, SYSTEM_CI[style], ciUserPrompt(ctx));
   if (!res) return null;
   const text = res.text.trim();
   if (!text) return null;

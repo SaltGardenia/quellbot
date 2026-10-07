@@ -5,7 +5,7 @@
  * `releaseNotes.enabled: false` on its default branch, and the monthly cap
  * holds it like any other model call.
  */
-import { promptNote, promptStamp, renderPrompt } from '../../prompts/index.ts';
+import { promptNote, promptPerStyle, promptStamp, renderPrompt } from '../../prompts/index.ts';
 import { logger } from '../../shared/log.ts';
 import { releaseNotesUserPrompt } from './prompt.ts';
 import type { WebhookPayload } from '../../webhooks/payload.ts';
@@ -18,7 +18,7 @@ import { defaultBranchConfig } from '../shared/repo-config.ts';
 
 const log = logger('release-notes');
 
-const SYSTEM_RELEASE = renderPrompt('release-notes');
+const SYSTEM_RELEASE = promptPerStyle((style) => renderPrompt('release-notes', {}, style));
 
 export interface ReleaseNotesFeature {
   /** Draft notes for a published release. Background work: never throws. */
@@ -35,7 +35,8 @@ export function createReleaseNotesFeature(deps: FeatureDeps): ReleaseNotesFeatur
     const tag = rel.tag_name!;
     try {
       const { github } = await deps.github.forRepo(installationId, owner, repo);
-      if (!(await defaultBranchConfig(github, repoId)).releaseNotes.enabled) {
+      const repoConfig = await defaultBranchConfig(github, repoId);
+      if (!repoConfig.releaseNotes.enabled) {
         log.info(`${repoFullName} ${tag}: release notes are off for this repository`);
         return;
       }
@@ -62,7 +63,7 @@ export function createReleaseNotesFeature(deps: FeatureDeps): ReleaseNotesFeatur
         return;
       }
       const userContent = releaseNotesUserPrompt({ tag, name: rel.name, previousTag: prev, commits });
-      const res = await ctx.run(ctx.cred, ctx.model, SYSTEM_RELEASE, userContent);
+      const res = await ctx.run(ctx.cred, ctx.model, SYSTEM_RELEASE[repoConfig.comments.style], userContent);
       if (!res?.text.trim()) {
         log.info('model returned no notes; skipping');
         return;

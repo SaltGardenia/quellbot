@@ -22,6 +22,7 @@ user message, fencing every piece of it (see "Untrusted text" below).
 | `build.md` | Fixing or building an issue inside the sandbox, on either lane | `src/prompts/build.ts` |
 | `_partials/` | Shared blocks included by the prompts above | |
 | `rules/` | Focused review checklists, each for the files its globs match | `src/prompts/rules.ts`, chosen by `src/features/review/rules.ts` |
+| `styles/` | The writing styles a repository picks with `comments.style` | `src/prompts/index.ts` |
 
 The partials:
 
@@ -33,7 +34,26 @@ The partials:
   off limits, a minimal diff, no secrets, the repository's own conventions).
 - `output-json.md` and `output-markdown.md`: the output contract for a reply
   that is parsed as JSON, or posted as a comment.
-- `writing-style.md`: the house writing style (no em dashes).
+- `writing-style.md`: the writing style, as the repository chose it. Its one
+  line is the `writingStyle` variable, which `renderPrompt(name, vars, style)`
+  fills from `styles/<style>.md`.
+
+## Writing styles
+
+A repository picks how the model writes with `comments.style` in its
+`quellbot.yml`, and each style is a file in `styles/`:
+
+- `plain.md`, the default: the house rule, no em dashes.
+- `natural.md`: no punctuation rule.
+
+The names must match `COMMENT_STYLES` in `src/config/schema.ts` (a test keeps
+them in step). A style is plain text, never a template. Features render their
+system prompts once per style at load with `promptPerStyle`, so a style that
+breaks a prompt stops the server at boot. The prompt snapshots are rendered in
+the default style, so a change to `plain.md` shows up there and needs the
+usual version bump in every prompt that includes `writing-style`; bump them for
+a change to `natural.md` too. A prompt's stamp names its wording, not the
+style: the style is the repository's own setting.
 
 `build.md` is rendered on the control plane like the others and sent to the
 fix sandbox over the task callback (`TASK_URL`), so `sandbox/entrypoint.sh`

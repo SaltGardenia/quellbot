@@ -11,6 +11,7 @@ import type { FeatureDeps } from '../shared/deps.ts';
 import { collectDiff } from '../shared/diff.ts';
 import { resolveEngine } from '../shared/engine.ts';
 import { webhookTarget } from '../shared/preamble.ts';
+import { defaultBranchConfig } from '../shared/repo-config.ts';
 import { promptStamp } from '../../prompts/index.ts';
 
 const log = logger('ci');
@@ -29,7 +30,7 @@ export function createCiTriageFeature(deps: FeatureDeps): CiTriageFeature {
       enabled: (tn, account) => tn.getCiTriage(account).on,
     });
     if (!t) return;
-    const { owner, repo, repoFullName, installationId, accountLogin, subject: run } = t;
+    const { owner, repo, repoFullName, repoId, installationId, accountLogin, subject: run } = t;
     const runId = run.id!;
     // Budget cap: skip triage for a metered account over its monthly cap.
     if (await t.overCap()) {
@@ -82,6 +83,7 @@ export function createCiTriageFeature(deps: FeatureDeps): CiTriageFeature {
         return;
       }
       log.info(`${repoFullName} run ${runId} triaging (${failedJobs.length} failed job(s), model ${ctx.model})`);
+      const { style } = (await defaultBranchConfig(github, repoId)).comments;
       const analysis = await analyzeCiFailure(
         ctx.cred,
         ctx.model,
@@ -96,6 +98,7 @@ export function createCiTriageFeature(deps: FeatureDeps): CiTriageFeature {
           ...(ctx.conventions ? { conventions: ctx.conventions } : {}),
         },
         ctx.run,
+        style,
       );
       if (!analysis) {
         log.info('model returned no triage; skipping');

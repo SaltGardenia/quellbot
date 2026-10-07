@@ -24,7 +24,7 @@ Every instruction quellbot sends to a model is a Markdown file in `prompts/`, on
 | --- | --- |
 | `security.md` | The one security clause and trust rule. Its arguments name the untrusted inputs, the task and the only allowed output. |
 | `output-json.md`, `output-markdown.md` | The output contracts. |
-| `writing-style.md` | The house writing style. |
+| `writing-style.md` | The writing style the repository chose with `comments.style`: its text comes from `prompts/styles/`. |
 | `repo-rules.md` | The rules for a prompt that reads or changes a repository. |
 
 The focused checklists a review gets for its kinds of files live in `prompts/rules/`; see [Review rules](#review-rules).
@@ -73,7 +73,7 @@ The version is how a change in behaviour is traced back to its wording. Every co
 
 1. **It ends with the security clause**, by including the `security` partial, naming exactly which inputs are untrusted. The clause carries the trust rule, so a prompt never restates it and never calls any input "trusted" on its own.
 2. **It states its output contract**, through `output-json` or `output-markdown`, and the code checks the answer against it. A model's answer is data until the code has validated it.
-3. **It follows the house writing style** through `writing-style`: plain words, no filler, and no em dash character.
+3. **A prompt whose output people read includes `writing-style`**, and the code renders it in the repository's style: `renderPrompt(name, vars, style)`, or `promptPerStyle` for a system prompt built at load. The style comes from `comments.style` in `quellbot.yml`: `plain` (the default, `prompts/styles/plain.md`) forbids the em dash character, and `natural` (`prompts/styles/natural.md`) sets no punctuation rule. Whatever the style, the prompt text itself uses plain words, no filler, and no em dash character.
 4. **A prompt that reads or changes a repository follows `repo-rules`.**
 5. **One prompt, one job.** If a prompt needs a mode switch, it is two prompts.
 

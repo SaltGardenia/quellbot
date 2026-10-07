@@ -96,7 +96,7 @@ The model is told to say so when the log is inconclusive, and never to invent an
 
 ## Configuration
 
-CI triage is on by default. Turn it off for the account under **Triggers, CI failure triage** in the [console](/use/console). There is no per-repository switch for it and no `quellbot.yml` key; to keep one repository quiet, disable that repository under **Repositories** (which stops every quellbot feature there).
+CI triage is on by default. Turn it off for the account under **Triggers, CI failure triage** in the [console](/use/console). There is no per-repository switch for it; to keep one repository quiet, disable that repository under **Repositories** (which stops every quellbot feature there). The one `quellbot.yml` key it reads is [`comments.style`](/configure/quellbot-yml#comments-style), from the default branch, which sets whether the model may use em dashes (`natural`) or not (`plain`, the default).
 
 The lane and model are the repository's, as for every feature. See [Models and effort](/connect/models).
 

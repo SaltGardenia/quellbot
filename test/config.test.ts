@@ -152,6 +152,18 @@ test('config: comments.verbosity accepts quiet, normal and detailed', () => {
   assert.equal(bad.error.path, 'comments.verbosity');
 });
 
+test('config: comments.style is plain by default and accepts plain or natural', () => {
+  assert.equal(DEFAULT_CONFIG.comments.style, 'plain');
+  const r = validateConfig({ version: 1, comments: { style: 'natural' } });
+  assert.ok(r.ok);
+  assert.equal(r.config.comments.style, 'natural');
+  assert.equal(r.config.comments.verbosity, 'normal', 'setting the style leaves the verbosity alone');
+  const bad = validateConfig({ version: 1, comments: { style: 'fancy' } });
+  assert.ok(!bad.ok);
+  assert.equal(bad.error.path, 'comments.style');
+  assert.match(bad.error.message, /'plain' or 'natural'/);
+});
+
 test('resolve: path limits clamped down to hard caps', () => {
   const r = resolveConfig({ version: 1, paths: { maxChangedFiles: 40, maxChangedLines: 3000 } });
   assert.ok(r.ok);

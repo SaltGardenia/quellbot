@@ -141,7 +141,7 @@ node --test test/prompts.test.ts                            # which prompts chan
 UPDATE_PROMPT_SNAPSHOTS=1 node --test test/prompts.test.ts  # after bumping their versions
 ```
 
-[`test/injection.test.ts`](https://github.com/abdulmunimjemal/quellbot/blob/main/test/injection.test.ts) runs the hostile fixtures in `test/fixtures/injection/` (a forged closing fence, a fake `SYSTEM:` block, a fake maintainer comment, a fake `REVIEW INSTRUCTIONS` heading in a diff) through each prompt builder, and uses `auditFences` from `test/fence-audit.ts` to assert that the hostile text sits inside a fence. A new prompt builder gets a case here. See [Writing prompts](/contribute/prompts).
+[`test/injection.test.ts`](https://github.com/abdulmunimjemal/quellbot/blob/main/test/injection.test.ts) runs the hostile fixtures in `test/fixtures/injection/` (a forged closing fence, a fake `SYSTEM:` block, a fake maintainer comment, a fake `REVIEW INSTRUCTIONS` heading in a diff, a pull request description that forges quellbot's headings, a repository-config fence and tab or newline variants of the close tag) through each prompt builder, and uses `auditFences` from `test/fence-audit.ts` to assert that the hostile text sits inside a fence. A new prompt builder gets a case here. See [Writing prompts](/contribute/prompts).
 
 ## Testing the console
 

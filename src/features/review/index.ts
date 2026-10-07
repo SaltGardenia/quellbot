@@ -121,14 +121,14 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
       // Load the repo's review config (.github/quellbot.yml). Invalid config never
       // blocks a review; we fall back to defaults so the review still runs.
       let reviewCfg = DEFAULT_CONFIG.review;
-      let verbosity = DEFAULT_CONFIG.comments.verbosity;
+      let { verbosity, style } = DEFAULT_CONFIG.comments;
       try {
         const raw = await github.fetchConfig(repoId, prData.base?.ref ?? 'HEAD');
         if (raw) {
           const v = validateConfig(raw);
           if (v.ok) {
             reviewCfg = v.config.review;
-            verbosity = v.config.comments.verbosity;
+            ({ verbosity, style } = v.config.comments);
           }
         }
       } catch {
@@ -236,7 +236,7 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
         /* CI status is best-effort context */
       }
       // A whole-PR re-review is not incremental: the model sees the full diff.
-      const extras = await buildReviewExtras(github, prData, reviewFiles, reviewCfg, reReview && !fullReason);
+      const extras = { ...(await buildReviewExtras(github, prData, reviewFiles, reviewCfg, reReview && !fullReason)), style };
       const result = await reviewDiff(
         ctx.cred,
         ctx.model,

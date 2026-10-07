@@ -49,6 +49,7 @@ paths:
   maxChangedLines: 3000
 comments:
   verbosity: normal
+  style: plain
 review:
   instructions: ""
   profile: default
@@ -214,13 +215,19 @@ The policy gate refuses a change larger than this many added plus removed lines.
 
 ## `comments`
 
-How quellbot writes its review summaries on pull requests. Other comments keep one layout.
+How quellbot writes its comments: how much a review summary says, and the writing style of the text the model writes.
 
 ### `comments.verbosity`
 
 <div class="qb-key"><span><b>Type</b>one of <code>quiet</code>, <code>normal</code>, <code>detailed</code></span><span><b>Default</b><code>normal</code></span></div>
 
 How much the review summary says around its findings. 'quiet' leaves the walkthrough out, and a re-review updates the summary without posting a second comment. 'normal' folds the walkthrough and every finding section except the blockers. 'detailed' opens them all. No setting hides a finding. Read from the pull request's base branch.
+
+### `comments.style`
+
+<div class="qb-key"><span><b>Type</b>one of <code>plain</code>, <code>natural</code></span><span><b>Default</b><code>plain</code></span></div>
+
+The writing style of the text the model writes in quellbot's comments: reviews and their summaries, replies, CI triage and release notes drafts. 'plain' (the default) tells the model never to use em dashes and to use commas, periods, colons or plain hyphens instead. 'natural' sets no punctuation rule, so the model writes as it naturally would. quellbot's own fixed wording around the text is the same either way. A review reads it from the pull request's base branch; replies, CI triage and release notes read it from the default branch.
 
 ## `review`
 

@@ -88,7 +88,7 @@ releaseNotes:
   enabled: false
 ```
 
-The setting is [`releaseNotes.enabled`](/configure/quellbot-yml#releasenotes-enabled), and it is read from the default branch when a release is published. Disabling the repository under **Repositories** in the [console](/use/console) also stops them, along with every other quellbot feature there.
+The setting is [`releaseNotes.enabled`](/configure/quellbot-yml#releasenotes-enabled), and it is read from the default branch when a release is published, along with [`comments.style`](/configure/quellbot-yml#comments-style), which sets whether the draft may use em dashes (`natural`) or not (`plain`, the default). Disabling the repository under **Repositories** in the [console](/use/console) also stops them, along with every other quellbot feature there.
 
 The lane and model are the repository's, as for every feature. See [Models and effort](/connect/models).
 

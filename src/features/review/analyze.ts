@@ -4,10 +4,10 @@
  * model only produces comments, it never runs code, and the diff is fenced as
  * untrusted data.
  */
-import type { RepoReviewRule } from '../../config/schema.ts';
+import type { CommentStyle, RepoReviewRule } from '../../config/schema.ts';
 import type { EngineCred, EngineRun } from '../../ports/index.ts';
 import { fence } from '../../prompts/fence.ts';
-import { promptStamp, renderPrompt } from '../../prompts/index.ts';
+import { promptPerStyle, promptStamp, renderPrompt } from '../../prompts/index.ts';
 import { focusRulesBlock, type ReviewRule, reviewRules } from '../../prompts/rules.ts';
 import { askForJson } from '../shared/model-json.ts';
 import { prTextSections } from '../shared/pr-text.ts';
@@ -46,6 +46,8 @@ export interface ReviewExtras {
   profile?: 'chill' | 'assertive';
   /** Set on an incremental re-review: only these commits' delta is under review. */
   incremental?: boolean;
+  /** The writing style the repository chose (`comments.style`); 'plain' when unset. */
+  style?: CommentStyle;
   /** The repository's own review rules (`review.rules`, from the default branch); each pass gets the ones its files match. */
   rules?: RepoReviewRule[];
 }
@@ -54,10 +56,14 @@ export interface ReviewExtras {
 // server at boot rather than failing the first review.
 const RULES = reviewRules();
 
-/** The review system prompt, carrying the focused rules chosen for one pass. */
-function reviewerPrompt(rules: readonly ReviewRule[]): string {
-  return renderPrompt('review', { rules: focusRulesBlock(rules) });
+/** The review system prompt, in the repository's writing style, carrying the focused rules chosen for one pass. */
+function reviewerPrompt(rules: readonly ReviewRule[], style: CommentStyle): string {
+  return renderPrompt('review', { rules: focusRulesBlock(rules) }, style);
 }
+
+// Rendered once per style with every rule at load, so a prompt that breaks in
+// any style stops the server at boot.
+promptPerStyle((style) => reviewerPrompt(RULES, style));
 
 // A diff up to this many characters is reviewed in one pass. Larger diffs are
 // split by file into small batches, reviewed in parallel, so the review never
@@ -176,11 +182,12 @@ export async function reviewDiff(
   // the files in it, so a part of a large PR holding only Go files never
   // carries the TypeScript checklist.
   const rulesFor = (diff: string) => selectRules(diff, RULES, extras.rules ?? []);
+  const style = extras.style ?? 'plain';
 
   if (pr.diff.length <= SINGLE_PASS_CHARS) {
     const rules = rulesFor(pr.diff);
     const user = `${header(true, rules.repo)}Unified diff:\n${fence('diff', pr.diff)}`;
-    const one = await reviewOnePass(cred, model, reviewerPrompt(rules.builtin), user, run);
+    const one = await reviewOnePass(cred, model, reviewerPrompt(rules.builtin, style), user, run);
     return one ? { ...one, prompts: [promptStamp('review')] } : null;
   }
 
@@ -193,7 +200,7 @@ export async function reviewDiff(
     const content =
       `${header(false, rules.repo)}This is part ${i + 1} of ${batches.length} of a large pull request. Review ONLY the files included in this part; other files are reviewed separately.\n\n` +
       `Unified diff (part ${i + 1} of ${batches.length}):\n${fence('diff', batch)}`;
-    return reviewOnePass(cred, model, reviewerPrompt(rules.builtin), content, run);
+    return reviewOnePass(cred, model, reviewerPrompt(rules.builtin, style), content, run);
   });
   const results = settled.filter((r): r is ReviewResult => r !== null);
   if (!results.length) return null; // every batch failed: a real model/credential problem, not size
@@ -206,6 +213,7 @@ export async function reviewDiff(
     results.map((r) => r.summary),
     omitted,
     run,
+    style,
   );
   const totals = results.reduce(
     (a, r) => ({ inputTokens: a.inputTokens + (r.usage?.inputTokens ?? 0), outputTokens: a.outputTokens + (r.usage?.outputTokens ?? 0) }),
@@ -313,7 +321,7 @@ export function packBatches(segments: string[], budget: number): string[] {
   return batches;
 }
 
-const SYSTEM_SYNTH = renderPrompt('review-synth');
+const SYSTEM_SYNTH = promptPerStyle((style) => renderPrompt('review-synth', {}, style));
 
 /**
  * Fold per-batch verdicts into one summary; falls back to a deterministic join
@@ -326,6 +334,7 @@ async function synthesizeSummary(
   summaries: string[],
   omittedBatches: number,
   run: EngineRun,
+  style: CommentStyle,
 ): Promise<{ summary: string; synthesized: boolean }> {
   const note =
     omittedBatches > 0
@@ -335,7 +344,7 @@ async function synthesizeSummary(
   // The part summaries are an earlier model step's output, and a diff can steer
   // a model, so they are fenced as data too.
   const joined = summaries.map((s, i) => `Part ${i + 1}:\n${fence('part_summary', s)}`).join('\n\n');
-  const res = await run(cred, model, SYSTEM_SYNTH, joined);
+  const res = await run(cred, model, SYSTEM_SYNTH[style], joined);
   const synth = res?.text?.trim();
   if (synth) return { summary: synth + note, synthesized: true };
   return {
