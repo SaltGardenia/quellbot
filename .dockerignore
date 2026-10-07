@@ -1,4 +1,5 @@
 node_modules
+**/node_modules
 .git
 .env
 .env.*
@@ -9,5 +10,12 @@ sandbox
 *.md
 .devcycle
 test
+# Development tooling and other projects in the repository: the Dockerfile
+# copies only what the server runs, and these only slow the build context.
+.claude
+.github
+design
+packages
+web
 # The prompts are Markdown but they are code: keep them in the image.
 !prompts/**
