@@ -4,6 +4,8 @@ This is quellbot's main job: turning an issue into a pull request. It always wri
 
 Use it for work you would hand to a capable teammate with a clear ticket: a bug with a reproduction, a small feature, a refactor with a stated goal. The better the issue says what "done" looks like, the better the plan and the pull request.
 
+<DocClip name="plan-and-build" caption="An issue whose body starts with quell: gets a plan. With auto-build off, a maintainer replies /build, the progress comment ticks through each step of the run, and quellbot links the pull request that will close the issue." />
+
 ## How it flows
 
 ```mermaid
@@ -247,6 +249,8 @@ The agent runs your tests and a self-review inside the runner before it hands it
 ## The policy gate
 
 Every change goes through a deterministic check on the control plane before any branch moves or any pull request opens. It is code, not model judgement, and it runs after the agent has finished, so a model that was talked into something by a hostile issue still cannot get it onto a branch.
+
+<DocClip name="policy-gate" caption="The agent edits a workflow file it was told to leave alone. The policy gate blocks the change before any branch moves, and the progress comment says Blocked by policy instead of linking a pull request." />
 
 The check runs on the commit quellbot has already written to GitHub, so a blocked change is not entirely unpublished. A file on a protected path, a symlink and a submodule are never written to GitHub at all, and nor is a change with too many files. The rest of a blocked change already exists as a commit that no branch points at: quellbot never posts its id, but someone with read access who learns it can fetch it until GitHub cleans it up. See [Known limitations](/understand/security#known-limitations).
 

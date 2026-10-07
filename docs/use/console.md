@@ -80,28 +80,58 @@ The step checks are live. If a Fly token verifies but the Fly organization has n
 
 ### Overview
 
-The home screen, at `/app`. Across the top, four tiles:
+The home screen, at `/app`.
 
-- **Waiting on you**: pull requests quellbot opened that are still open, with how many runs are in flight.
-- **Runs, 30 days**: runs with a sparkline, and how many ended in a pull request, no fix, or a policy block.
-- **Spend, 30 days**: against the monthly cap for an API key, or marked as subscription and not billed.
-- **Connections**: whether the GitHub App, the runner and each model lane are healthy.
+<DocShot name="console/overview" alt="The console Overview for the northwind organisation: four tiles across the top (waiting on you, runs in 30 days, spend in 30 days, connections), then the pull requests waiting on review, the live activity feed, spend by repository and the model lanes. Numbered callouts 1 to 6 mark the tiles and the two lists." />
 
-Below them, **Waiting on your review** lists each open pull request quellbot opened, linking straight to it on GitHub. A pull request that has been merged or closed leaves this list as soon as GitHub tells quellbot. Then **Live activity** (the latest runs of every kind), **Spend by repository** and **Model lanes**.
+1. **Waiting on you**: pull requests quellbot opened that are still open, with how many runs are in flight.
+2. **Runs, 30 days**: runs with a sparkline, and how many ended in a pull request, no fix, or a policy block.
+3. **Spend, 30 days**: against the monthly cap for an API key, or marked as subscription and not billed.
+4. **Connections**: whether the GitHub App, the runner and each model lane are healthy.
+5. **Waiting on your review**: each open pull request quellbot opened, linking straight to it on GitHub. A pull request that has been merged or closed leaves this list as soon as GitHub tells quellbot.
+6. **Live activity**: the latest runs of every kind.
 
-A banner at the top lists any setup step still missing: installing the App, connecting a model, or connecting a runner.
+Beside the activity feed are **Spend by repository** and **Model lanes**. A banner at the top lists any setup step still missing: installing the App, connecting a model, or connecting a runner.
 
 ### Runs
 
 Every piece of work quellbot did, newest first, grouped by day. Filter chips narrow it to **Active**, **Fixes**, **Reviews**, **CI triage**, **Replies** or **Blocked**, and a picker narrows it to one repository. The search box finds runs by repository or title.
 
+<DocShot name="console/runs" alt="The Runs page: filter chips for All, Active, Fixes, Reviews, CI triage, Replies and Blocked, a repository picker, and a feed of run cards grouped by day. The first card is a fix still running, with a stage strip reading Sandbox, Agent, Policy gate, Push, PR. Numbered callouts 1 to 4." />
+
+1. **Filter chips**, each with its count.
+2. **The repository picker**.
+3. **A run card**: its kind, issue, age, status, model, cost and, once there is one, a link to the pull request.
+4. **The stage strip** of a build: sandbox, agent, policy gate, push, pull request. A blocked run stops at the stage that stopped it.
+
 Open a build run to see its detail page: its status and how long it took, the issue it came from, the pull request it produced (and whether that was merged or closed), the files it changed, the **policy gate** result (for a blocked run, each rule that fired and the file it fired on), its cost, the prompt version that drove it (such as `build@4`; older runs say "not recorded"), and an event log of each state change. The agent's own output stays in the runner; what reaches you is what it wrote in the pull request. A review, triage or reply gets a simpler page with its result, model, prompt version and cost.
+
+<DocShot name="console/run" alt="A build run's detail page for northwind/api issue 407, PR opened: links to the issue and the pull request, the six-step pipeline all ticked, the run timeline of state changes, the cost card with model opus-5, lane claude, prompt build@4 and branch quellbot/issue-407, a passed policy gate and the three changed files. Numbered callouts 1 to 5." />
+
+1. **Triggered by** and **Result**: the issue the run came from and the pull request it opened, both on GitHub.
+2. **Pipeline**: where the run is, or where it stopped.
+3. **Run timeline**: each state change, with the time it happened.
+4. **Policy gate**: passed, pending, or each rule that blocked it and the file it fired on.
+5. **Cost**: what the run cost, the model, lane, prompt version, branch and the estimated Fly.io machine cost.
 
 ### Repositories
 
 Every repository the App is installed on, with a switch per row to **enable** or **disable** quellbot there. A disabled repository gets nothing: no plans, builds, reviews, triage, replies, labels or release notes. Select several rows to enable or disable them together.
 
+<DocShot name="console/repositories" alt="The Repositories page: a filter box, Select page and Add repository buttons and chips for All, Custom, Default and Off above a list of seven northwind repositories, each with its overrides, a Custom or Default pill, 30-day runs, pull requests and spend, and Disable and Configure links. On the right, the Default model card and the At a glance counts. Numbered callouts 1 to 3." />
+
+1. **Filter and select**: narrow the list by name or by category, and select rows to enable or disable them together. **Add repository** opens the same dialog as **Configure**, with the name left for you to type.
+2. **A row**: whether it has overrides, its last 30 days, and the **Disable** and **Configure** links.
+3. **Default model**: the lane and model every repository inherits.
+
 **Configure** on a row opens its overrides. Blank fields inherit the account defaults:
+
+<DocShot name="console/repository-modal" alt="The Configure dialog for northwind/billing-worker: lane set to Codex, the model list following it with gpt-5.6-terra, opening slugs quell: and billing:, auto-build set to wait for /build, extra run env TZ=UTC and LEDGER_MODE=sandbox, and Codex effort high. Numbered callouts 1 to 4." />
+
+1. **Lane** comes first: the model list below follows it.
+2. **Model**, from that lane's catalog.
+3. **Opening slugs** for this repository, one per line.
+4. **Extra run env**, added to the runner for builds.
 
 | Field | What it overrides |
 | --- | --- |
@@ -118,12 +148,20 @@ The **Default model** card sets the account's lane and model, the same setting a
 
 This month's model spend: billed spend against the cap for an API key, or usage marked as subscription and not billed for a Claude subscription. It shows an estimate of the Fly.io machine cost (Fly bills you directly), spend by repository, and the **monthly cap** field. The cap covers every kind of work and holds new work once it is reached. The per-run limit is shown but is a deployment safety limit, not a setting. See [Budgets and alerts](/use/budgets).
 
+<DocShot name="console/usage" alt="The Usage and budget page: 12.40 dollars billed this month of a 50 dollar cap, 25 percent used, with model spend and an estimated Fly infra cost; spend by repository as bars; and the Monthly cap card with its field, the per-run limit shown read-only, and a Save cap button. Numbered callouts 1 to 3." />
+
+1. **Billed this month**, against the cap, with the Fly.io machine estimate.
+2. **By repository**, for the same month.
+3. **Monthly cap**: the one budget setting.
+
 ### Connections
 
-- **Model credential**, with a Claude and a Codex tab: connect with the one-line command, or paste a Claude subscription token, an Anthropic API key or an OpenAI API key. Each is verified live before it is saved, and **Test connection** re-checks it. If OpenAI has rejected a ChatGPT connection, a banner says so here.
-- **Model lane**: the default lane, its model and, for Codex, the reasoning effort. See [Models and effort](/connect/models).
-- **GitHub App**: whether it is installed, and a link to manage which repositories it can see.
-- **Fly.io runner**: connect a Fly access token, optionally with your own sandbox app name and image. Leave those blank to use the deployment's defaults. See [Fly.io](/deploy/fly) and [Docker](/deploy/docker) for the runners.
+<DocShot name="console/connections" alt="The Connections page: the Model credential card with Claude and Codex tabs, an Anthropic API key connected and a Reconnect Claude button; the Model lane card with the default lane and model; the GitHub App card, installed on 7 repositories; and the Fly.io runner card, connected to the app northwind-quellbot-sandbox. Numbered callouts 1 to 4, matching the list below." />
+
+1. **Model credential**, with a Claude and a Codex tab: connect with the one-line command, or paste a Claude subscription token, an Anthropic API key or an OpenAI API key. Each is verified live before it is saved, and **Test connection** re-checks it. If OpenAI has rejected a ChatGPT connection, a banner says so here.
+2. **Model lane**: the default lane, its model and, for Codex, the reasoning effort. See [Models and effort](/connect/models).
+3. **GitHub App**: whether it is installed, and a link to manage which repositories it can see.
+4. **Fly.io runner**: connect a Fly access token, optionally with your own sandbox app name and image. Leave those blank to use the deployment's defaults. See [Fly.io](/deploy/fly) and [Docker](/deploy/docker) for the runners.
 
 ### Triggers
 
@@ -136,6 +174,8 @@ The account defaults for the automatic features. Each repository can override th
 | Triage labels on new issues | On | [Issue labels](/use/issue-labels) |
 | Review every new pull request, and the size threshold | On, 7,000 added lines | [PR review](/use/pr-review) |
 | Explain failed CI runs | On | [CI triage](/use/ci-triage) |
+
+<DocShot name="console/triggers" alt="The Triggers page with every switch on: slug triggers on new issues with the slugs quell:, build: and fix:, auto-build after planning, triage labels on new issues, review every new pull request with a 7000-line split suggestion, and explain failed CI runs. Numbered callouts 1 to 5 mark the five switches, in the order of the table above." />
 
 Turning pull request review off also turns off replies, `/review` and `/explain`. Changes apply from the next event. A repository that sets [`issues.labeling.enabled`](/configure/quellbot-yml#issues-labeling-enabled) in its `quellbot.yml` overrides the triage-label switch for itself; see [The file and the console](/configure/quellbot-yml#the-file-and-the-console).
 

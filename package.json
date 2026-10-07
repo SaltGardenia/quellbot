@@ -27,6 +27,8 @@
     "docs:preview": "vitepress preview docs",
     "docs:config-reference": "node scripts/docs-config-reference.ts",
     "docs:environment": "node scripts/docs-environment.ts",
+    "docs:media:console": "node scripts/docs-media/console.ts",
+    "docs:media:clips": "node scripts/docs-media/clips.ts",
     "migrate": "node scripts/migrate.ts"
   },
   "devDependencies": {

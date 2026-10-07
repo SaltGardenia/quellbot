@@ -134,6 +134,8 @@ These are release gates: a change that weakens one is not merged. Each row names
 
 Before a branch moves, the control plane runs a deterministic check on GitHub's own diff of the staged commit. It is code, not model judgement, and it returns every reason it would block, not just the first.
 
+<DocClip name="policy-gate" caption="The plan leaves the workflow file to a maintainer, but the agent edits it anyway. The policy gate finds the protected path, .github/workflows/ci.yml, and blocks the change: no branch moves, no pull request opens, and the issue says so." />
+
 ```mermaid
 flowchart TB
   up["Files handed back by the runner"] --> shape{"Well-formed upload?<br/>paths, modes, base64"}

@@ -47,6 +47,8 @@ features:
 3. Open an issue whose title starts with `quell:`, or comment `/build` on any
    issue. quellbot posts a plan, then a pull request.
 
+<DocClip name="plan-and-build" caption="One issue, start to finish: quellbot posts a plan, a maintainer replies /build, and the pull request appears on the issue." />
+
 ::: tip Your servers, your keys
 Every model run happens in a throwaway sandbox on your own runner (a Fly.io
 machine or a Docker container), with your own model credential, and is removed

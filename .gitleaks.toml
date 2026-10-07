@@ -20,3 +20,10 @@ id = "openai-api-key-any-format"
 description = "OpenAI API key (project, service account, admin or legacy)"
 regex = '''\bsk-(?:(?:proj|svcacct|admin|None)-[A-Za-z0-9_-]{20,}|[A-Za-z0-9]{32,})'''
 keywords = ["sk-"]
+
+# Invented values in the docs screenshot data carry this marker so they can
+# never be mistaken for a real key (scripts/docs-media/console.ts).
+[[rules.allowlists]]
+description = "invented example values in docs tooling"
+regexTarget = "match"
+regexes = ['''docs-example-not-a-(?:key|token)''']

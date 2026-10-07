@@ -180,6 +180,24 @@ Install the App on the repository, then reload the page.
 
 In a troubleshooting box, start each paragraph with the symptom in bold, then say how to fix it. Use Mermaid for a flow or a sequence, give code blocks a file name (```` ```yaml [.github/quellbot.yml] ````), and never use the em dash character.
 
+### Screenshots and clips
+
+The console screenshots and the feature clips are generated, never captured by hand, so they follow the code. Both need Google Chrome (set `CHROME` to its path if it is somewhere unusual) and `ffmpeg`, and write to `docs/public/media/`:
+
+```sh
+pnpm docs:media:console   # every console screen, light and dark, with numbered callouts
+pnpm docs:media:clips     # the feature clips, as looping MP4s with a poster still
+```
+
+`docs:media:console` serves the real console from `src/console/` on a random local port, signed in to an invented organisation over in-memory stores, and draws the callouts into the page. `docs:media:clips` records the pages in `scripts/docs-media/clips/`: GitHub-like threads that use quellbot's real comment wording. Open one in a browser (`clips/pr-review.html?theme=light`) to watch it play, and pass a clip's name to either script to redo just that one. Pages use them through two components:
+
+```md
+<DocShot name="console/runs" alt="What the screenshot shows, in words" />
+<DocClip name="pr-review" caption="What happens in the clip" />
+```
+
+When a console screen changes, rerun `pnpm docs:media:console` in the same pull request and check that the numbered list under its screenshot still matches the callouts.
+
 ## Your first pull request
 
 ```mermaid

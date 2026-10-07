@@ -4,6 +4,8 @@ When a GitHub Actions workflow fails, quellbot reads the failing job's log and t
 
 Use it so that nobody has to scroll through a thousand lines of log to find the one that matters. It is most useful on flaky or unfamiliar pipelines and on pull requests from people who are new to the repository.
 
+<DocClip name="ci-triage" caption="A check on a pull request goes red, and quellbot posts its triage: what failed, the likely cause with the key lines of the log, and the next step to try." />
+
 ## How it flows
 
 ```mermaid

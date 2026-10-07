@@ -4,6 +4,8 @@ quellbot reviews every pull request that is opened or marked ready in a reposito
 
 Use it as the first pass on every pull request, human or AI written: it catches the bug, the missing test and the convention miss before a person spends time on it. It is advisory. A human still decides and merges.
 
+<DocClip name="pr-review" caption="A review on a pull request's diff: quellbot's progress comment ticks through reading the diff, checking it against your conventions and writing the review, then a blocker lands on line 18 with a suggested change you can commit." />
+
 ## How it flows
 
 ```mermaid
