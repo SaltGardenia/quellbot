@@ -11,7 +11,8 @@
  * - the task: registered here with a short-lived per-run token and fetched by
  *   the sandbox from TASK_URL. A prompt run's task is its prompts, answered to
  *   RESULT_URL; a fix run's is the rendered build prompt, so the sandbox
- *   script carries no prompt text of its own;
+ *   script carries no prompt text of its own, plus the repository's setup
+ *   and test commands from its quellbot.yml;
  * - the fix result: the same slot, which the sandbox posts the files it
  *   changed to (it holds no token that could push them);
  * - the limits the sandbox holds its CLI to: a wall clock for the whole
@@ -166,6 +167,8 @@ export class SandboxRunner implements Runner {
     const { run } = task;
     if (!this.base) return { exited: false, error: 'the sandbox has no callback URL to hand its change back to' };
     const timeoutMs = Math.max(1_000, task.deadline.getTime() - Date.now());
+    // The repository's own commands, from quellbot.yml on the default branch.
+    const { setupCommands, testCommands } = run.config.verify;
     // The slot outlives the sandbox's own wall clock slightly, so a result
     // posted at the last moment still lands before the slot is closed.
     const slot = this.opts.tasks.createFix(
@@ -175,14 +178,12 @@ export class SandboxRunner implements Runner {
         ...(task.lane === 'codex' && task.effort ? { effort: task.effort } : {}),
         prompt: task.prompt,
         ...taskLimits(task, this.limits.maxTurns, run.budgetCents),
+        ...(setupCommands.length ? { setupCommands: [...setupCommands] } : {}),
+        ...(testCommands.length ? { testCommands: [...testCommands] } : {}),
       },
       timeoutMs + PROMPT_ALLOWANCE_MS,
     );
-    const env: Record<string, string> = {
-      // Tenant-supplied env goes FIRST so the fixed run vars below always win:
-      // a repo's configured env can never overwrite CLONE_TOKEN, REPO,
-      // BASE_BRANCH, TASK_URL, RESULT_URL, the model token or the writeback URL.
-      ...(task.extraEnv ?? {}),
+    const runInputs: Record<string, string> = {
       REPO: run.repoFullName,
       BASE_BRANCH: run.baseBranch,
       TASK_URL: `${this.base}/runner/task/${slot.id}?token=${slot.token}`,
@@ -193,6 +194,20 @@ export class SandboxRunner implements Runner {
       ...this.writebackEnv(task.accountLogin, task),
       // A build clones, and installs what its tests need.
       ...egressEnv(this.egress, { lane: task.lane, credKind: task.cred.kind, callbackBase: this.base, clones: true, installs: true }),
+    };
+    const extraEnv = task.extraEnv ?? {};
+    // The repository's setup and test commands run with none of the run
+    // inputs, only a plain environment plus the repository's own variables,
+    // less any name a run input took over. This names them for the sandbox,
+    // and is always set, so a repository variable cannot name it itself.
+    const repoEnvNames = Object.keys(extraEnv).filter((name) => !(name in runInputs) && name !== 'REPO_ENV_NAMES');
+    const env: Record<string, string> = {
+      // Tenant-supplied env goes FIRST so the fixed run vars always win: a
+      // repo's configured env can never overwrite CLONE_TOKEN, REPO,
+      // BASE_BRANCH, TASK_URL, RESULT_URL, the model token or the writeback URL.
+      ...extraEnv,
+      ...runInputs,
+      REPO_ENV_NAMES: repoEnvNames.join(','),
     };
     // A start failure throws to the caller, which records the run as failed.
     let sandbox: SandboxHandle;

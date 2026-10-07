@@ -14,7 +14,11 @@
 #   3. Clone (fix and plan runs), as the unprivileged user, through the proxy.
 #      Then GitHub is closed, so the agent cannot push the code to another
 #      repository with a token someone put in an issue.
-#   4. Drop. setpriv switches to the run user with every capability gone and
+#   4. Setup (fix runs whose repository names verify.setupCommands), as the
+#      unprivileged user, with an environment that holds no credential, token
+#      or callback URL, and egress to the registries alone. Anything it left
+#      running is stopped before the agent starts.
+#   5. Drop. setpriv switches to the run user with every capability gone and
 #      no-new-privs set, and runs the entrypoint.
 #
 # EGRESS=open (SANDBOX_EGRESS=open on the server) skips 1 and 2 with a loud
@@ -24,8 +28,8 @@
 # egress was meant to be locked.
 #
 # Inputs (env, set by the control plane): EGRESS (locked|open), EGRESS_ALLOW,
-# EGRESS_CLONE_ALLOW, SANDBOX_USER (who the agent runs as, default runner),
-# and everything sandbox/entrypoint.sh reads.
+# EGRESS_CLONE_ALLOW, EGRESS_SETUP_ALLOW, SANDBOX_USER (who the agent runs as,
+# default runner), and everything sandbox/entrypoint.sh reads.
 set -uo pipefail
 
 ENTRY=/usr/local/bin/quellbot-entrypoint
@@ -88,6 +92,7 @@ else
   # The proxy holds no secret: it starts from an empty environment.
   setpriv --reuid="$PROXY_UID" --regid="$PROXY_UID" --clear-groups --inh-caps=-all --bounding-set=-all --no-new-privs -- \
     env -i PATH="$PATH" EGRESS_ALLOW="$EGRESS_ALLOW" EGRESS_CLONE_ALLOW="${EGRESS_CLONE_ALLOW:-}" EGRESS_CLONE_DONE_FILE="$STATE/clone" \
+    EGRESS_SETUP_ALLOW="${EGRESS_SETUP_ALLOW:-}" EGRESS_SETUP_FILE="$STATE/setup" \
     node "$PROXY" serve &
   for _ in $(seq 1 100); do
     (exec 3<>/dev/tcp/127.0.0.1/3128) 2>/dev/null && break
@@ -109,6 +114,35 @@ case "${MODE:-fix}" in
     if HOME="$RUN_HOME" "${DROP[@]}" "$ENTRY" clone; then echo ok > "$STATE/clone"; else echo failed > "$STATE/clone"; fi
     ;;
 esac
+
+# The repository's setup commands (verify.setupCommands in its quellbot.yml,
+# from the default branch), for a build whose clone worked. They come from the
+# run's task, fetched here as root, and run apart from the run: as the run
+# user, through the entrypoint's `setup`, with only the command environment
+# (no credential, no token, no callback URL; nothing of root's can be read
+# either), and while $STATE/setup exists the proxy lets them reach the
+# registries and nothing else. Whatever they leave running is killed before
+# that ends, so none of it is around when the agent starts with the
+# credential. The results stay in a file only root can write, for the
+# entrypoint to report.
+run_setup() {
+  local commands
+  commands="$(curl -fsS --max-time 30 --retry 3 --retry-delay 2 -H "X-Quellbot-Egress: ${QUELLBOT_EGRESS}" "${TASK_URL:-}" 2>/dev/null \
+    | jq -c '.setupCommands // [] | if type == "array" then . else [] end' 2>/dev/null)"
+  [ -n "$commands" ] && [ "$commands" != '[]' ] || return 0
+  printf '%s' "$commands" > "$STATE/setup-commands.json" && chmod 644 "$STATE/setup-commands.json" || return 0
+  local cmd_env=() kv
+  while IFS= read -r -d '' kv; do cmd_env+=("$kv"); done < <(HOME="$RUN_HOME" "$ENTRY" command-env)
+  : > "$STATE/setup"
+  HOME="$RUN_HOME" "${DROP[@]}" env -i "${cmd_env[@]}" TIME_LIMIT_S="${TIME_LIMIT_S:-}" QUELLBOT_STARTED_AT="$QUELLBOT_STARTED_AT" \
+    "$ENTRY" setup > "$STATE/setup.json"
+  chmod 644 "$STATE/setup.json"
+  "${DROP[@]}" bash -c 'kill -KILL -1' 2>/dev/null
+  rm -f "$STATE/setup"
+}
+if [ "${MODE:-fix}" = fix ] && [ "$(cat "$STATE/clone" 2>/dev/null)" = ok ]; then
+  run_setup
+fi
 
 export QUELLBOT_EGRESS HOME="$RUN_HOME"
 exec "${DROP[@]}" "$ENTRY"

@@ -11,7 +11,9 @@
  *   off the machine. Every other process, the agent included, can reach
  *   127.0.0.1 and ::1 and nothing else: no DNS, no direct connections.
  * - The proxy (`serve`): listens on 127.0.0.1 and lets a connection through
- *   only to a host on the run's allowlist. HTTPS goes through CONNECT, so the
+ *   only to a host on the run's allowlist: GitHub as well until the clone is
+ *   done, and only the registries while a build's setup commands run, both
+ *   phases marked by files only root can write. HTTPS goes through CONNECT, so the
  *   proxy sees the host name and never the traffic; plain http (a Docker
  *   runner's callback to a server on the same host) is forwarded as is.
  *
@@ -145,6 +147,13 @@ export interface ProxyOptions {
    */
   cloneAllow?: readonly AllowEntry[] | undefined;
   cloneDoneFile?: string | undefined;
+  /**
+   * While `setupFile` exists, the repository's setup commands are running,
+   * and only these entries (the registries) are allowed: nothing on `allow`
+   * or `cloneAllow`. Only root can create or remove that file.
+   */
+  setupAllow?: readonly AllowEntry[] | undefined;
+  setupFile?: string | undefined;
   /** A line for the sandbox log. Never given a URL path or query, which can carry a token. */
   log?: ((line: string) => void) | undefined;
 }
@@ -156,6 +165,7 @@ export interface ProxyOptions {
 export function createEgressProxy(opts: ProxyOptions): Server {
   const log = opts.log ?? (() => {});
   const allowed = (host: string, port: number): boolean => {
+    if (opts.setupFile && existsSync(opts.setupFile)) return isAllowed(opts.setupAllow ?? [], host, port);
     if (isAllowed(opts.allow, host, port)) return true;
     if (!opts.cloneAllow?.length || (opts.cloneDoneFile && existsSync(opts.cloneDoneFile))) return false;
     return isAllowed(opts.cloneAllow, host, port);
@@ -270,8 +280,8 @@ export function nftRuleset(proxyUid: number): string {
 export const PROXY_PORT = 3128;
 
 // `node egress-proxy.ts rules <uid>` prints the ruleset; `node egress-proxy.ts
-// serve` runs the proxy from EGRESS_ALLOW and EGRESS_CLONE_ALLOW until the
-// sandbox ends.
+// serve` runs the proxy from EGRESS_ALLOW, EGRESS_CLONE_ALLOW and
+// EGRESS_SETUP_ALLOW until the sandbox ends.
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [cmd, arg] = process.argv.slice(2);
   const say = (line: string): void => void process.stderr.write(`${line}\n`);
@@ -284,6 +294,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         allow: parseAllowlist(process.env['EGRESS_ALLOW']),
         cloneAllow: parseAllowlist(process.env['EGRESS_CLONE_ALLOW']),
         cloneDoneFile: process.env['EGRESS_CLONE_DONE_FILE'] || undefined,
+        setupAllow: parseAllowlist(process.env['EGRESS_SETUP_ALLOW']),
+        setupFile: process.env['EGRESS_SETUP_FILE'] || undefined,
         log: say,
       };
     } catch (e) {

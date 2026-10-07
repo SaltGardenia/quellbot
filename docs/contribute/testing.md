@@ -59,6 +59,7 @@ flowchart TB
 | Features | `*-feature.test.ts` | A whole feature from a webhook payload, through `featureWorld`. |
 | End to end runs | `run-e2e`, `trigger-ack`, `waiting-pr-state` | `evaluateTrigger` and `executeRun` with a fake GitHub and a fake runner backend. |
 | Runner protocol | `runner-protocol`, `runner-docker`, `runner-fly`, `fix-handback`, `docker-features` | The real `SandboxRunner` and callback routes, with a sandbox that is a script. |
+| Sandbox scripts | `sandbox-limits`, `sandbox-commands` | Functions of `sandbox/entrypoint.sh` run in bash: the run reports, the wall clock, the repository's setup and test commands, and the hand-back. They need `bash`, `jq` and `git`, and the time-limit cases need GNU `timeout`; a test skips what its machine lacks. |
 | HTTP and console | `http-server`, `webhook`, `webhook-routing`, `console-*`, `dashboard-ownership`, `session` | Real requests against a server on port 0, or console handlers with fake requests. |
 | Prompts and injection | `prompts`, `injection` | Every prompt renders, matches its snapshot, and keeps hostile text fenced. |
 | Docs drift | `docs-config-reference`, `docs-environment` | The generated reference pages match their sources. |

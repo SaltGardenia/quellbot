@@ -95,11 +95,13 @@ sequenceDiagram
   CP->>CP: render the build prompt (issue and plan fenced),<br/>open a fix slot (id + token)
   CP->>R: start sandbox: credential, clone token,<br/>TASK_URL, RESULT_URL
   R->>CP: GET TASK_URL
-  CP-->>R: the build prompt and the model
+  CP-->>R: the build prompt, the model,<br/>the repository's setup and test commands
   R->>GH: git clone (read-only token)
+  R->>R: setup commands (registries only,<br/>no credential in their environment)
   R->>AI: implement the plan, run tests,<br/>verifier subagent reviews the diff
   AI-->>R: edits in the working tree
-  R->>CP: POST /runner/fix/id: changed files<br/>(path, mode, base64 content)
+  R->>R: test commands again, on the change
+  R->>CP: POST /runner/fix/id: changed files<br/>(path, mode, base64 content), test results
   CP->>CP: check the upload's shape
   R-->>CP: exits, sandbox destroyed
   CP->>CP: refuse on sight: workflows, CODEOWNERS,<br/>other hard-deny paths, symlinks, submodules
@@ -122,8 +124,8 @@ Step by step, with the file that does each part:
 1. **Trigger evaluation** (`src/orchestrator/trigger.ts`). The issue must be open and not a pull request. `.github/quellbot.yml` on the default branch must validate. The actor's permission is checked again. A Claude credential (the account's, or the deployment's `MODEL_CREDENTIAL`) must be configured; today this check applies on the Codex lane too. The month's metered spend must be under the cap. Then the run is inserted only if the issue has no active run, so a second trigger is **coalesced** instead of starting a twin. Every verdict is recorded in `trigger_events`.
 2. **Acknowledge.** The progress comment is posted before the machine exists, because creating one takes seconds and the issue should not look ignored.
 3. **Prepare** (`src/orchestrator/run.ts`). The run moves to `preparing`, the base commit is pinned, and then to `running`.
-4. **The sandbox works** (`sandbox/entrypoint.sh`, fix mode). The control plane has already rendered the build prompt from `prompts/build.md` for the repository's lane (`buildPrompt` in `src/prompts/build.ts`): the issue and the plan are fenced as data, and only a maintainer's `/build` text is an instruction. The sandbox fetches that prompt and the model from `TASK_URL` (the issue and the plan never travel in its environment), clones the base branch with the read-only token, and runs the CLI: `claude -p --permission-mode bypassPermissions --max-turns 40`, or `codex exec --dangerously-bypass-approvals-and-sandbox`. The sandbox itself is the boundary, so the CLI's own prompts are off.
-5. **The hand-back.** The sandbox lists every path that differs from the base commit with its git mode, and posts them as JSON to `RESULT_URL` (up to 16 MB, at most 1000 entries). `parseFixUpload` in `src/adapters/runner/fix-upload.ts` refuses anything malformed: an absolute path, `..`, a `.git` segment, an unknown mode, content that is not base64. No files means `no_fix`.
+4. **The sandbox works** (`sandbox/entrypoint.sh`, fix mode). The control plane has already rendered the build prompt from `prompts/build.md` for the repository's lane (`buildPrompt` in `src/prompts/build.ts`): the issue and the plan are fenced as data, and only a maintainer's `/build` text is an instruction. The sandbox fetches that prompt and the model from `TASK_URL` (the issue and the plan never travel in its environment), clones the base branch with the read-only token, runs the repository's [`verify.setupCommands`](/configure/quellbot-yml#verify-setupcommands) if it names any (as the unprivileged user, with no credential in their environment and only the registries reachable), and runs the CLI: `claude -p --permission-mode bypassPermissions --max-turns 40`, or `codex exec --dangerously-bypass-approvals-and-sandbox`. The sandbox itself is the boundary, so the CLI's own prompts are off.
+5. **The hand-back.** The sandbox lists every path that differs from the base commit with its git mode, leaving out what the setup commands made, then runs the repository's [`verify.testCommands`](/configure/quellbot-yml#verify-testcommands) again on the change, and posts the files and each command's exit status as JSON to `RESULT_URL` (up to 16 MB, at most 1000 entries). The pull request body lists each command as passed, failed or timed out. `parseFixUpload` in `src/adapters/runner/fix-upload.ts` refuses anything malformed: an absolute path, `..`, a `.git` segment, an unknown mode, content that is not base64. No files means `no_fix`.
 6. **Refuse on sight.** `splitUpload` takes out hard-deny paths, new symlinks and new submodules before anything is written. They are never sent to GitHub, not even as an unreferenced object; they reach the gate as changes so it blocks the run and says why. An upload of more than 40 files is not written at all.
 7. **Stage** (`stageCommit` in `src/adapters/github/rest-client.ts`). The control plane writes the rest as a tree and a commit whose parent is the pinned base. No ref points at it.
 8. **Gate** (`runPolicyGate` in `src/domain/policy.ts`). The gate reads GitHub's own diff of that commit, not the runner's account of it, and checks hard-deny paths, symlinks and submodules, `paths.deny` and `paths.allow`, the file and line limits, binary size, and secret-shaped strings on added lines. See [Security model](/understand/security#the-policy-gate).

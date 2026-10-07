@@ -29,6 +29,25 @@
       "additionalProperties": false,
       "properties": {
         "attempted": { "type": "boolean" },
+        "passed": {
+          "type": "boolean",
+          "description": "Whether every one of the repository's test commands (verify.testCommands) passed when the sandbox ran them again after the agent. Absent when the repository names none."
+        },
+        "setup": {
+          "type": "array",
+          "maxItems": 5,
+          "description": "The repository's setup commands (verify.setupCommands), as they went before the agent started.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["command", "exitCode"],
+            "properties": {
+              "command": { "type": "string", "maxLength": 500 },
+              "exitCode": { "type": "integer" },
+              "summary": { "type": "string", "maxLength": 1000 }
+            }
+          }
+        },
         "commands": {
           "type": "array",
           "maxItems": 10,

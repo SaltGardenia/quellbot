@@ -596,3 +596,93 @@ test('protocol: a no-fix upload is no fix; no upload, or a sandbox that timed ou
     cb.close();
   }
 });
+
+// --- the repository's own commands -----------------------------------------
+
+const WITH_COMMANDS = { ...DEFAULT_CONFIG, verify: { setupCommands: ['npm ci'], testCommands: ['npm test', 'npm run lint'] } };
+
+test("protocol: a fix task carries the repository's setup and test commands from its quellbot.yml", async () => {
+  const cb = await callbackServer();
+  try {
+    const tasks: Array<Record<string, unknown>> = [];
+    const backend = new ScriptedSandboxBackend(handingBack({ outcome: 'no_fix' }, (t) => tasks.push(t)));
+    const r = runner(cb, backend);
+    await r.startFix(fix({ run: runTask({ config: WITH_COMMANDS }) }));
+    await r.startFix(fix());
+    assert.deepEqual(tasks[0]!['setupCommands'], ['npm ci']);
+    assert.deepEqual(tasks[0]!['testCommands'], ['npm test', 'npm run lint']);
+    assert.ok(!('setupCommands' in tasks[1]!) && !('testCommands' in tasks[1]!), 'a repository that names none sends none');
+    // The commands travel in the task, like every other text the repository supplies.
+    assert.ok(!Object.values(backend.specs[0]!.env).some((v) => v.includes('npm ci')), 'no command is in the sandbox env');
+  } finally {
+    cb.close();
+  }
+});
+
+test("protocol: the repository's commands are told which variables are the repository's own, never a run input", async () => {
+  const cb = await callbackServer();
+  try {
+    const backend = new ScriptedSandboxBackend(handingBack({ outcome: 'no_fix' }));
+    const r = runner(cb, backend);
+    await r.startFix(
+      fix({
+        extraEnv: { NODE_ENV: 'test', DATABASE_URL: 'postgres://db', CLONE_TOKEN: 'theirs', REPO_ENV_NAMES: 'CLAUDE_CODE_OAUTH_TOKEN' },
+      }),
+    );
+    await r.startFix(fix());
+    assert.equal(backend.specs[0]!.env['REPO_ENV_NAMES'], 'NODE_ENV,DATABASE_URL');
+    assert.equal(backend.specs[1]!.env['REPO_ENV_NAMES'], '', 'always set, so a repository variable cannot set it');
+  } finally {
+    cb.close();
+  }
+});
+
+test('protocol: a fix reports how the test commands went, each named from the config, never from the sandbox', async () => {
+  const cb = await callbackServer();
+  try {
+    const files = [uploaded('src/parse.ts', 'if (!s) return;\n')];
+    const verification = async (verify: unknown, config = WITH_COMMANDS) => {
+      const result = await fixBackend(new ScriptedSandboxBackend(handingBack({ outcome: 'fixed', files, verify })), cb).execute(
+        runTask({ config }),
+        DEADLINE(),
+      );
+      assert.equal(result.outcome, 'fixed', 'a failing test reports, it does not stop the pull request');
+      return (result.report as { verification: unknown }).verification;
+    };
+    const failed = { exitCode: 1, timedOut: false };
+    const passed = { exitCode: 0, timedOut: false };
+    assert.deepEqual(await verification({ setup: [passed], tests: [passed, failed] }), {
+      attempted: true,
+      passed: false,
+      setup: [{ command: 'npm ci', exitCode: 0, summary: 'passed' }],
+      commands: [
+        { command: 'npm test', exitCode: 0, summary: 'passed' },
+        { command: 'npm run lint', exitCode: 1, summary: 'failed' },
+      ],
+    });
+    assert.deepEqual(
+      await verification({ setup: [{ exitCode: 1, timedOut: false }], tests: [passed, { exitCode: 124, timedOut: true }] }),
+      {
+        attempted: true,
+        passed: false,
+        setup: [{ command: 'npm ci', exitCode: 1, summary: 'failed' }],
+        commands: [
+          { command: 'npm test', exitCode: 0, summary: 'passed' },
+          { command: 'npm run lint', exitCode: 124, summary: 'timed out' },
+        ],
+      },
+    );
+    const allPassed = (await verification({ setup: [passed], tests: [passed, passed] })) as { passed: boolean };
+    assert.equal(allPassed.passed, true);
+    // A malformed report, or none (an older image), is reported as such, never guessed at.
+    for (const bad of [undefined, { setup: [], tests: [{ exitCode: 'zero', timedOut: false }] }, { setup: [], tests: 'all good' }]) {
+      const v = (await verification(bad)) as { attempted: boolean; notVerified: string[] };
+      assert.equal(v.attempted, false);
+      assert.match(v.notVerified[0]!, /did not report running the commands/);
+    }
+    const none = (await verification(undefined, DEFAULT_CONFIG)) as { notVerified: string[] };
+    assert.match(none.notVerified[0]!, /names no test commands/);
+  } finally {
+    cb.close();
+  }
+});

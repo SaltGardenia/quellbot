@@ -322,7 +322,7 @@ export const SETTINGS: readonly Setting[] = [
   {
     name: 'SANDBOX_EGRESS_REGISTRIES',
     group: 'runner',
-    about: `The package registries a build may download dependencies from, for its tests. A comma-separated list of ${presetList()} (each one its default hosts, listed on [Security model](/understand/security#runner-egress)), and host names: \`registry.example.com\`, \`*.example.com\` or \`host:port\` (port 443 when none is named). \`none\` allows no registry. Plans, reviews, CI triage and replies never get one.`,
+    about: `The package registries a build may download dependencies from, for its tests. A comma-separated list of ${presetList()} (each one its default hosts, listed on [Security model](/understand/security#runner-egress)), and host names: \`registry.example.com\`, \`*.example.com\` or \`host:port\` (port 443 when none is named). \`none\` allows no registry. While a build runs the repository's \`verify.setupCommands\`, these are the only hosts it can reach. Plans, reviews, CI triage and replies never get one.`,
     default: `\`${DEFAULT_REGISTRIES}\``,
     check: checkRegistries,
   },

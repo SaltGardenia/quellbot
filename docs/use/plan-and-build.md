@@ -145,6 +145,13 @@ The newest plan comment on the issue is the one `/build` uses. A plan pasted int
 
 The agent doing the work is the real Claude Code CLI or the real Codex CLI, the same tools you use at your desk, run headless in the runner with your credential. It clones the repository with a short-lived, read-only GitHub token that works for this one repository and expires within the hour, follows the plan, runs your tests and reviews its own diff. It cannot push: it hands the changed files back to quellbot, which runs the policy gate on them and only then writes them to the `quellbot/issue-N` branch. What changes compared with your desk is where it runs and what it can see: one repository, no personal setup, and a machine that is destroyed afterwards.
 
+If the repository's `quellbot.yml` names its own commands, the runner uses them:
+
+- [`verify.setupCommands`](/configure/quellbot-yml#verify-setupcommands) run after the clone and before the agent starts, to install dependencies or generate code. They run as the unprivileged runner user, with none of the run's credentials or tokens in their environment, and can reach only the package registries in `SANDBOX_EGRESS_REGISTRIES`. What they create or change is not part of the pull request unless the agent changes it too.
+- [`verify.testCommands`](/configure/quellbot-yml#verify-testcommands) are named in the build prompt as the tests to run and make pass, and after the agent finishes the runner runs them again on its change. The pull request lists each one as passed, failed or timed out. A failing command does not stop the pull request; it tells the reviewer.
+
+Both are read from the default branch, fenced in the prompt as repository config rather than instructions, and held to five minutes each within the run's time limit. Each command's exit status is reported, never its output, which stays in the runner's log (the last 8 KB of it).
+
 When the build is accepted, quellbot posts one progress comment and edits it in place as the run moves on, so the issue never fills up with status messages:
 
 <div class="qb-comment">
@@ -224,9 +231,11 @@ Produced by the Claude agent running in an ephemeral Fly Machine.
 
 <h4>Verification</h4>
 
-- No automated checks were run in the sandbox.
+Setup, before the agent started (`verify.setupCommands`):
+- `npm ci` -> exit 0 (passed)
 
-_Not verified:_ verification runs inside the sandbox; not surfaced in this v1
+The sandbox ran the test commands (`verify.testCommands`) again on this change, and they passed:
+- `npm test` -> exit 0 (passed)
 
 <h4>Cost & model</h4>
 
@@ -243,7 +252,7 @@ _Opened automatically by quellbot. Review before merging._
 The body starts with `Fixes #42`, so merging the pull request closes the issue. The title is the issue title with a `fix:` prefix unless the title already starts with `fix`, `bug` or `patch`. quellbot does not review its own pull requests automatically; comment `/review` on one if you want a review pass (see [Commands](/use/commands)).
 
 ::: info What the agent verified
-The agent runs your tests and a self-review inside the runner before it hands its files back, but those results stay in the machine: the pull request body does not list them yet. Your CI running on the pull request is the verification you can see.
+The **Verification** section above is from a repository that sets [`verify.setupCommands`](/configure/quellbot-yml#verify-setupcommands) and [`verify.testCommands`](/configure/quellbot-yml#verify-testcommands). When a test command fails or times out, the section says the commands did **not** all pass and marks which one. Without `verify.testCommands`, the agent still runs your tests and a self-review inside the runner, but those results stay in the machine, and the section says "No automated checks were run in the sandbox". The commands run on the agent's change, which may touch the tests too, so your CI on the pull request remains the independent check.
 :::
 
 ## The policy gate
@@ -285,6 +294,9 @@ run:
   baseBranch: develop         # open pull requests against this branch
   timeoutMinutes: 20          # stop the runner machine after this long (2 to 30)
   modelTier: opus             # plan and build on the larger Claude model
+verify:
+  setupCommands: ["npm ci"]   # before the agent starts
+  testCommands: ["npm test"]  # the agent runs it, then the runner runs it again
 paths:
   allow: ["src/**", "test/**"]
   deny: ["src/generated/**", "migrations/**"]
@@ -294,12 +306,12 @@ paths:
 
 [`run.modelTier`](/configure/quellbot-yml#run-modeltier) wins over the model chosen in the console for this repository's plans and builds on the Claude lane, the same rule as every setting the file and the console share (see [The file and the console](/configure/quellbot-yml#the-file-and-the-console)). Leave it out to use the console's model. The Codex lane ignores it.
 
-The slugs and auto-build are set in the console only. `verify.testCommands` and `verify.setupCommands` are validated but not used yet: the agent on the runner finds and runs your project's tests itself.
+The slugs and auto-build are set in the console only. [`verify.setupCommands`](/configure/quellbot-yml#verify-setupcommands) and [`verify.testCommands`](/configure/quellbot-yml#verify-testcommands) are set in the file only; see [The run](#the-run) for how the runner uses them. Leave them out and the agent finds and runs your project's tests itself.
 
 ## Limits and costs
 
 - **One run per issue at a time.** A second trigger while a run is going gets a reply saying so and starts nothing.
-- **Time.** A build runner is stopped after [`run.timeoutMinutes`](/configure/quellbot-yml#run-timeoutminutes) (15 by default, 30 at most). A planning run gets about five minutes on the Claude lane; on the Codex lane it depends on the reasoning effort (see [Models and effort](/connect/models)).
+- **Time.** A build runner is stopped after [`run.timeoutMinutes`](/configure/quellbot-yml#run-timeoutminutes) (15 by default, 30 at most); the setup commands count toward it, and with test commands set the agent stops four minutes early so the runner has time to run them again. A planning run gets about five minutes on the Claude lane; on the Codex lane it depends on the reasoning effort (see [Models and effort](/connect/models)).
 - **Spend.** A build is refused when the account has reached its monthly cap, with a comment on the issue. Only metered credentials (an Anthropic or OpenAI API key) count toward the cap; a Claude or ChatGPT subscription is a flat cost. Reviews, CI triage and replies share the same cap. See [Budgets and alerts](/use/budgets).
 - **Size.** The policy gate limits above apply to every change.
 

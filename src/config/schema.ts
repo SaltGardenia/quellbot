@@ -117,13 +117,16 @@ function intInRange(raw: Raw, key: string, path: string, min: number, max: numbe
   return v;
 }
 
-function stringArray(raw: Raw, key: string, path: string, max: number): string[] | ConfigError {
+function stringArray(raw: Raw, key: string, path: string, max: number, maxLength?: number): string[] | ConfigError {
   const v = raw[key];
   if (v === undefined) return [];
   if (!Array.isArray(v) || !v.every((s) => typeof s === 'string')) {
     return new ConfigError(`${path}.${key}`, `must be an array of strings`);
   }
   if (v.length > max) return new ConfigError(`${path}.${key}`, `at most ${max} entries`);
+  if (maxLength !== undefined && v.some((s: string) => s.length > maxLength)) {
+    return new ConfigError(`${path}.${key}`, `each entry is at most ${maxLength} characters`);
+  }
   return v as string[];
 }
 
@@ -245,10 +248,12 @@ export function validateConfig(input: unknown): ValidationResult {
   if (input['verify'] !== undefined) {
     const v = input['verify'];
     if (!isObject(v)) return fail('verify', 'must be a mapping');
-    const tc = stringArray(v, 'testCommands', 'verify', 5);
+    // These run in the sandbox and are quoted in the build prompt, so the
+    // length the schema documents is enforced here too.
+    const tc = stringArray(v, 'testCommands', 'verify', 5, 500);
     if (tc instanceof ConfigError) return { ok: false, error: tc };
     cfg.verify.testCommands = tc;
-    const sc = stringArray(v, 'setupCommands', 'verify', 5);
+    const sc = stringArray(v, 'setupCommands', 'verify', 5, 500);
     if (sc instanceof ConfigError) return { ok: false, error: sc };
     cfg.verify.setupCommands = sc;
   }

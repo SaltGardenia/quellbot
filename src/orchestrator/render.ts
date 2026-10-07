@@ -14,6 +14,10 @@ export interface RunReport {
   changedFiles?: string[];
   verification?: {
     attempted: boolean;
+    /** Whether every one of the repository's test commands passed, when it names any. */
+    passed?: boolean;
+    /** The repository's setup commands, as they went before the agent started. */
+    setup?: { command: string; exitCode: number; summary?: string }[];
     commands?: { command: string; exitCode: number; summary?: string }[];
     notVerified?: string[];
   };
@@ -24,6 +28,21 @@ export interface RunReport {
 
 function dollars(cents: number): string {
   return `$${(cents / 100).toFixed(2)}`;
+}
+
+/**
+ * A command as inline code. It is the repository's own config, which can hold
+ * a backtick or a line break, so neither may end the code span early.
+ */
+function inlineCode(text: string): string {
+  const flat = text.replace(/\s*\n\s*/g, ' ');
+  const longest = Math.max(0, ...(flat.match(/`+/g) ?? []).map((m) => m.length));
+  const ticks = '`'.repeat(longest + 1);
+  return longest ? `${ticks} ${flat} ${ticks}` : `${ticks}${flat}${ticks}`;
+}
+
+function commandLine(c: { command: string; exitCode: number; summary?: string }): string {
+  return `- ${inlineCode(c.command)} -> exit ${c.exitCode}${c.summary ? ` (${c.summary})` : ''}`;
 }
 
 /** The PR body: closing ref, cause, approach, verification, cost, disclosure. */
@@ -48,10 +67,19 @@ export function renderPrBody(input: {
     lines.push(`## Changes`, ...report.changedFiles.map((f) => `- \`${f}\``), '');
   }
   lines.push(`## Verification`);
-  if (report.verification?.attempted && report.verification.commands?.length) {
-    for (const c of report.verification.commands) {
-      lines.push(`- \`${c.command}\` -> exit ${c.exitCode}${c.summary ? ` (${c.summary})` : ''}`);
+  const v = report.verification;
+  if (v?.setup?.length) {
+    lines.push('Setup, before the agent started (`verify.setupCommands`):', ...v.setup.map(commandLine), '');
+  }
+  if (v?.attempted && v.commands?.length) {
+    if (v.passed !== undefined) {
+      lines.push(
+        v.passed
+          ? 'The sandbox ran the test commands (`verify.testCommands`) again on this change, and they passed:'
+          : 'The sandbox ran the test commands (`verify.testCommands`) again on this change, and they did **not** all pass:',
+      );
     }
+    lines.push(...v.commands.map(commandLine));
   } else {
     lines.push('- No automated checks were run in the sandbox.');
   }

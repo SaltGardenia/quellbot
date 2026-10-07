@@ -157,11 +157,15 @@ test('handback: the entrypoint hands back every change against the base, its own
     assert.ok(handBack.includes('UPLOAD=/work/upload\n'));
     const script = handBack.replace('UPLOAD=/work/upload\n', `UPLOAD=${join(scratch, 'upload')}\n`);
     // Asynchronously: the callback server answering the upload is this process.
-    const { stdout } = await promisify(execFile)('bash', ['-c', `set -uo pipefail\n${fail}\nBASE_SHA="$1"\n${script}`, '_', base], {
-      cwd: repo,
-      encoding: 'utf8',
-      env: { PATH: process.env['PATH'] ?? '', RESULT_URL: `${cb.base}/runner/fix/${slot.id}?token=${slot.token}` },
-    });
+    const { stdout } = await promisify(execFile)(
+      'bash',
+      ['-c', `set -uo pipefail\n${fail}\nBASE_SHA="$1"\nDIFF_BASE="$1"\nSETUP_COMMANDS='[]'\nTEST_COMMANDS='[]'\n${script}`, '_', base],
+      {
+        cwd: repo,
+        encoding: 'utf8',
+        env: { PATH: process.env['PATH'] ?? '', RESULT_URL: `${cb.base}/runner/fix/${slot.id}?token=${slot.token}` },
+      },
+    );
     assert.match(stdout, /QUELLBOT_RESULT=fixed/);
     const upload = await slot.wait;
     assert.ok(upload?.outcome === 'fixed');

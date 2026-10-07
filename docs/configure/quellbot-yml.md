@@ -13,7 +13,7 @@ outline: 2
 
 A repository can tune quellbot with a file at `.github/quellbot.yml`. Every key is optional except `version`, and a file with only `version: 1` gives you the defaults below.
 
-Read from the default branch when a build starts, and from the pull request's base branch for a review. A file that does not validate, or is not valid YAML, refuses the build with a comment on the issue that names the first problem, and is ignored by reviews, which then use the defaults. Values beyond the bounds are validation errors, never silently clamped. Some keys are accepted but not read yet; each one says so.
+Read from the default branch when a build starts, and from the pull request's base branch for a review. A file that does not validate, or is not valid YAML, refuses the build with a comment on the issue that names the first problem, and is ignored by reviews, which then use the defaults. Values beyond the bounds are validation errors, never silently clamped.
 
 ::: tip Editor support
 Point your editor at [the JSON Schema](https://github.com/abdulmunimjemal/quellbot/blob/main/docs/schemas/quellbot-config.schema.json) to get completion and inline errors while you write the file.
@@ -169,19 +169,19 @@ Retired and ignored, with a warning: a re-run always replaces the earlier attemp
 
 ## `verify`
 
-Commands the agent runs inside the runner to set up the project and check its change.
+The project's own commands for a build, run in the runner with bash from the repository root, as the unprivileged runner user. They are read from the default branch, so a change on a pull request's branch does not alter what a build runs until it is merged. Each one sees the repository's Extra run env from the console, CI=true and the egress proxy, and none of the run's credentials, tokens or callback URLs. Each may run for up to 5 minutes, within the run's own time limit, and only the last 8 KB of its output reaches the runner's log.
 
 ### `verify.testCommands`
 
 <div class="qb-key"><span><b>Type</b>list of strings</span><span><b>Default</b>empty list</span><span><b>Limits</b>at most 5 entries, each up to 500 characters</span></div>
 
-Accepted and validated, but not read yet: the agent on the runner finds and runs the project's tests itself.
+The commands that test a change. The build prompt tells the agent to run exactly these and make them pass, and after the agent finishes the runner runs them again on its change: the pull request says whether each one passed, failed or timed out. A failing command does not stop the pull request. The agent stops four minutes early to leave time for them. Left empty, the agent finds and runs the project's tests itself and the pull request reports no checks.
 
 ### `verify.setupCommands`
 
 <div class="qb-key"><span><b>Type</b>list of strings</span><span><b>Default</b>empty list</span><span><b>Limits</b>at most 5 entries, each up to 500 characters</span></div>
 
-Accepted and validated, but not read yet: the agent on the runner sets the project up itself.
+The commands that prepare the project, such as installing dependencies. They run after the clone and before the agent starts, in order, stopping at the first that fails. While they run, the runner reaches only the package registries in SANDBOX\_EGRESS\_REGISTRIES. Files they create or change are not part of the pull request unless the agent changes them too. The pull request lists how each one went.
 
 ## `paths`
 

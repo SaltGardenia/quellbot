@@ -18,7 +18,7 @@ These are design decisions, not gaps. No setting changes them.
 The [Security model](/understand/security#known-limitations) has the full detail. In short:
 
 - **Egress is filtered by host name, so an allowed host can still carry data out.** A runner reaches only its model provider, the server's callback URL, `github.com` while it clones, and for builds the package registries you allow (see [Runner egress](/understand/security#runner-egress)). But a prompt-injected agent handed an attacker's own API key or registry token could send the code it cloned to that attacker's account at the model provider, or publish it to an allowed registry. `SANDBOX_EGRESS_REGISTRIES=none` closes the registries.
-- **Builds cannot fetch from anywhere else.** A test that downloads from a host that is not on the list (a git dependency on GitHub, a CDN, an API) fails inside the sandbox. Add the host to `SANDBOX_EGRESS_REGISTRIES` if you trust it; the sandbox log names every host it refused.
+- **Builds cannot fetch from anywhere else.** A test that downloads from a host that is not on the list (a git dependency on GitHub, a CDN, an API) fails inside the sandbox, and so does a setup command that needs one. Add the host to `SANDBOX_EGRESS_REGISTRIES` if you trust it; the sandbox log names every host it refused.
 - **A blocked change may leave an unreferenced commit** in the repository until GitHub garbage-collects it, when it was blocked for a reason other than its paths or file types.
 - **Automatic reviews need no permission**, so on a public repository anyone opening a pull request spends your budget on a review. Asking for one (`/review`, `/explain`, a mention) takes write access unless the repository sets `review.allowAnyCommenter`.
 - **The secret scan and log redaction cover a fixed list of formats.** Anthropic, OpenAI, GitHub, AWS and Google keys and private key blocks are on it; a format that is not is neither refused nor redacted.
@@ -38,15 +38,9 @@ The [Security model](/understand/security#known-limitations) has the full detail
 
 See [Budgets and alerts](/use/budgets).
 
-## `quellbot.yml` keys that are not read yet
+## Retired `quellbot.yml` keys
 
-Every key in the [reference](/configure/quellbot-yml) is validated, so a typo is caught. Two keys pass validation but nothing in the code reads them yet. Keeping them in your file does no harm.
-
-| Key | What happens instead |
-| --- | --- |
-| `verify.testCommands`, `verify.setupCommands` | The agent on the runner finds and runs your project's tests itself. |
-
-Keys marked **deprecated** in the reference are retired: they are ignored, and a build logs a warning that names each one. Remove them from your file; they will become an error in a future release.
+Every key in the [reference](/configure/quellbot-yml) is validated, so a typo is caught. Keys marked **deprecated** in the reference are retired: they are ignored, and a build logs a warning that names each one. Remove them from your file; they will become an error in a future release.
 
 Every other key takes effect. Where the file and the console can both make a choice, the file wins for its repository: see [The file and the console](/configure/quellbot-yml#the-file-and-the-console). The [examples](/configure/examples) use only keys that take effect.
 
@@ -57,7 +51,8 @@ Every other key takes effect. Where the file and the console can both make a cho
 
 ## Builds
 
-- **Verification is not reported.** The agent runs your tests and a verifier subagent reviews its diff inside the runner, but the results stay there. The pull request says "No automated checks were run in the sandbox"; your own CI on the pull request is the check you can see.
+- **Verification is reported only for the commands you name.** With [`verify.testCommands`](/configure/quellbot-yml#verify-testcommands) set, the runner runs them again after the agent and the pull request says whether each passed. Without it, the agent still runs your tests and a verifier subagent reviews its diff, but those results stay in the runner and the pull request says "No automated checks were run in the sandbox". Either way the commands run on the agent's own change, which may have edited the tests too, so read the diff; your CI on the pull request is the independent check.
+- **Only exit statuses come back.** The pull request shows each command's exit status, not its output: the output could carry anything the agent wrote, past the policy gate. The last 8 KB of each command's output is in the runner's log.
 - **A timeout shows as Errored.** A sandbox that runs past `run.timeoutMinutes` is stopped and the run ends **Errored** with "The agent crashed before producing a result", not **Timed out**.
 - **A run cannot be cancelled** once it has started. It ends at its time limit.
 - **The sandbox image must match the server.** An image from an older release does not know the hand-back protocol, and its builds fail.

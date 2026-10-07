@@ -33,12 +33,16 @@
 #   QUELLBOT_EGRESS locked or open, set by init.sh (never by the server)
 #   QUELLBOT_STARTED_AT when the sandbox started (epoch seconds), set by init.sh
 #
-# The task (JSON): {lane, model, effort?, maxTurns, maxBudgetUsd?, prompt} for
-# a fix run, and {lane, model, effort?, maxTurns, maxBudgetUsd?, systemPrompt,
-# userPrompt} for a plan or prompt run.
+# The task (JSON): {lane, model, effort?, maxTurns, maxBudgetUsd?, prompt,
+# setupCommands?, testCommands?} for a fix run, and {lane, model, effort?,
+# maxTurns, maxBudgetUsd?, systemPrompt, userPrompt} for a plan or prompt run.
+# The commands are the repository's own (verify.* in its quellbot.yml, read on
+# the default branch): see "The repository's own commands" below.
 #
 # Every result carries what the run used and why it stopped early, if it did:
-# {costUsd, usage, problem}, next to the answer or the files.
+# {costUsd, usage, problem}, next to the answer or the files. A fix on a
+# repository that names commands also carries {verify: {setup, tests}}, one
+# {exitCode, timedOut} for each command that ran.
 #
 # Fix output: POSTs the changed files to RESULT_URL as JSON, then prints a
 # final marker
@@ -66,6 +70,99 @@ bounded() { # $1 = seconds to keep in reserve, then the command
   timeout -k 10 "$left" "$@"
 }
 
+# --- The repository's own commands: verify.setupCommands and
+# verify.testCommands from quellbot.yml on its default branch, which the
+# control plane puts in a fix task. Setup runs after the clone and before the
+# agent (init.sh runs it, apart from the run, when the sandbox starts as
+# root); the tests run after the agent, on its change. Each command runs in
+# bash from the repository root, as the run user, under the wall clock and
+# its own limit, with none of the run's inputs in its environment. Its output
+# goes to the sandbox log, only the last of it; what the run reports is its
+# exit status. ---
+CMD_LIMIT_S=300      # the most one command may run
+CMD_LOG_BYTES=8000   # how much of its output reaches the sandbox log
+VERIFY_RESERVE_S=240 # what the agent leaves of the clock for the test commands
+CMD_DIR=/work/repo   # where they run
+CMD_LOG=/work/.quellbot-command.log
+
+# The environment the commands run with, NUL-separated: the repository's own
+# variables (REPO_ENV_NAMES, set by the control plane), then a plain PATH and
+# HOME, CI=true and the egress proxy. Never a credential, a token or a
+# callback URL: those names are skipped even if REPO_ENV_NAMES lists them.
+command_env() {
+  local name IFS=,
+  for name in ${REPO_ENV_NAMES:-}; do
+    [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+    case "$name" in
+      ANTHROPIC_API_KEY | CLAUDE_CODE_OAUTH_TOKEN | CODEX_AUTH_KIND | CODEX_AUTH_SECRET | CLONE_TOKEN | TASK_URL | RESULT_URL | CODEX_WRITEBACK_URL) continue ;;
+    esac
+    [ -n "${!name+x}" ] && printf '%s\0' "${name}=${!name}"
+  done
+  printf '%s\0' "PATH=${PATH:-/usr/local/bin:/usr/bin:/bin}" "HOME=${HOME:-/work}" CI=true
+  for name in HTTPS_PROXY https_proxy HTTP_PROXY http_proxy NO_PROXY no_proxy; do
+    [ -n "${!name:-}" ] && printf '%s\0' "${name}=${!name}"
+  done
+  return 0
+}
+
+# Run a list of commands and print one {exitCode, timedOut} for each command
+# that ran, as a JSON array. Each gets CMD_LIMIT_S, or what is left of the
+# wall clock less the reserve if that is shorter; one with no time left is
+# not started and counts as timed out. Setup stops at the first command that
+# fails, since the later ones build on it; every test command runs. A
+# command's output goes to a file, not a pipe, so a process it leaves running
+# cannot hold the run up, and only its last CMD_LOG_BYTES reach the log.
+# Each command is started through RUN_ENV: env -i and the command
+# environment, or nothing when this shell's environment is already that.
+run_commands() { # $1 = setup|test, $2 = the commands as a JSON array, $3 = seconds of the clock to keep in reserve
+  local phase="$1" list="$2" reserve="$3" n i cmd limit left rc results='[]'
+  n="$(printf '%s' "$list" | jq -r 'if type == "array" then length else 0 end' 2>/dev/null)"
+  [[ "$n" =~ ^[0-9]+$ ]] || n=0
+  for ((i = 0; i < n; i++)); do
+    cmd="$(printf '%s' "$list" | jq -r --argjson i "$i" '.[$i] | tostring')"
+    limit="$CMD_LIMIT_S"
+    if [ -n "${TIME_LIMIT_S:-}" ]; then
+      left=$((STARTED_AT + TIME_LIMIT_S - $(date +%s) - reserve))
+      [ "$left" -lt "$limit" ] && limit="$left"
+    fi
+    if [ "$limit" -lt 1 ]; then
+      echo "verify: ${phase} command $((i + 1)) of ${n} not started: no time left" >&2
+      rc=124
+    else
+      echo "verify: ${phase} command $((i + 1)) of ${n}" >&2
+      (cd "$CMD_DIR" && exec ${RUN_ENV[@]+"${RUN_ENV[@]}"} timeout -k 10 "$limit" bash -c "$cmd") </dev/null >"$CMD_LOG" 2>&1
+      rc=$?
+      tail -c "$CMD_LOG_BYTES" "$CMD_LOG" >&2 2>/dev/null
+      rm -f "$CMD_LOG"
+      echo "verify: ${phase} command $((i + 1)) of ${n} exited ${rc}" >&2
+    fi
+    results="$(printf '%s' "$results" | jq -c --argjson rc "$rc" '. + [{exitCode: $rc, timedOut: ($rc == 124)}]')"
+    [ "$phase" = setup ] && [ "$rc" -ne 0 ] && break
+  done
+  printf '%s' "$results"
+}
+RUN_ENV=()
+
+# Start the commands through env -i with the command environment.
+use_command_env() {
+  local kv
+  RUN_ENV=(env -i)
+  while IFS= read -r -d '' kv; do RUN_ENV+=("$kv"); done < <(command_env)
+}
+
+# The checkout as setup left it, as a git tree id (nothing if it cannot be
+# written). It is built in a scratch index, so the agent still sees the
+# checkout's own.
+setup_tree() {
+  local index tree=""
+  index="$(git rev-parse --git-dir)/quellbot-setup.index"
+  cp "$(git rev-parse --git-dir)/index" "$index" 2>/dev/null \
+    && GIT_INDEX_FILE="$index" git add -A >/dev/null 2>&1 \
+    && tree="$(GIT_INDEX_FILE="$index" git write-tree 2>/dev/null)"
+  rm -f "$index"
+  printf '%s' "$tree"
+}
+
 # The read-only clone of the run's repository into /work/repo. The init script
 # calls this (as `quellbot-entrypoint clone`) while GitHub is still reachable,
 # and leaves the result in /run/quellbot/clone, a file only root can write;
@@ -85,6 +182,18 @@ clone_repo() {
 if [ "${1:-}" = clone ]; then
   clone_repo
   exit
+fi
+# init.sh, as root, reads the command environment from `command-env`, then
+# runs the setup commands through `setup` with only that environment, while
+# egress reaches the registries alone. The commands come from a file only
+# root can write; the results go to stdout, for init.sh to keep.
+if [ "${1:-}" = command-env ]; then
+  command_env
+  exit
+fi
+if [ "${1:-}" = setup ]; then
+  run_commands setup "$(cat /run/quellbot/setup-commands.json 2>/dev/null || echo '[]')" 120
+  exit 0
 fi
 
 # The ChatGPT refresh token ROTATES ON EVERY USE, so a rotation the
@@ -292,6 +401,10 @@ MODEL="$T_MODEL"
 EFFORT="$T_EFFORT"
 MAX_TURNS="${T_MAX_TURNS:-40}"
 PROMPT="$(printf '%s' "$TASK" | jq -r '.prompt // ""')"
+SETUP_COMMANDS="$(printf '%s' "$TASK" | jq -c '.setupCommands // [] | if type == "array" then . else [] end' 2>/dev/null)"
+TEST_COMMANDS="$(printf '%s' "$TASK" | jq -c '.testCommands // [] | if type == "array" then . else [] end' 2>/dev/null)"
+[ -n "$SETUP_COMMANDS" ] || SETUP_COMMANDS='[]'
+[ -n "$TEST_COMMANDS" ] || TEST_COMMANDS='[]'
 unset TASK
 [ -n "$PROMPT" ] || fail "the task carried no prompt"
 # MODEL may be empty on the codex lane (codex picks its own default); claude requires it.
@@ -301,11 +414,34 @@ clone_repo || fail "clone failed"
 cd /work/repo
 # What the change is measured against, even if the agent commits on its own.
 BASE_SHA="$(git rev-parse HEAD)"
+DIFF_BASE="$BASE_SHA"
+
+# The setup commands. A sandbox that started as root ran them in init.sh,
+# before this script, and left the results in a file only root can write; one
+# that started unprivileged (egress open) runs them here. Whatever they
+# changed or generated in the checkout is not the agent's change, so the
+# hand-back is measured from the tree setup left.
+SETUP_RESULTS='[]'
+if [ "$SETUP_COMMANDS" != '[]' ]; then
+  if [ -f /run/quellbot/clone ]; then
+    SETUP_RESULTS="$(jq -c 'if type == "array" then . else [] end' /run/quellbot/setup.json 2>/dev/null)"
+    [ -n "$SETUP_RESULTS" ] || SETUP_RESULTS='[]'
+  else
+    use_command_env
+    SETUP_RESULTS="$(run_commands setup "$SETUP_COMMANDS" 120)"
+  fi
+  SETUP_TREE="$(setup_tree)"
+  [ -n "$SETUP_TREE" ] && DIFF_BASE="$SETUP_TREE"
+fi
+
+# The agent stops a minute before the wall clock, to hand the change back,
+# and earlier when there are test commands to run again after it.
+AGENT_RESERVE=60
+[ "$TEST_COMMANDS" != '[]' ] && AGENT_RESERVE=$((60 + VERIFY_RESERVE_S))
 
 # Run the agent on the selected lane. This machine or container IS the sandbox,
 # so both CLIs run with their in-CLI guards bypassed: isolation comes from the
-# sandbox boundary, not the CLI. The agent stops a minute before the wall
-# clock, which leaves time to hand the change back.
+# sandbox boundary, not the CLI.
 if [ "$LANE" = "codex" ]; then
   command -v codex >/dev/null 2>&1 || fail "codex lane selected but the codex CLI is not in this sandbox image; rebuild the image or switch the repo back to the claude lane"
   : "${CODEX_AUTH_SECRET:?}"
@@ -317,7 +453,7 @@ if [ "$LANE" = "codex" ]; then
   CODEX_ARGS=(exec --ignore-user-config --skip-git-repo-check -C /work/repo --dangerously-bypass-approvals-and-sandbox --json -o /work/agent-last.txt)
   [ -n "$MODEL" ] && CODEX_ARGS+=(-m "$MODEL")
   [ -n "$EFFORT" ] && CODEX_ARGS+=(-c "model_reasoning_effort=${EFFORT}")
-  printf '%s' "$PROMPT" | bounded 60 codex "${CODEX_ARGS[@]}" - > /work/agent.jsonl
+  printf '%s' "$PROMPT" | bounded "$AGENT_RESERVE" codex "${CODEX_ARGS[@]}" - > /work/agent.jsonl
   AGENT_RC=$?
   REPORT="$(codex_report /work/agent.jsonl "$AGENT_RC")"
   cat /work/agent-last.txt 2>/dev/null || true
@@ -325,7 +461,7 @@ if [ "$LANE" = "codex" ]; then
 else
   # Auth is the API key or subscription token the control plane put in the env.
   # The prompt goes in on stdin, so its size is not bounded by the argument limit.
-  printf '%s' "$PROMPT" | bounded 60 claude -p --output-format json --permission-mode bypassPermissions \
+  printf '%s' "$PROMPT" | bounded "$AGENT_RESERVE" claude -p --output-format json --permission-mode bypassPermissions \
     --max-turns "$MAX_TURNS" "${BUDGET_ARGS[@]}" --model "$MODEL" > /work/agent.json
   AGENT_RC=$?
   REPORT="$(claude_report /work/agent.json "$AGENT_RC")"
@@ -347,9 +483,10 @@ fi
 [ "$AGENT_RC" -eq 0 ] || fail "agent run failed"
 
 # Hand the change back as files: every path that differs from the base
-# commit, with its git mode and its content (base64), or a deletion, and what
-# the run used (REPORT). The control plane validates this, so a malformed
-# upload is refused rather than guessed at.
+# commit (or from the tree setup left), with its git mode and its content
+# (base64), or a deletion of a file the base commit has, and what the run used
+# (REPORT). The control plane validates this, so a malformed upload is refused
+# rather than guessed at.
 post_fix() { # $1 = file holding the JSON body
   curl -fsS --max-time 120 -X POST -H 'Content-Type: application/json' \
     --data-binary @"$1" "$RESULT_URL" >/dev/null 2>&1
@@ -362,6 +499,8 @@ git add -A
 while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
   # meta is ":<old mode> <new mode> <old sha> <new sha> <status>"
   read -r old_mode new_mode _ new_sha status <<<"${meta#:}"
+  # Something setup generated and the agent removed was never in the repository.
+  [ "$status" = "D" ] && ! git cat-file -e "${BASE_SHA}:${path}" 2>/dev/null && continue
   if [ "$status" = "D" ]; then
     jq -nc --arg p "$path" --arg m "$old_mode" '{path:$p, deleted:true, mode:$m}'
   elif [ "$new_mode" = "160000" ]; then
@@ -370,7 +509,7 @@ while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
     git cat-file blob "$new_sha" | base64 | tr -d '\n' > "$UPLOAD/blob" || fail "could not read ${path}"
     jq -nc --arg p "$path" --arg m "$new_mode" --rawfile c "$UPLOAD/blob" '{path:$p, deleted:false, mode:$m, content:$c}'
   fi >> "$UPLOAD/files.jsonl" || fail "could not describe ${path}"
-done < <(git diff --cached --raw -z --no-renames --no-abbrev "$BASE_SHA")
+done < <(git diff --cached --raw -z --no-renames --no-abbrev "$DIFF_BASE")
 
 if [ ! -s "$UPLOAD/files.jsonl" ]; then
   jq -nc --argjson r "$REPORT" '{outcome: "no_fix"} + $r' > "$UPLOAD/upload.json" || fail "could not build the result"
@@ -379,7 +518,21 @@ if [ ! -s "$UPLOAD/files.jsonl" ]; then
   exit 0
 fi
 
-jq -sc --argjson r "$REPORT" '{outcome: "fixed", files: .} + $r' "$UPLOAD/files.jsonl" > "$UPLOAD/upload.json" || fail "could not build the upload"
+# The test commands, again, on the agent's change, now that its files are
+# collected: whatever the tests write is not part of the hand-back. They run
+# in the conditions the agent's own test runs had, with a plain environment.
+VERIFY=null
+if [ "$SETUP_COMMANDS" != '[]' ] || [ "$TEST_COMMANDS" != '[]' ]; then
+  TEST_RESULTS='[]'
+  if [ "$TEST_COMMANDS" != '[]' ]; then
+    use_command_env
+    TEST_RESULTS="$(run_commands test "$TEST_COMMANDS" 60)"
+  fi
+  VERIFY="$(jq -nc --argjson s "$SETUP_RESULTS" --argjson t "$TEST_RESULTS" '{setup: $s, tests: $t}' 2>/dev/null)"
+  [ -n "$VERIFY" ] || VERIFY=null
+fi
+
+jq -sc --argjson r "$REPORT" --argjson v "$VERIFY" '{outcome: "fixed", files: ., verify: $v} + $r' "$UPLOAD/files.jsonl" > "$UPLOAD/upload.json" || fail "could not build the upload"
 post_fix "$UPLOAD/upload.json" || fail "could not hand the change back"
 
 echo "QUELLBOT_RESULT=fixed"

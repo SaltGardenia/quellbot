@@ -12,6 +12,8 @@
  * - github.com, only while the sandbox clones, before the agent starts,
  * - for a build, the deployment's package registries
  *   (`SANDBOX_EGRESS_REGISTRIES`), so it can install what its tests need.
+ *   While the repository's own setup commands run (after the clone, before
+ *   the agent) the registries are all it can reach.
  *
  * Plan, review, CI triage and reply runs never run commands, so they get no
  * registry. Everything else is refused, DNS included.
@@ -134,6 +136,9 @@ export function egressEnv(settings: EgressSettings, run: EgressRun): Record<stri
     EGRESS: 'locked',
     EGRESS_ALLOW: [...new Set(allow)].join(','),
     EGRESS_CLONE_ALLOW: run.clones ? CLONE_HOSTS.join(',') : '',
+    // A build's setup commands reach the registries and nothing else: not the
+    // model provider, not the callbacks, not GitHub.
+    EGRESS_SETUP_ALLOW: run.installs ? settings.registries.join(',') : '',
   };
 }
 

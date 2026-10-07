@@ -21,13 +21,14 @@ flowchart LR
     f3["review: profile, ignore,<br/>instructions, verdicts"]
     f4["issues.labeling: enabled, instructions"]
     f5["comments: verbosity"]
+    f6["verify: setupCommands,<br/>testCommands"]
   end
   console --> q["quellbot"]
   file --> q
   class file accent
 ```
 
-The file is read from the **default branch** when a build starts or an issue is labelled, and from the pull request's **base branch** for a review, so a change to it takes effect once it is merged. Where the file and the console can both make a choice (`run.modelTier` and `issues.labeling.enabled`), the file wins for its repository and the console sets the default: see [The file and the console](/configure/quellbot-yml#the-file-and-the-console). The `verify.*` keys are accepted but not read yet, and the keys marked deprecated in the reference are ignored with a warning; the examples leave both out. See [Known limitations](/understand/limitations#quellbot-yml-keys-that-are-not-read-yet).
+The file is read from the **default branch** when a build starts or an issue is labelled, and from the pull request's **base branch** for a review, so a change to it takes effect once it is merged. Where the file and the console can both make a choice (`run.modelTier` and `issues.labeling.enabled`), the file wins for its repository and the console sets the default: see [The file and the console](/configure/quellbot-yml#the-file-and-the-console). The keys marked deprecated in the reference are ignored with a warning; the examples leave them out. See [Known limitations](/understand/limitations#retired-quellbot-yml-keys).
 
 ## How path globs match
 
@@ -60,6 +61,13 @@ run:
   baseBranch: develop          # open pull requests against develop, not main
   timeoutMinutes: 20           # stop the runner after 20 minutes
 
+verify:
+  setupCommands:
+    - "npm ci"                 # before the agent starts
+  testCommands:
+    - "npm test"               # the agent runs these, then the runner again
+    - "npm run lint"
+
 paths:
   deny:
     - "db/migrations/**"       # schema changes stay with people
@@ -89,6 +97,7 @@ issues:
 What this does:
 
 - Builds start from `develop` and their pull requests target it. The plan is still written from the default branch's code.
+- Each build installs the dependencies with `npm ci` before the agent starts, the agent runs `npm test` and `npm run lint`, and the runner runs both again on its change: the pull request says whether they passed. The install can reach only the package registries in `SANDBOX_EGRESS_REGISTRIES`.
 - A build that touches a migration or a lockfile is **Blocked by policy**, and so is one over 15 files or 600 changed lines. Small fixes go through; big ones are a sign the issue should be split.
 - Reviews skip the lockfile, snapshots and static assets, and follow your three house rules.
 - New issues are labelled with your two rules in mind. The labeller still only picks from its fixed set of labels.

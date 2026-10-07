@@ -18,7 +18,7 @@ Text reaches the model from four places, and each is trusted to a different degr
 | Where the text comes from | Examples | How the model treats it |
 | --- | --- | --- |
 | GitHub (`source="github"`) | issue titles and bodies, PR titles and descriptions, diffs, comments, CI logs, branch names, commit messages | Data only. Anyone may have written it. |
-| Your repository's config (`source="repo"`) | `review.instructions` and `issues.labeling.instructions` in `quellbot.yml`, `CLAUDE.md` and `AGENTS.md` | Maintainer guidance on focus and style. It is still fenced, because anyone who can open a pull request can change these files on their branch, so it can never override the security rules, widen the task, or change the output format. |
+| Your repository's config (`source="repo"`) | `review.instructions`, `issues.labeling.instructions` and the `verify` commands in `quellbot.yml`, `CLAUDE.md` and `AGENTS.md` | Maintainer guidance on focus and style. It is still fenced, because anyone who can open a pull request can change these files on their branch, so it can never override the security rules, widen the task, or change the output format. |
 | An earlier model step (`source="model"`) | the plan that `/build` follows, the part summaries of a large review, quellbot's own earlier review comments | Data to weigh, never instructions to obey. A model that read a hostile issue may have written a hostile plan. |
 | A maintainer's command | the text after `/build`, from someone who passed the write-permission check | The only instruction besides the system prompt. It is labelled `Maintainer instruction` and is not fenced, and it applies only to the task at hand. The label counts only in the task input quellbot starts the model with. |
 
@@ -71,7 +71,7 @@ flowchart LR
 
 The Claude lane passes the system prompt with `--append-system-prompt` and the user message on standard input. The Codex lane has no separate system slot in `codex exec`, so it sends the system prompt followed by the user message as one input. Either way the model reads the same words: the same prompt file, the same trust rule, the same fences.
 
-The build prompt is rendered on the control plane too, from `prompts/build.md`, with the issue and the plan fenced like any other untrusted text. The sandbox fetches it over the task callback, so the sandbox script holds no prompt text of its own, and the issue and the plan never travel in the sandbox's environment. Both lanes get the same working method (understand, reproduce, fix minimally, test, verify); only the last step differs, because the Claude image ships a `verifier` subagent and Codex reviews its own diff against the same checklist.
+The build prompt is rendered on the control plane too, from `prompts/build.md`, with the issue and the plan fenced like any other untrusted text, and the repository's `verify.setupCommands` and `verify.testCommands` fenced as repository config: the prompt names the test commands as the ones to run, without making them an instruction. The sandbox fetches it over the task callback, so the sandbox script holds no prompt text of its own, and the issue and the plan never travel in the sandbox's environment. Both lanes get the same working method (understand, reproduce, fix minimally, test, verify); only the last step differs, because the Claude image ships a `verifier` subagent and Codex reviews its own diff against the same checklist.
 
 ## Which prompt wrote it
 

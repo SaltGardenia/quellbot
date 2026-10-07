@@ -71,7 +71,11 @@ function fix(over: Partial<FixTask> = {}): FixTask {
 
 /** The allowlists a sandbox was started with, as the proxy will read them. */
 function lists(env: Record<string, string>) {
-  return { run: parseAllowlist(env['EGRESS_ALLOW']), clone: parseAllowlist(env['EGRESS_CLONE_ALLOW']) };
+  return {
+    run: parseAllowlist(env['EGRESS_ALLOW']),
+    clone: parseAllowlist(env['EGRESS_CLONE_ALLOW']),
+    setup: parseAllowlist(env['EGRESS_SETUP_ALLOW']),
+  };
 }
 
 test('egress: a build may reach its model, the callback, the registries, and GitHub only to clone', async () => {
@@ -92,6 +96,27 @@ test('egress: a build may reach its model, the callback, the registries, and Git
     assert.ok(!isAllowed(run, 'api.openai.com', 443), 'not the other lane');
     assert.ok(!isAllowed(run, 'example.com', 443));
     assert.deepEqual(clone, [{ host: 'github.com', port: 443, wildcard: false }]);
+  } finally {
+    cb.close();
+  }
+});
+
+test("egress: a build's setup commands may reach the registries and nothing else", async () => {
+  const cb = await callbackServer();
+  try {
+    const backend = new ScriptedSandboxBackend(handingBack({ outcome: 'no_fix' }));
+    const r = runner(cb, backend);
+    await r.startFix(fix());
+    const { setup } = lists(backend.specs[0]!.env);
+    assert.ok(isAllowed(setup, 'registry.npmjs.org', 443) && isAllowed(setup, 'proxy.golang.org', 443));
+    assert.ok(!isAllowed(setup, 'api.anthropic.com', 443), 'not the model provider');
+    assert.ok(!isAllowed(setup, '127.0.0.1', Number(new URL(cb.base).port)), 'not the callback');
+    assert.ok(!isAllowed(setup, 'github.com', 443), 'not GitHub');
+    // With no registries allowed, setup reaches nothing; a prompt run runs no setup at all.
+    await runner(cb, backend, { mode: 'locked', registries: [] }).startFix(fix());
+    assert.equal(backend.specs[1]!.env['EGRESS_SETUP_ALLOW'], '');
+    await r.startPrompt(prompt({ extraEnv: { EGRESS_SETUP_ALLOW: 'evil.example' } }));
+    assert.equal(backend.specs[2]!.env['EGRESS_SETUP_ALLOW'], '', 'a repository variable cannot set it');
   } finally {
     cb.close();
   }

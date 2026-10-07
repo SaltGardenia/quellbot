@@ -50,6 +50,8 @@ const KINDS = {
   conventions: 'repo',
   review_instructions: 'repo',
   triage_instructions: 'repo',
+  setup_commands: 'repo',
+  test_commands: 'repo',
   // Written by a model in an earlier step.
   plan: 'model',
   part_summary: 'model',

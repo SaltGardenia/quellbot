@@ -15,6 +15,19 @@ test('config: wrong version rejected with path', () => {
   assert.equal(r.error.path, 'version');
 });
 
+test('config: verify commands are read, at most five of each and 500 characters apiece', () => {
+  const r = validateConfig({ version: 1, verify: { setupCommands: ['npm ci'], testCommands: ['npm test', 'npm run lint'] } });
+  assert.ok(r.ok);
+  assert.deepEqual(r.config.verify, { setupCommands: ['npm ci'], testCommands: ['npm test', 'npm run lint'] });
+  assert.ok(validateConfig({ version: 1, verify: { testCommands: ['x'.repeat(500)] } }).ok);
+  const long = validateConfig({ version: 1, verify: { testCommands: ['x'.repeat(501)] } });
+  assert.ok(!long.ok);
+  assert.equal(long.error.path, 'verify.testCommands');
+  const many = validateConfig({ version: 1, verify: { setupCommands: ['a', 'b', 'c', 'd', 'e', 'f'] } });
+  assert.ok(!many.ok);
+  assert.equal(many.error.path, 'verify.setupCommands');
+});
+
 test('config: review section parses instructions, profile, ignore', () => {
   const r = validateConfig({ version: 1, review: { instructions: 'be terse', profile: 'chill', ignore: ['*.lock', 'gen/**'] } });
   assert.ok(r.ok);

@@ -85,6 +85,58 @@ test('PR body: names the build prompt next to the model', () => {
   assert.ok(body.includes('- Model: `claude-sonnet-5`\n- Prompt: `build@4`\n- Cost: $0.12'), body);
 });
 
+test("PR body: shows how the repository's setup and test commands went, and says when they did not all pass", () => {
+  const body = (verification: NonNullable<RunReport['verification']>) =>
+    renderPrBody({
+      issueNumber: 7,
+      report: { ...REPORT, verification },
+      costCents: 0,
+      model: 'm',
+      baseSha: 'a'.repeat(40),
+      subscriptionCovered: false,
+    });
+  const failed = body({
+    attempted: true,
+    passed: false,
+    setup: [{ command: 'npm ci', exitCode: 0, summary: 'passed' }],
+    commands: [
+      { command: 'npm test', exitCode: 0, summary: 'passed' },
+      { command: 'npm run lint', exitCode: 1, summary: 'failed' },
+    ],
+  });
+  assert.ok(failed.includes('Setup, before the agent started (`verify.setupCommands`):\n- `npm ci` -> exit 0 (passed)'), failed);
+  assert.ok(
+    failed.includes('and they did **not** all pass:\n- `npm test` -> exit 0 (passed)\n- `npm run lint` -> exit 1 (failed)'),
+    failed,
+  );
+  assert.ok(!failed.includes('No automated checks'));
+  const passed = body({ attempted: true, passed: true, commands: [{ command: 'npm test', exitCode: 0, summary: 'passed' }] });
+  assert.ok(passed.includes('again on this change, and they passed:\n- `npm test` -> exit 0 (passed)'), passed);
+  assert.ok(!passed.includes('Setup, before'));
+  const none = body({ attempted: false, notVerified: ['the repository names no test commands'] });
+  assert.ok(none.includes('- No automated checks were run in the sandbox.'));
+  assert.ok(none.includes('_Not verified:_ the repository names no test commands'));
+});
+
+test('PR body: a command with a backtick or a line break stays one code span', () => {
+  const body = renderPrBody({
+    issueNumber: 7,
+    report: {
+      ...REPORT,
+      verification: {
+        attempted: true,
+        passed: true,
+        commands: [{ command: 'echo `date`\n  && make test', exitCode: 0, summary: 'passed' }],
+      },
+    },
+    costCents: 0,
+    model: 'm',
+    baseSha: 'a'.repeat(40),
+    subscriptionCovered: false,
+  });
+  assert.ok(body.includes('- `` echo `date` && make test `` -> exit 0 (passed)'), body);
+});
+
 test('progress: in-progress shows the checklist with current phase bolded', () => {
   const out = renderProgressComment({ status: 'running', subPhase: 'fixing' });
   assert.ok(out.includes('working on this'));

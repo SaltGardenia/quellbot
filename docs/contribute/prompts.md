@@ -96,7 +96,7 @@ Steps: parse("")
 </untrusted id="9c41e07b2d5f8a13">
 ```
 
-- The `kind` must be one of the kinds in `src/prompts/fence.ts`, and the kind fixes the `source`: `github` for issues, pull requests, diffs, comments and CI; `repo` for conventions and the instructions in `quellbot.yml`; `model` for plans, part summaries and quellbot's own earlier comments. A new kind of input needs a new entry there.
+- The `kind` must be one of the kinds in `src/prompts/fence.ts`, and the kind fixes the `source`: `github` for issues, pull requests, diffs, comments and CI; `repo` for conventions, the instructions in `quellbot.yml` and its `verify` commands; `model` for plans, part summaries and quellbot's own earlier comments. A new kind of input needs a new entry there.
 - Every fence gets a fresh random id, and anything in the text that looks like a fence tag is defused first, so the text cannot close its own fence.
 - **Fence every piece.** A title, a branch name or a job name is as attacker-controlled as a body or a log.
 - **Keep headings outside the fence** and the text inside it. `REVIEW INSTRUCTIONS` or `Log tail:` are quellbot's words; the same words inside a fence are data.

@@ -5,7 +5,7 @@
  */
 import { type TestContext, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer, request, type Server } from 'node:http';
 import { type AddressInfo, connect, createServer, type Server as NetServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -190,6 +190,28 @@ test('egress proxy: GitHub is reachable while the sandbox clones, and refused on
   assert.match((await connectThrough(t, p.port, `127.0.0.1:${up.port}`)).status, / 200 /, 'during the clone');
   writeFileSync(done, 'ok\n');
   assert.match((await connectThrough(t, p.port, `127.0.0.1:${up.port}`)).status, / 403 /, 'once the agent runs');
+});
+
+test("egress proxy: while a build's setup commands run, only the registries are reachable", SOCKET_TEST, async (t) => {
+  const model = await upstream(t);
+  const registry = await upstream(t);
+  const github = await upstream(t);
+  const dir = mkdtempSync(join(tmpdir(), 'quellbot-egress-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const setup = join(dir, 'setup');
+  const p = await proxy(t, {
+    allow: parseAllowlist(`127.0.0.1:${model.port},127.0.0.1:${registry.port}`),
+    cloneAllow: parseAllowlist(`127.0.0.1:${github.port}`),
+    setupAllow: parseAllowlist(`127.0.0.1:${registry.port}`),
+    setupFile: setup,
+  });
+  writeFileSync(setup, '');
+  assert.match((await connectThrough(t, p.port, `127.0.0.1:${registry.port}`)).status, / 200 /, 'a registry, during setup');
+  assert.match((await connectThrough(t, p.port, `127.0.0.1:${model.port}`)).status, / 403 /, 'the model provider, during setup');
+  assert.match((await connectThrough(t, p.port, `127.0.0.1:${github.port}`)).status, / 403 /, 'GitHub, during setup');
+  unlinkSync(setup);
+  assert.match((await connectThrough(t, p.port, `127.0.0.1:${model.port}`)).status, / 200 /, 'the model provider, once setup is over');
+  assert.equal(model.connections(), 1, 'nothing reached the model provider during setup');
 });
 
 test('egress proxy: plain http is forwarded to an allowed host, with its body, and refused elsewhere', SOCKET_TEST, async (t) => {

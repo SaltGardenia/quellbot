@@ -9,7 +9,7 @@
  */
 import { matchAny } from '../../domain/glob.ts';
 import { type FileChange, HARD_DENY } from '../../domain/policy.ts';
-import type { FixFile, FixFileMode, FixUpload, StagedFile } from '../../ports/index.ts';
+import type { CommandResult, FixFile, FixFileMode, FixUpload, StagedFile, VerifyReport } from '../../ports/index.ts';
 import { parseSandboxReport } from './run-report.ts';
 
 /**
@@ -35,13 +35,40 @@ function validPath(path: unknown): path is string {
   return path.split('/').every((seg) => seg !== '' && seg !== '.' && seg !== '..' && seg.toLowerCase() !== '.git');
 }
 
+/** quellbot.yml names at most this many setup commands, and as many test commands. */
+const MAX_COMMANDS = 5;
+
+function commandResults(raw: unknown): CommandResult[] | null {
+  if (!Array.isArray(raw) || raw.length > MAX_COMMANDS) return null;
+  const out: CommandResult[] = [];
+  for (const r of raw as Array<Record<string, unknown>>) {
+    const code = r?.['exitCode'];
+    if (typeof code !== 'number' || !Number.isInteger(code) || code < 0 || code > 255 || typeof r['timedOut'] !== 'boolean') return null;
+    out.push({ exitCode: code, timedOut: r['timedOut'] });
+  }
+  return out;
+}
+
+/**
+ * How the repository's setup and test commands went, as the sandbox reports
+ * it. Only exit statuses travel, never output, and anything malformed drops
+ * the whole report: it is untrusted, and the pull request then says the
+ * commands were not reported rather than guessing.
+ */
+function parseVerify(raw: unknown): VerifyReport | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const setup = commandResults((raw as Record<string, unknown>)['setup']);
+  const tests = commandResults((raw as Record<string, unknown>)['tests']);
+  return setup && tests ? { setup, tests } : null;
+}
+
 /**
  * Parse a posted upload: the files, plus what the run reported about itself
- * (its cost, usage, and why it stopped early). Null when it is not one
- * well-formed upload.
+ * (its cost, usage, why it stopped early, and how the repository's commands
+ * went). Null when it is not one well-formed upload.
  */
 export function parseFixUpload(raw: string): FixUpload | null {
-  let body: { outcome?: unknown; files?: unknown };
+  let body: { outcome?: unknown; files?: unknown; verify?: unknown };
   try {
     body = JSON.parse(raw) as typeof body;
   } catch {
@@ -70,7 +97,8 @@ export function parseFixUpload(raw: string): FixUpload | null {
       files.push(mode === '120000' ? { path, deleted: false, mode, content } : { path, deleted: false, mode, content });
     }
   }
-  return files.length ? { outcome: 'fixed', files, ...report } : { outcome: 'no_fix', ...report };
+  const verify = parseVerify(body.verify);
+  return files.length ? { outcome: 'fixed', files, ...(verify ? { verify } : {}), ...report } : { outcome: 'no_fix', ...report };
 }
 
 /** A change the gate refuses for its path or type alone, before any diff exists. */

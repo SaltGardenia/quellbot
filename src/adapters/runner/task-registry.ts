@@ -34,12 +34,19 @@ export interface RunnerTaskPayload extends RunnerTaskLimits {
   userPrompt: string;
 }
 
-/** What a fix sandbox fetches: the rendered build prompt, the model to run it on, and its limits. */
+/**
+ * What a fix sandbox fetches: the rendered build prompt, the model to run it
+ * on, its limits, and the repository's own commands from quellbot.yml on the
+ * default branch, when it names any: the setup commands run after the clone
+ * and before the agent, the test commands again after it.
+ */
 export interface RunnerFixPayload extends RunnerTaskLimits {
   lane: LaneId;
   model: string;
   effort?: string;
   prompt: string;
+  setupCommands?: string[];
+  testCommands?: string[];
 }
 
 export interface RunnerTaskResult extends SandboxReport {

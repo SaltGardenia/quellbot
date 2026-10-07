@@ -833,8 +833,27 @@ export type FixFile =
   | { path: string; deleted: false; mode: '120000'; content: Buffer }
   | { path: string; deleted: false; mode: '160000'; sha: string };
 
-/** What a fix sandbox handed back: the files it changed, or that it changed nothing, and what the run used. */
-export type FixUpload = ({ outcome: 'fixed'; files: FixFile[] } | { outcome: 'no_fix' }) & SandboxReport;
+/** One of the repository's own commands as a fix sandbox ran it: its exit status, and whether it ran out of time. */
+export interface CommandResult {
+  exitCode: number;
+  timedOut: boolean;
+}
+
+/**
+ * What a fix sandbox reports of the repository's setup and test commands
+ * (`verify.*` in quellbot.yml), one result per command that ran, in order.
+ * Setup stops at its first failure, so it can hold fewer than were named.
+ */
+export interface VerifyReport {
+  setup: CommandResult[];
+  tests: CommandResult[];
+}
+
+/**
+ * What a fix sandbox handed back: the files it changed, or that it changed
+ * nothing, what the run used, and how the repository's commands went.
+ */
+export type FixUpload = ({ outcome: 'fixed'; files: FixFile[]; verify?: VerifyReport } | { outcome: 'no_fix' }) & SandboxReport;
 
 /**
  * How a fix sandbox ended. The result is the upload it posted, or null when

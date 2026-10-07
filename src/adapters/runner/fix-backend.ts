@@ -10,8 +10,21 @@
  * gate passes does the orchestrator point the run's branch at the commit.
  */
 import { HARD_CAPS } from '../../config/resolve.ts';
+import type { RepoConfig } from '../../config/schema.ts';
+import type { RunReport } from '../../orchestrator/render.ts';
 import { buildPrompt } from '../../prompts/build.ts';
-import type { FileChange, FixTask, FixUpload, RepoGitHub, Runner, RunnerBackend, RunResult, RunTask } from '../../ports/index.ts';
+import type {
+  CommandResult,
+  FileChange,
+  FixTask,
+  FixUpload,
+  RepoGitHub,
+  Runner,
+  RunnerBackend,
+  RunResult,
+  RunTask,
+  VerifyReport,
+} from '../../ports/index.ts';
 import { splitUpload, unstagedChanges } from './fix-upload.ts';
 
 /** Everything a fix task needs except the run itself, its prompt and its deadline. */
@@ -78,7 +91,7 @@ export class SandboxFixBackend implements RunnerBackend {
           summary: `Fixed issue #${task.issue.number} in ${this.where}.`,
           approach: `Produced by the agent running in ${this.where}.`,
           changedFiles: changes.map((c) => c.path),
-          verification: { attempted: false, notVerified: ['verification runs inside the sandbox; not surfaced in this v1'] },
+          verification: verificationOf(task.config.verify, exit.upload.verify),
           confidence: 'high',
         },
         changes,
@@ -94,6 +107,47 @@ export class SandboxFixBackend implements RunnerBackend {
     /* the sandbox is removed when execute() returns; a mid-run cancel is not
        supported yet */
   }
+}
+
+/** How one command went, in the words the pull request uses. */
+function described(command: string, r: CommandResult): { command: string; exitCode: number; summary: string } {
+  return { command, exitCode: r.exitCode, summary: r.timedOut ? 'timed out' : r.exitCode === 0 ? 'passed' : 'failed' };
+}
+
+/**
+ * The verification section of the report: the repository's own setup and
+ * test commands, named from its quellbot.yml (never from the sandbox's
+ * report), with the exit status the sandbox reported for each. A test
+ * command with no result did not run, and the report says so.
+ */
+export function verificationOf(
+  verify: Pick<RepoConfig['verify'], 'setupCommands' | 'testCommands'>,
+  ran: VerifyReport | undefined,
+): NonNullable<RunReport['verification']> {
+  const { setupCommands, testCommands } = verify;
+  if (!ran) {
+    return {
+      attempted: false,
+      notVerified: [
+        testCommands.length || setupCommands.length
+          ? 'the sandbox did not report running the commands in verify.setupCommands and verify.testCommands; its image may be older than the server'
+          : 'the repository names no test commands (verify.testCommands in quellbot.yml), so the sandbox did not run its tests again after the agent',
+      ],
+    };
+  }
+  const setup = ran.setup.slice(0, setupCommands.length).map((r, i) => described(setupCommands[i]!, r));
+  const commands = ran.tests.slice(0, testCommands.length).map((r, i) => described(testCommands[i]!, r));
+  const notVerified: string[] = [];
+  if (setup.length < setupCommands.length) notVerified.push(`${setupCommands.length - setup.length} later setup command(s) did not run`);
+  if (commands.length < testCommands.length) notVerified.push(`${testCommands.length - commands.length} test command(s) did not run`);
+  if (!testCommands.length) notVerified.push('the repository names no test commands (verify.testCommands in quellbot.yml)');
+  return {
+    attempted: commands.length > 0,
+    ...(testCommands.length ? { passed: commands.length === testCommands.length && commands.every((c) => c.summary === 'passed') } : {}),
+    ...(setup.length ? { setup } : {}),
+    ...(commands.length ? { commands } : {}),
+    ...(notVerified.length ? { notVerified } : {}),
+  };
 }
 
 /** What the run used and why it stopped, as the sandbox reported it. */
