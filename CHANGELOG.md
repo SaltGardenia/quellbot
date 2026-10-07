@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.11.0 (2026-10-07)
+
+### Features
+- make the writing style a comments.style option, plain or natural ([#257](https://github.com/abdulmunimjemal/quellbot/pull/257))
+- match focused review rules to each file type and path ([#256](https://github.com/abdulmunimjemal/quellbot/pull/256))
+- run the repository's setup and test commands in the build sandbox ([#254](https://github.com/abdulmunimjemal/quellbot/pull/254))
+
+### Fixes
+- install the server's dependencies from the lockfile with the pinned pnpm ([#255](https://github.com/abdulmunimjemal/quellbot/pull/255))
+
+### Site and docs
+- generated console screenshots and looping feature clips ([#252](https://github.com/abdulmunimjemal/quellbot/pull/252))
+
 ## v0.10.0 (2026-10-06)
 
 ### Features
