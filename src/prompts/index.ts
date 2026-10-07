@@ -65,12 +65,16 @@ const ARG = /([A-Za-z]\w*)="([^"]*)"/g;
 // Deep enough for any sane nesting, shallow enough to stop a cycle quickly.
 const MAX_DEPTH = 8;
 
-class PromptError extends Error {
+export class PromptError extends Error {
   override name = 'PromptError';
 }
 
-/** Split a file into its frontmatter and body. `file` names it in errors. */
-export function parsePromptFile(text: string, file: string): Template {
+/**
+ * Split a file into its frontmatter fields (`key: value`, one per line) and
+ * its body, without the body's leading blank lines and trailing space. `file`
+ * names it in errors.
+ */
+export function splitFrontmatter(text: string, file: string): { fields: Map<string, string>; body: string } {
   const src = text.replace(/\r\n/g, '\n');
   const match = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/.exec(src);
   if (!match) throw new PromptError(`${file}: missing the --- frontmatter block`);
@@ -81,6 +85,12 @@ export function parsePromptFile(text: string, file: string): Template {
     if (!kv) throw new PromptError(`${file}: unreadable frontmatter line "${line}"`);
     fields.set(kv[1]!, kv[2]!.trim());
   }
+  return { fields, body: match[2]!.replace(/^\n+/, '').trimEnd() };
+}
+
+/** Split a file into its frontmatter and body, and check both. `file` names it in errors. */
+export function parsePromptFile(text: string, file: string): Template {
+  const { fields, body } = splitFrontmatter(text, file);
   const name = fields.get('name') ?? '';
   const version = Number(fields.get('version'));
   const purpose = fields.get('purpose') ?? '';
@@ -88,7 +98,6 @@ export function parsePromptFile(text: string, file: string): Template {
   if (!Number.isInteger(version) || version < 1)
     throw new PromptError(`${file}: frontmatter needs a version that is a whole number from 1`);
   if (!purpose) throw new PromptError(`${file}: frontmatter needs a one-line purpose`);
-  const body = match[2]!.replace(/^\n+/, '').trimEnd();
   // Anything that opens like a tag but did not parse as one is a typo, never
   // literal text: fail rather than send the model a stray `{{`.
   const stray = body.replace(TAG, '').indexOf('{{');

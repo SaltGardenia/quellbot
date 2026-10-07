@@ -9,6 +9,17 @@
 import { ConfigError } from '../shared/errors.ts';
 import type { CredentialKind } from '../domain/types.ts';
 
+/** One of a repository's own review rules (`review.rules` in quellbot.yml). */
+export interface RepoReviewRule {
+  /** Globs; the rule applies to a review that touches a file matching any of them. */
+  paths: string[];
+  /** What the reviewer should check in those files. */
+  instructions: string;
+}
+
+/** Bounds on `review.rules`, mirrored in the JSON Schema. */
+export const REVIEW_RULE_LIMITS = { rules: 20, paths: 20, glob: 300, instructions: 1000 } as const;
+
 export interface RepoConfig {
   version: 1;
   issues: {
@@ -62,6 +73,12 @@ export interface RepoConfig {
      * can comment. Read from the default branch only.
      */
     allowAnyCommenter: boolean;
+    /**
+     * The repository's own review rules, each for the files its globs match.
+     * A review pass includes only the rules that match its files. Read from
+     * the default branch only, and fenced as repository config.
+     */
+    rules: RepoReviewRule[];
   };
   releaseNotes: {
     /** Draft release notes when a release is published. */
@@ -83,7 +100,7 @@ export const DEFAULT_CONFIG: RepoConfig = {
   verify: { testCommands: [], setupCommands: [] },
   paths: { allow: [], deny: [], maxChangedFiles: 40, maxChangedLines: 3000 },
   comments: { verbosity: 'normal' },
-  review: { instructions: '', profile: 'default', ignore: [], verdicts: true, allowAnyCommenter: false },
+  review: { instructions: '', profile: 'default', ignore: [], verdicts: true, allowAnyCommenter: false, rules: [] },
   releaseNotes: { enabled: true },
 };
 
@@ -128,6 +145,35 @@ function stringArray(raw: Raw, key: string, path: string, max: number, maxLength
     return new ConfigError(`${path}.${key}`, `each entry is at most ${maxLength} characters`);
   }
   return v as string[];
+}
+
+/** `review.rules`: a list of `{ paths, instructions }`, each bounded, with no other keys. */
+function reviewRules(v: unknown): RepoReviewRule[] | ConfigError {
+  const L = REVIEW_RULE_LIMITS;
+  if (!Array.isArray(v)) return new ConfigError('review.rules', 'must be a list of { paths, instructions }');
+  if (v.length > L.rules) return new ConfigError('review.rules', `at most ${L.rules} entries`);
+  const out: RepoReviewRule[] = [];
+  for (const [i, rule] of v.entries()) {
+    const path = `review.rules[${i}]`;
+    if (!isObject(rule)) return new ConfigError(path, 'must be a mapping with paths and instructions');
+    const extra = Object.keys(rule).find((k) => k !== 'paths' && k !== 'instructions');
+    if (extra) return new ConfigError(`${path}.${extra}`, 'is not a rule key (a rule has paths and instructions)');
+    const paths = rule['paths'];
+    if (
+      !Array.isArray(paths) ||
+      paths.length === 0 ||
+      paths.length > L.paths ||
+      !paths.every((p) => typeof p === 'string' && p.trim() !== '' && p.length <= L.glob)
+    ) {
+      return new ConfigError(`${path}.paths`, `must be a list of 1 to ${L.paths} globs, each up to ${L.glob} chars`);
+    }
+    const instructions = rule['instructions'];
+    if (typeof instructions !== 'string' || !instructions.trim() || instructions.length > L.instructions) {
+      return new ConfigError(`${path}.instructions`, `must be a non-empty string up to ${L.instructions} chars`);
+    }
+    out.push({ paths: paths as string[], instructions });
+  }
+  return out;
 }
 
 /**
@@ -314,6 +360,11 @@ export function validateConfig(input: unknown): ValidationResult {
     if (rv['allowAnyCommenter'] !== undefined) {
       if (typeof rv['allowAnyCommenter'] !== 'boolean') return fail('review.allowAnyCommenter', 'must be a boolean');
       cfg.review.allowAnyCommenter = rv['allowAnyCommenter'];
+    }
+    if (rv['rules'] !== undefined) {
+      const rules = reviewRules(rv['rules']);
+      if (rules instanceof ConfigError) return { ok: false, error: rules };
+      cfg.review.rules = rules;
     }
   }
 

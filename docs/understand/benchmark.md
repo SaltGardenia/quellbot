@@ -2,7 +2,7 @@
 
 How good is quellbot's pull-request review? This page reports a first, honest number on a public benchmark, explains exactly how it was measured and where the method differs from the official one, and shows how to reproduce it.
 
-The short version: on a 20-PR sample of AACR-Bench, quellbot's reviewer scored an F1 of about 26 to 27%, with precision around 43% and recall around 19%. That is in the same range as the best published result on this benchmark, but the sample is small and the judge model differs from Alibaba's, so treat it as a first reading, not a ranking.
+The short version: on a 20-PR sample of AACR-Bench, quellbot's reviewer scored an F1 of about 26 to 27%, with precision around 43% and recall around 19%. That is in the same range as the best published result on this benchmark, but the sample is small and the judge model differs from Alibaba's, so treat it as a first reading, not a ranking. A later pair of runs, back to back, scored 37.6% without the focused review rules and 44.5% with them; the model and the judge had changed by then, so those two compare with each other but not with the first numbers (see [Results](#results)).
 
 ## The benchmark
 
@@ -43,11 +43,12 @@ Each finding becomes one reviewer comment: its file, its line range (`line` to `
 
 20 of the 200 PRs, two per language, drawn at random within each language with seed 1. Together they carry 118 of the 1,505 ground-truth comments.
 
-We ran the sample three times:
+We ran the sample five times:
 
 - **Claude Opus 4.6**, the model behind Alibaba's best published result, so the two can sit side by side;
 - **Claude Sonnet 5**, quellbot's default model;
-- **Claude Sonnet 5** again, after the JSON repair and the position check described under Results.
+- **Claude Sonnet 5** again, after the JSON repair and the position check described under Results;
+- **Claude Sonnet 5** twice more, later and back to back, without and then with the focused review rules.
 
 The judge was Claude Sonnet 5 in every run.
 
@@ -58,6 +59,8 @@ The judge was Claude Sonnet 5 in every run.
 | quellbot | Claude Opus 4.6 | 20 | **27.1%** | 44.2% (23/52) | 19.5% (23/118) | 53.8% | 23.7% | 86 s | 26K / 4K |
 | quellbot | Claude Sonnet 5 | 20 | **25.8%** | 42.3% (22/52) | 18.6% (22/118) | 67.3% | 29.7% | 102 s | 80K / 11K |
 | quellbot, after the JSON repair and position check | Claude Sonnet 5 | 20 | **23.6%** | 39.2% (20/51) | 16.9% (20/118) | 62.7% | 27.1% | 101 s | 81K / 11K |
+| quellbot, later control run without the focused rules | Claude Sonnet 5 | 20 | **37.6%** | 42.1% (40/95) | 33.9% (40/118) | 51.6% | 41.5% | 36 s | 31K / 7K |
+| quellbot, with the focused review rules | Claude Sonnet 5 | 20 | **44.5%** | 51.7% (46/89) | 39.0% (46/118) | 58.4% | 44.1% | 36 s | 31K / 7K |
 | Open Code Review 1.3.1 | Claude Opus 4.6 | 200 | 25.1% | 33.9% (301/889) | 20.0% (301/1505) | | | 1 m 23 s | 375K / 10K |
 | Open Code Review 1.8.7 | Qwen3.8-Max | 200 | 23.0% | 33.9% (262/774) | 17.4% (262/1505) | | | 5 m 14 s | 303K / 32K |
 | Open Code Review 1.3.1 | Claude Opus 4.8 | 200 | 17.9% | 37.8% (176/465) | 11.7% (176/1505) | | | 1 m 6 s | 342K / 11K |
@@ -65,6 +68,10 @@ The judge was Claude Sonnet 5 in every run.
 | Claude Code 2.1.169 | Claude Opus 4.6 | 200 | 11.6% | 7.2% (435/5980) | 28.9% (435/1505) | | | 13 m 6 s | 5,603K / 60K |
 
 The third row is the same Sonnet 5 sample run again after two fixes to the review path: model JSON is now repaired and re-asked once when it cannot be parsed, and every finding's position is checked against the diff before it is posted (and before it is scored). In that run no review failed; one reply came back as prose and the strict re-ask recovered it. The position check kept 39 findings, snapped none and moved 1 to the summary (a line outside the diff), and scoring the same findings at the lines the model gave (`--raw-positions`) produces exactly the same numbers. So the fixes did not move these scores: the drop from 22 to 20 matches is run-to-run variation, well inside the intervals below. What they change is that a malformed reply no longer costs a whole review, as it did for n8n #15057 in the Opus run.
+
+The fourth and fifth rows measure the [focused review rules](/use/pr-review#review-rules), the short checklists a review gets for the kinds of files it covers. They were run back to back with the same `claude` CLI and the same judge: the fourth on the review path without the rules, the fifth with them. With the rules, precision rose from 42.1% to 51.7% and recall from 33.9% to 39.0%, an F1 of 44.5% against 37.6%. That gain is not yet evidence that the rules help, because it is no larger than the run-to-run variation of this sample. Pull requests in languages no language rule covers (C, C++, C#, PHP, Python) went from 21 to 23 matches, and those in languages that have one (TypeScript, JavaScript, Go, Java, Rust) from 19 to 23; single pull requests moved both ways (n8n #15057 from 2 matches to 5, elasticsearch #127697 from 3 to 1). By category, code defects stayed level (26 and 25 of 55), and the extra matches came from maintainability (6 to 11 of 45) and performance (4 to 7 of 12), which no rule is about. The rules did cut the findings a little, from 95 to 89, and no review failed in either run.
+
+Both of these rows sit far above the first three, and most of that jump is not quellbot's doing. The CLI and the model behind `claude-sonnet-5` changed between the runs: an average review now takes 36 s and about 31K input tokens rather than about 100 s and 81K. The judge changed too: rescoring the third row's findings, unchanged, with the judge as it answered for the later runs (`--score-only` and an empty judge cache) gives 27 matches instead of 20, an F1 of 32.0% instead of 23.6%. Compare rows only when they were run together.
 
 The last five rows are Alibaba's published numbers from the [Open Code Review README](https://github.com/alibaba/open-code-review#benchmark), over all 200 PRs. Alibaba does not publish line-level figures or name its judge model.
 

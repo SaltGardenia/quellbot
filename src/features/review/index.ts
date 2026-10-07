@@ -16,7 +16,7 @@ import type { FeatureDeps } from '../shared/deps.ts';
 import { collectDiff } from '../shared/diff.ts';
 import { resolveEngine } from '../shared/engine.ts';
 import { webhookTarget } from '../shared/preamble.ts';
-import { mayAsk } from '../shared/repo-config.ts';
+import { defaultBranchConfig, mayAsk } from '../shared/repo-config.ts';
 import { decideResolvedThreads, reviewDiff, type Finding, type OpenThread } from './analyze.ts';
 import { buildReviewExtras, isOwnComment, stripInlineChrome } from './context.ts';
 import { describePlacement, diffHunks, placeFindings } from './positions.ts';
@@ -133,6 +133,14 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
         }
       } catch {
         /* config is best-effort; defaults are fine */
+      }
+      // The repository's own review rules are read from the default branch
+      // only, as who may ask for a review is: a team sets them by merging a
+      // change to the file. A pull request into the default branch has that
+      // file already.
+      const defaultBranch = await github.getDefaultBranch(repoId).catch(() => null);
+      if (defaultBranch !== prData.base?.ref) {
+        reviewCfg = { ...reviewCfg, rules: (await defaultBranchConfig(github, repoId)).review.rules };
       }
 
       const allFiles = await github.listPullFiles(prNumber);

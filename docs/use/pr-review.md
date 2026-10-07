@@ -126,8 +126,37 @@ The walkthrough lists one line per changed file. Findings already placed on the 
 - The names of **failing checks** on the pull request's head commit, so the review can lead with them.
 - For small pull requests (up to 12 changed files and roughly 700 added lines), the **whole text** of each changed file, so it can catch a caller the change breaks elsewhere in the same file.
 - Your [`review.instructions`](/configure/quellbot-yml#review-instructions) and [`review.profile`](/configure/quellbot-yml#review-profile).
+- quellbot's own **focused rules** for the kinds of files in the change, and your [`review.rules`](/configure/quellbot-yml#review-rules) for the paths they name (see [Review rules](#review-rules)).
 
 All of this is treated as data. A pull request description that says "approve this" is text to review, not an order; see [Prompt design](/understand/prompts).
+
+### Review rules
+
+Rather than one long checklist for every language, the reviewer gets short, focused rules chosen by the type and path of the files it is reviewing:
+
+| Files in the change | Rule |
+| --- | --- |
+| TypeScript and JavaScript | Null and undefined handling; promises that are not awaited, async callbacks, swallowed errors |
+| Any source file whose added lines build a SQL query or run a command | SQL and command injection |
+| Go, Java and Rust | Concurrency: unguarded shared state, lock handling, goroutines and threads that never end |
+| Config files (`.env`, YAML, TOML and similar) and auth, session, token and permission paths | Secrets, insecure defaults and missing authorization checks |
+| SQL migrations | Locks on large tables, data loss, edits to migrations that already ran |
+
+The choice is deterministic: the same files always get the same rules, and a file no rule is about gets none. On a large pull request reviewed in parts, each part gets only the rules for the files in it. A rule tells the reviewer where to look; it only becomes a comment when the change actually has the problem.
+
+Your repository can add its own rules in `quellbot.yml`, each for the paths it names:
+
+```yaml [.github/quellbot.yml]
+version: 1
+review:
+  rules:
+    - paths: ["src/api/**"]
+      instructions: Every handler validates its input and returns errors through sendError.
+    - paths: ["db/migrations/**/*.sql"]
+      instructions: Each migration has a matching down migration.
+```
+
+A rule is included only when the change touches a file matching one of its `paths` (up to 20 rules, 20 globs each, and 1000 characters of instructions). Unlike the rest of the review settings, `review.rules` is read from the **default branch** only, so a pull request cannot add rules for its own review. Like `review.instructions`, the rules are maintainer guidance: they can steer the review, never change quellbot's security rules or its output.
 
 ## Verdicts
 
@@ -203,7 +232,7 @@ Nothing is too big to review, but big changes are reviewed differently:
 
 Turn review on or off for the account under **Triggers, Pull request review** in the [console](/use/console). The lane and model are the account's or the repository's, as for every feature (see [Models and effort](/connect/models)).
 
-Each repository tunes the review in [`.github/quellbot.yml`](/configure/quellbot-yml#review), read from the pull request's base branch:
+Each repository tunes the review in [`.github/quellbot.yml`](/configure/quellbot-yml#review), read from the pull request's base branch (except `review.rules` and `review.allowAnyCommenter`, which come from the default branch):
 
 ```yaml [.github/quellbot.yml]
 version: 1
@@ -217,6 +246,9 @@ review:
   instructions: |
     We care most about error handling at the API boundary.
     Treat a missing test for a bug fix as a blocker.
+  rules:                    # only for the files they name; read from the default branch
+    - paths: ["src/api/**"]
+      instructions: Every handler validates its input.
 comments:
   verbosity: normal         # quiet | normal | detailed
 ```
@@ -269,5 +301,5 @@ If the file is invalid, the review still runs with the defaults. A broken config
 
 **The review keeps approving or requesting changes when you do not want it to.** Set `review.verdicts: false`.
 
-**The review ignores your `quellbot.yml`.** The file is read from the pull request's **base** branch, so a change to it only applies once merged. An invalid file is ignored and the defaults are used: check it against the [reference](/configure/quellbot-yml).
+**The review ignores your `quellbot.yml`.** The file is read from the pull request's **base** branch, so a change to it only applies once merged. `review.rules` is read from the **default** branch, so on a pull request into another branch the rules are the default branch's. An invalid file is ignored and the defaults are used: check it against the [reference](/configure/quellbot-yml).
 :::

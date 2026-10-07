@@ -23,6 +23,7 @@ import {
 } from '../src/prompts/index.ts';
 import { TRIAGE_LABELS, MAX_TRIAGE_LABELS } from '../src/features/issue-labels/labels.ts';
 import { buildPrompt, commandsBlock, NAMED_TEST_LINE } from '../src/prompts/build.ts';
+import { focusRulesBlock, reviewRules } from '../src/prompts/rules.ts';
 import { fence, maintainerInstruction, PRIOR_PLAN_LABEL } from '../src/prompts/fence.ts';
 import { auditFences, onlyInsideFences } from './fence-audit.ts';
 
@@ -135,7 +136,9 @@ test('prompts: metadata is read from the frontmatter', () => {
 
 /** Representative inputs for every prompt that takes variables. */
 const SAMPLE_VARS: Record<PromptName, PromptVars> = {
-  review: {},
+  // Every focused rule at once, so the snapshot pins each rule's wording and a
+  // rule change needs a bump of the review prompt's version.
+  review: { rules: focusRulesBlock(reviewRules()) },
   'review-synth': {},
   reply: {},
   'resolve-threads': {},

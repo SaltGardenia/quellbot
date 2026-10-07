@@ -49,6 +49,7 @@ const KINDS = {
   // Read from the repository's own files and config.
   conventions: 'repo',
   review_instructions: 'repo',
+  review_rules: 'repo',
   triage_instructions: 'repo',
   setup_commands: 'repo',
   test_commands: 'repo',

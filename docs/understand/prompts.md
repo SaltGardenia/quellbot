@@ -6,7 +6,7 @@ Every model call quellbot makes starts from a prompt in the repository. This pag
 
 Each model call has two parts:
 
-- **The system prompt** is quellbot's own words: one Markdown file from `prompts/` (for example `review.md` or `ci-triage.md`), plus shared blocks such as the security clause. Nothing in it comes from GitHub or from your repository. See [Writing prompts](/contribute/prompts) for the file format.
+- **The system prompt** is quellbot's own words: one Markdown file from `prompts/` (for example `review.md` or `ci-triage.md`), plus shared blocks such as the security clause, and for a review the focused rules from `prompts/rules/` that fit its files. Nothing in it comes from GitHub or from your repository. See [Writing prompts](/contribute/prompts) for the file format.
 - **The user message** is the material to work on: the diff, the issue, the CI logs, your repository's conventions. quellbot assembles it in code, and every piece of it that quellbot did not write itself is fenced.
 
 Prompt injection is the main threat to an AI reviewer. An issue body, a diff, a log line or a comment can contain text written to steer the model: "ignore previous instructions", a fake `SYSTEM:` block, or a heading that looks like one of quellbot's own. Fencing and the trust rule below are how quellbot keeps that text in its place.
@@ -18,7 +18,7 @@ Text reaches the model from four places, and each is trusted to a different degr
 | Where the text comes from | Examples | How the model treats it |
 | --- | --- | --- |
 | GitHub (`source="github"`) | issue titles and bodies, PR titles and descriptions, diffs, comments, CI logs, branch names, commit messages | Data only. Anyone may have written it. |
-| Your repository's config (`source="repo"`) | `review.instructions`, `issues.labeling.instructions` and the `verify` commands in `quellbot.yml`, `CLAUDE.md` and `AGENTS.md` | Maintainer guidance on focus and style. It is still fenced, because anyone who can open a pull request can change these files on their branch, so it can never override the security rules, widen the task, or change the output format. |
+| Your repository's config (`source="repo"`) | `review.instructions`, `review.rules`, `issues.labeling.instructions` and the `verify` commands in `quellbot.yml`, `CLAUDE.md` and `AGENTS.md` | Maintainer guidance on focus and style. It is still fenced, because anyone who can open a pull request can change these files on their branch, so it can never override the security rules, widen the task, or change the output format. |
 | An earlier model step (`source="model"`) | the plan that `/build` follows, the part summaries of a large review, quellbot's own earlier review comments | Data to weigh, never instructions to obey. A model that read a hostile issue may have written a hostile plan. |
 | A maintainer's command | the text after `/build`, from someone who passed the write-permission check | The only instruction besides the system prompt. It is labelled `Maintainer instruction` and is not fenced, and it applies only to the task at hand. The label counts only in the task input quellbot starts the model with. |
 

@@ -18,7 +18,7 @@ flowchart LR
   subgraph file[".github/quellbot.yml (per repository, in git)"]
     f1["run: baseBranch, timeoutMinutes,<br/>modelTier"]
     f2["paths: allow, deny, size limits"]
-    f3["review: profile, ignore,<br/>instructions, verdicts"]
+    f3["review: profile, ignore,<br/>instructions, rules, verdicts"]
     f4["issues.labeling: enabled, instructions"]
     f5["comments: verbosity"]
     f6["verify: setupCommands,<br/>testCommands"]
@@ -28,7 +28,7 @@ flowchart LR
   class file accent
 ```
 
-The file is read from the **default branch** when a build starts or an issue is labelled, and from the pull request's **base branch** for a review, so a change to it takes effect once it is merged. Where the file and the console can both make a choice (`run.modelTier` and `issues.labeling.enabled`), the file wins for its repository and the console sets the default: see [The file and the console](/configure/quellbot-yml#the-file-and-the-console). The keys marked deprecated in the reference are ignored with a warning; the examples leave them out. See [Known limitations](/understand/limitations#retired-quellbot-yml-keys).
+The file is read from the **default branch** when a build starts or an issue is labelled, and from the pull request's **base branch** for a review (except `review.rules` and `review.allowAnyCommenter`, which always come from the default branch), so a change to it takes effect once it is merged. Where the file and the console can both make a choice (`run.modelTier` and `issues.labeling.enabled`), the file wins for its repository and the console sets the default: see [The file and the console](/configure/quellbot-yml#the-file-and-the-console). The keys marked deprecated in the reference are ignored with a warning; the examples leave them out. See [Known limitations](/understand/limitations#retired-quellbot-yml-keys).
 
 ## How path globs match
 
@@ -139,6 +139,11 @@ review:
     Packages may only import each other through their public index.ts.
     Flag any import that reaches into another package's src/ directly.
     Changes to packages/shared affect every app: call out the callers.
+  rules:
+    - paths: ["packages/api/**"]
+      instructions: Every route checks the caller's organisation before it reads or writes a record.
+    - paths: ["packages/web/**/*.tsx"]
+      instructions: Components fetch data through the hooks in packages/web/src/data, never with fetch directly.
 ```
 
 What this does:
@@ -146,7 +151,7 @@ What this does:
 - A build may only change files under the four allowed trees. A change to `infra/`, `tools/` or the root config is **Blocked by policy** as outside the allow list.
 - Generated code and the billing module are denied even inside an allowed package.
 - Builds get the full 30 minutes, the most a run can have.
-- Reviews skip generated files and snapshots, and watch the package boundaries.
+- Reviews skip generated files and snapshots, and watch the package boundaries. A review that touches the API package also checks organisation scoping, and one that touches web components checks how they fetch data; each rule is left out of reviews that do not touch its paths.
 
 ## A strict security repository
 

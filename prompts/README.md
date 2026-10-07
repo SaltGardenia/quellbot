@@ -21,6 +21,7 @@ user message, fencing every piece of it (see "Untrusted text" below).
 | `release-notes.md` | Drafting release notes for a published release | `src/features/release-notes/index.ts` |
 | `build.md` | Fixing or building an issue inside the sandbox, on either lane | `src/prompts/build.ts` |
 | `_partials/` | Shared blocks included by the prompts above | |
+| `rules/` | Focused review checklists, each for the files its globs match | `src/prompts/rules.ts`, chosen by `src/features/review/rules.ts` |
 
 The partials:
 
@@ -39,6 +40,37 @@ fix sandbox over the task callback (`TASK_URL`), so `sandbox/entrypoint.sh`
 holds no prompt text. It is also the working method for both lanes, so keep
 the method there and not in a lane-specific file: the only lane difference is
 the verification step, which `src/prompts/build.ts` fills in.
+
+## Review rules
+
+`rules/` holds short checklists for the review prompt, one per kind of
+code: TypeScript and JavaScript, injection, concurrency, secrets and auth,
+SQL migrations. A review pass gets only the rules that fit its files, so a
+large pull request reviewed in parts matches each part on its own. Each file
+has this frontmatter, then the checklist as plain text (not a template):
+
+```markdown
+---
+name: concurrency
+purpose: Races, deadlocks and leaked workers in Go, Java and Rust.
+paths: **/*.go, **/*.java, **/*.rs
+---
+Concurrency (Go, Java and Rust):
+- ...
+```
+
+- `paths` is a comma-separated list of globs (`src/domain/glob.ts`).
+- `content`, optional, is a regular expression matched without regard to
+  case against each added line of a file that matched `paths`; the rule
+  applies only when one matches (the injection rule uses it).
+
+The chosen rules are quellbot's own words, so they go in the system prompt as
+the `rules` variable of `review.md`. A repository's `review.rules` from
+`quellbot.yml` are matched the same way but go in the user message, fenced as
+`review_rules` (source `repo`). A rule has no version of its own: changing one
+changes the review prompt, so bump `review.md`'s version. The review
+snapshot renders every rule, so the snapshot test catches a rule change
+without a bump.
 
 ## Untrusted text
 
@@ -133,8 +165,9 @@ which prompt version to look at.
 
 ## Changing a prompt
 
-1. Edit the Markdown file (or the partial), and bump `version` in every prompt
-   whose rendered text changes.
+1. Edit the Markdown file (or the partial, or the review rule), and bump
+   `version` in every prompt whose rendered text changes (`review` for a
+   rule).
 2. Run the prompt tests: `node --test test/prompts.test.ts`.
    The snapshot test fails and tells you the prompt changed.
 3. Regenerate the snapshots:

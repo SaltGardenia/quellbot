@@ -55,6 +55,7 @@ review:
   ignore: []
   verdicts: true
   allowAnyCommenter: false
+  rules: []
 releaseNotes:
   enabled: true
 ```
@@ -254,6 +255,12 @@ When true, a blocker submits Request changes and a clean review submits Approve;
 <div class="qb-key"><span><b>Type</b><code>true</code> or <code>false</code></span><span><b>Default</b><code>false</code></span></div>
 
 Who may ask quellbot for an answer on a pull request: /review, /explain and @-mentions. Off by default: only people with write, maintain or admin access, because every answer spends the team's model budget. On: anyone who can comment, which on a public repository means anyone with a GitHub account. Read from the default branch only, so a pull request cannot turn it on for itself.
+
+### `review.rules`
+
+<div class="qb-key"><span><b>Type</b>list of objects</span><span><b>Default</b>empty list</span><span><b>Limits</b>at most 20 entries</span></div>
+
+The repository's own review rules. Each rule has paths (1 to 20 globs, such as src/api/\*\* or \*\*/\*.sql) and instructions (up to 1000 characters) saying what to check in those files. A review includes a rule only when one of the files it covers matches one of its globs, and on a large pull request reviewed in parts, only in the parts that hold such a file. They come on top of quellbot's own focused rules, which are chosen the same way. Treated as maintainer guidance and fenced like review.instructions, so they can steer the review but never override quellbot's security rules or its output format. Read from the default branch only.
 
 ## `releaseNotes`
 

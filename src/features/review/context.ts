@@ -14,7 +14,7 @@ const FILE_CONTEXT_MAX_DIFF = 28_000;
 
 /**
  * Gather the optional context that raises review quality: the linked issue this
- * PR claims to close, repo-configured instructions/profile, and (for small PRs)
+ * PR claims to close, repo-configured instructions, profile and rules, and (for small PRs)
  * the full text of the changed files at the PR head. All of it is untrusted
  * data; the reviewer's system prompt treats it as data, not commands.
  */
@@ -28,6 +28,7 @@ export async function buildReviewExtras(
   const extras: ReviewExtras = {};
   if (reviewCfg.instructions) extras.instructions = reviewCfg.instructions;
   if (reviewCfg.profile === 'chill' || reviewCfg.profile === 'assertive') extras.profile = reviewCfg.profile;
+  if (reviewCfg.rules.length) extras.rules = reviewCfg.rules;
   if (reReview) extras.incremental = true;
 
   // Linked issue: first same-repo closing reference that resolves to a real issue.

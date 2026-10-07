@@ -27,6 +27,8 @@ Every instruction quellbot sends to a model is a Markdown file in `prompts/`, on
 | `writing-style.md` | The house writing style. |
 | `repo-rules.md` | The rules for a prompt that reads or changes a repository. |
 
+The focused checklists a review gets for its kinds of files live in `prompts/rules/`; see [Review rules](#review-rules).
+
 The code renders a prompt with `renderPrompt('<name>', { ...variables })` from `src/prompts/index.ts`. Files are read once, at load, and every partial reference is checked then, so a broken prompt stops the server at boot instead of reaching a model. Never write a prompt inline in code.
 
 ```mermaid
@@ -106,6 +108,36 @@ Steps: parse("")
 
 `build.md` is rendered like the others, by `buildPrompt()` in `src/prompts/build.ts`, on the control plane, with the issue and the plan fenced and a maintainer's `/build` guidance as the one instruction. The fix sandbox fetches it over the task callback (`TASK_URL`), so `sandbox/entrypoint.sh` holds no prompt text and a change to `build.md` needs no change there. It is also the working method for both lanes: keep the method in `build.md`, not in a lane-specific file such as a Claude skill. The one lane difference is the verification step, which `build.ts` fills in.
 
+## Review rules
+
+A review does not carry one checklist for every language. Each file in `prompts/rules/` is a short, focused checklist, and a review pass gets only the ones that fit the files in it: on a large pull request reviewed in parts, each part is matched on its own.
+
+| Rule | Applies to |
+| --- | --- |
+| `typescript-javascript.md` | TypeScript and JavaScript files: null and undefined handling, async errors |
+| `injection.md` | Source files whose added lines build a SQL query or run a command |
+| `concurrency.md` | Go, Java and Rust files: shared state, locks, leaked workers |
+| `secrets-auth.md` | Config files and auth, session, token and permission paths |
+| `sql-migrations.md` | SQL migrations: locks, data loss, ordering |
+
+```markdown [prompts/rules/concurrency.md]
+---
+name: concurrency
+purpose: Races, deadlocks and leaked workers in Go, Java and Rust.
+paths: **/*.go, **/*.java, **/*.rs
+---
+Concurrency (Go, Java and Rust):
+- Shared state: ...
+```
+
+- `paths` is a comma-separated list of globs, matched the same way as `review.ignore`: `*` stays inside one directory, `**` crosses directories, and `**/` also matches nothing, so `**/*.go` matches `main.go`.
+- `content` (optional) is a regular expression, matched without regard to case against each added line of a file that matched `paths`. The rule applies only when one matches. `injection.md` uses it, so a TypeScript change that neither builds a query nor runs a command does not get the injection checklist.
+- The text under the frontmatter is plain text, not a template, and starts with a line naming the kind of code it is for.
+
+The matcher is deterministic: the same diff always gets the same rules. The chosen rules are rendered into the review system prompt as the `rules` variable of `review.md`, under a `FOCUS RULES` heading, because they are quellbot's own words. A repository's own rules (`review.rules` in `quellbot.yml`) are chosen the same way but go in the user message, fenced as repository config, because anyone who can open a pull request could have written them.
+
+A rule has no version of its own: it is part of the review prompt. The review snapshot renders every rule, so changing a rule fails the snapshot test until you bump the version of `review.md`.
+
 ## Make a prompt change
 
 ```mermaid
@@ -119,7 +151,7 @@ flowchart LR
 ```
 
 1. **Edit** the file. A change to a partial changes every prompt that includes it.
-2. **Bump `version`** in every prompt whose rendered text changes, including through a partial.
+2. **Bump `version`** in every prompt whose rendered text changes, including through a partial, and bump `review.md` for a change to a review rule.
 3. **Run** `node --test test/prompts.test.ts`. It names each prompt that changed, and refuses a changed snapshot whose version did not move.
 4. **Regenerate** the snapshots: `UPDATE_PROMPT_SNAPSHOTS=1 node --test test/prompts.test.ts`.
 5. **Run the injection tests**: `node --test test/injection.test.ts`. A new prompt builder gets the fixtures in `test/fixtures/injection/` run through it there.

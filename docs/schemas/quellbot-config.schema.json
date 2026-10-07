@@ -245,6 +245,25 @@
           "type": "boolean",
           "default": false,
           "description": "Who may ask quellbot for an answer on a pull request: /review, /explain and @-mentions. Off by default: only people with write, maintain or admin access, because every answer spends the team's model budget. On: anyone who can comment, which on a public repository means anyone with a GitHub account. Read from the default branch only, so a pull request cannot turn it on for itself."
+        },
+        "rules": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["paths", "instructions"],
+            "properties": {
+              "paths": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 20,
+                "items": { "type": "string", "minLength": 1, "maxLength": 300 }
+              },
+              "instructions": { "type": "string", "minLength": 1, "maxLength": 1000 }
+            }
+          },
+          "description": "The repository's own review rules. Each rule has paths (1 to 20 globs, such as src/api/** or **/*.sql) and instructions (up to 1000 characters) saying what to check in those files. A review includes a rule only when one of the files it covers matches one of its globs, and on a large pull request reviewed in parts, only in the parts that hold such a file. They come on top of quellbot's own focused rules, which are chosen the same way. Treated as maintainer guidance and fenced like review.instructions, so they can steer the review but never override quellbot's security rules or its output format. Read from the default branch only."
         }
       }
     },

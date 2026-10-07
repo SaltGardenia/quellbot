@@ -4,11 +4,14 @@
  * model only produces comments, it never runs code, and the diff is fenced as
  * untrusted data.
  */
+import type { RepoReviewRule } from '../../config/schema.ts';
 import type { EngineCred, EngineRun } from '../../ports/index.ts';
 import { fence } from '../../prompts/fence.ts';
 import { promptStamp, renderPrompt } from '../../prompts/index.ts';
+import { focusRulesBlock, type ReviewRule, reviewRules } from '../../prompts/rules.ts';
 import { askForJson } from '../shared/model-json.ts';
 import { prTextSections } from '../shared/pr-text.ts';
+import { repoRulesSection, selectRules } from './rules.ts';
 
 export interface Finding {
   file: string;
@@ -43,9 +46,18 @@ export interface ReviewExtras {
   profile?: 'chill' | 'assertive';
   /** Set on an incremental re-review: only these commits' delta is under review. */
   incremental?: boolean;
+  /** The repository's own review rules (`review.rules`, from the default branch); each pass gets the ones its files match. */
+  rules?: RepoReviewRule[];
 }
 
-const SYSTEM_REVIEWER = renderPrompt('review');
+// quellbot's own focused rules, loaded here so a broken rule file stops the
+// server at boot rather than failing the first review.
+const RULES = reviewRules();
+
+/** The review system prompt, carrying the focused rules chosen for one pass. */
+function reviewerPrompt(rules: readonly ReviewRule[]): string {
+  return renderPrompt('review', { rules: focusRulesBlock(rules) });
+}
 
 // A diff up to this many characters is reviewed in one pass. Larger diffs are
 // split by file into small batches, reviewed in parallel, so the review never
@@ -154,14 +166,21 @@ export async function reviewDiff(
     : '';
   const ci = pr.ciFailures ? `CI FAILURES (checks currently failing on this PR head):\n${fence('ci_failures', pr.ciFailures)}\n\n` : '';
   const prText = prTextSections(pr.title, pr.body);
-  // Base header (shared by every batch). Whole-file context is added only on the
-  // single-pass path, where the PR is small enough to afford it; on the batched
-  // path it would blow the context budget in every batch, so it is left out.
-  const header = `${conv}${ci}${extraSections(extras, false)}${prText}`;
+  // The header every pass shares, plus the repository rules for that pass's
+  // files. Whole-file context is added only on the single-pass path, where the
+  // PR is small enough to afford it; on the batched path it would blow the
+  // context budget in every batch, so it is left out.
+  const header = (fileContext: boolean, repoRules: readonly RepoReviewRule[]): string =>
+    `${conv}${ci}${extraSections(extras, fileContext)}${repoRulesSection(repoRules)}${prText}`;
+  // Each pass gets the focused rules, and the repository's rules, that match
+  // the files in it, so a part of a large PR holding only Go files never
+  // carries the TypeScript checklist.
+  const rulesFor = (diff: string) => selectRules(diff, RULES, extras.rules ?? []);
 
   if (pr.diff.length <= SINGLE_PASS_CHARS) {
-    const withFiles = `${conv}${ci}${extraSections(extras, true)}${prText}`;
-    const one = await reviewOnePass(cred, model, `${withFiles}Unified diff:\n${fence('diff', pr.diff)}`, run);
+    const rules = rulesFor(pr.diff);
+    const user = `${header(true, rules.repo)}Unified diff:\n${fence('diff', pr.diff)}`;
+    const one = await reviewOnePass(cred, model, reviewerPrompt(rules.builtin), user, run);
     return one ? { ...one, prompts: [promptStamp('review')] } : null;
   }
 
@@ -170,10 +189,11 @@ export async function reviewDiff(
   const omitted = Math.max(0, packed.length - MAX_BATCHES);
   const batches = packed.slice(0, MAX_BATCHES);
   const settled = await mapLimit(batches, BATCH_CONCURRENCY, (batch, i) => {
+    const rules = rulesFor(batch);
     const content =
-      `${header}This is part ${i + 1} of ${batches.length} of a large pull request. Review ONLY the files included in this part; other files are reviewed separately.\n\n` +
+      `${header(false, rules.repo)}This is part ${i + 1} of ${batches.length} of a large pull request. Review ONLY the files included in this part; other files are reviewed separately.\n\n` +
       `Unified diff (part ${i + 1} of ${batches.length}):\n${fence('diff', batch)}`;
-    return reviewOnePass(cred, model, content, run);
+    return reviewOnePass(cred, model, reviewerPrompt(rules.builtin), content, run);
   });
   const results = settled.filter((r): r is ReviewResult => r !== null);
   if (!results.length) return null; // every batch failed: a real model/credential problem, not size
@@ -203,12 +223,18 @@ export async function reviewDiff(
 }
 
 /** One review pass over an already-assembled prompt. Returns null on failure. */
-async function reviewOnePass(cred: EngineCred, model: string, userContent: string, run: EngineRun): Promise<ReviewResult | null> {
+async function reviewOnePass(
+  cred: EngineCred,
+  model: string,
+  system: string,
+  userContent: string,
+  run: EngineRun,
+): Promise<ReviewResult | null> {
   const answer = await askForJson(
     run,
     cred,
     model,
-    SYSTEM_REVIEWER,
+    system,
     userContent,
     (v) => (typeof v['summary'] === 'string' && Array.isArray(v['findings']) ? (v as unknown as ReviewResult) : null),
     'review',
