@@ -40,6 +40,16 @@ const expr = (inner: string): string => `\${{ ${inner} }}`;
 const needs = (job: Job): string[] => (Array.isArray(job.needs) ? job.needs : job.needs ? [job.needs] : []);
 const PACKAGE_VERSION = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
 
+test('sandbox image: built for Intel and ARM machines, and started on both before merge', () => {
+  const { jobs } = workflow('sandbox-image');
+
+  const build = jobs['build']!.steps!.find((s) => s.uses?.startsWith('docker/build-push-action@'));
+  assert.equal(build?.with?.['platforms'], 'linux/amd64,linux/arm64', 'one tag works on an Apple Silicon Mac too');
+  const smoke = (jobs['smoke']!.steps ?? []).map((s) => s.run ?? '').join('\n');
+  assert.match(smoke, /claude --version/);
+  assert.match(smoke, /codex --version/);
+});
+
 test('release: both images are published from the tag, under the release tag', () => {
   const { jobs } = workflow('release');
 
