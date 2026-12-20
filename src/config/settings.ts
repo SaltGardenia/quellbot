@@ -424,8 +424,8 @@ export const SETTINGS: readonly Setting[] = [
   {
     name: 'DEFAULT_MODEL_TIER',
     group: 'models',
-    about: 'The Claude tier used when nothing picks a model: `sonnet` or `opus`.',
-    default: '`sonnet`',
+    about: 'The Claude tier used when nothing picks a model: `opus` or `sonnet`.',
+    default: '`opus`',
     check: oneOf(['sonnet', 'opus']),
   },
   {

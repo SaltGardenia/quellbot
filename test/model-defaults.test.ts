@@ -30,7 +30,7 @@ async function account(o: { lane?: 'claude' | 'codex'; lanes?: { claude: boolean
   await tenant.ensureAccount('alice');
   if (o.lane) await tenant.setDefaultLane('alice', o.lane);
   const deps = makeDeps(tenant, { install: { installed: true, repos: ['alice/api'], detail: '' } });
-  deps.listModels = async () => CLAUDE;
+  deps.listModels = async () => ({ models: CLAUDE, source: 'account' });
   deps.listCodexModels = async () => [];
   deps.laneStatus = () => o.lanes ?? { claude: true, codex: true };
   return { tenant, deps };

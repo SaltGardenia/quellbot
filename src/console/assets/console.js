@@ -64,7 +64,8 @@ function qbCopy(id, btn) {
 async function qbTest(kind) {
   var pill = document.getElementById(kind + '-pill'),
     line = document.getElementById(kind + '-line'),
-    prev = pill ? pill.className : '';
+    prev = pill ? pill.className : '',
+    before = pill ? pill.innerHTML : '';
   if (pill) {
     pill.className = 'pill testing';
     pill.innerHTML = '<span class="dot"></span>Testing…';
@@ -110,6 +111,7 @@ async function qbTest(kind) {
           (kind === 'github' ? 'Installed' + (d.repoCount ? ' · ' + d.repoCount + ' repos' : '') : 'Connected');
       } else if (unk) {
         pill.className = prev;
+        pill.innerHTML = before;
       } else {
         pill.className = 'pill ' + (kind === 'fly' ? 'warn' : 'bad');
         pill.innerHTML =

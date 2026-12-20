@@ -81,6 +81,13 @@ test('codex: the time budget follows the effort, so thorough runs are not cut of
   assert.ok(codexTimeoutMs(undefined) >= codexTimeoutMs('medium'));
 });
 
+test('codex: a prompt run turns subagents off with the setting that reaches every model', () => {
+  // The multi_agent feature flags do not apply to a model whose own settings
+  // enable subagents, so the entrypoint passes this as well.
+  const entrypoint = readFileSync(new URL('../sandbox/entrypoint.sh', import.meta.url), 'utf8');
+  assert.match(entrypoint, /CX\+=\(-c agents\.enabled=false /);
+});
+
 test('codex: the runner disables every feature on the lockdown list', () => {
   // The feature lockdown is what keeps a headless run from waiting on a human
   // that is not there. The list lives here with its reasons and is applied in

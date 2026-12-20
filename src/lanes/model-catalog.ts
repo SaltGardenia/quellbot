@@ -26,33 +26,83 @@ export interface CatalogModel {
   name: string;
 }
 
-/** The Claude model behind each tier name that config and prices use. */
+/** The Claude model behind each tier name that config uses. */
 export const TIER_MODELS: Readonly<Record<ModelTier, string>> = {
-  sonnet: 'claude-sonnet-5',
-  opus: 'claude-opus-5',
+  sonnet: 'claude-sonnet-5-5',
+  opus: 'claude-opus-5-5',
 };
 
 /** The small Claude model the credential check pings with one token. */
-export const CLAUDE_PING_MODEL = 'claude-haiku-4-5-20251001';
-
-/** Claude models offered when the live Anthropic list cannot be fetched. */
-const CLAUDE_MODELS: readonly CatalogModel[] = [
-  { id: TIER_MODELS.opus, name: 'Claude Opus 5' },
-  { id: TIER_MODELS.sonnet, name: 'Claude Sonnet 5' },
-  { id: CLAUDE_PING_MODEL, name: 'Claude Haiku 4.5' },
-];
+export const CLAUDE_PING_MODEL = 'claude-haiku-5-5';
 
 /**
- * Codex models, newest first. This list is curated rather than fetched because
- * a ChatGPT subscription cannot list OpenAI's catalog (only an API key can).
- * The empty id means "let Codex pick", which follows the CLI's own default.
+ * Claude models offered when the live Anthropic list cannot be fetched: the
+ * current ones, then the generation before them.
+ */
+const CLAUDE_MODELS: readonly CatalogModel[] = [
+  { id: TIER_MODELS.opus, name: 'Claude Opus 5.5' },
+  { id: TIER_MODELS.sonnet, name: 'Claude Sonnet 5.5' },
+  { id: CLAUDE_PING_MODEL, name: 'Claude Haiku 5.5' },
+  { id: 'claude-fable-5-2', name: 'Claude Fable 5.2' },
+  { id: 'claude-opus-5', name: 'Claude Opus 5' },
+  { id: 'claude-sonnet-5', name: 'Claude Sonnet 5' },
+  { id: 'claude-haiku-4-5-20251001', name: 'Claude Haiku 4.5' },
+];
+
+/** Price per million tokens, in US cents. A fraction is fine: 12.5 is $0.125. */
+export interface ModelPrice {
+  inputPerMTokCents: number;
+  outputPerMTokCents: number;
+  cacheReadPerMTokCents: number;
+  /** The 5 minute cache write rate. */
+  cacheWritePerMTokCents: number;
+  /** The rate once a prompt is longer than this many tokens, for a model that charges more for long ones. */
+  longPrompt?: { overTokens: number; price: ModelPrice };
+}
+
+const price = (input: number, output: number, cacheRead: number, cacheWrite: number): ModelPrice => ({
+  inputPerMTokCents: input,
+  outputPerMTokCents: output,
+  cacheReadPerMTokCents: cacheRead,
+  cacheWritePerMTokCents: cacheWrite,
+});
+
+/**
+ * Anthropic's list prices, from platform.claude.com/docs/en/about-claude/pricing
+ * (checked 2026-12-20). Wider than the list above: a model saved before it left
+ * the pickers still runs, so it stays priced. Ids are without a date suffix.
+ */
+export const CLAUDE_PRICES: Readonly<Record<string, ModelPrice>> = {
+  'claude-fable-5-2': price(800, 4000, 20, 1000),
+  'claude-fable-5-1': price(1000, 5000, 25, 1250),
+  'claude-fable-5': price(1000, 5000, 100, 1250),
+  'claude-opus-5-5': price(400, 2000, 20, 500),
+  'claude-opus-5': price(500, 2500, 50, 625),
+  'claude-opus-4-8': price(500, 2500, 50, 625),
+  'claude-opus-4-7': price(500, 2500, 50, 625),
+  'claude-opus-4-6': price(500, 2500, 50, 625),
+  'claude-opus-4-5': price(500, 2500, 50, 625),
+  'claude-sonnet-5-5': price(200, 1000, 10, 250),
+  'claude-sonnet-5': price(200, 1000, 20, 250),
+  'claude-sonnet-4-6': price(300, 1500, 30, 375),
+  'claude-sonnet-4-5': price(300, 1500, 30, 375),
+  'claude-haiku-5-5': { ...price(10, 50, 1, 12.5), longPrompt: { overTokens: 100_000, price: price(50, 250, 5, 62.5) } },
+  'claude-haiku-4-5': price(100, 500, 10, 125),
+};
+
+/**
+ * Codex models, largest first: the ones OpenAI's Codex docs recommend
+ * (developers.openai.com/codex/models, checked 2026-12-20). This list is
+ * curated rather than fetched because a ChatGPT subscription cannot list
+ * OpenAI's catalog (only an API key can). The empty id means "let Codex pick",
+ * which follows the CLI's own default.
  */
 const CODEX_MODELS: readonly CatalogModel[] = [
   { id: '', name: 'Codex default (auto)' },
-  { id: 'gpt-5.6-sol', name: 'gpt-5.6-sol · flagship' },
-  { id: 'gpt-5.6-terra', name: 'gpt-5.6-terra · balanced' },
-  { id: 'gpt-5.6-luna', name: 'gpt-5.6-luna · fast, low cost' },
-  { id: 'gpt-5.5', name: 'gpt-5.5 · previous generation' },
+  { id: 'gpt-6.3-astra', name: 'gpt-6.3-astra · hardest work, not on every plan' },
+  { id: 'gpt-6.2-sol', name: 'gpt-6.2-sol · everyday coding' },
+  { id: 'gpt-6.1-terra', name: 'gpt-6.1-terra · fast, efficient' },
+  { id: 'gpt-6-luna', name: 'gpt-6-luna · small, repeatable tasks' },
 ];
 
 /**
@@ -62,7 +112,8 @@ const CODEX_MODELS: readonly CatalogModel[] = [
  */
 export const CODEX_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const;
 
-const DEFAULT_TIER: ModelTier = 'sonnet';
+/** The built-in Claude tier, used when `DEFAULT_MODEL_TIER` does not name one. */
+const DEFAULT_TIER: ModelTier = 'opus';
 const DEFAULT_CODEX_EFFORT = 'medium';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -80,11 +131,17 @@ export interface ModelDefaults {
   effort: string;
 }
 
+/** The tier a `DEFAULT_MODEL_TIER` value names; the built-in one when it is unset or unknown. */
+export function tierFrom(value: string | undefined): ModelTier {
+  const v = value?.trim();
+  return v === 'sonnet' || v === 'opus' ? v : DEFAULT_TIER;
+}
+
 /** Read the model defaults from an environment. Unknown values read as unset. */
 export function modelDefaultsFrom(env: Env): ModelDefaults {
   const effort = env['DEFAULT_EFFORT_CODEX']?.trim();
   return {
-    tier: env['DEFAULT_MODEL_TIER']?.trim() === 'opus' ? 'opus' : DEFAULT_TIER,
+    tier: tierFrom(env['DEFAULT_MODEL_TIER']),
     claude: env['DEFAULT_MODEL']?.trim() || '',
     codex: env['DEFAULT_MODEL_CODEX']?.trim() || '',
     effort: isCodexEffort(effort) ? effort : DEFAULT_CODEX_EFFORT,
@@ -137,7 +194,7 @@ const CUSTOM_MODEL_IDS: Readonly<Record<CatalogLane, RegExp>> = {
 /** What a lane's model ids look like, for the message that refuses one. */
 const MODEL_ID_EXAMPLE: Readonly<Record<CatalogLane, string>> = {
   claude: `a Claude model id such as ${TIER_MODELS.sonnet}`,
-  codex: 'an OpenAI model id such as gpt-5.6-terra',
+  codex: 'an OpenAI model id such as gpt-6.2-sol',
 };
 
 /** Whether a model id may be saved for a lane: one the catalog names, or a custom id of the right shape. */
@@ -161,7 +218,7 @@ export function effortProblem(effort: string): string | null {
   return `That Codex effort was not saved: use one of ${CODEX_EFFORTS.join(', ')}.`;
 }
 
-/** The deployment's Claude tier: `DEFAULT_MODEL_TIER=opus`, otherwise sonnet. */
+/** The deployment's Claude tier: `DEFAULT_MODEL_TIER`, otherwise opus. */
 export function defaultTier(d: ModelDefaults = configured): ModelTier {
   return d.tier;
 }
@@ -175,6 +232,11 @@ export function defaultTier(d: ModelDefaults = configured): ModelTier {
 export function defaultModel(lane: CatalogLane, d: ModelDefaults = configured): string {
   if (lane === 'codex') return d.codex;
   return d.claude || modelForTier(d.tier);
+}
+
+/** A model's display name: from `live` when that list has it, then the catalog, otherwise its id. */
+export function modelName(lane: CatalogLane, id: string, live: readonly CatalogModel[] = []): string {
+  return [...live, ...knownModels(lane)].find((m) => m.id === id)?.name ?? id;
 }
 
 /** The deployment's default Codex effort: `DEFAULT_EFFORT_CODEX`, otherwise medium. */

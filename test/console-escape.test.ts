@@ -117,7 +117,7 @@ async function render(w: World, path: string): Promise<string> {
   const alerts = new MemoryAlertStore(w.clock);
   await alerts.raise({ account: 'acme', type: HOSTILE as never, message: HOSTILE, repo: EVIL_REPO });
   deps.alerts = alerts;
-  deps.listModels = async () => [{ id: HOSTILE, name: HOSTILE }];
+  deps.listModels = async () => ({ models: [{ id: HOSTILE, name: HOSTILE }], source: 'account' });
   deps.listCodexModels = async () => [{ id: HOSTILE, name: HOSTILE }];
   const res = fakeRes();
   await handleDashboard(fakeReq('GET', path, { login: 'acme' }) as IncomingMessage, res, deps);

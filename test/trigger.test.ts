@@ -46,7 +46,7 @@ test('trigger: write-permission maintainer is accepted', async () => {
   const out = await evaluateTrigger(baseInput(), d);
   assert.equal(out.verdict, 'accepted');
   assert.ok(out.accepted);
-  assert.equal(out.accepted!.model, 'claude-sonnet-5');
+  assert.equal(out.accepted!.model, 'claude-opus-5-5', 'the built-in default');
   assert.equal(out.accepted!.budgetCents, 100);
 });
 
@@ -56,7 +56,9 @@ test('trigger: with no model from the caller, run.modelTier picks it, and a call
     issue: OPEN_ISSUE,
     rawConfig: { version: 1, run: { modelTier: 'opus' } },
   });
-  assert.equal((await evaluateTrigger(baseInput(), deps(opus))).accepted!.model, 'claude-opus-5');
+  assert.equal((await evaluateTrigger(baseInput(), deps(opus))).accepted!.model, 'claude-opus-5-5');
+  const sonnet = new FakeGitHub({ permissions: { maintainer: 'write' }, issue: OPEN_ISSUE, rawConfig: null });
+  assert.equal((await evaluateTrigger(baseInput({ defaultModelTier: 'sonnet' }), deps(sonnet))).accepted!.model, 'claude-sonnet-5-5');
   const resolved = new FakeGitHub({
     permissions: { maintainer: 'write' },
     issue: OPEN_ISSUE,

@@ -27,7 +27,7 @@ async function row(settings: Partial<RepoSettings>, lane: 'claude' | 'codex' = '
   await tenant.setDefaultLane('alice', lane);
   await tenant.setRepoSettings('alice/api', { accountLogin: 'alice', ...settings });
   const deps: DashboardDeps = makeDeps(tenant, { install: { installed: true, repos: ['alice/api'], detail: '' } });
-  deps.listModels = async () => [];
+  deps.listModels = async () => ({ models: [], source: 'account' });
   deps.listCodexModels = async () => [];
   const res = fakeRes();
   await handleDashboard(fakeReq('GET', '/app/repositories', { login: 'alice' }), res, deps);

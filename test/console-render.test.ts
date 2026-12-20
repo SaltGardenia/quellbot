@@ -22,7 +22,7 @@ async function ctx(lanes: { claude: boolean; codex: boolean }, urlStr = 'http://
       clientId: '',
       clientSecret: '',
       verifyInstall: async () => ({ installed: true, repos: [] }) as never,
-      listModels: async () => [],
+      listModels: async () => ({ models: [], source: 'account' }),
       listCodexModels: async () => [],
       createConnectCode: () => ({ code: 'ABCD-2345', expiresInSec: 600 }),
       laneStatus: () => lanes,

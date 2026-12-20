@@ -24,7 +24,7 @@ import { DEFAULT_REGISTRIES, type EgressSettings, registryHosts } from '../adapt
 import { mailerOptionsFromEnv, type MailerOptions } from '../adapters/mail/mailer.ts';
 import type { CredentialKind } from '../domain/types.ts';
 import { type LogFormat, type LogLevel, parseLogFormat, parseLogLevel } from '../shared/log.ts';
-import { type ModelDefaults, modelDefaultsFrom } from '../lanes/model-catalog.ts';
+import { type ModelDefaults, modelDefaultsFrom, tierFrom } from '../lanes/model-catalog.ts';
 import { RELEASE_SANDBOX_IMAGE, repoUrlFrom } from './project.ts';
 import { deploymentDefaults, type DeploymentDefaults } from './resolve.ts';
 import { SETTINGS } from './settings.ts';
@@ -343,7 +343,7 @@ export function loadServerConfig(env: Source, readKey: (path: string) => string 
       image: set(env, 'SANDBOX_IMAGE_DIGEST'),
     },
     defaultSandboxImage: set(env, 'DEFAULT_SANDBOX_IMAGE'),
-    defaultModelTier: set(env, 'DEFAULT_MODEL_TIER')?.trim() === 'opus' ? 'opus' : 'sonnet',
+    defaultModelTier: tierFrom(set(env, 'DEFAULT_MODEL_TIER')),
     repoUrl: repoUrlFrom(env),
     defaults: deploymentDefaults(env),
     mail: mailerOptionsFromEnv(env),

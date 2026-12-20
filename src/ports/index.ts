@@ -299,6 +299,8 @@ export interface CodexCredential {
   kind: string;
   ciphertext: string;
   lastFour: string;
+  /** When it was connected, or last refreshed. */
+  updatedAt: Date;
   refreshedAt?: Date;
   rejectedAt?: Date;
 }

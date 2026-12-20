@@ -45,7 +45,6 @@ import { buildReviewExtras } from '../../src/features/review/context.ts';
 import { diffHunks, placeFindings, type PlacementStats } from '../../src/features/review/positions.ts';
 import { DEFAULT_CONFIG } from '../../src/config/schema.ts';
 import { loadConventions } from '../../src/features/shared/conventions.ts';
-import { defaultModel, modelDefaultsFrom } from '../../src/lanes/model-catalog.ts';
 import type { EngineRun } from '../../src/ports/index.ts';
 import { judgePrompt, judgeSaysMatch, matchComments, summarize, type BenchComment, type ScoredReference } from './aacr-score.ts';
 
@@ -60,8 +59,10 @@ function flag(name: string): string | undefined {
 }
 const has = (name: string): boolean => argv.includes(`--${name}`);
 
-const model = flag('model') ?? defaultModel('claude', modelDefaultsFrom({}));
-const judgeModel = flag('judge-model') ?? defaultModel('claude', modelDefaultsFrom({}));
+// Pinned, not the app's default, so docs/understand/benchmark.md keeps describing what these commands run.
+const BENCH_MODEL = 'claude-sonnet-5';
+const model = flag('model') ?? BENCH_MODEL;
+const judgeModel = flag('judge-model') ?? BENCH_MODEL;
 const sampleSize = Number(flag('sample') ?? 20);
 const seed = Number(flag('seed') ?? 1);
 const concurrency = Number(flag('concurrency') ?? 2);

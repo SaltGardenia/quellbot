@@ -3,7 +3,7 @@
  * shell. The only place page data is loaded; the views themselves are pure.
  */
 import type { Alert } from '../ports/index.ts';
-import type { ModelInfo } from '../adapters/providers/models.ts';
+import { builtinList, type ModelInfo } from '../adapters/providers/models.ts';
 import type { Ctx, InstallStatus, View } from './types.ts';
 import { humanCount, monthLabel } from './format.ts';
 import { shell } from './layout.ts';
@@ -48,7 +48,7 @@ export async function renderConsole(view: View, ctx: Ctx): Promise<string> {
     // a failed page.
     const [inst, models, codexModels] = await Promise.all([
       deps.verifyInstall(account).catch((): InstallStatus => ({ installed: false, repos: [], privateRepos: [], detail: '' })),
-      deps.listModels().catch((): ModelInfo[] => []),
+      deps.listModels(account).catch(builtinList),
       deps.listCodexModels(account).catch((): ModelInfo[] => []),
     ]);
     body = viewRepos(deps, account, ctx.url, snap, inst, models, codexModels);

@@ -162,9 +162,10 @@ export class TenantStore {
     await this.repo.saveCredential(key, null);
     this.accountCred.delete(key);
   }
-  accountCredentialInfo(login: string): { kind: CredentialKind; lastFour: string } | null {
+  /** The account's Claude credential without its secret; `updatedAt` is when it was verified and saved. */
+  accountCredentialInfo(login: string): { kind: CredentialKind; lastFour: string; updatedAt: Date } | null {
     const c = this.accountCred.get(login.toLowerCase());
-    return c ? { kind: c.kind, lastFour: c.lastFour } : null;
+    return c ? { kind: c.kind, lastFour: c.lastFour, updatedAt: c.updatedAt } : null;
   }
 
   // --- codex-lane credential (peer of the claude-lane account credential) ---
@@ -172,7 +173,12 @@ export class TenantStore {
     const key = login.toLowerCase();
     // Reconnecting clears any permanent-rejection latch: this is a brand new
     // chain, so past invalid_grant results say nothing about it.
-    const c: CodexCredential = { kind, ciphertext: encryptSecret(plaintext, this.encKey), lastFour: '…' + plaintext.slice(-4) };
+    const c: CodexCredential = {
+      kind,
+      ciphertext: encryptSecret(plaintext, this.encKey),
+      lastFour: '…' + plaintext.slice(-4),
+      updatedAt: this.now(),
+    };
     await this.serial(`codex:${key}`, async () => {
       await this.repo.saveCodexCredential(key, c);
       this.accountCodexCred.set(key, c);
@@ -185,9 +191,10 @@ export class TenantStore {
       this.accountCodexCred.delete(key);
     });
   }
-  accountCodexCredentialInfo(login: string): { kind: string; lastFour: string } | null {
+  /** The account's Codex credential without its secret; `updatedAt` is when OpenAI last accepted it. */
+  accountCodexCredentialInfo(login: string): { kind: string; lastFour: string; updatedAt: Date } | null {
     const c = this.accountCodexCred.get(login.toLowerCase());
-    return c ? { kind: c.kind, lastFour: c.lastFour } : null;
+    return c ? { kind: c.kind, lastFour: c.lastFour, updatedAt: c.updatedAt } : null;
   }
   /** Decrypt the account's codex credential for a run (account-level only for now). */
   resolveCodexCredential(login: string | undefined): { secret: string; kind: string } | null {
@@ -219,6 +226,7 @@ export class TenantStore {
           ciphertext: encryptSecret(nextSecret, this.encKey),
           lastFour: '…' + nextSecret.slice(-4),
           refreshedAt: this.now(),
+          updatedAt: this.now(),
         }),
       );
       if (r.stored) this.accountCodexCred.set(key, r.stored);
@@ -487,7 +495,7 @@ export class TenantStore {
       kind,
       ciphertext: encryptSecret(plaintext, this.encKey),
       lastFour: '…' + plaintext.slice(-4),
-      updatedAt: new Date(0),
+      updatedAt: this.now(),
     };
   }
 }

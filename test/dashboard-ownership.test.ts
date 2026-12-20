@@ -72,7 +72,7 @@ function makeDeps(tenant: TenantStore, ownedRepos: string[]): DashboardDeps {
     clientSecret: 'csecret',
     flyDefaults: { app: 'app', image: 'img' },
     verifyInstall: async (): Promise<InstallStatus> => ({ installed: true, repos: ownedRepos, detail: '' }),
-    listModels: async () => [],
+    listModels: async () => ({ models: [], source: 'account' }),
     listCodexModels: async () => [],
     createConnectCode: () => ({ code: 'TEST-CODE', expiresInSec: 600 }),
     laneStatus: () => ({ claude: true, codex: false }),

@@ -102,7 +102,7 @@ The deployment-wide model credential and default models. Accounts usually connec
 | --- | --- | --- | --- |
 | `MODEL_CREDENTIAL` <Badge type="warning" text="secret" /> |  |  | A deployment-wide Claude credential, used by accounts that have not connected their own: a Claude subscription token or an Anthropic API key. |
 | `MODEL_CREDENTIAL_KIND` |  | `claude_oauth_token` | What `MODEL_CREDENTIAL` is: `claude_oauth_token` or `anthropic_api_key`. |
-| `DEFAULT_MODEL_TIER` |  | `sonnet` | The Claude tier used when nothing picks a model: `sonnet` or `opus`. |
+| `DEFAULT_MODEL_TIER` |  | `opus` | The Claude tier used when nothing picks a model: `opus` or `sonnet`. |
 | `DEFAULT_MODEL` |  | the tier default | An exact Claude model id to use instead of the tier default. |
 | `DEFAULT_MODEL_CODEX` |  | Codex's own default | The Codex model used when nothing picks one. |
 | `DEFAULT_EFFORT_CODEX` |  | `medium` | The Codex reasoning effort used when nothing picks one: `low`, `medium`, `high`, `xhigh`, `max`, `ultra`. |

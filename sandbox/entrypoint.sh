@@ -298,7 +298,7 @@ problem_of() { printf '%s' "$1" | jq -r '.problem // ""' 2>/dev/null; }
 CODEX_DISABLED=(auth_elicitation tool_call_mcp_elicitation guardian_approval
   browser_use browser_use_external browser_use_full_cdp_access
   computer_use in_app_browser plugins remote_plugin plugin_sharing
-  skill_mcp_dependency_install hooks apps multi_agent multi_agent_v2
+  skill_mcp_dependency_install hooks apps multi_agent multi_agent_v2 sleep_tool
   shell_tool unified_exec shell_snapshot)
 
 # --- Prompt mode and plan mode. Both fetch a prompt from the control plane,
@@ -350,7 +350,9 @@ if [ "${MODE:-fix}" = "prompt" ] || [ "${MODE:-fix}" = "plan" ]; then
         # The codex CLI has no turn or spend flag; the wall clock bounds it.
         CX=(exec --ignore-user-config -s read-only --skip-git-repo-check -C "$P_WORKDIR" --json)
         for f in "${CODEX_DISABLED[@]}"; do CX+=(--disable "$f"); done
-        CX+=(-o /work/cx-out.txt)
+        # The multi_agent flags do not reach the models whose own settings turn
+        # subagents on; this does.
+        CX+=(-c agents.enabled=false -o /work/cx-out.txt)
         [ -n "$T_EFFORT" ] && CX+=(-c "model_reasoning_effort=${T_EFFORT}")
         [ -n "$T_MODEL" ] && CX+=(-m "$T_MODEL")
         CX+=(-)

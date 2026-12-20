@@ -5,7 +5,7 @@
 import type { TenantStore } from '../tenant/store.ts';
 import type { AlertStore, InstallationAccount, InstanceAccess } from '../ports/index.ts';
 import type { FeedCounts, FeedFilter, FeedUsage } from '../domain/feed.ts';
-import type { ModelInfo } from '../adapters/providers/models.ts';
+import type { ModelInfo, ModelList } from '../adapters/providers/models.ts';
 import type { PrState } from '../domain/types.ts';
 import type { AppCredentials } from '../adapters/github/app-manifest.ts';
 
@@ -119,7 +119,8 @@ export interface DashboardDeps {
   publicUrl: string;
   installUrl: string;
   verifyInstall: (login: string) => Promise<InstallStatus>;
-  listModels: () => Promise<ModelInfo[]>;
+  /** The Claude models to offer an account, and where the list came from. */
+  listModels: (login: string) => Promise<ModelList>;
   /** Whether each lane can actually run for this account, so the UI never
    * offers a lane that would fail. Claude may fall back to a deployment
    * credential; codex is account-only. */

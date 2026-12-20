@@ -10,6 +10,7 @@ import type { GitHubClient, CredentialProvider, RunStore, Clock } from '../ports
 import { validateConfig, DEFAULT_CONFIG, modelForTier, type RepoConfig } from '../config/schema.ts';
 import { canTrigger, type TriggerSource, type TriggerVerdict } from '../domain/types.ts';
 import type { ConfigError } from '../shared/errors.ts';
+import { defaultTier } from '../lanes/model-catalog.ts';
 import { promptStamp } from '../prompts/index.ts';
 
 export interface TriggerInput {
@@ -186,7 +187,7 @@ export async function evaluateTrigger(input: TriggerInput, deps: TriggerDeps): P
   // `run.budgetCents` can only pull it DOWN, never up, so an old file stays
   // honoured without being a knob the product asks anyone to size.
   const budgetCents = Math.min(config.run.budgetCents ?? input.perRunCapCents, input.perRunCapCents);
-  const model = input.model ?? modelForTier(config.run.modelTier ?? input.defaultModelTier ?? 'sonnet');
+  const model = input.model ?? modelForTier(config.run.modelTier ?? input.defaultModelTier ?? defaultTier());
   const insert = await store.insertRunIfNoActive({
     installationId: input.installationId,
     repoId: input.repoId,

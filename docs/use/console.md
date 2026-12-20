@@ -126,7 +126,7 @@ Every repository the App is installed on, with a switch per row to **enable** or
 
 **Configure** on a row opens its overrides. Blank fields inherit the account defaults:
 
-<DocShot name="console/repository-modal" alt="The Configure dialog for northwind/billing-worker: lane set to Codex, the model list following it with gpt-5.6-terra, opening slugs quell: and billing:, auto-build set to wait for /build, extra run env TZ=UTC and LEDGER_MODE=sandbox, and Codex effort high. Numbered callouts 1 to 4." />
+<DocShot name="console/repository-modal" alt="The Configure dialog for northwind/billing-worker: lane set to Codex, the model list following it with gpt-6.1-terra, opening slugs quell: and billing:, auto-build set to wait for /build, extra run env TZ=UTC and LEDGER_MODE=sandbox, and Codex effort high. Numbered callouts 1 to 4." />
 
 1. **Lane** comes first: the model list below follows it.
 2. **Model**, from that lane's catalog.
@@ -158,7 +158,7 @@ This month's model spend: billed spend against the cap for an API key, or usage 
 
 <DocShot name="console/connections" alt="The Connections page: the Model credential card with Claude and Codex tabs, an Anthropic API key connected and a Reconnect Claude button; the Model lane card with the default lane and model; the GitHub App card, installed on 7 repositories; and the Fly.io runner card, connected to the app northwind-quellbot-sandbox. Numbered callouts 1 to 4, matching the list below." />
 
-1. **Model credential**, with a Claude and a Codex tab: connect with the one-line command, or paste a Claude subscription token, an Anthropic API key or an OpenAI API key. Each is verified live before it is saved, and **Test connection** re-checks it. If OpenAI has rejected a ChatGPT connection, a banner says so here.
+1. **Model credential**, with a Claude and a Codex tab: connect with the one-line command, or paste a Claude subscription token, an Anthropic API key or an OpenAI API key. Each is verified live before it is saved, and **Test connection** re-checks it. When a run was stopped because the provider rejected the credential, the status reads **Rejected, reconnect** and a banner gives the date. It clears when you connect a credential again, or when a later run gets an answer from the model.
 2. **Model lane**: the default lane, its model and, for Codex, the reasoning effort. See [Models and effort](/connect/models).
 3. **GitHub App**: whether it is installed, and a link to manage which repositories it can see.
 4. **Fly.io runner**: connect a Fly access token, optionally with your own sandbox app name and image. Leave those blank to use the deployment's defaults. See [Fly.io](/deploy/fly) and [Docker](/deploy/docker) for the runners.

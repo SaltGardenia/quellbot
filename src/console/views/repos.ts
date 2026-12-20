@@ -1,11 +1,11 @@
 import { defaultEffort } from '../../lanes/model-catalog.ts';
 import type { DashboardDeps, InstallStatus, Snapshot } from '../types.ts';
 import type { RepoSettings } from '../../tenant/store.ts';
-import type { ModelInfo } from '../../adapters/providers/models.ts';
+import type { ModelInfo, ModelList } from '../../adapters/providers/models.ts';
 import { laneEfforts, laneStaticModels } from '../../lanes/index.ts';
 import { escapeAttr, escapeHtml, money } from '../format.ts';
 import { flash, hint, icon } from '../components.ts';
-import { modelDefaultsForm, withSaved } from './model-defaults.ts';
+import { inheritLabel, modelDefaultsForm, withSaved } from './model-defaults.ts';
 
 /**
  * Everything a repository overrides, named, newest-relevant first.
@@ -51,7 +51,7 @@ export function viewRepos(
   url: URL,
   snap: Snapshot,
   inst: InstallStatus,
-  models: ModelInfo[],
+  claude: ModelList,
   liveCodexModels: ModelInfo[] = [],
 ): string {
   const overrides = deps.tenant.listRepoSettingsForAccount(login);
@@ -71,8 +71,8 @@ export function viewRepos(
   // same catalog Connections builds, so the two pages offer the same models.
   const codexChoices = [...laneStaticModels('codex')];
   for (const m of liveCodexModels) if (!codexChoices.some((c) => c.id === m.id)) codexChoices.push(m);
-  const optsFrom = (choices: ModelInfo[]) => (selected: string, inheritLabel: string) =>
-    `<option value=""${selected ? '' : ' selected'}>${inheritLabel}</option>` +
+  const optsFrom = (choices: ModelInfo[]) => (selected: string, blank: string) =>
+    `<option value=""${selected ? '' : ' selected'}>${escapeHtml(blank)}</option>` +
     choices
       .map((m) => `<option value="${escapeAttr(m.id)}"${selected === m.id ? ' selected' : ''}>${escapeHtml(m.name)}</option>`)
       .join('');
@@ -151,7 +151,7 @@ export function viewRepos(
   // override. Connections has always done this for the account default; the
   // modal did not.
   const saved = Object.values(settingsMap);
-  const modelOpts = optsFrom(withSaved(models, ...saved.map((v) => v.model)));
+  const modelOpts = optsFrom(withSaved(claude.models, ...saved.map((v) => v.model)));
   // The codex lane has its own catalog, so a repo pinned to codex is offered
   // codex models and never a Claude id it would choke on.
   const codexModelOpts = optsFrom(
@@ -201,13 +201,13 @@ export function viewRepos(
   // endpoint and same four fields as the one on Connections, so the two pages
   // cannot disagree about the account's defaults.
   const modelCard = `<div class="card">
-    <div class="cardhead"><span class="cardtitle">Default model ${hint('Every repository inherits this lane and its model unless it carries its own override. The Claude catalog is fetched live from Anthropic and cached, so new models show up on their own.')}</span></div>
+    <div class="cardhead"><span class="cardtitle">Default model ${hint('Every repository inherits this lane and its model unless it carries its own override. The Claude list is loaded from Anthropic with your own credential, so new models show up on their own.')}</span></div>
     ${modelDefaultsForm({
       idPrefix: 'acct',
       lane: accountLane,
       lanes: repoLanes,
       claudeModel: curModel,
-      claudeChoices: models,
+      claude,
       codexModel: acctCodexModel,
       codexChoices: codexChoices,
       codexEffort: acctCodexEffort,
@@ -235,8 +235,8 @@ export function viewRepos(
           <div class="field"><label for="f_repo">Repository</label><input name="repo" id="f_repo" placeholder="northwind/api" class="mono" required></div>
           <div class="field"><label for="f_lane">Lane</label><select name="lane" id="f_lane"><option value="">Inherit account default</option><option value="claude"${repoLanes.claude ? '' : ' disabled'}>Claude${repoLanes.claude ? '' : ' - not connected'}</option><option value="codex"${repoLanes.codex ? '' : ' disabled'}>Codex${repoLanes.codex ? '' : ' - not connected'}</option></select><div class="hint">Pick the lane first, the model list below follows it. A repo can only use a lane you have connected.</div></div>
           <div class="row2">
-            <div class="field" id="fw_model"><label for="f_model">Model (Claude catalog)</label><select name="model" id="f_model">${modelOpts('', 'Inherit account default')}</select><div class="hint">A <code>run.modelTier</code> in the repository's <code>quellbot.yml</code> wins for its plans and builds.</div></div>
-            <div class="field" id="fw_codexmodel" hidden><label for="f_codexmodel">Model (Codex catalog)</label><select name="codexModel" id="f_codexmodel">${codexModelOpts('', 'Inherit account default')}</select></div>
+            <div class="field" id="fw_model"><label for="f_model">Model (Claude catalog)</label><select name="model" id="f_model">${modelOpts('', inheritLabel('claude', curModel, claude.models))}</select><div class="hint">A <code>run.modelTier</code> in the repository's <code>quellbot.yml</code> wins for its plans and builds.</div></div>
+            <div class="field" id="fw_codexmodel" hidden><label for="f_codexmodel">Model (Codex catalog)</label><select name="codexModel" id="f_codexmodel">${codexModelOpts('', inheritLabel('codex', acctCodexModel, codexChoices))}</select></div>
           </div>
           <div class="row2">
             <div class="field"><label for="f_slugs">Opening slugs</label><textarea name="triggerSlugs" id="f_slugs" rows="3" placeholder="one per line" class="mono"></textarea><div class="hint">Blank inherits your account slugs.</div></div>

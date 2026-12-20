@@ -79,9 +79,14 @@ export function createConsoleDeps(w: ConsoleWiring): DashboardDeps {
     // life: the setup pages close the moment a restart picks up an App.
     githubApp: { configured: w.github.configured, convert: (code) => convertManifestCode(code) },
     repoUrl: config.repoUrl,
-    listModels: () => {
-      const s = credential.isConfigured() ? credential.secret() : null;
-      return listModels(s ? { kind: credential.kind(), secret: s } : undefined);
+    listModels: (login: string) => {
+      const own = tenant.resolveCredential(login, '');
+      const secret = credential.isConfigured() ? credential.secret() : null;
+      return listModels({
+        account: login,
+        own: own ? { kind: own.kind, secret: own.secret } : undefined,
+        deployment: secret ? { kind: credential.kind(), secret } : undefined,
+      });
     },
     createConnectCode: (login: string) => w.connectTokens.create(login),
     laneStatus: (login: string) => ({

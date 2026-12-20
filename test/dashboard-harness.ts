@@ -145,7 +145,7 @@ export function makeDeps(tenant: TenantStore, o: DepsOverrides = {}): DashboardD
     clientSecret: 'csecret',
     flyDefaults: { app: 'app', image: 'img' },
     verifyInstall: async (): Promise<InstallStatus> => install,
-    listModels: async () => [],
+    listModels: async () => ({ models: [], source: 'account' }),
     listCodexModels: async () => [],
     createConnectCode: () => ({ code: 'TEST-CODE', expiresInSec: 600 }),
     laneStatus: () => ({ claude: true, codex: false }),
