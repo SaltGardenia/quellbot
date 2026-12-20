@@ -103,6 +103,16 @@ test('deploy: the runners are pointed at the sandbox of the deployed tag before 
   assert.match(run, /--stage/, 'staged, so it lands with the deploy');
 });
 
+test('deploy: exactly one server machine, checked before anything changes', () => {
+  const steps = workflow('deploy').jobs['deploy']!.steps ?? [];
+  const check = steps.findIndex((s) => s.run?.includes('flyctl machines list'));
+  const firstChange = steps.findIndex((s) => /flyctl (secrets set|deploy)/.test(s.run ?? ''));
+  assert.ok(check >= 0 && check < firstChange, 'an app with two machines stops the job first');
+  assert.match(steps[check]!.run!, /-gt 1/);
+  const deploy = steps.find((s) => s.run?.includes('flyctl deploy'))!.run!;
+  assert.match(deploy, /--ha=false/, 'a first deploy must not create a second machine');
+});
+
 test('workflows: every third-party action is pinned to a commit', () => {
   for (const name of ['release', 'sandbox-image', 'deploy']) {
     const { jobs } = workflow(name);
