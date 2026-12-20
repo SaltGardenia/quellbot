@@ -29,8 +29,15 @@ docker push "$IMAGE"
 DIGEST="$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE" 2>/dev/null || echo "$IMAGE")"
 
 echo
-echo "Sandbox image pushed. Put these in .env:"
-echo "  RUNNER_BACKEND=fly-machines"
-echo "  FLY_SANDBOX_APP=${APP}"
-echo "  SANDBOX_IMAGE_DIGEST=${DIGEST}"
-echo "  FLY_API_TOKEN=<run: fly auth token>"
+echo "Sandbox image pushed:"
+echo "  ${DIGEST}"
+echo
+echo "Give it to your quellbot server (step 6 of docs/deploy/fly.md):"
+echo
+echo "  fly secrets set -a <your-quellbot-app> \\"
+echo "    FLY_SANDBOX_APP='${APP}' \\"
+echo "    SANDBOX_IMAGE_DIGEST='${DIGEST}' \\"
+echo "    FLY_API_TOKEN=\"\$(fly tokens create org <your-org> --name quellbot-runner --expiry 8760h)\""
+echo
+echo "Upgrading? Only SANDBOX_IMAGE_DIGEST changes. Do not use 'fly auth token':"
+echo "that one is your personal login and can do everything you can."

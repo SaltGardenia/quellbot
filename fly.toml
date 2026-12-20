@@ -4,7 +4,14 @@
 #
 #   fly apps create <your-app>
 #   fly secrets set -a <your-app> PUBLIC_URL=https://<your-host> DATABASE_URL=... SECRET_KEY=...
-#   fly deploy -a <your-app> -c fly.toml
+#   fly deploy -a <your-app> -c fly.toml --ha=false
+#
+# Run exactly ONE machine. Some state lives in the server's memory (the rate
+# limiter, runs in progress, connect codes), and a second machine would not
+# share it. Fly creates two machines on the first deploy of an app with a
+# public service unless you pass --ha=false, and no setting in this file turns
+# that off. Check with `fly machines list -a <your-app>`, and go back to one
+# with `fly scale count 1 -a <your-app>`.
 #
 # PUBLIC_URL is set as a secret (or with `fly deploy --env PUBLIC_URL=...`) rather
 # than here, so it survives every deploy without editing this file. The optional
