@@ -12,6 +12,7 @@ import { canTrigger } from '../../domain/types.ts';
 import type { LaneId } from '../../lanes/index.ts';
 import { modelForTier } from '../../lanes/model-catalog.ts';
 import type { RepoGitHub } from '../../ports/index.ts';
+import type { ConfigError } from '../../shared/errors.ts';
 
 /**
  * The one rule for a setting both the console and the file can make: the
@@ -36,19 +37,34 @@ export function planAndBuildModel(config: RepoConfig, lane: LaneId, consoleModel
 
 type ConfigReader = Pick<RepoGitHub, 'getDefaultBranch' | 'fetchConfig'>;
 
+/** The defaults, plus the validation failure that produced them (if any). */
+export interface LoadedConfig {
+  config: RepoConfig;
+  error: ConfigError | null;
+}
+
+/**
+ * The default branch's config, or the defaults when the file is absent,
+ * invalid or unreadable. An invalid file never switches a feature on; the
+ * caller can pass `error` on to the user.
+ */
+export async function defaultBranchConfigResult(github: ConfigReader, repoId: bigint): Promise<LoadedConfig> {
+  try {
+    const raw = await github.fetchConfig(repoId, await github.getDefaultBranch(repoId));
+    if (raw === null) return { config: DEFAULT_CONFIG, error: null };
+    const v = validateConfig(raw);
+    return v.ok ? { config: v.config, error: null } : { config: DEFAULT_CONFIG, error: v.error };
+  } catch {
+    return { config: DEFAULT_CONFIG, error: null };
+  }
+}
+
 /**
  * The default branch's config, or the defaults when the file is absent,
  * invalid or unreadable. An invalid file never switches a feature on.
  */
 export async function defaultBranchConfig(github: ConfigReader, repoId: bigint): Promise<RepoConfig> {
-  try {
-    const raw = await github.fetchConfig(repoId, await github.getDefaultBranch(repoId));
-    if (raw === null) return DEFAULT_CONFIG;
-    const v = validateConfig(raw);
-    return v.ok ? v.config : DEFAULT_CONFIG;
-  } catch {
-    return DEFAULT_CONFIG;
-  }
+  return (await defaultBranchConfigResult(github, repoId)).config;
 }
 
 /**

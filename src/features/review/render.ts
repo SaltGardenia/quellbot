@@ -168,6 +168,7 @@ export function renderSummaryComment(
     largeAdds?: number;
     largeThreshold?: number;
     verbosity?: Verbosity;
+    configProblem?: string;
   },
 ): string {
   const verbosity = opts.verbosity ?? 'normal';
@@ -177,6 +178,9 @@ export function renderSummaryComment(
   parts.push(escapeMd(r.summary), ``);
   const stats = statLine(r.findings, opts.placedCount);
   if (stats) parts.push(stats, ``);
+  if (opts.configProblem) {
+    parts.push(`> \`.github/quellbot.yml\` is invalid, so this review used the defaults: ${opts.configProblem}.`, ``);
+  }
   if (opts.largeAdds && opts.largeThreshold && opts.largeAdds > opts.largeThreshold) {
     parts.push(
       `> This PR adds ${opts.largeAdds.toLocaleString()} lines, over your ${opts.largeThreshold.toLocaleString()}-line threshold. Large PRs are harder to review well, so consider splitting future changes. I reviewed it anyway.`,

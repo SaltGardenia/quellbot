@@ -7,6 +7,7 @@
 import { DEFAULT_CONFIG, validateConfig } from '../../config/schema.ts';
 import { matchAny } from '../../domain/glob.ts';
 import type { EngineRun, InlineComment, RepoGitHub } from '../../ports/index.ts';
+import type { ConfigError } from '../../shared/errors.ts';
 import { logger } from '../../shared/log.ts';
 import { resolveFreshCodexCredential } from '../../tenant/codex-refresh.ts';
 import type { WebhookPayload } from '../../webhooks/payload.ts';
@@ -16,7 +17,7 @@ import type { FeatureDeps } from '../shared/deps.ts';
 import { collectDiff } from '../shared/diff.ts';
 import { resolveEngine } from '../shared/engine.ts';
 import { webhookTarget } from '../shared/preamble.ts';
-import { defaultBranchConfig, mayAsk } from '../shared/repo-config.ts';
+import { defaultBranchConfigResult, mayAsk } from '../shared/repo-config.ts';
 import { decideResolvedThreads, reviewDiff, type Finding, type OpenThread } from './analyze.ts';
 import { buildReviewExtras, isOwnComment, stripInlineChrome } from './context.ts';
 import { describePlacement, diffHunks, placeFindings } from './positions.ts';
@@ -53,6 +54,11 @@ async function findReviewComment(github: Pick<RepoGitHub, 'listIssueComments'>, 
   } catch {
     return null;
   }
+}
+
+/** An invalid `.github/quellbot.yml` in one line, for the summary. */
+function configProblemText(error: ConfigError): string {
+  return error.path === '$' ? error.message : `\`${error.path}\` ${error.message}`;
 }
 
 /** Edit the comment when there is one, else post a fresh one. */
@@ -123,6 +129,7 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
       // blocks a review; we fall back to defaults so the review still runs.
       let reviewCfg = DEFAULT_CONFIG.review;
       let { verbosity, style } = DEFAULT_CONFIG.comments;
+      let configProblem: string | null = null;
       try {
         const raw = await github.fetchConfig(repoId, prData.base?.ref ?? 'HEAD');
         if (raw) {
@@ -130,6 +137,8 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
           if (v.ok) {
             reviewCfg = v.config.review;
             ({ verbosity, style } = v.config.comments);
+          } else {
+            configProblem = configProblemText(v.error);
           }
         }
       } catch {
@@ -141,7 +150,9 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
       // file already.
       const defaultBranch = await github.getDefaultBranch(repoId).catch(() => null);
       if (defaultBranch !== prData.base?.ref) {
-        reviewCfg = { ...reviewCfg, rules: (await defaultBranchConfig(github, repoId)).review.rules };
+        const loaded = await defaultBranchConfigResult(github, repoId);
+        reviewCfg = { ...reviewCfg, rules: loaded.config.review.rules };
+        if (configProblem === null && loaded.error) configProblem = configProblemText(loaded.error);
       }
 
       const allFiles = await github.listPullFiles(prNumber);
@@ -348,6 +359,7 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
           ...(fullReason ? { fullReason } : {}),
           placedCount: placed.length,
           verbosity,
+          ...(configProblem ? { configProblem } : {}),
           ...(large ? { largeAdds: adds, largeThreshold: cfg.maxAdds } : {}),
         }),
       );

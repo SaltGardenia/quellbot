@@ -182,6 +182,29 @@ test('review: comments.verbosity detailed opens the walkthrough and every findin
   assert.match(summary, /<details open><summary>🔵 Nits \(1\)/);
 });
 
+test('review: an invalid quellbot.yml names the problem in the summary', async () => {
+  const github = new FakeRepoGitHub({
+    files: FILES,
+    rawConfig: { version: 1, comments: { verbosity: 'loud' } },
+  });
+  const w = featureWorld({ github, runners: new ScriptedRunners(() => WITH_WALKTHROUGH) });
+
+  await createReviewFeature(w.deps).review(prPayload());
+
+  const summary = github.commentsOn(3)[0]!;
+  assert.match(summary, /`\.github\/quellbot\.yml` is invalid, so this review used the defaults/);
+  assert.ok(summary.includes("`comments.verbosity` must be 'quiet', 'normal', or 'detailed'"), summary);
+});
+
+test('review: a valid quellbot.yml adds no config warning to the summary', async () => {
+  const github = new FakeRepoGitHub({ files: FILES, rawConfig: { version: 1 } });
+  const w = featureWorld({ github, runners: new ScriptedRunners(() => WITH_WALKTHROUGH) });
+
+  await createReviewFeature(w.deps).review(prPayload());
+
+  assert.doesNotMatch(github.commentsOn(3)[0]!, /is invalid, so this review used the defaults/);
+});
+
 test('review: a quiet re-review updates the summary and resolves threads without a second comment', async () => {
   const github = new FakeRepoGitHub({
     files: FILES,
