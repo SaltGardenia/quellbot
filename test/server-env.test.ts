@@ -191,6 +191,7 @@ test('server env: the model defaults and the proxy setting are read with everyth
   assert.deepEqual(c.models, { tier: 'opus', claude: '', codex: 'gpt-x', effort: 'high' });
   assert.equal(dev().defaultModelTier, 'opus', 'the built-in tier');
   assert.equal(dev({ DEFAULT_MODEL_TIER: 'sonnet' }).defaultModelTier, 'sonnet');
+  assert.equal(dev({ DEFAULT_MODEL_TIER: 'Sonnet' }).defaultModelTier, 'sonnet', 'any case the settings check accepts');
   assert.equal(c.trustProxy, true);
 });
 

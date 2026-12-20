@@ -133,7 +133,8 @@ export interface ModelDefaults {
 
 /** The tier a `DEFAULT_MODEL_TIER` value names; the built-in one when it is unset or unknown. */
 export function tierFrom(value: string | undefined): ModelTier {
-  const v = value?.trim();
+  // Settings are checked without regard to case, so `Sonnet` has to mean sonnet here too.
+  const v = value?.trim().toLowerCase();
   return v === 'sonnet' || v === 'opus' ? v : DEFAULT_TIER;
 }
 
