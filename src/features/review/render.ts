@@ -51,6 +51,22 @@ export function renderProgress(stage: 'start' | 'reading' | 'reviewing', reRevie
   ].join('\n');
 }
 
+/** The troubleshooting section for a review that did not happen. */
+const FAILED_REVIEW_HELP = 'https://quellbot.dev/docs/help/troubleshooting#a-review-failed';
+
+/**
+ * What replaces the progress comment when a review produced nothing. `answered`
+ * says whether the model replied at all: no reply usually means the sandbox did
+ * not start or the credential was refused, which a person has to fix, while a
+ * reply that was not a review is usually gone on a retry.
+ */
+export function renderFailedReview(answered: boolean): string {
+  const why = answered
+    ? 'The model answered twice, but not with a review I could read, so I posted no findings. This is usually a one-off.'
+    : 'The review run ended without an answer, so I posted no findings. Usually the sandbox did not start, or the model provider refused the credential. The server log says which.';
+  return `${why}\n\n**To retry**, comment \`/review\` or push a commit. If it fails again, see [what to check](${FAILED_REVIEW_HELP}).`;
+}
+
 /** The GitHub review verdict a set of findings implies. */
 export type ReviewVerdict = 'approve' | 'request_changes' | 'comment';
 

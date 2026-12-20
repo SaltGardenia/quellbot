@@ -85,7 +85,7 @@ quellbot reviews the whole pull request right away, as it does after a push: it 
 
 Use it when:
 
-- a review failed earlier ("I could not reach the model") and you have fixed the credential;
+- a review failed earlier ("The review run ended without an answer") and you have [fixed the cause](/help/troubleshooting#a-review-failed);
 - you changed `review.instructions` or `review.profile` and want a pass with the new settings;
 - you want a review of one of quellbot's own pull requests, or of a draft, which are not reviewed automatically.
 

@@ -294,7 +294,9 @@ If the file is invalid, the review still runs with the defaults. A broken config
 
 **The comment stays on "Reading the diff" forever.** quellbot had no runner or no credential to review with, so the feature is off for this repository. Connect a model under **Connections** and a Fly.io runner, and make sure `PUBLIC_URL` is `https://`. The server log shows a `features off: ... reason=...` line saying why. Then push a commit or comment `/review`.
 
-**"I could not reach the model to review this time, so nothing was posted."** The model call failed or returned something that was not a review twice in a row. Test the credential under **Connections**; the next push or a `/review` tries again.
+**"The review run ended without an answer, so I posted no findings."** The sandbox did not start, or the model provider refused the credential. Version 0.11.0 and older say "I could not reach the model to review this time". Check the log, the image, the runner and then the credential, in that order: [A review failed](/help/troubleshooting#a-review-failed). Comment `/review` to try again.
+
+**"The model answered twice, but not with a review I could read."** Usually a one-off. Comment `/review` to try again.
 
 **"I couldn't review: ... needs reconnecting rather than a key rotation".** The repository uses the Codex lane and OpenAI rejected the ChatGPT connection. Get the connect command under **Connections, Codex** (the comment links there) and run it.
 

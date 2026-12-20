@@ -221,7 +221,7 @@ The latch clears the moment you connect a new chain. Get a fresh command from **
 
 **Test connection says "This ChatGPT session has expired", but reviews still work.** The test only reads the expiry written inside the stored token and does not refresh it. Between runs that token can pass its expiry, and quellbot refreshes it at the start of the next run. Trust the red banner, not this line: if there is no banner, the connection is fine.
 
-**Runs start but reviews say "I could not reach the model".** Codex could not sign in with the stored chain inside the runner. Reconnect. If it keeps happening, check that `PUBLIC_URL` is your `https://` address, so runs can send rotated chains back.
+**Runs start but reviews say "The review run ended without an answer".** Codex could not sign in with the stored chain inside the runner. Reconnect. If it keeps happening, check that `PUBLIC_URL` is your `https://` address, so runs can send rotated chains back.
 
 **Codex runs fail with a usage limit.** The plan's Codex limits are shared with the owner's own ChatGPT and Codex use. Lower the reasoning effort (see [Models and effort](/connect/models#effort-levels)), space out the work, or move busy repositories to an API key.
 

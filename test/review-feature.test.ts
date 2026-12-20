@@ -67,6 +67,34 @@ test('review: posts inline findings, requests changes on a blocker, and records 
   assert.equal(rows[0]!.prompt, promptStamp('review'));
 });
 
+test('review: a run that never answers says so, names the likely causes and how to retry', async () => {
+  const github = new FakeRepoGitHub({ files: FILES });
+  const w = featureWorld({ github, runners: new ScriptedRunners(() => null) });
+
+  await createReviewFeature(w.deps).review(prPayload());
+
+  assert.equal(github.reviews.length, 0, 'no review is submitted');
+  const onPr = github.commentsOn(3);
+  assert.equal(onPr.length, 1, 'the progress comment is replaced, not joined by a second one');
+  assert.match(onPr[0]!, /ended without an answer/);
+  assert.match(onPr[0]!, /sandbox did not start, or the model provider refused the credential/);
+  assert.match(onPr[0]!, /comment `\/review` or push a commit/);
+  assert.ok(onPr[0]!.includes(REVIEW_MARKER), 'a later review updates this comment');
+  assert.ok(!onPr[0]!.includes('Reading the diff'), 'the progress steps are gone');
+});
+
+test('review: a model that answers with something else is told apart from one that never answered', async () => {
+  const github = new FakeRepoGitHub({ files: FILES });
+  const w = featureWorld({ github, runners: new ScriptedRunners(() => ({ text: 'Looks good to me!' })) });
+
+  await createReviewFeature(w.deps).review(prPayload());
+
+  const [comment] = github.commentsOn(3);
+  assert.match(comment!, /answered twice, but not with a review/);
+  assert.doesNotMatch(comment!, /credential/, 'it does not send people to check a credential that works');
+  assert.match(comment!, /comment `\/review`/);
+});
+
 test('review: a re-review resolves the addressed thread and approves', async () => {
   const github = new FakeRepoGitHub({
     files: FILES,

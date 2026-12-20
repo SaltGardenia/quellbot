@@ -176,7 +176,7 @@ sequenceDiagram
 
 What keeps a review honest:
 
-- **The model returns JSON, not actions.** `src/features/shared/model-json.ts` repairs malformed JSON and re-asks once; if that fails too the comment says "I could not reach the model to review this time, so nothing was posted."
+- **The model returns JSON, not actions.** `src/features/shared/model-json.ts` repairs malformed JSON and re-asks once; if that fails too, the comment says the model answered but not with a readable review. A run that never answers gets [a different comment](/help/troubleshooting#a-review-failed), because the cause is usually the sandbox or the credential.
 - **Positions are checked.** `placeFindings` in `src/features/review/positions.ts` checks every finding's file and line against the lines the diff shows. A finding off the diff snaps to the line it quotes when that line is nearby, and otherwise becomes a general note in the summary.
 - **Only offered threads are resolved.** A thread id the model returns is used only if it was one of quellbot's own open threads that it was shown.
 - **Large diffs are split.** A diff over about 28,000 characters is reviewed in parts and summarised across them (see [PR review](/use/pr-review#large-pull-requests)).
