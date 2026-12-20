@@ -77,14 +77,13 @@ mention) work from any comment by someone with write access.
   fence with a fresh random id, labelled as data. That raises the bar for
   prompt injection; it does not make it impossible.
   See [prompt design](docs/understand/prompts.md).
-- **A measured reviewer, with the caveats.** On a 20-PR sample of the public
-  [AACR-Bench](https://github.com/alibaba/aacr-bench) code-review benchmark,
-  the reviewer scored an F1 of 24% to 27% across three runs (precision 39% to
-  44%, recall 17% to 20%), in the same range as the best published result
-  (25.1% over all 200 PRs). The sample is small, the judge model differs from
-  the official one, and the reviewer sees less context than the published
-  agents, so treat it as a first reading, not a ranking.
-  [The method, the numbers and how to reproduce them](docs/understand/benchmark.md).
+- **A measured reviewer, with the caveats.** On 20 pull requests from
+  [AACR-Bench](https://github.com/alibaba/aacr-bench) v1, the reviewer scored
+  an F1 of 23.6% to 27.1% across three comparable runs (precision 39% to 44%,
+  recall 17% to 20%). The sample is small and the judge is our own choice of
+  model. AACR-Bench has since moved to v2.1, a different set of pull requests,
+  so these scores cannot be compared with its current results.
+  [The method, every run and how to reproduce them](docs/understand/benchmark.md).
 
 ## Two ways to use it
 

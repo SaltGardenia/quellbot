@@ -1,12 +1,16 @@
 # Review benchmark
 
-How good is quellbot's pull-request review? This page reports a first, honest number on a public benchmark, explains exactly how it was measured and where the method differs from the official one, and shows how to reproduce it.
+How good is quellbot's pull-request review? This page reports a first measurement on a public benchmark, explains how it was made and where the method differs from the official one, and shows how to reproduce it.
 
-The short version: on a 20-PR sample of AACR-Bench, quellbot's reviewer scored an F1 of about 26 to 27%, with precision around 43% and recall around 19%. That is in the same range as the best published result on this benchmark, but the sample is small and the judge model differs from Alibaba's, so treat it as a first reading, not a ranking. A later pair of runs, back to back, scored 37.6% without the focused review rules and 44.5% with them; the model and the judge had changed by then, so those two compare with each other but not with the first numbers (see [Results](#results)).
+The short version: on 20 pull requests from AACR-Bench v1, quellbot's reviewer scored an F1 of 23.6% to 27.1% across three comparable runs, with precision of 39% to 44% and recall of 17% to 20%. The sample is small and we chose the judge model ourselves, so treat this as a first reading. A later pair of runs, back to back, scored 37.6% without the focused review rules and 44.5% with them. The model and the judge had changed by then, so those two compare with each other and not with the first three (see [Results](#results)).
+
+::: warning These are v1 scores
+AACR-Bench is now at v2.1, a smaller and re-checked set: 148 pull requests and 863 reference comments, where v1 has 200 and 1,505. Alibaba's [current results table](https://github.com/alibaba/open-code-review#benchmark) uses v2.1 and starts at an F1 of 33.82% (read on 20 December 2026). quellbot has not been run on v2.1, so no number on this page can be compared with that table.
+:::
 
 ## The benchmark
 
-[AACR-Bench](https://github.com/alibaba/aacr-bench) is a code-review benchmark published by Alibaba ([paper](https://arxiv.org/abs/2601.19494), [dataset](https://huggingface.co/datasets/Alibaba-Aone/aacr-bench)). It has 200 real pull requests from 50 open-source projects in 10 languages (C, C++, C#, Go, Java, JavaScript, PHP, Python, Rust, TypeScript). Each PR comes with review comments that senior engineers verified over several rounds: 1,505 of them are marked correct and form the ground truth. Each one has a file, a line range, a category (code defect, maintainability and readability, performance, security) and the context level it needs (the diff alone, the whole file, or the wider repository).
+[AACR-Bench](https://github.com/alibaba/aacr-bench) is a code-review benchmark published by Alibaba ([paper](https://arxiv.org/abs/2601.19494), [dataset](https://huggingface.co/datasets/Alibaba-Aone/aacr-bench)). We used its first version, v1, which has 200 real pull requests from 50 open-source projects in 10 languages (C, C++, C#, Go, Java, JavaScript, PHP, Python, Rust, TypeScript). Each PR comes with review comments that senior engineers verified over several rounds: 1,505 of them are marked correct and form the ground truth. Each one has a file, a line range, a category (code defect, maintainability and readability, performance, security) and the context level it needs (the diff alone, the whole file, or the wider repository).
 
 The dataset gives each PR as a GitHub URL plus two commits. The code under review is the change between them.
 
@@ -45,7 +49,7 @@ Each finding becomes one reviewer comment: its file, its line range (`line` to `
 
 We ran the sample five times:
 
-- **Claude Opus 4.6**, the model behind Alibaba's best published result, so the two can sit side by side;
+- **Claude Opus 4.6**, a model Alibaba had also published a v1 result for;
 - **Claude Sonnet 5**, quellbot's default model;
 - **Claude Sonnet 5** again, after the JSON repair and the position check described under Results;
 - **Claude Sonnet 5** twice more, later and back to back, without and then with the focused review rules.
@@ -61,11 +65,6 @@ The judge was Claude Sonnet 5 in every run.
 | quellbot, after the JSON repair and position check | Claude Sonnet 5 | 20 | **23.6%** | 39.2% (20/51) | 16.9% (20/118) | 62.7% | 27.1% | 101 s | 81K / 11K |
 | quellbot, later control run without the focused rules | Claude Sonnet 5 | 20 | **37.6%** | 42.1% (40/95) | 33.9% (40/118) | 51.6% | 41.5% | 36 s | 31K / 7K |
 | quellbot, with the focused review rules | Claude Sonnet 5 | 20 | **44.5%** | 51.7% (46/89) | 39.0% (46/118) | 58.4% | 44.1% | 36 s | 31K / 7K |
-| Open Code Review 1.3.1 | Claude Opus 4.6 | 200 | 25.1% | 33.9% (301/889) | 20.0% (301/1505) | | | 1 m 23 s | 375K / 10K |
-| Open Code Review 1.8.7 | Qwen3.8-Max | 200 | 23.0% | 33.9% (262/774) | 17.4% (262/1505) | | | 5 m 14 s | 303K / 32K |
-| Open Code Review 1.3.1 | Claude Opus 4.8 | 200 | 17.9% | 37.8% (176/465) | 11.7% (176/1505) | | | 1 m 6 s | 342K / 11K |
-| Claude Code 2.1.169 | Claude Opus 4.8 | 200 | 14.1% | 15.9% (191/1200) | 12.7% (191/1505) | | | 5 m 38 s | 2,039K / 23K |
-| Claude Code 2.1.169 | Claude Opus 4.6 | 200 | 11.6% | 7.2% (435/5980) | 28.9% (435/1505) | | | 13 m 6 s | 5,603K / 60K |
 
 The third row is the same Sonnet 5 sample run again after two fixes to the review path: model JSON is now repaired and re-asked once when it cannot be parsed, and every finding's position is checked against the diff before it is posted (and before it is scored). In that run no review failed; one reply came back as prose and the strict re-ask recovered it. The position check kept 39 findings, snapped none and moved 1 to the summary (a line outside the diff), and scoring the same findings at the lines the model gave (`--raw-positions`) produces exactly the same numbers. So the fixes did not move these scores: the drop from 22 to 20 matches is run-to-run variation, well inside the intervals below. What they change is that a malformed reply no longer costs a whole review, as it did for n8n #15057 in the Opus run.
 
@@ -73,9 +72,19 @@ The fourth and fifth rows measure the [focused review rules](/use/pr-review#revi
 
 Both of these rows sit far above the first three, and most of that jump is not quellbot's doing. The CLI and the model behind `claude-sonnet-5` changed between the runs: an average review now takes 36 s and about 31K input tokens rather than about 100 s and 81K. The judge changed too: rescoring the third row's findings, unchanged, with the judge as it answered for the later runs (`--score-only` and an empty judge cache) gives 27 matches instead of 20, an F1 of 32.0% instead of 23.6%. Compare rows only when they were run together.
 
-The last five rows are Alibaba's published numbers from the [Open Code Review README](https://github.com/alibaba/open-code-review#benchmark), over all 200 PRs. Alibaba does not publish line-level figures or name its judge model.
+### Older published runs on v1
 
-### How much to trust these numbers
+Alibaba published these in the Open Code Review README until 10 December 2026, when it moved to v2.1 ([the README before that change](https://github.com/alibaba/open-code-review/tree/9bfa7269#benchmark)). They cover all 200 pull requests with Alibaba's own judge, so they are background for the rows above and not a ranking against them.
+
+| Reviewer | Model | PRs | F1 | Precision | Recall | Avg time | Avg tokens (in / out) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Open Code Review 1.3.1 | Claude Opus 4.6 | 200 | 25.1% | 33.9% (301/889) | 20.0% (301/1505) | 1 m 23 s | 375K / 10K |
+| Open Code Review 1.8.7 | Qwen3.8-Max | 200 | 23.0% | 33.9% (262/774) | 17.4% (262/1505) | 5 m 14 s | 303K / 32K |
+| Open Code Review 1.3.1 | Claude Opus 4.8 | 200 | 17.9% | 37.8% (176/465) | 11.7% (176/1505) | 1 m 6 s | 342K / 11K |
+| Claude Code 2.1.169 | Claude Opus 4.8 | 200 | 14.1% | 15.9% (191/1200) | 12.7% (191/1505) | 5 m 38 s | 2,039K / 23K |
+| Claude Code 2.1.169 | Claude Opus 4.6 | 200 | 11.6% | 7.2% (435/5980) | 28.9% (435/1505) | 13 m 6 s | 5,603K / 60K |
+
+## How much to trust these numbers
 
 Not much yet, for four reasons.
 
@@ -86,7 +95,7 @@ Not much yet, for four reasons.
   | Opus 4.6 | 19% to 34% | 36% to 55% | 13% to 27% |
   | Sonnet 5 | 17% to 34% | 26% to 58% | 13% to 26% |
 
-  Both runs overlap Alibaba's best result, and they overlap each other. One PR (lvgl #8689) carries 33 of the 118 ground-truth comments, so it moves the totals a lot.
+  The two runs overlap each other, and they overlap several of the older published runs. One PR (lvgl #8689) carries 33 of the 118 ground-truth comments, so it moves the totals a lot.
 - **The judge is different.** The official evaluator calls whatever OpenAI-compatible model you configure (temperature 0.7, thinking off) and Alibaba does not say which one it used. We used Claude Sonnet 5 through the CLI with the same prompt and the same answer parsing. A stricter or looser judge moves precision and recall together.
 - **The reviewers see different inputs.** The official reviewers run as agents in a checkout of the repository and can read any file. quellbot's reviewer, by design, gets the diff and, for small PRs, the changed files in full, with no tools. That is the product as it runs today, so it is the right thing to measure, but it is not the same task.
 - **Ground truth is incomplete.** Several "unmatched" quellbot findings are real bugs the annotators did not list (see below). Precision here is a lower bound on how often a finding is worth reading.
@@ -114,7 +123,7 @@ The Sonnet 5 run looks the same: 14 of 55 defects, 4 of 6 security issues, 4 of 
 
 Three patterns stand out in the findings themselves.
 
-1. **Maintainability and performance suggestions are mostly skipped, on purpose.** The review prompt asks for "a few decisive findings over many shallow ones" and to "skip trivial taste". The ground truth is full of exactly those suggestions, for example "change `edge_thresh_label` to a `const char*` pointer to avoid unnecessary copying" or "the checkpoint comment is overly verbose; restructure it using bullet points". quellbot finds 1 in 4 code defects but about 1 in 10 of these. This is the largest block of missed recall, and it is a deliberate trade-off: a noisier prompt would raise recall and lower precision, which is how the Claude Code rows above reach 29% recall at 7% precision.
+1. **Maintainability and performance suggestions are mostly skipped, on purpose.** The review prompt asks for "a few decisive findings over many shallow ones" and to "skip trivial taste". The ground truth is full of exactly those suggestions, for example "change `edge_thresh_label` to a `const char*` pointer to avoid unnecessary copying" or "the checkpoint comment is overly verbose; restructure it using bullet points". quellbot finds 1 in 4 code defects but about 1 in 10 of these. This is the largest block of missed recall, and it is a deliberate trade-off: a noisier prompt would raise recall and lower precision, which is how a Claude Code run in the older table reached 29% recall at 7% precision.
 2. **Unmatched findings are often real issues the ground truth does not list.** In facebook/react #33059 the reviewer flagged an `it.only(...)` left in the test file, which silently skips every other test in the file; it is there at the reviewed commit and is not in the ground truth. In openai/codex #3212 it flagged that `store` was removed from two test struct literals although the struct still has the field, a compile error; also not in the ground truth. Both count as false positives here. On the other side, a handful of genuine false positives are style nits the ground truth rightly ignores, such as "file does not end with a newline" three times in one lvgl PR.
 3. **Right place, different framing.** In the Opus run, 8 ground-truth comments had a quellbot finding at the right lines that the judge did not accept as the same concern. In gofr-dev/gofr #1617 both the annotator and quellbot flagged the JetStream failure path in the connection retry loop (lines 83 to 91); the annotator framed it as "`connManager` is not reset, so `checkClient()` wrongly reports healthy" and quellbot as "the open NATS connection leaks", and the judge scored them as different issues. The gap between line precision and semantic precision (54% against 44% for Opus, 67% against 42% for Sonnet) is the size of this effect.
 
@@ -137,6 +146,6 @@ node scripts/bench/aacr.ts \
 node scripts/bench/aacr.ts --sample 20 --seed 1 --out ./aacr-sonnet-5
 ```
 
-The dataset is downloaded from Hugging Face on first use (or pass `--data dataset.json`). The results directory holds one JSON file per PR (findings, tokens, cost, time) and `summary.json` with every ground-truth comment and what it matched. Runs resume: a PR that already has a result file is not reviewed again, so if the CLI hits a usage limit the harness stops cleanly and a rerun picks up where it left off. `--score-only` rescores existing results, and the judge's answers are cached, so rescoring is free. `--prs <url>,<url>` reviews specific PRs, and `--sample 200` runs the whole benchmark.
+The v1 dataset is downloaded from Hugging Face on first use (or pass `--data dataset.json`). The results directory holds one JSON file per PR (findings, tokens, cost, time) and `summary.json` with every ground-truth comment and what it matched. Runs resume: a PR that already has a result file is not reviewed again, so if the CLI hits a usage limit the harness stops cleanly and a rerun picks up where it left off. `--score-only` rescores existing results, and the judge's answers are cached, so rescoring is free. `--prs <url>,<url>` reviews specific PRs, and `--sample 200` runs the whole benchmark.
 
 The numbers vary from run to run, because the reviewer and the judge are both sampled models.
