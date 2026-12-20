@@ -123,6 +123,29 @@ const sidebar: DefaultTheme.SidebarItem[] = [
   },
 ];
 
+// The Vitesse code themes draw comments, punctuation and some names too faint to
+// read on our backgrounds. Each of these is the same hue, moved just far enough
+// to reach a contrast of 4.5 to 1.
+const READABLE_CODE: Record<string, string> = {
+  '#b56959': '#98584b',
+  '#999999': '#686868',
+  '#b5695977': '#98584b',
+  '#a65e2b': '#9c5828',
+  '#59873a': '#4c7331',
+  '#998418': '#796813',
+  '#b07d48': '#886037',
+  '#a0ada0': '#636b63',
+  '#ab5959': '#9f5353',
+  '#2f798a': '#2c7282',
+  '#99841877': '#796813',
+  '#393a3490': '#393a34',
+  '#2e8f82': '#26756b',
+  '#666666': '#828282',
+  '#c98a7d77': '#c98a7d',
+  '#758575dd': '#758575',
+  '#b8a96577': '#b8a965',
+};
+
 // https://vitepress.dev/reference/site-config
 export default withMermaid(
   defineConfig({
@@ -136,7 +159,8 @@ export default withMermaid(
     // Every internal link must resolve. A broken link fails the build, and CI
     // builds the site on every pull request.
     ignoreDeadLinks: false,
-    appearance: 'dark',
+    // Follows the reader's system, like the home page.
+    appearance: true,
 
     // The trailing slash keeps /docs in each address.
     sitemap: { hostname: `${SITE}/` },
@@ -149,10 +173,11 @@ export default withMermaid(
         'link',
         {
           rel: 'stylesheet',
-          href: 'https://fonts.googleapis.com/css2?family=Geist:wght@300..800&family=Geist+Mono:wght@400;500;600&display=swap',
+          href: 'https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500;600&display=swap',
         },
       ],
-      ['meta', { name: 'theme-color', content: '#060607' }],
+      ['meta', { name: 'theme-color', media: '(prefers-color-scheme: light)', content: '#f7f7f4' }],
+      ['meta', { name: 'theme-color', media: '(prefers-color-scheme: dark)', content: '#0c0c0b' }],
       ['meta', { property: 'og:site_name', content: 'quellbot docs' }],
       ['meta', { property: 'og:image', content: 'https://quellbot.dev/og.png' }],
       ['meta', { property: 'og:image:alt', content: 'quellbot: open-source code review for GitHub, hosted or on your own servers.' }],
@@ -173,6 +198,14 @@ export default withMermaid(
 
     markdown: {
       theme: { light: 'vitesse-light', dark: 'vitesse-dark' },
+      codeTransformers: [
+        {
+          name: 'quellbot:readable-code',
+          preprocess(_code, options) {
+            options.colorReplacements = READABLE_CODE;
+          },
+        },
+      ],
       config: (md) => {
         md.use(calloutContainers);
       },
@@ -180,7 +213,7 @@ export default withMermaid(
 
     mermaid: {
       theme: 'base',
-      fontFamily: 'Geist, ui-sans-serif, system-ui, sans-serif',
+      fontFamily: '"Instrument Sans", ui-sans-serif, system-ui, sans-serif',
       // Sequence diagrams read top to bottom; repeating the participants at
       // the foot only makes them taller. Narrower boxes and margins keep a
       // five-participant flow close to the content width, so the text is not
@@ -191,8 +224,11 @@ export default withMermaid(
     themeConfig: {
       logo: { light: '/logo-light.svg', dark: '/logo.svg', alt: 'quellbot' },
       siteTitle: 'quellbot',
+      // The name in the corner leads to the home page, and Docs to the docs.
+      logoLink: { link: 'https://quellbot.dev/', target: '_self' },
 
       nav: [
+        { text: 'Docs', link: '/', activeMatch: '^/$' },
         { text: 'Get started', link: '/start/quickstart', activeMatch: '^/start/' },
         { text: 'Deploy', link: '/deploy/fly', activeMatch: '^/deploy/' },
         {

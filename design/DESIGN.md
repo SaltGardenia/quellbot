@@ -1,7 +1,7 @@
 # quellbot design system
 
 This is the **source of truth for every frontend in this repo** (dashboard,
-sign-in, ops, docs, emails). When building or changing any UI, match this
+sign-in, ops, emails). When building or changing any UI, match this
 system exactly.
 
 - **Reference render:** the console screenshots in `docs/public/media/console/`
