@@ -27,3 +27,13 @@ keywords = ["sk-"]
 description = "invented example values in docs tooling"
 regexTarget = "match"
 regexes = ['''docs-example-not-a-(?:key|token)''']
+
+# The built-in Anthropic rules only know a few key types. This one matches a
+# full-length key of any type (sk-ant-oat01-, sk-ant-api03-, sk-ant-usr- and so
+# on). It asks for a longer body than ANTHROPIC_KEY in src/shared/redact.ts, so
+# the short invented keys in the tests and their history do not trip it.
+[[rules]]
+id = "anthropic-api-key-any-type"
+description = "Anthropic key (subscription token, API key or any other type)"
+regex = '''sk-ant-[a-z]+\d*-[A-Za-z0-9_-]{40,}'''
+keywords = ["sk-ant-"]

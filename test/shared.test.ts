@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { sha256Hex, generateToken, timingSafeEqualStr, verifyWebhookSignature, signCookie, verifyCookie } from '../src/shared/crypto.ts';
 import { readFileSync } from 'node:fs';
-import { OPENAI_KEY, redactString, redactDeep } from '../src/shared/redact.ts';
+import { ANTHROPIC_KEY, OPENAI_KEY, redactString, redactDeep } from '../src/shared/redact.ts';
 import { fakeOpenAiKeys } from './helpers.ts';
 import { computeCostCents, priceFor, isPriced, resolveModel, flyRunCostUsd, overCap } from '../src/shared/cost.ts';
 
@@ -53,6 +53,31 @@ test('redact: deep redaction drops secret-named keys', () => {
   assert.equal(out['ok'], 'yes');
   assert.equal(out['apiKey'], '[REDACTED]');
   assert.equal((out['nested'] as Record<string, unknown>)['authorization'], '[REDACTED]');
+});
+
+// Built at run time from an obviously fake body, so no scanner takes them for real keys.
+const FAKE_BODY = 'FAKE-not_a_real_key-'.repeat(3);
+
+test('every sk-ant-<type>- key is redacted, whatever its type', () => {
+  for (const type of ['oat01', 'api03', 'usr', 'usr01', 'admin01']) {
+    const key = ['sk', 'ant', type, FAKE_BODY].join('-');
+    assert.equal(redactString(`401 for ${key}, retrying`), '401 for [REDACTED], retrying', type);
+    assert.deepEqual(redactDeep({ events: [{ detail: `used ${key}` }] }), { events: [{ detail: 'used [REDACTED]' }] }, type);
+    // The shared pattern carries no state, so the policy gate can test() it line after line.
+    assert.ok(ANTHROPIC_KEY.test(key) && ANTHROPIC_KEY.test(key), type);
+  }
+});
+
+test('ordinary text that mentions Anthropic keys is left alone', () => {
+  for (const text of [
+    'keys start with sk-ant-',
+    'paste the sk-ant-oat01-... value',
+    'sk-ant-usr',
+    'sk-ant-test',
+    'a sk-ant-style-prefix in a sentence',
+    'task-antelope-migration-for-the-whole-team',
+  ])
+    assert.equal(redactString(text), text);
 });
 
 test('cost: tiers resolve and price table is present', () => {
@@ -246,4 +271,15 @@ test('redact: the history scan flags the same OpenAI key formats', () => {
   assert.ok(rule, '.gitleaks.toml has an OpenAI rule');
   assert.equal(rule[1], OPENAI_KEY.source, 'and it matches what the logger redacts');
   for (const key of Object.values(fakeOpenAiKeys())) assert.match(key, new RegExp(rule[1]!));
+});
+
+test('the history scan also knows every Anthropic key type', () => {
+  const toml = readFileSync(new URL('../.gitleaks.toml', import.meta.url), 'utf8');
+  const rule = /id = "anthropic-api-key-any-type"[\s\S]*?regex = '''(.+?)'''/.exec(toml);
+  assert.ok(rule, '.gitleaks.toml has an Anthropic rule');
+  for (const type of ['oat01', 'api03', 'usr']) {
+    const key = ['sk', 'ant', type, FAKE_BODY].join('-');
+    assert.match(key, new RegExp(rule[1]!), type);
+    assert.match(key, ANTHROPIC_KEY, type);
+  }
 });

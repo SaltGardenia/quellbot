@@ -16,9 +16,18 @@
  */
 export const OPENAI_KEY = /\bsk-(?:(?:proj|svcacct|admin|None)-[A-Za-z0-9_-]{20,}|[A-Za-z0-9]{32,})/;
 
+/**
+ * An Anthropic key of any type: `sk-ant-<type>-<body>`, such as a subscription
+ * token (`sk-ant-oat01-`), an API key (`sk-ant-api03-`) or a `sk-ant-usr` key.
+ * The type is left open, so a new one is covered the day it appears. A type
+ * without a version number needs a longer body, which keeps ordinary words
+ * after `sk-ant-` out of it. The policy gate's secret scan uses the same
+ * pattern, as it does for OPENAI_KEY.
+ */
+export const ANTHROPIC_KEY = /sk-ant-(?:[a-z]+\d+-[A-Za-z0-9_-]{10,}|[a-z]+-[A-Za-z0-9_-]{20,})/;
+
 const PATTERNS: readonly RegExp[] = [
-  /sk-ant-oat01-[A-Za-z0-9_-]{10,}/g, // Claude subscription OAuth token
-  /sk-ant-api\d\d-[A-Za-z0-9_-]{10,}/g, // Anthropic API key
+  new RegExp(ANTHROPIC_KEY.source, 'g'), // Anthropic key, any type
   new RegExp(OPENAI_KEY.source, 'g'), // OpenAI API key
   /gh[pousr]_[A-Za-z0-9]{20,}/g, // GitHub tokens (ghp_, gho_, ghu_, ghs_, ghr_)
   /github_pat_[A-Za-z0-9_]{20,}/g, // fine-grained PAT

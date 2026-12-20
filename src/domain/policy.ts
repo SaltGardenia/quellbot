@@ -6,7 +6,7 @@
  * (a repo config cannot whitelist a workflow edit). Then config allow/deny,
  * size ceilings, and a secret scan over added lines.
  */
-import { OPENAI_KEY } from '../shared/redact.ts';
+import { ANTHROPIC_KEY, OPENAI_KEY } from '../shared/redact.ts';
 import { matchAny, matchGlob } from './glob.ts';
 
 /** One changed file, as parsed from the agent's git bundle vs the base SHA. */
@@ -81,7 +81,7 @@ export function isPublishableBranch(branch: string, defaultBranch: string): bool
 
 /** Secret-shaped patterns scanned over added lines. */
 const SECRET_PATTERNS: readonly RegExp[] = [
-  /sk-ant-(?:oat01|api\d\d)-[A-Za-z0-9_-]{10,}/,
+  ANTHROPIC_KEY, // Anthropic key (subscription token, API key or any other type)
   /gh[pousr]_[A-Za-z0-9]{20,}/,
   /github_pat_[A-Za-z0-9_]{20,}/,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/,

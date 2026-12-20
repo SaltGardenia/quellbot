@@ -81,6 +81,16 @@ test('policy: secret scan flags added lines (content never recorded)', () => {
   assert.deepEqual(Object.keys(reason!).sort(), ['line', 'path', 'rule']);
 });
 
+test('secret scan refuses every Anthropic key type and allows text about them', () => {
+  for (const type of ['oat01', 'api03', 'usr']) {
+    const key = ['sk', 'ant', type, 'FAKE-not_a_real_key-'.repeat(3)].join('-'); // obviously fake
+    const v = runPolicyGate([change('src/config.ts', { addedLines: ['ok', `const k = "${key}"`] })], LIMITS);
+    assert.deepEqual(v, { pass: false, reasons: [{ rule: 'secret_detected', path: 'src/config.ts', line: 2 }] }, type);
+  }
+  const prose = change('docs/keys.md', { addedLines: ['Paste the sk-ant-usr-... value here.', 'It starts with sk-ant-api03-.'] });
+  assert.deepEqual(runPolicyGate([prose], LIMITS), { pass: true });
+});
+
 test('policy: a gated fix is published only on a quellbot branch, never the default branch', () => {
   assert.equal(isPublishableBranch('quellbot/issue-7', 'main'), true);
   assert.equal(isPublishableBranch('main', 'main'), false);
