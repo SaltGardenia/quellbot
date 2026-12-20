@@ -875,6 +875,9 @@ body {
     order: 2;
     margin: 40px 0 0;
   }
+  .VPHero .image-container {
+    margin: 0 auto;
+  }
   .VPHero .image-bg {
     display: none;
   }
