@@ -126,24 +126,28 @@ const sidebar: DefaultTheme.SidebarItem[] = [
 // The Vitesse code themes draw comments, punctuation and some names too faint to
 // read on our backgrounds. Each of these is the same hue, moved just far enough
 // to reach a contrast of 4.5 to 1.
-const READABLE_CODE: Record<string, string> = {
-  '#b56959': '#98584b',
-  '#999999': '#686868',
-  '#b5695977': '#98584b',
-  '#a65e2b': '#9c5828',
-  '#59873a': '#4c7331',
-  '#998418': '#796813',
-  '#b07d48': '#886037',
-  '#a0ada0': '#636b63',
-  '#ab5959': '#9f5353',
-  '#2f798a': '#2c7282',
-  '#99841877': '#796813',
-  '#393a3490': '#393a34',
-  '#2e8f82': '#26756b',
-  '#666666': '#828282',
-  '#c98a7d77': '#c98a7d',
-  '#758575dd': '#758575',
-  '#b8a96577': '#b8a965',
+const READABLE_CODE: Record<string, Record<string, string>> = {
+  'vitesse-light': {
+    '#b56959': '#98584b',
+    '#999999': '#686868',
+    '#b5695977': '#98584b',
+    '#a65e2b': '#9c5828',
+    '#59873a': '#4c7331',
+    '#998418': '#796813',
+    '#b07d48': '#886037',
+    '#a0ada0': '#636b63',
+    '#ab5959': '#9f5353',
+    '#2f798a': '#2c7282',
+    '#99841877': '#796813',
+    '#393a3490': '#393a34',
+    '#2e8f82': '#26756b',
+  },
+  'vitesse-dark': {
+    '#666666': '#828282',
+    '#c98a7d77': '#c98a7d',
+    '#758575dd': '#758575',
+    '#b8a96577': '#b8a965',
+  },
 };
 
 // https://vitepress.dev/reference/site-config
@@ -202,7 +206,7 @@ export default withMermaid(
         {
           name: 'quellbot:readable-code',
           preprocess(_code, options) {
-            options.colorReplacements = READABLE_CODE;
+            options.colorReplacements = { ...options.colorReplacements, ...READABLE_CODE };
           },
         },
       ],

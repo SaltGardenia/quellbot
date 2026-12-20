@@ -168,7 +168,6 @@
 :focus-visible {
   outline: 2px solid var(--qb-accent);
   outline-offset: 3px;
-  border-radius: 6px;
 }
 
 /* ── Type ───────────────────────────────────────────────────────────────── */
@@ -672,8 +671,8 @@ body {
 .vp-doc .mermaid svg {
   display: block;
   width: 100%;
-  min-width: calc(var(--qb-natural) * 0.75);
-  max-width: var(--qb-natural) !important;
+  min-width: calc(var(--qb-natural, 100%) * 0.75);
+  max-width: var(--qb-natural, 100%) !important;
   height: auto;
   margin: 0 auto;
 }
@@ -719,7 +718,7 @@ body {
   overflow: auto;
 }
 .vp-doc .qb-diagram-dialog .mermaid svg {
-  width: calc(var(--qb-natural) * 1.35);
+  width: calc(var(--qb-natural, 100%) * 1.35);
   min-width: 0;
   max-width: none !important;
 }

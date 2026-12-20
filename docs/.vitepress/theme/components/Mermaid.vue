@@ -32,17 +32,20 @@ async function fontsReady(family: string): Promise<void> {
 
 async function draw(): Promise<void> {
   const mine = ++draws;
-  const [{ default: mermaid }, { default: config }] = await Promise.all([import('mermaid'), import('virtual:mermaid-config')]);
-  await fontsReady(String(config.fontFamily).split(',')[0]!);
-  if (gone || mine !== draws) return;
-  mermaid.initialize({ ...config, startOnLoad: false, theme: isDark.value ? 'dark' : config.theme });
+  // The scripts can fail to load too, for example on a page left open while the
+  // site was updated. The reader then gets the diagram's source.
   try {
+    const [{ default: mermaid }, { default: config }] = await Promise.all([import('mermaid'), import('virtual:mermaid-config')]);
+    await fontsReady(String(config.fontFamily).split(',')[0]!);
+    if (gone || mine !== draws) return;
+    mermaid.initialize({ ...config, startOnLoad: false, theme: isDark.value ? 'dark' : config.theme });
     const out = await mermaid.render(`${props.id}-${mine}`, decodeURIComponent(props.graph));
     if (gone || mine !== draws) return;
     width.value = Math.ceil(Number(/viewBox="[-\d.]+ [-\d.]+ ([\d.]+)/.exec(out.svg)?.[1] ?? 0));
     svg.value = out.svg;
+    failed.value = false;
   } catch {
-    failed.value = true;
+    if (!gone && mine === draws) failed.value = true;
   }
 }
 
@@ -60,7 +63,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <figure class="qb-diagram" :style="{ '--qb-natural': `${width}px` }">
+  <figure class="qb-diagram" :style="width ? { '--qb-natural': `${width}px` } : undefined">
     <pre v-if="failed"><code>{{ decodeURIComponent(graph) }}</code></pre>
     <template v-else>
       <div :class="props.class ?? 'mermaid'" tabindex="0" role="group" aria-label="Diagram" v-html="svg" />
