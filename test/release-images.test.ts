@@ -11,6 +11,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
 import { DEFAULT_DOCKER_SANDBOX_IMAGE } from '../src/config/server-env.ts';
@@ -123,4 +124,14 @@ test('compose: the server image is built with the version passed in, or dev', ()
     /^ARG APP_VERSION=dev$/m,
     'the Dockerfile takes that argument',
   );
+});
+
+test('compose: the command in its header reads the version from package.json', () => {
+  // It uses sed, so a machine with only Docker can run it. sed prints nothing
+  // when the line looks different, so hold the two together here.
+  const header = readFileSync(new URL('../docker-compose.yml', import.meta.url), 'utf8');
+  const command = /^# {3}VERSION="v\$\((sed .*package\.json)\)"$/m.exec(header)?.[1];
+  assert.ok(command, 'the header has the command');
+  const out = execFileSync('sh', ['-c', command], { cwd: new URL('..', import.meta.url), encoding: 'utf8' });
+  assert.equal(out.trim(), PACKAGE_VERSION);
 });
