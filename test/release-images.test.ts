@@ -26,6 +26,7 @@ interface Job {
   if?: string;
   uses?: string;
   with?: Record<string, unknown>;
+  strategy?: { matrix?: { include?: Record<string, string>[] } };
   steps?: Step[];
 }
 interface Workflow {
@@ -45,6 +46,11 @@ test('sandbox image: built for Intel and ARM machines, and started on both befor
 
   const build = jobs['build']!.steps!.find((s) => s.uses?.startsWith('docker/build-push-action@'));
   assert.equal(build?.with?.['platforms'], 'linux/amd64,linux/arm64', 'one tag works on an Apple Silicon Mac too');
+  // Each on its own kind of machine: an emulated build does not prove the tools start.
+  assert.deepEqual(jobs['smoke']!.strategy?.matrix?.include, [
+    { platform: 'linux/amd64', runner: 'ubuntu-latest' },
+    { platform: 'linux/arm64', runner: 'ubuntu-24.04-arm' },
+  ]);
   const smoke = (jobs['smoke']!.steps ?? []).map((s) => s.run ?? '').join('\n');
   assert.match(smoke, /claude --version/);
   assert.match(smoke, /codex --version/);
