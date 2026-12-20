@@ -15,6 +15,7 @@ const sidebar: DefaultTheme.SidebarItem[] = [
     items: [
       { text: 'What is quellbot?', link: '/start/' },
       { text: 'Quickstart in 15 minutes', link: '/start/quickstart' },
+      { text: 'How it compares', link: '/start/compare' },
     ],
   },
   {
@@ -157,7 +158,7 @@ export default withMermaid(
     title: 'quellbot',
     titleTemplate: ':title · quellbot docs',
     description:
-      'Documentation for quellbot, the open-source AI teammate for GitHub: it turns issues into pull requests, reviews PRs, and triages CI, on your own servers with your own model credential.',
+      'Documentation for quellbot, an open-source AI teammate for GitHub. It reviews every pull request, explains failed CI and turns issues into pull requests, and it never merges.',
     lang: 'en-US',
     lastUpdated: true,
     cleanUrls: true,

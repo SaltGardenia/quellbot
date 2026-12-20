@@ -1,8 +1,8 @@
 # What is quellbot?
 
-quellbot is an AI teammate that lives in your GitHub repositories as a GitHub App. Put a `quell:` slug on a new issue and it posts a plan, then opens a pull request that you review and merge. It also reviews pull requests, explains failing CI, answers when you mention it, and drafts release notes.
+quellbot is an open-source AI teammate for GitHub: it reviews every pull request, explains failed CI and turns issues into pull requests, and it never merges. It lives in your repositories as a GitHub App, answers when you mention it, and drafts release notes.
 
-You can [run it yourself](/start/quickstart), which is what these docs cover, or ask for access to the [hosted version](/help/faq#is-there-a-hosted-version). A small server receives GitHub's webhooks and keeps state in Postgres; the model work happens in a throwaway runner machine on Fly.io or Docker, using your own Claude or OpenAI credential. quellbot never merges, never pushes to your default branch, and never edits your CI workflows.
+You can [run it yourself](/start/quickstart), which is what these docs cover, or ask for access to the [hosted version](/help/faq#is-there-a-hosted-version). A small server receives GitHub's webhooks and keeps state in Postgres; the model work happens in a throwaway runner machine on Fly.io or Docker, using your own Claude or OpenAI credential. quellbot never pushes to your default branch and never edits your CI workflows. [How quellbot compares](/start/compare) sets it next to other tools.
 
 This page explains the moving parts and the words the rest of the docs use, so the [quickstart](/start/quickstart) and the [deploy guides](/deploy/fly) read easily.
 
