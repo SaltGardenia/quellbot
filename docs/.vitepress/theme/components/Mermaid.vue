@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// Draws a ```mermaid block. It replaces the plugin's own component (the theme
-// registers it under the same name, later) for three reasons:
+// Draws a ```mermaid block. It replaces the plugin's own component (see the
+// alias in ../../config.mts) for these reasons:
 //
 // - Mermaid sizes each box from its text, so it must measure with the real
 //   font. The plugin draws before the web font arrives, and labels are cut off
@@ -9,6 +9,7 @@
 //   opens. This draws again only when the theme changes.
 // - A wide diagram shrank until nobody could read it. Here it stops shrinking,
 //   scrolls sideways inside its frame, and opens larger on request.
+// - The plugin loads all of Mermaid on every page, with or without a diagram.
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useData } from 'vitepress';
 

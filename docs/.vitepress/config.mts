@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { defineConfig, type DefaultTheme } from 'vitepress';
 import { withMermaid } from 'vitepress-plugin-mermaid';
 import { calloutContainers } from './callouts.ts';
@@ -163,6 +164,13 @@ export default withMermaid(
     // Every internal link must resolve. A broken link fails the build, and CI
     // builds the site on every pull request.
     ignoreDeadLinks: false,
+    vite: {
+      resolve: {
+        // The plugin's own component loads all of Mermaid on every page. Ours
+        // loads it only where there is a diagram.
+        alias: { 'vitepress-plugin-mermaid/Mermaid.vue': fileURLToPath(new URL('./theme/components/Mermaid.vue', import.meta.url)) },
+      },
+    },
     // Follows the reader's system, like the home page.
     appearance: true,
 

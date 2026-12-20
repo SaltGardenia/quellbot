@@ -8,7 +8,6 @@ import HomeHeroVisual from './components/HomeHeroVisual.vue';
 import HomePaths from './components/HomePaths.vue';
 import DocShot from './components/DocShot.vue';
 import DocClip from './components/DocClip.vue';
-import Mermaid from './components/Mermaid.vue';
 import './style.css';
 
 export default {
@@ -21,7 +20,5 @@ export default {
   enhanceApp({ app }) {
     app.component('DocShot', DocShot);
     app.component('DocClip', DocClip);
-    // Takes the place of the one vitepress-plugin-mermaid registers.
-    app.component('Mermaid', Mermaid);
   },
 } satisfies Theme;
