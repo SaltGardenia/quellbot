@@ -1,6 +1,6 @@
-// The docs theme: VitePress's default theme, re-skinned with the quellbot
-// design tokens (see ./style.css) plus a few home-page pieces, and the two
-// components the pages use for screenshots and feature clips.
+// The docs theme: VitePress's default theme, dressed like the home
+// page at quellbot.dev (see ./style.css) plus a few home-page pieces, and the
+// components the pages use for screenshots, feature clips and diagrams.
 import { h } from 'vue';
 import type { Theme } from 'vitepress';
 import DefaultTheme from 'vitepress/theme';

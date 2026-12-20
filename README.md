@@ -38,6 +38,19 @@ throwaway sandbox on your own Fly.io account or Docker host, with your own
 Claude or ChatGPT subscription or API key. Everything it does arrives as a
 comment, a review or a pull request, and a person decides what to do with it.
 
+**Review benchmark** (AACR-Bench v1, every tool on the same model)
+
+| Tool | F1 | Precision | Recall | Pull requests tested |
+| --- | --- | --- | --- | --- |
+| quellbot | 27.1% | 44.2% | 19.5% | 20 |
+| Open Code Review 1.3.1 | 25.1% | 33.9% | 20.0% | 200 |
+| Claude Code 2.1.169 | 11.6% | 7.2% | 28.9% | 200 |
+
+quellbot ran on a sample of 20 pull requests with our own judge, and the other
+two are Alibaba's published results on all 200, so read this as a guide and not
+a ranking. AACR-Bench has since moved to v2.1.
+[The method and every run](docs/understand/benchmark.md).
+
 > [!NOTE]
 > quellbot is free and open source. There is no paid plan and no payment code:
 > you pay only your own model and cloud bills. It is young and not yet at version 1.0, so expect changes. Read [the known limitations](SECURITY.md#known-limitations)
@@ -79,13 +92,6 @@ mention) work from any comment by someone with write access.
   fence with a fresh random id, labelled as data. That raises the bar for
   prompt injection; it does not make it impossible.
   See [prompt design](docs/understand/prompts.md).
-- **A measured reviewer, with the caveats.** On 20 pull requests from
-  [AACR-Bench](https://github.com/alibaba/aacr-bench) v1, the reviewer scored
-  an F1 of 23.6% to 27.1% across three comparable runs (precision 39% to 44%,
-  recall 17% to 20%). The sample is small and the judge is our own choice of
-  model. AACR-Bench has since moved to v2.1, a different set of pull requests,
-  so these scores cannot be compared with its current results.
-  [The method, every run and how to reproduce them](docs/understand/benchmark.md).
 
 [How quellbot compares](docs/start/compare.md) sets it next to PR-Agent, Kodus,
 CodeRabbit and GitHub Copilot, and says when one of them is the better choice.

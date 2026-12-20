@@ -36,7 +36,7 @@ const plan = [
         <div class="qb-meta"><b>quellbot</b><span class="qb-tag">bot</span> posted a plan</div>
         <ol class="qb-plan">
           <li v-for="(step, i) in plan" :key="i">
-            <span>{{ String(i + 1).padStart(2, '0') }}</span>{{ step }}
+            <span>{{ i + 1 }}</span>{{ step }}
           </li>
         </ol>
       </div>
@@ -54,7 +54,7 @@ const plan = [
         <div class="qb-pr">
           <div class="qb-pr-title">fix: make the upload idempotent with a content-hash key</div>
           <div class="qb-pr-meta">
-            <span><em class="qb-add">+21</em> <em class="qb-del">−3</em></span>
+            <span><em class="qb-add">+21</em> <em class="qb-del">-3</em></span>
             <span>1 test added</span>
             <span>policy gate ✓</span>
           </div>
@@ -80,7 +80,7 @@ const plan = [
   border: 1px solid var(--vp-c-divider);
   border-radius: 16px;
   background: var(--vp-c-bg-elv);
-  box-shadow: var(--qb-shadow-hero), 0 40px 90px -55px var(--qb-accent-glow);
+  box-shadow: var(--qb-shadow-hero);
   overflow: hidden;
   text-align: left;
   font-size: 13px;

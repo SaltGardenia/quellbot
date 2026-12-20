@@ -1,8 +1,9 @@
 # quellbot design system
 
 This is the **source of truth for every frontend in this repo** (dashboard,
-sign-in, ops, docs, emails). When building or changing any UI, match this
-system exactly.
+sign-in, ops, emails). When building or changing any UI, match this
+system exactly. The docs site follows the home page instead, see
+`docs/.vitepress/theme/style.css`.
 
 - **Reference render:** the console screenshots in `docs/public/media/console/`
 

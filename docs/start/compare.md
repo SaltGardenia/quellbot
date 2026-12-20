@@ -31,7 +31,7 @@ Prices leave out what you pay a model provider when you bring your own account, 
 
 ## What we do not claim
 
-Other tools also write code from a request, and others also leave the merge to you. We have not tested these tools against each other. Our own [benchmark page](/understand/benchmark) covers quellbot only, on a small sample.
+Other tools also write code from a request, and others also leave the merge to you. We have not tested these tools against each other. Our [benchmark page](/understand/benchmark) has our own small run and older results Alibaba published for two other tools. The samples differ, so it is not a ranking.
 
 ## Sources
 

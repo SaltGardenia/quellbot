@@ -31,7 +31,7 @@ flowchart TB
 | You need | Notes |
 | --- | --- |
 | Docker with Compose 2.24 or newer | Docker Desktop on macOS or Windows, or Docker Engine on Linux. `docker compose version` prints the version. |
-| About 3 GB of disk | Most of it is the sandbox image, which carries Node, git and both agent CLIs. It is a 356 MB download (version 0.11.0). |
+| About 3 GB of disk | Most of it is the sandbox image, which carries Node, git and both agent CLIs. It is a 356 MB download (version 0.11.0) that takes more space once unpacked. |
 | Memory for one run | Each run may use up to 1 CPU and 1 GB of memory, on top of the server and Postgres. We have not measured a minimum for the whole machine yet. |
 | A GitHub account | The App is created on it, and installed on a test repository you own. |
 | A throwaway test repository | Public or private, under the **same account**. Anything small with a bug to fix works. |
@@ -285,7 +285,7 @@ While a run is in progress, `docker ps --filter label=dev.quellbot.runner` shows
 
 To bring in teammates, see [Manage your team](/deploy/team).
 
-From now on quellbot also reviews every pull request in the repository, triages failed CI and answers `@<your-app-slug>` mentions. See [Use it](/use/plan-and-build).
+quellbot keeps reviewing every pull request in the repository, triages failed CI and answers `@<your-app-slug>` mentions. See [Use it](/use/plan-and-build).
 
 ::: check
 1. `docker compose ps` shows `postgres` and `quellbot` as **healthy**.
