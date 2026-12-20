@@ -6,7 +6,7 @@ Short answers to the questions people ask most about quellbot, each with a link 
 
 ### What is quellbot?
 
-A GitHub App that works like a teammate. Put `fix:` at the start of a new issue and it posts a plan, then opens a pull request. It reviews pull requests, explains failing CI, answers when you mention it, labels new issues and drafts release notes. See [What is quellbot?](/start/).
+An open-source AI teammate for GitHub. It reviews every pull request, explains failed CI and turns issues into pull requests, and it never merges. It also answers when you mention it, labels new issues and drafts release notes. See [What is quellbot?](/start/).
 
 ### Is it free?
 
@@ -23,6 +23,10 @@ Yes, under the AGPL's terms. The one that usually matters: if you modify quellbo
 ### How do I add or remove a teammate?
 
 In your GitHub organisation. Its members can sign in to the console, and someone you remove loses access within about five minutes. See [Manage your team](/deploy/team).
+
+### How is it different from CodeRabbit, Kodus or Copilot?
+
+It is fully open source, you run it yourself, and it can use a Claude or ChatGPT subscription you already have. The others support more platforms or need less setup. [How quellbot compares](/start/compare) has the details and the sources.
 
 ### Does it work with GitLab or Bitbucket?
 
