@@ -171,6 +171,8 @@ export default withMermaid(
         alias: { 'vitepress-plugin-mermaid/Mermaid.vue': fileURLToPath(new URL('./theme/components/Mermaid.vue', import.meta.url)) },
       },
     },
+    // Without this, VitePress tells every page to fetch Mermaid ahead of time.
+    shouldPreload: (link) => !link.includes('mermaid'),
     // Follows the reader's system, like the home page.
     appearance: true,
 

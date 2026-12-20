@@ -29,7 +29,7 @@ features:
     details: 'Open an issue that starts with a <code>quell:</code> slug, or reply <code>/build</code>. quellbot posts a plan, then opens a pull request you can review.'
   - icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>'
     title: A policy gate before every push
-    details: 'Fixed rules check every change first. They refuse workflow edits, secrets and oversized diffs, and nothing is ever pushed to the default branch.'
+    details: 'Fixed rules check every change first. They refuse workflow edits, secrets and oversized diffs. quellbot never pushes to the default branch and never merges.'
   - icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 17 6-6-6-6"/><path d="M12 19h8"/></svg>'
     title: The agents you know
     details: 'It runs the Claude Code and Codex command-line tools themselves, with your own subscription or API key.'
