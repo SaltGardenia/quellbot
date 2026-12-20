@@ -62,7 +62,7 @@ const FAILED_REVIEW_HELP = 'https://quellbot.dev/docs/help/troubleshooting#a-rev
  */
 export function renderFailedReview(answered: boolean): string {
   const why = answered
-    ? 'The model answered twice, but not with a review I could read, so I posted no findings. This is usually a one-off.'
+    ? 'The model answered, but not with a review I could read, so I posted no findings. This is usually a one-off.'
     : 'The review run ended without an answer, so I posted no findings. Usually the sandbox did not start, or the model provider refused the credential. The server log says which.';
   return `${why}\n\n**To retry**, comment \`/review\` or push a commit. If it fails again, see [what to check](${FAILED_REVIEW_HELP}).`;
 }

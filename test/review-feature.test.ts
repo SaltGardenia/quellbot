@@ -90,7 +90,7 @@ test('review: a model that answers with something else is told apart from one th
   await createReviewFeature(w.deps).review(prPayload());
 
   const [comment] = github.commentsOn(3);
-  assert.match(comment!, /answered twice, but not with a review/);
+  assert.match(comment!, /answered, but not with a review/);
   assert.doesNotMatch(comment!, /credential/, 'it does not send people to check a credential that works');
   assert.match(comment!, /comment `\/review`/);
 });
