@@ -19,6 +19,9 @@ name: Deploy (Fly.io)
 #                           belongs to an organization, which cannot approve
 #   DEPLOY_SANDBOX_IMAGE    optional; the sandbox image repository, without a
 #                           tag. Defaults to ghcr.io/<owner>/quellbot-sandbox
+#   DEPLOY_MODEL_TIER       optional; 'opus' or 'sonnet'. Sets the app's
+#                           DEFAULT_MODEL_TIER, the Claude model for accounts
+#                           that have not picked one
 #
 # The sandbox image follows the release: before it deploys tag vX.Y.Z, the
 # job resolves the digest of <sandbox image>:vX.Y.Z (published by the Release
@@ -165,6 +168,19 @@ jobs:
           # --stage applies them with the deploy below, in one restart.
           flyctl secrets set --app "$FLY_APP" --stage "${staged[@]}" >/dev/null
           echo "runners will start from $image"
+      - name: Set the default Claude model
+        if: vars.DEPLOY_MODEL_TIER != ''
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          MODEL_TIER: ${{ vars.DEPLOY_MODEL_TIER }}
+        run: |
+          set -euo pipefail
+          case "$MODEL_TIER" in
+            opus | sonnet) ;;
+            *) echo "::error::DEPLOY_MODEL_TIER must be opus or sonnet"; exit 1 ;;
+          esac
+          flyctl secrets set --app "$FLY_APP" --stage "DEFAULT_MODEL_TIER=$MODEL_TIER" >/dev/null
+          echo "accounts without a model of their own will run the $MODEL_TIER tier"
       - name: Deploy to Fly.io
         run: |
           set -euo pipefail

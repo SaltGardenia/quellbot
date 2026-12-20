@@ -130,6 +130,15 @@ test('deploy: exactly one server machine, checked before anything changes', () =
   assert.match(deploy, /--ha=false/, 'a first deploy must not create a second machine');
 });
 
+test('deploy: the default model is optional, checked, and lands with the deploy', () => {
+  const steps = workflow('deploy').jobs['deploy']!.steps ?? [];
+  const tier = steps.findIndex((s) => s.run?.includes('DEFAULT_MODEL_TIER='));
+  assert.ok(tier >= 0 && tier < steps.findIndex((s) => s.run?.includes('flyctl deploy')));
+  assert.equal((steps[tier] as { if?: string }).if, "vars.DEPLOY_MODEL_TIER != ''", 'left alone when the variable is not set');
+  assert.match(steps[tier]!.run!, /opus \| sonnet\) ;;/);
+  assert.match(steps[tier]!.run!, /--stage/);
+});
+
 test('workflows: every third-party action is pinned to a commit', () => {
   for (const name of ['release', 'sandbox-image', 'deploy']) {
     const { jobs } = workflow(name);

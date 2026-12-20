@@ -124,6 +124,8 @@ Merging and releasing never deploy anything by themselves. The project's own ins
 
 Before it deploys, the workflow resolves the digest of `quellbot-sandbox:<tag>` (or of `DEPLOY_SANDBOX_IMAGE:<tag>`, a repository variable for a fork that publishes its own) and points the app's `SANDBOX_IMAGE_DIGEST`, and `DEFAULT_SANDBOX_IMAGE` when the app sets it, at that digest, so the runners start from the sandbox of the same release. It only updates the settings the app already has. A tag with no sandbox image fails the deploy: rebuild it with **Run workflow** on the Sandbox image workflow, then deploy again.
 
+To choose the Claude model for accounts that have not picked one, set the repository variable `DEPLOY_MODEL_TIER` to `opus` or `sonnet`. The next deploy sets the app's `DEFAULT_MODEL_TIER`.
+
 Self-hosters upgrade their own instances; see [Upgrading](/deploy/upgrading).
 
 ## Checklist
