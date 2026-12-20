@@ -4,8 +4,8 @@ title: quellbot docs
 
 hero:
   name: quellbot documentation
-  text: An AI teammate for your GitHub repos, on your own servers.
-  tagline: quellbot turns issues into pull requests, reviews every PR, and explains red CI. It runs on infrastructure you control, with your own model credential, and it never merges for you.
+  text: An open-source AI teammate for GitHub.
+  tagline: It reviews every pull request, explains failed CI and turns issues into pull requests, and it never merges. Run it on your own servers, with your own Claude or OpenAI account.
   actions:
     - theme: brand
       text: Try it in 15 minutes

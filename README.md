@@ -7,7 +7,7 @@
 
 # quellbot
 
-**An AI teammate for your GitHub repos, on your own servers.**
+**An open-source AI teammate for GitHub. It reviews every pull request,<br>explains failed CI and turns issues into pull requests. It never merges.**
 
 [![CI](https://github.com/abdulmunimjemal/quellbot/actions/workflows/ci.yml/badge.svg)](https://github.com/abdulmunimjemal/quellbot/actions/workflows/ci.yml)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
@@ -19,22 +19,24 @@
 [Manage your team](docs/deploy/team.md) ·
 [How it works](#how-it-works) ·
 [Security](SECURITY.md) ·
+[Roadmap](ROADMAP.md) ·
 [Contributing](CONTRIBUTING.md)
 
 </div>
 
-quellbot is a GitHub App that your team runs itself. Open an issue and it
-posts a plan, then a pull request. It reviews every pull request, explains
-failed CI, answers when you mention it, and drafts release notes. The work
-happens in a throwaway sandbox on your own Fly.io account or Docker host, with
-your own Claude or ChatGPT subscription or API key, and everything lands as a
-pull request or a comment that a person decides on. It never merges.
-
 <p align="center">
-  <img src="docs/public/screenshots/setup-github-app.png" alt="quellbot's first-boot setup page: it creates your GitHub App in one step and lists every permission the App asks for, and why" width="860">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/media/pr-review-dark.gif">
+    <img src=".github/media/pr-review-light.gif" alt="A pull request opens. quellbot comments that it is reading the diff, then marks line 18 as a blocker, because an empty file would crash the import, and suggests a fix that can be committed from the page." width="760">
+  </picture>
   <br>
-  <sub>First boot: your server creates its own GitHub App, with only the permissions quellbot uses.</sub>
+  <sub>An example of a review. The repository and the people in it are made up.</sub>
 </p>
+
+quellbot is a GitHub App that your team runs itself. The work happens in a
+throwaway sandbox on your own Fly.io account or Docker host, with your own
+Claude or ChatGPT subscription or API key. Everything it does arrives as a
+comment, a review or a pull request, and a person decides what to do with it.
 
 > [!NOTE]
 > quellbot is free and open source. There is no paid plan and no payment code:
@@ -45,10 +47,10 @@ pull request or a comment that a person decides on. It never merges.
 
 | | |
 | --- | --- |
-| **[Plan and build](docs/use/plan-and-build.md)** | A new issue titled `quell: ...` (or `/build` on any issue) gets a plan, then a pull request from a `quellbot/` branch. |
 | **[PR review](docs/use/pr-review.md)** | Every pull request gets inline findings with committable suggestions, one summary kept up to date, and by default an Approve or Request changes verdict. |
-| **[Replies](docs/use/replies.md)** | Mention your App on a pull request (for example `@acme-quellbot`) and it answers in the thread, grounded in the diff. |
 | **[CI triage](docs/use/ci-triage.md)** | A failed GitHub Actions run gets a comment with what failed, the likely cause and one concrete thing to try. |
+| **[Plan and build](docs/use/plan-and-build.md)** | A new issue titled `quell: ...` (or `/build` on any issue) gets a plan, then a pull request from a `quellbot/` branch. |
+| **[Replies](docs/use/replies.md)** | Mention your App on a pull request (for example `@acme-quellbot`) and it answers in the thread, grounded in the diff. |
 | **[Release notes](docs/use/release-notes.md)** | Publishing a release gets a drafted changelog, grouped and credited, as a comment you copy from. |
 | **[Issue labels](docs/use/issue-labels.md)** | New issues get up to three triage labels. It only ever adds labels. |
 
@@ -56,7 +58,7 @@ Each repository tunes this in [`.github/quellbot.yml`](docs/configure/quellbot-y
 and the [commands](docs/use/commands.md) (`/build`, `/review`, `/explain`, a
 mention) work from any comment by someone with write access.
 
-## Why it is different
+## How it is built
 
 - **Your servers, your model account.** The control plane (a small Node server
   and Postgres) runs where you put it, and every model run happens in a
@@ -85,13 +87,17 @@ mention) work from any comment by someone with write access.
   so these scores cannot be compared with its current results.
   [The method, every run and how to reproduce them](docs/understand/benchmark.md).
 
+[How quellbot compares](docs/start/compare.md) sets it next to PR-Agent, Kodus,
+CodeRabbit and GitHub Copilot, and says when one of them is the better choice.
+
 ## Two ways to use it
 
 | | Self-hosted | Hosted |
 | --- | --- | --- |
 | **Who runs the server** | You, on Fly.io or Docker | The maintainers, at [console.quellbot.dev](https://console.quellbot.dev) |
 | **Who can use it** | Anyone, today | Invited GitHub accounts only, for now |
-| **Price** | Free. You pay your own model and cloud bills | Free. You bring your own model account |
+| **You bring** | A server, a database, and a Claude or OpenAI account | A Claude or OpenAI account, and a Fly.io account where the runs happen |
+| **Price** | Free. You pay your own model and cloud bills | Free. You pay your own model and Fly.io bills |
 | **The code** | This repository | The same code |
 | **Best for** | Teams that want their data and keys on their own servers | Trying quellbot without running a server |
 
@@ -104,7 +110,7 @@ with the name of your GitHub account or organisation.
 ## Quickstart
 
 The shortest path is Docker Compose on one machine, about 15 minutes from
-clone to a first pull request on a test repository. You need Docker with
+clone to a first review on a test repository. You need Docker with
 Compose 2.24 or newer, a GitHub account and a model credential.
 
 ```sh
@@ -117,19 +123,28 @@ sed -i.bak "s/^POSTGRES_PASSWORD=$/POSTGRES_PASSWORD=$(openssl rand -hex 24)/" .
 # A public https address for GitHub to reach: a free Cloudflare quick tunnel.
 docker compose --profile tunnel up -d tunnel
 docker compose logs tunnel 2>&1 | grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' | head -1
-# Put that address in .env as PUBLIC_URL (on Linux, also set DOCKER_GID).
+# Nothing printed? Wait a few seconds and run the last line again.
+# In .env, replace the example PUBLIC_URL with that address (on Linux, also set DOCKER_GID).
 
 # The sandbox image of the release you checked out, which the server uses by default.
 VERSION="v$(sed -n 's/^  "version": "\(.*\)",$/\1/p' package.json)"
 docker pull "ghcr.io/abdulmunimjemal/quellbot-sandbox:$VERSION"
-docker compose up -d --build
+APP_VERSION="$VERSION" docker compose up -d --build
+```
+
+On an Apple Silicon Mac or an ARM server the pull fails up to v0.11.0, because
+the image is for Intel and AMD only. Build it instead, before the last line:
+
+```sh
+docker build -t quellbot-sandbox:local sandbox
+echo "SANDBOX_IMAGE=quellbot-sandbox:local" >> .env
 ```
 
 Then open your `PUBLIC_URL`: the setup page creates the GitHub App, you paste
 the values it shows into `.env` and run `docker compose up -d`, check
 everything with
 `docker compose exec quellbot node src/cli/quellbot.ts doctor`, sign in,
-connect a model, and open a `quell:` issue.
+connect a model, and open a pull request.
 **[The full quickstart](docs/start/quickstart.md)** walks through every step,
 with what you should see and how to fix what goes wrong.
 
@@ -200,7 +215,7 @@ Read them at [quellbot.dev/docs](https://quellbot.dev/docs), or here in
 
 | Section | Start here |
 | --- | --- |
-| Get started | [What is quellbot?](docs/start/index.md), [Quickstart in 15 minutes](docs/start/quickstart.md) |
+| Get started | [What is quellbot?](docs/start/index.md), [Quickstart in 15 minutes](docs/start/quickstart.md), [How it compares](docs/start/compare.md) |
 | Deploy | [GitHub App](docs/deploy/github-app.md), [Fly.io](docs/deploy/fly.md), [Docker](docs/deploy/docker.md), [Manage your team](docs/deploy/team.md), [Check a deployment](docs/deploy/doctor.md), [Upgrading](docs/deploy/upgrading.md), [Backups](docs/deploy/backups.md) |
 | Connect a model | [Claude subscription](docs/connect/claude-subscription.md), [ChatGPT subscription](docs/connect/chatgpt-subscription.md), [Anthropic API key](docs/connect/anthropic-api-key.md), [OpenAI API key](docs/connect/openai-api-key.md), [Models and effort](docs/connect/models.md) |
 | Use it | [Commands](docs/use/commands.md), [Budgets and alerts](docs/use/budgets.md), [The console](docs/use/console.md) |
