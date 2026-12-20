@@ -32,8 +32,8 @@
     "migrate": "node scripts/migrate.ts"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.5.15",
-    "@types/node": "^22.20.4",
+    "@biomejs/biome": "2.6.11",
+    "@types/node": "^22.20.8",
     "mermaid": "^11.17.2",
     "typescript": "^5.7.0",
     "vitepress": "^1.6.4",
