@@ -83,5 +83,5 @@ Before you rely on quellbot for a repository, confirm that:
 :::
 
 ::: trouble
-**Something here blocks you.** Search the [issues](https://github.com/abdulmunimjemal/quellbot/issues) first; most of these gaps already have one. If yours does not, open a feature request saying what you need and why. See [Support](/help/support).
+**Something here blocks you.** Search the [issues](https://github.com/abdulmunimjemal/quellbot/issues) first; many of these gaps already have one, and the [roadmap](https://github.com/abdulmunimjemal/quellbot/blob/main/ROADMAP.md) lists the ones we want to fix first. If yours does not, open a feature request saying what you need and why. See [Support](/help/support).
 :::
