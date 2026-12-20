@@ -1031,3 +1031,15 @@ html:not(.dark) .vp-doc .qb-only-dark {
 .vp-doc .qb-media + ol {
   margin-top: -6px;
 }
+
+/* Between a phone and a laptop the header has no room for every link. The docs
+   home is still one click away, in the sidebar and in the footer of each page. */
+@media (min-width: 768px) and (max-width: 959px) {
+  .VPNavBarMenu .VPNavBarMenuLink:first-of-type {
+    display: none;
+  }
+  .VPNavBarMenu .VPNavBarMenuLink,
+  .VPNavBarMenu .VPFlyout .button {
+    padding: 0 9px;
+  }
+}
