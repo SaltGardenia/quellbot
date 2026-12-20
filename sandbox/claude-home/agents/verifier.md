@@ -1,4 +1,5 @@
 ---
+
 name: verifier
 description: Adversarially reviews a proposed bug fix (the current git diff) before it is pushed. Invoke after implementing a fix and before finishing, to catch correctness, scope, security, and test-coverage problems.
 tools: Read, Grep, Bash

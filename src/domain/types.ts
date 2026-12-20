@@ -74,13 +74,7 @@ export type TriggerSource = 'label' | 'slug_pattern' | 'command';
 
 /** The recorded outcome of evaluating a trigger. */
 export type TriggerVerdict =
-  | 'accepted'
-  | 'refused_permission'
-  | 'refused_state'
-  | 'refused_config'
-  | 'refused_budget'
-  | 'refused_credential'
-  | 'coalesced';
+  'accepted' | 'refused_permission' | 'refused_state' | 'refused_config' | 'refused_budget' | 'refused_credential' | 'coalesced';
 
 /** Effective repository permission for an actor (GitHub's role names). */
 export type RepoPermission = 'admin' | 'maintain' | 'write' | 'triage' | 'read' | 'none';
@@ -97,12 +91,7 @@ export type CredentialKind = 'claude_oauth_token' | 'anthropic_api_key';
 
 /** Operator-facing counters. */
 export type CounterName =
-  | 'unauthorized_triggers'
-  | 'policy_blocks'
-  | 'budget_aborts'
-  | 'provider_errors'
-  | 'machine_leaks'
-  | 'webhook_bad_signature';
+  'unauthorized_triggers' | 'policy_blocks' | 'budget_aborts' | 'provider_errors' | 'machine_leaks' | 'webhook_bad_signature';
 
 /** Token usage as reported by the model API. */
 export interface TokenUsage {

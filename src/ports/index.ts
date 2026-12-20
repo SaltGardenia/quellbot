@@ -653,8 +653,7 @@ export interface RepoGitHub extends GitHubClient {
 
 /** A fix-run file the control plane writes into a staged commit: a regular file, or a deletion. */
 export type StagedFile =
-  | { path: string; deleted: true; mode: FixFileMode }
-  | { path: string; deleted: false; mode: '100644' | '100755'; content: Buffer };
+  { path: string; deleted: true; mode: FixFileMode } | { path: string; deleted: false; mode: '100644' | '100755'; content: Buffer };
 
 /**
  * A model credential: whether it is usable, what kind it is, and its value.
@@ -933,8 +932,7 @@ export interface FlyRunner {
 
 /** A runner that resolved: which backend, and its settings. */
 export type ResolvedRunner =
-  | { ok: true; backend: 'fly-machines'; fly: FlyRunner }
-  | { ok: true; backend: 'docker'; docker: DockerRunnerSettings };
+  { ok: true; backend: 'fly-machines'; fly: FlyRunner } | { ok: true; backend: 'docker'; docker: DockerRunnerSettings };
 
 /**
  * Where a repository's work runs, or why nowhere: the deployment names a
