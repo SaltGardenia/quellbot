@@ -1,0 +1,10 @@
+# quellbot sandbox app: hosts ephemeral per-run machines. No long-lived service;
+# machines are created on demand by the control plane via the Machines API.
+#
+# It names no app on purpose. Pass yours when you use it, for example
+#   fly deploy -a <your-sandbox-app> -c sandbox/fly.toml
+# or use scripts/fly-deploy.sh, which creates the app and pushes the image.
+primary_region = "ams"
+
+[build]
+  dockerfile = "Dockerfile"

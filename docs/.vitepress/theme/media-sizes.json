@@ -1,0 +1,14 @@
+{
+  "clips/ci-triage": [800, 600],
+  "clips/plan-and-build": [800, 600],
+  "clips/policy-gate": [800, 600],
+  "clips/pr-review": [800, 600],
+  "console/connections": [1440, 910],
+  "console/overview": [1440, 1166],
+  "console/repositories": [1440, 1000],
+  "console/repository-modal": [1440, 1000],
+  "console/run": [1440, 1278],
+  "console/runs": [1440, 1000],
+  "console/triggers": [1440, 900],
+  "console/usage": [1440, 850]
+}

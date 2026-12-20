@@ -1,0 +1,100 @@
+name: Bug report
+description: quellbot did something wrong on your self-hosted instance.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this. A bug we can reproduce is a bug we can fix.
+
+        **Found a security problem?** Do not file it here. Use [private vulnerability reporting](https://github.com/abdulmunimjemal/quellbot/security/advisories/new) instead (see SECURITY.md).
+        **Have a question rather than a bug?** Ask in [Discussions](https://github.com/abdulmunimjemal/quellbot/discussions).
+
+  - type: input
+    id: version
+    attributes:
+      label: quellbot version
+      description: The release tag or commit your instance runs.
+      placeholder: v0.9.0 or a commit SHA
+    validations:
+      required: true
+
+  - type: dropdown
+    id: runner
+    attributes:
+      label: Runner
+      description: Where the agent runs for your instance.
+      options:
+        - Fly
+        - Docker
+        - Not relevant (the problem is in the console or the server)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: lane
+    attributes:
+      label: Lane
+      description: Which model lane the affected run used.
+      options:
+        - Claude
+        - Codex
+        - Not relevant
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Issue to pull request (plan, build, fix)
+        - Pull request review
+        - CI triage
+        - Replies to @quellbot
+        - Console
+        - Setup or deployment
+        - quellbot-connect CLI
+        - Something else
+    validations:
+      required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, step by step, what you expected, and what happened instead. Links to the issue or pull request quellbot acted on help if the repository is public.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        Relevant lines from the control plane and, if the run got that far, the runner.
+        **Remove secrets before pasting:** API keys, GitHub tokens (`ghp_`, `ghs_`, `github_pat_`), subscription tokens, the webhook secret, `SECRET_KEY` and your database URL.
+      render: text
+
+  - type: textarea
+    id: config
+    attributes:
+      label: Repository configuration
+      description: Your `.github/quellbot.yml`, if the problem involves a repository.
+      render: yaml
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: Model, deployment details, or anything you already tried.
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I searched existing issues and Discussions for this problem.
+          required: true
+        - label: I removed every secret from what I pasted.
+          required: true

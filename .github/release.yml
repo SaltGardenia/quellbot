@@ -1,0 +1,9 @@
+# Release notes are written by the Release workflow into CHANGELOG.md and used as
+# the release body. This file only shapes notes for a release created by hand in
+# the GitHub UI.
+changelog:
+  exclude:
+    labels: [skip-changelog, release]
+  categories:
+    - title: Changes
+      labels: ["*"]

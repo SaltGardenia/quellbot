@@ -1,0 +1,6 @@
+{"type":"thread.started","thread_id":"01a1052c-341c-7e81-8990-320adda24b1f"}
+{"type":"item.completed","item":{"id":"item_0","type":"error","message":"Model metadata for `gpt-5` not found. Defaulting to fallback metadata; this can degrade performance and cause issues."}}
+{"type":"turn.started"}
+{"type":"error","message":"Reconnecting... 1/5 (unexpected status 401 Unauthorized: stand-in 401, url: http://host.docker.internal:18999/v1/responses)"}
+{"type":"error","message":"unexpected status 401 Unauthorized: stand-in 401, url: http://host.docker.internal:18999/v1/responses"}
+{"type":"turn.failed","error":{"message":"unexpected status 401 Unauthorized: stand-in 401, url: http://host.docker.internal:18999/v1/responses"}}

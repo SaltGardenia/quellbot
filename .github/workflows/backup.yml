@@ -1,0 +1,128 @@
+name: Database backup
+
+# A nightly logical backup of the control-plane database, encrypted, kept as a
+# workflow artifact, and RESTORED into a throwaway Postgres in the same run so
+# the artifact is known to be restorable rather than merely present.
+#
+# Optional: it runs only when the repository variable BACKUP_ENABLED is 'true',
+# so forks and installs that back up some other way are skipped silently.
+# See docs/deploy/backups.md.
+#
+# Secrets it needs:
+#   BACKUP_DATABASE_URL  a Postgres URL for the control-plane database
+#   BACKUP_PASSPHRASE    symmetric passphrase for the encrypted dump
+# Neither is ever printed; pg_dump reads the URL from the environment.
+on:
+  schedule:
+    - cron: '17 3 * * *'   # 03:17 UTC daily, off the hour to dodge the stampede
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: db-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    name: Dump, encrypt, verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    if: vars.BACKUP_ENABLED == 'true'
+    services:
+      verify:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: verify
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+        ports:
+          - 5433:5432
+    steps:
+      - name: Install the Postgres 17 client
+        # ubuntu-latest ships the 16 client, which refuses to dump a 17 server.
+        run: |
+          set -euo pipefail
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-17
+          # Debian's /usr/bin/pg_dump is a wrapper that can resolve to the
+          # preinstalled 16 client even once 17 is present, and a 16 client
+          # refuses to dump a 17 server. Pin the real binaries on PATH.
+          echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
+          v=$(/usr/lib/postgresql/17/bin/pg_dump --version)
+          echo "$v"
+          case "$v" in *"PostgreSQL) 17."*) ;; *) echo "::error::expected the 17 client, got $v"; exit 1 ;; esac
+
+      - name: Dump
+        env:
+          PGURL: ${{ secrets.BACKUP_DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          test -n "$PGURL" || { echo "::error::BACKUP_DATABASE_URL is not set"; exit 1; }
+          stamp=$(date -u +%Y%m%dT%H%M%SZ)
+          echo "STAMP=$stamp" >> "$GITHUB_ENV"
+          # Custom format: compressed, and pg_restore can pick objects out of it.
+          # Only the app's own schema; a managed provider's own schemas are
+          # theirs to restore. Hosted poolers occasionally time out a cold
+          # connection; an unattended nightly should ride that out rather than
+          # page someone.
+          for attempt in 1 2 3; do
+            if pg_dump "$PGURL" --format=custom --no-owner --no-privileges --schema=public \
+                 --file "quellbot-$stamp.dump"; then
+              break
+            fi
+            [ "$attempt" = 3 ] && { echo "::error::pg_dump failed three times"; exit 1; }
+            echo "dump attempt $attempt failed, retrying in $((attempt * 15))s"
+            sleep $((attempt * 15))
+          done
+          ls -l "quellbot-$stamp.dump"
+
+      - name: Restore into a throwaway Postgres and sanity-check
+        env:
+          PGPASSWORD: verify
+        run: |
+          set -euo pipefail
+          createdb -h 127.0.0.1 -p 5433 -U postgres verify_restore
+          # The dump carries its own CREATE SCHEMA public, so clear the one the
+          # fresh database ships with. The restore then rebuilds the schema
+          # exactly as dumped, which is the thing being verified, and any error
+          # at all fails the backup rather than being warned about and ignored.
+          psql -h 127.0.0.1 -p 5433 -U postgres -d verify_restore -v ON_ERROR_STOP=1 \
+            -c 'drop schema if exists public cascade'
+          pg_restore -h 127.0.0.1 -p 5433 -U postgres -d verify_restore --no-owner --no-privileges \
+            --exit-on-error "quellbot-$STAMP.dump"
+          # The restore must contain the tables the control plane cannot run without.
+          for t in accounts runs run_events activity repo_settings account_credentials; do
+            n=$(psql -h 127.0.0.1 -p 5433 -U postgres -d verify_restore -tAc "select to_regclass('public.$t') is not null")
+            [ "$n" = t ] || { echo "::error::restored dump is missing table $t"; exit 1; }
+          done
+          # Report the row count, do not gate on it: a freshly provisioned or
+          # deliberately emptied database is still a legitimate thing to back up.
+          # The table checks above are what prove the dump restored structurally.
+          rows=$(psql -h 127.0.0.1 -p 5433 -U postgres -d verify_restore -tAc "select count(*) from accounts")
+          echo "restored ok: $rows account row(s)"
+
+      - name: Encrypt
+        env:
+          PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          test -n "$PASSPHRASE" || { echo "::error::BACKUP_PASSPHRASE is not set"; exit 1; }
+          printf '%s' "$PASSPHRASE" | gpg --batch --yes --symmetric --cipher-algo AES256 \
+            --passphrase-fd 0 --output "quellbot-$STAMP.dump.gpg" "quellbot-$STAMP.dump"
+          rm -f "quellbot-$STAMP.dump"
+          ls -l "quellbot-$STAMP.dump.gpg"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: db-backup-${{ env.STAMP }}
+          path: quellbot-*.dump.gpg
+          retention-days: 90
+          if-no-files-found: error

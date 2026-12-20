@@ -1,0 +1,294 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://quellbot.dev/schemas/quellbot-config.v1.json",
+  "title": "quellbot repository configuration (.github/quellbot.yml)",
+  "description": "Read from the default branch when a build starts, and from the pull request's base branch for a review. A file that does not validate, or is not valid YAML, refuses the build with a comment on the issue that names the first problem, and is ignored by reviews, which then use the defaults. Values beyond the bounds are validation errors, never silently clamped.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "const": 1,
+      "description": "The file format version. It must be exactly 1."
+    },
+    "trigger": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Retired. What starts work on a new issue is set in the console: Triggers for the account, or Repositories, Configure for one repository. Every key here is ignored with a warning.",
+      "properties": {
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50,
+          "default": "fix-me",
+          "description": "Retired and ignored, with a warning: the fix-me label and the /fix command were replaced by the opening slugs set in the console and the /build command. This key will become an error in a future release.",
+          "deprecated": true
+        },
+        "command": {
+          "type": "string",
+          "pattern": "^/[a-z][a-z0-9-]{0,20}$",
+          "default": "/fix",
+          "description": "Retired and ignored, with a warning: the fix-me label and the /fix command were replaced by the opening slugs set in the console and the /build command. This key will become an error in a future release.",
+          "deprecated": true
+        },
+        "slugs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "deprecated": true,
+          "description": "Retired and ignored, with a warning: the opening slugs are set under Triggers in the console, or Repositories, Configure, Opening slugs for one repository. This key will become an error in a future release."
+        },
+        "allowAuthorTrigger": {
+          "type": "boolean",
+          "default": false,
+          "deprecated": true,
+          "description": "Retired and ignored, with a warning: only people with write access can start a run, and a maintainer can start one on any issue by replying /build. This key will become an error in a future release."
+        },
+        "removeLabelOnPr": {
+          "type": "boolean",
+          "default": true,
+          "deprecated": true,
+          "description": "Retired and ignored, with a warning: removing the trigger label went away with the label trigger itself. This key will become an error in a future release."
+        },
+        "strictLabelCheck": {
+          "type": "boolean",
+          "deprecated": true,
+          "description": "Retired and ignored, with a warning: labels no longer start work, so there is nothing to re-check. This key will become an error in a future release."
+        },
+        "slugTriggerEnabled": {
+          "type": "boolean",
+          "deprecated": true,
+          "description": "Retired and ignored, with a warning: slug triggers are switched on or off under Triggers in the console. This key will become an error in a future release."
+        }
+      }
+    },
+    "issues": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Triage labels on new issues.",
+      "properties": {
+        "autoBuild": {
+          "type": "boolean",
+          "deprecated": true,
+          "description": "Retired and ignored, with a warning: auto-build is set under Triggers in the console, or Repositories, Configure for one repository. This key will become an error in a future release."
+        },
+        "labeling": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Apply triage labels from a fixed taxonomy when an issue opens. Set, it wins over the console's Triage labels on new issues switch for this repository, in both directions; left out, the console decides. Read from the default branch."
+            },
+            "instructions": {
+              "type": "string",
+              "maxLength": 2000,
+              "default": "",
+              "description": "Extra guidance for the labeller, such as which label your team uses for what. Read from the default branch, and fenced like any other text from the repository: it can steer the choice, but never adds a label outside the fixed taxonomy."
+            }
+          }
+        }
+      }
+    },
+    "run": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Choices and limits for each plan-and-build run.",
+      "properties": {
+        "baseBranch": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Defaults to the repository default branch."
+        },
+        "modelTier": {
+          "enum": [
+            "sonnet",
+            "opus"
+          ],
+          "description": "The Claude model size for plans and builds: opus is larger, slower and more expensive. Set, it wins over the model chosen in the console for this repository; left out, the console's model applies. It names a Claude size, so the Codex lane ignores it. Reviews, replies, CI triage, labels and release notes keep the console's model."
+        },
+        "budgetCents": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 500,
+          "deprecated": true,
+          "description": "Legacy. The per-run bound is a deployment safety limit now, not a setting. Still accepted so existing files keep validating, and it can only lower the bound."
+        },
+        "timeoutMinutes": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 30,
+          "default": 15,
+          "description": "Wall-clock limit for one run, in minutes. The runner machine is stopped when it is reached."
+        },
+        "strictBranches": {
+          "type": "boolean",
+          "deprecated": true,
+          "description": "Retired and ignored, with a warning: a re-run always replaces the earlier attempt on its quellbot/issue-N branch. This key will become an error in a future release."
+        }
+      }
+    },
+    "verify": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The project's own commands for a build, run in the runner with bash from the repository root, as the unprivileged runner user. They are read from the default branch, so a change on a pull request's branch does not alter what a build runs until it is merged. Each one sees the repository's Extra run env from the console, CI=true and the egress proxy, and none of the run's credentials, tokens or callback URLs. Each may run for up to 5 minutes, within the run's own time limit, and only the last 8 KB of its output reaches the runner's log.",
+      "properties": {
+        "testCommands": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "maxItems": 5,
+          "description": "The commands that test a change. The build prompt tells the agent to run exactly these and make them pass, and after the agent finishes the runner runs them again on its change: the pull request says whether each one passed, failed or timed out. A failing command does not stop the pull request. The agent stops four minutes early to leave time for them. Left empty, the agent finds and runs the project's tests itself and the pull request reports no checks."
+        },
+        "setupCommands": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "maxItems": 5,
+          "description": "The commands that prepare the project, such as installing dependencies. They run after the clone and before the agent starts, in order, stopping at the first that fails. While they run, the runner reaches only the package registries in SANDBOX_EGRESS_REGISTRIES. Files they create or change are not part of the pull request unless the agent changes them too. The pull request lists how each one went."
+        }
+      }
+    },
+    "paths": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What a change may touch. The policy gate enforces these before anything is pushed.",
+      "properties": {
+        "allow": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "maxItems": 50,
+          "description": "Globs the diff may touch. Empty/absent = everything except denials."
+        },
+        "deny": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "maxItems": 50,
+          "description": "Additional denied globs. The built-in hard-deny list (.github/workflows/**, CODEOWNERS, etc.) always applies and cannot be overridden."
+        },
+        "maxChangedFiles": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 40,
+          "default": 40,
+          "description": "The policy gate refuses a change that touches more files than this. It can only be lowered: 40 is the ceiling."
+        },
+        "maxChangedLines": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 3000,
+          "default": 3000,
+          "description": "The policy gate refuses a change larger than this many added plus removed lines. It can only be lowered: 3000 is the ceiling."
+        }
+      }
+    },
+    "comments": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "How quellbot writes its comments: how much a review summary says, and the writing style of the text the model writes.",
+      "properties": {
+        "verbosity": {
+          "enum": [
+            "quiet",
+            "normal",
+            "detailed"
+          ],
+          "default": "normal",
+          "description": "How much the review summary says around its findings. 'quiet' leaves the walkthrough out, and a re-review updates the summary without posting a second comment. 'normal' folds the walkthrough and every finding section except the blockers. 'detailed' opens them all. No setting hides a finding. Read from the pull request's base branch."
+        },
+        "style": {
+          "enum": [
+            "plain",
+            "natural"
+          ],
+          "default": "plain",
+          "description": "The writing style of the text the model writes in quellbot's comments: reviews and their summaries, replies, CI triage and release notes drafts. 'plain' (the default) tells the model never to use em dashes and to use commas, periods, colons or plain hyphens instead. 'natural' sets no punctuation rule, so the model writes as it naturally would. quellbot's own fixed wording around the text is the same either way. A review reads it from the pull request's base branch; replies, CI triage and release notes read it from the default branch."
+        }
+      }
+    },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Pull-request reviews, and who may ask quellbot for an answer on a pull request.",
+      "properties": {
+        "instructions": {
+          "type": "string",
+          "maxLength": 2000,
+          "description": "Extra guidance for the reviewer, such as what to focus on. Treated as maintainer guidance, but fenced like any other text from the repository: anyone who can open a pull request can edit this file on their branch, so it can steer the review but never override quellbot's security rules or its output format."
+        },
+        "profile": {
+          "enum": [
+            "default",
+            "chill",
+            "assertive"
+          ],
+          "default": "default",
+          "description": "'default' leaves the reviewer's own judgement; 'chill' suppresses nits; 'assertive' also surfaces minor improvements."
+        },
+        "ignore": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "maxItems": 50,
+          "description": "Glob paths excluded from review (lockfiles, generated code, vendored trees)."
+        },
+        "verdicts": {
+          "type": "boolean",
+          "default": true,
+          "description": "When true, a blocker submits Request changes and a clean review submits Approve; false keeps every review a plain Comment."
+        },
+        "allowAnyCommenter": {
+          "type": "boolean",
+          "default": false,
+          "description": "Who may ask quellbot for an answer on a pull request: /review, /explain and @-mentions. Off by default: only people with write, maintain or admin access, because every answer spends the team's model budget. On: anyone who can comment, which on a public repository means anyone with a GitHub account. Read from the default branch only, so a pull request cannot turn it on for itself."
+        },
+        "rules": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["paths", "instructions"],
+            "properties": {
+              "paths": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 20,
+                "items": { "type": "string", "minLength": 1, "maxLength": 300 }
+              },
+              "instructions": { "type": "string", "minLength": 1, "maxLength": 1000 }
+            }
+          },
+          "description": "The repository's own review rules. Each rule has paths (1 to 20 globs, such as src/api/** or **/*.sql) and instructions (up to 1000 characters) saying what to check in those files. A review includes a rule only when one of the files it covers matches one of its globs, and on a large pull request reviewed in parts, only in the parts that hold such a file. They come on top of quellbot's own focused rules, which are chosen the same way. Treated as maintainer guidance and fenced like review.instructions, so they can steer the review but never override quellbot's security rules or its output format. Read from the default branch only."
+        }
+      }
+    },
+    "releaseNotes": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Release-notes drafts on published releases.",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Draft release notes as a comment on the tag when a release is published. Off: releases are left alone. Read from the default branch."
+        }
+      }
+    }
+  },
+  "required": [
+    "version"
+  ]
+}

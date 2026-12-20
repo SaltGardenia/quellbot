@@ -1,0 +1,75 @@
+name: Sandbox image
+
+# Builds the quellbot sandbox image and publishes it to GHCR so any user's
+# Fly account can pull it (public), so connecting Fly needs only a token.
+# Pull requests that touch the image build it without publishing, so a broken
+# pin or build step shows up before merge.
+#
+# Two kinds of tag:
+#   - A push to main publishes `:latest` and `:<commit sha>`: the newest image,
+#     ahead of any release.
+#   - A release publishes `:<release tag>` (for example `:v0.10.0`), built from
+#     the tagged commit. The Release workflow calls this one for that, and a
+#     server of the same release uses that image by default. "Run workflow"
+#     with a tag rebuilds the image for an existing release.
+on:
+  push:
+    branches: [main]
+    paths: ['sandbox/**', '.github/workflows/sandbox-image.yml']
+  pull_request:
+    paths: ['sandbox/**', '.github/workflows/sandbox-image.yml']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to build the image for (for example v0.10.0). Empty builds main as latest.
+        required: false
+        type: string
+  workflow_call:
+    inputs:
+      tag:
+        description: Release tag to build the image for.
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Choose the tags
+        id: tags
+        env:
+          TAG: ${{ inputs.tag }}
+          OWNER: ${{ github.repository_owner }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          # GHCR names are lower case; an owner login may not be.
+          image="ghcr.io/${OWNER,,}/quellbot-sandbox"
+          if [ -n "$TAG" ]; then
+            printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::$TAG is not a release tag (vX.Y.Z)"; exit 1; }
+            { echo "ref=refs/tags/$TAG"; echo "tags=$image:$TAG"; } >> "$GITHUB_OUTPUT"
+          else
+            # An empty ref checks out what triggered the run, as before.
+            { echo "ref="; echo "tags<<EOF"; echo "$image:latest"; echo "$image:$SHA"; echo "EOF"; } >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.tags.outputs.ref }}
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ./sandbox
+          file: ./sandbox/Dockerfile
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.tags.outputs.tags }}

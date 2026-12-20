@@ -1,0 +1,21 @@
+node_modules/
+# also the bare name, so a scratch-worktree symlink cannot be committed
+node_modules
+dist/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+coverage/
+api-samples/*.local.*
+
+# Never commit GitHub App private keys
+*.pem
+docs/.vitepress/dist/
+docs/.vitepress/cache/
+.vercel
+.shots/
+
+# Supabase CLI scratch state (local only)
+supabase/.temp/

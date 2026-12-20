@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Policy gate clip</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@300..800&family=Geist+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="../../../src/console/assets/tokens.css">
+<link rel="stylesheet" href="github.css">
+<style>
+  .titlerow h1 { font-size: 21px; }
+  .plan .md p { margin-bottom: 6px; }
+  /* quellbot's gate, floating over the thread while it decides. */
+  .gatewrap { position: absolute; right: 24px; bottom: 22px; width: 372px; z-index: 5; }
+</style>
+</head>
+<body data-duration="9.5">
+<div class="frame">
+  <div class="repobar">
+    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2.5A2.5 2.5 0 0 1 4.5 0h8.75a.75.75 0 0 1 .75.75v12.5a.75.75 0 0 1-.75.75h-2.5a.75.75 0 0 1 0-1.5h1.75v-2h-8a1 1 0 0 0-.71 1.71.75.75 0 0 1-1.06 1.06A2.49 2.49 0 0 1 2 11.5Zm10.5-1h-8a1 1 0 0 0-1 1v6.71A2.49 2.49 0 0 1 4.5 9h8Z"/></svg>
+    <span>northwind</span><span class="sep">/</span><b>infra</b>
+    <div class="tabs"><span>Code</span><span class="on">Issues</span><span>Pull requests</span><span>Actions</span></div>
+  </div>
+  <div class="viewport">
+    <div class="scroller">
+      <div class="titlerow"><h1>Run CI on node 24 <span class="num">#91</span></h1></div>
+      <div class="statusrow">
+        <span class="state"><svg aria-hidden="true" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="8" cy="8" r="1.5"/></svg>Open</span>
+        <span><b>maya-k</b> opened this issue</span>
+      </div>
+      <div class="rule"></div>
+
+      <div class="item">
+        <div class="cmt"><span class="ava u1">MK</span>
+          <div class="box"><div class="boxhead"><b>maya-k</b>commented<span class="r">3 minutes ago</span></div>
+            <div class="md"><p>build: CI still runs node 22. Move the test job and <code>.nvmrc</code> to node 24.</p></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="item plan">
+        <div class="cmt"><span class="ava bot"><svg aria-hidden="true" viewBox="0 0 64 64"><path d="M6 32H15L22 15 30 49 36 25 40 32H46"/><rect x="50" y="25.5" width="7.5" height="13" rx="1.5"/></svg></span>
+          <div class="box botbox"><div class="boxhead"><b>quellbot</b><span class="tag">bot</span>commented<span class="r">2 minutes ago</span></div>
+            <div class="md">
+              <h3>quellbot · plan</h3>
+              <p><strong>Changes</strong> - <code>.nvmrc</code>: 22 to 24.</p>
+              <p><strong>Risks</strong> - The test job pins node 22 in <code>.github/workflows/ci.yml</code>. Workflow files are off limits to me, so a maintainer has to change that line.</p>
+              <hr>
+              <p>Implementing this now. The pull request will appear on this issue when it is ready.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="item" data-at="0.7" data-grow>
+        <div class="cmt"><span class="ava bot"><svg aria-hidden="true" viewBox="0 0 64 64"><path d="M6 32H15L22 15 30 49 36 25 40 32H46"/><rect x="50" y="25.5" width="7.5" height="13" rx="1.5"/></svg></span>
+          <div class="box botbox"><div class="boxhead"><b>quellbot</b><span class="tag">bot</span>commented<span class="r">now</span></div>
+            <div class="md">
+              <div data-out="6.4" data-grow>
+                <h3>quellbot is working on this</h3>
+                <ul class="tasks">
+                  <li data-on="0.7-1.2:now 1.2:done"><span class="cb"></span>Queued</li>
+                  <li data-on="1.2-1.8:now 1.8:done"><span class="cb"></span>Preparing workspace</li>
+                  <li data-on="1.8-2.4:now 2.4:done"><span class="cb"></span>Analyzing the issue</li>
+                  <li data-on="2.4-3.1:now 3.1:done"><span class="cb"></span>Implementing the fix</li>
+                  <li data-on="3.1:now"><span class="cb"></span>Running checks</li>
+                  <li><span class="cb"></span>Opening pull request</li>
+                </ul>
+              </div>
+              <div data-at="6.4" data-grow>
+                <h3>quellbot: Blocked by policy</h3>
+                <p>The proposed change was blocked by 1 policy rule (for example: touching protected paths such as CI workflows, exceeding size limits, or containing secret-shaped strings). No pull request was opened.</p>
+                <p>Cost: $0.12</p>
+                <sub>quellbot · prompt <code>build@4</code></sub>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="gatewrap" data-at="3.6" data-out="6.1">
+      <div class="gate">
+        <div class="h"><span class="kick">quellbot</span>Policy gate<span class="pill swap" data-on="5.0:bad"><span data-out="5.0">Checking</span><span data-at="5.0">Blocked</span></span></div>
+        <p>Deterministic checks on the diff, before any branch moves. Code, not model judgement.</p>
+        <div class="row" data-at="4.0"><span class="g ok">✓</span><span><span class="p">.nvmrc</span></span></div>
+        <div class="row bad" data-at="4.6"><span class="g bad">✕</span><span>Protected path<br><span class="p">.github/workflows/ci.yml</span></span></div>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="clip.js"></script>
+</body>
+</html>

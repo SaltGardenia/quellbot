@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PR review clip</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@300..800&family=Geist+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="../../../src/console/assets/tokens.css">
+<link rel="stylesheet" href="github.css">
+<style>
+  .prhead { display: flex; align-items: baseline; gap: 10px; }
+  .prhead h1 { font-size: 21px; }
+  .prtabs { display: flex; gap: 4px; margin: 10px 0 14px; border-bottom: 1px solid var(--gh-border); font-size: 13.5px; color: var(--gh-muted); }
+  .prtabs span { padding: 8px 12px; }
+  .prtabs span.on { color: var(--gh-fg); font-weight: 600; box-shadow: inset 0 -2px 0 #fd8c73; }
+  .prtabs .n { margin-left: 5px; padding: 0 6px; border-radius: 99px; background: var(--gh-subtle); border: 1px solid var(--gh-muted-line); font-size: 11.5px; }
+  .progress .md { padding: 10px 16px 12px; }
+  .progress .md h3 { font-size: 15px; margin-bottom: 4px; }
+  .progress .md p { margin-bottom: 4px; }
+  .progress .md ul { margin-bottom: 6px; }
+</style>
+</head>
+<body data-duration="8">
+<div class="frame">
+  <div class="repobar">
+    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2.5A2.5 2.5 0 0 1 4.5 0h8.75a.75.75 0 0 1 .75.75v12.5a.75.75 0 0 1-.75.75h-2.5a.75.75 0 0 1 0-1.5h1.75v-2h-8a1 1 0 0 0-.71 1.71.75.75 0 0 1-1.06 1.06A2.49 2.49 0 0 1 2 11.5Zm10.5-1h-8a1 1 0 0 0-1 1v6.71A2.49 2.49 0 0 1 4.5 9h8Z"/></svg>
+    <span>northwind</span><span class="sep">/</span><b>importer</b>
+    <div class="tabs"><span>Code</span><span>Issues</span><span class="on">Pull requests</span><span>Actions</span></div>
+  </div>
+  <div class="viewport">
+    <div class="scroller">
+      <div class="prhead titlerow"><h1>fix: skip blank lines when importing a CSV <span class="num">#57</span></h1></div>
+      <div class="statusrow" style="margin:6px 0 0">
+        <span class="state"><svg aria-hidden="true" viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="4" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="12" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M4 5.3v5.4M12 10.7V6.5a2 2 0 0 0-2-2H7.5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>Open</span>
+        <span><b>dana-r</b> wants to merge 1 commit into <code>main</code> from <code>dana/blank-lines</code></span>
+      </div>
+      <div class="prtabs"><span>Conversation<span class="n">1</span></span><span>Commits<span class="n">1</span></span><span>Checks<span class="n">2</span></span><span class="on">Files changed<span class="n">2</span></span></div>
+
+      <div class="item progress" data-at="0.7" data-grow>
+        <div class="box botbox">
+          <div class="boxhead"><span class="ava sm bot"><svg aria-hidden="true" viewBox="0 0 64 64"><path d="M6 32H15L22 15 30 49 36 25 40 32H46"/><rect x="50" y="25.5" width="7.5" height="13" rx="1.5"/></svg></span><b>quellbot</b><span class="tag">bot</span>commented<span class="r">just now</span></div>
+          <div class="md">
+            <h3>quellbot review</h3>
+            <p>👀 Reviewing this pull request…</p>
+            <ul class="marks">
+              <li data-on="0.9-1.5:now 1.5:done"><span class="mk"></span>Reading the diff</li>
+              <li data-on="1.5-2.5:now 2.5:done"><span class="mk"></span>Checking it against your conventions</li>
+              <li data-on="2.5-3.6:now 3.6:done"><span class="mk"></span>Writing the review</li>
+            </ul>
+            <sub>quellbot is working. This comment updates in place with the summary.</sub>
+          </div>
+        </div>
+      </div>
+
+      <div class="item">
+        <div class="file">
+          <div class="filehead"><span>src/import/csv.ts</span><span class="stat"><span style="color:var(--gh-ok)">+3</span> <span style="color:var(--gh-bad)">-1</span></span><span class="r">Viewed</span></div>
+          <div class="diff">
+            <div class="ln hunk"><span class="a"></span><span class="b"></span><span class="c">@@ -11,8 +11,10 @@ export function importCsv(text: string): CsvResult {</span></div>
+            <div class="ln"><span class="a">12</span><span class="b">12</span><span class="c">  <span class="k">const</span> lines = text</span></div>
+            <div class="ln"><span class="a">13</span><span class="b">13</span><span class="c">    .<span class="f">split</span>(<span class="s">/\r?\n/</span>)</span></div>
+            <div class="ln del"><span class="a">14</span><span class="b"></span><span class="c">-   .<span class="f">map</span>((line) =&gt; line.<span class="f">trimEnd</span>());</span></div>
+            <div class="ln add"><span class="a"></span><span class="b">14</span><span class="c">+   .<span class="f">map</span>((line) =&gt; line.<span class="f">trimEnd</span>())</span></div>
+            <div class="ln add"><span class="a"></span><span class="b">15</span><span class="c">+   .<span class="f">filter</span>((line) =&gt; line !== <span class="s">''</span>);</span></div>
+            <div class="ln"><span class="a">15</span><span class="b">16</span><span class="c"></span></div>
+            <div class="ln add"><span class="a"></span><span class="b">17</span><span class="c">+  <span style="color:var(--gh-muted)">// The first non-blank line is the header.</span></span></div>
+            <div class="ln" data-on="3.7:hl"><span class="a">16</span><span class="b">18</span><span class="c">  <span class="k">const</span> header = <span class="f">parseHeader</span>(lines[0]);</span></div>
+            <div class="thread" data-at="3.9" data-grow>
+              <div class="cmt">
+                <span class="ava sm bot"><svg aria-hidden="true" viewBox="0 0 64 64"><path d="M6 32H15L22 15 30 49 36 25 40 32H46"/><rect x="50" y="25.5" width="7.5" height="13" rx="1.5"/></svg></span>
+                <div>
+                  <div class="who"><b>quellbot</b> <span class="boxhead" style="display:inline;padding:0;border:0;background:none"><span class="tag">bot</span></span> left a comment on line 18</div>
+                  <div class="md">
+                    <p>🔴 <strong>blocker</strong> If the file is empty, <code>lines[0]</code> is <code>undefined</code> and <code>parseHeader</code> throws on <code>.split</code>. Return early before reading the header.</p>
+                    <div class="suggest">
+                      <div class="h">Suggested change<span class="btn">Commit suggestion</span></div>
+                      <div class="diff">
+                        <div class="ln del"><span class="a">-</span><span class="c">  <span class="k">const</span> header = <span class="f">parseHeader</span>(lines[0]);</span></div>
+                        <div class="ln add"><span class="a">+</span><span class="c">  <span class="k">if</span> (lines.length === 0) <span class="k">return</span> { header: [], rows: [] };</span></div>
+                        <div class="ln add"><span class="a">+</span><span class="c">  <span class="k">const</span> header = <span class="f">parseHeader</span>(lines[0]);</span></div>
+                      </div>
+                    </div>
+                    <sub>quellbot · advisory · prompt <code>review@3</code>. Reply and mention @quellbot to discuss.</sub>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="ln"><span class="a">17</span><span class="b">19</span><span class="c">  <span class="k">const</span> rows = lines.<span class="f">slice</span>(1).<span class="f">map</span>(parseRow);</span></div>
+            <div class="ln"><span class="a">18</span><span class="b">20</span><span class="c">  <span class="k">return</span> { header, rows };</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="clip.js"></script>
+</body>
+</html>

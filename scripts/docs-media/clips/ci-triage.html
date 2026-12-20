@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CI triage clip</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@300..800&family=Geist+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="../../../src/console/assets/tokens.css">
+<link rel="stylesheet" href="github.css">
+<style>
+  .titlerow h1 { font-size: 21px; }
+  .checks .big .t.bad { color: var(--gh-fg); }
+  .commitrow { display: flex; align-items: center; gap: 8px; padding: 6px 0 0 52px; font: 400 12.5px/1.4 var(--font-mono); color: var(--gh-muted); }
+  .commitrow .msg { font-family: var(--font-sans); font-size: 13.5px; color: var(--gh-fg); }
+  .commitrow .sha { margin-left: auto; }
+  .commitrow .x { color: var(--gh-bad); font-family: var(--font-sans); font-weight: 700; }
+</style>
+</head>
+<body data-duration="9">
+<div class="frame">
+  <div class="repobar">
+    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2.5A2.5 2.5 0 0 1 4.5 0h8.75a.75.75 0 0 1 .75.75v12.5a.75.75 0 0 1-.75.75h-2.5a.75.75 0 0 1 0-1.5h1.75v-2h-8a1 1 0 0 0-.71 1.71.75.75 0 0 1-1.06 1.06A2.49 2.49 0 0 1 2 11.5Zm10.5-1h-8a1 1 0 0 0-1 1v6.71A2.49 2.49 0 0 1 4.5 9h8Z"/></svg>
+    <span>northwind</span><span class="sep">/</span><b>importer</b>
+    <div class="tabs"><span>Code</span><span>Issues</span><span class="on">Pull requests</span><span>Actions</span></div>
+  </div>
+  <div class="viewport">
+    <div class="scroller">
+      <div class="titlerow"><h1>fix: skip blank lines when importing a CSV <span class="num">#57</span></h1></div>
+      <div class="statusrow">
+        <span class="state"><svg aria-hidden="true" viewBox="0 0 16 16"><circle cx="4" cy="3.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="4" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="12" cy="12.5" r="1.8" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M4 5.3v5.4M12 10.7V6.5a2 2 0 0 0-2-2H7.5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>Open</span>
+        <span><b>dana-r</b> wants to merge 1 commit into <code>main</code> from <code>dana/blank-lines</code></span>
+      </div>
+      <div class="rule"></div>
+
+      <div class="item">
+        <div class="cmt"><span class="ava u2">DR</span>
+          <div class="box"><div class="boxhead"><b>dana-r</b>commented<span class="r">4 minutes ago</span></div>
+            <div class="md"><p>Blank lines in an import used to become rows with one empty cell. This drops them before parsing.</p></div>
+          </div>
+        </div>
+        <div class="commitrow"><span>●</span><span class="msg">Skip blank lines in importCsv</span><span class="swap"><span data-out="1.7">⋯</span><span class="x" data-at="1.7">✕</span></span><span class="sha">3f2c9e1</span></div>
+      </div>
+
+      <div class="item" data-at="2.7" data-grow>
+        <div class="cmt"><span class="ava bot"><svg aria-hidden="true" viewBox="0 0 64 64"><path d="M6 32H15L22 15 30 49 36 25 40 32H46"/><rect x="50" y="25.5" width="7.5" height="13" rx="1.5"/></svg></span>
+          <div class="box botbox"><div class="boxhead"><b>quellbot</b><span class="tag">bot</span>commented<span class="r">just now</span></div>
+            <div class="md">
+              <h3>quellbot · CI triage</h3>
+              <p><strong>What failed:</strong> the <code>test</code> job, step <code>pnpm test</code>: <code>csv.test.ts</code> "imports a file with only blank lines" fails with <code>AssertionError</code>.</p>
+              <p><strong>Likely cause:</strong> this pull request filters blank lines in <code>importCsv</code>, but the test still expects the old behaviour, where each blank line became a row with one empty cell:</p>
+<pre>  ✖ imports a file with only blank lines (2.1ms)
+    AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+    + []
+    - [ [ '' ] ]</pre>
+              <p><strong>Next step:</strong> update the expectation on line 44 of <code>test/import/csv.test.ts</code> to <code>[]</code>, since an empty import is now the intended result.</p>
+              <sub>Automated triage of a failed workflow · model <code>claude-sonnet-5</code> · prompt <code>ci-triage@3</code> · advisory only. <span class="link">View the run.</span></sub>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="item">
+        <div class="cmt"><span class="swap"><span class="dotico big run" data-spin data-out="1.7" style="width:40px;height:40px;margin:0"></span><span class="dotico big bad" data-at="1.7" style="width:40px;height:40px">✕</span></span>
+          <div class="box checks">
+            <div class="swap">
+              <div class="big" data-out="1.7"><div><div class="t">Some checks haven't completed yet</div><div class="s">1 in progress check</div></div></div>
+              <div class="big" data-at="1.7"><div><div class="t bad">Some checks were not successful</div><div class="s">1 failing check</div></div></div>
+            </div>
+            <div class="swap">
+              <div class="row" data-out="1.7"><span class="dotico run" data-spin></span><b>CI / test (pull_request)</b><span class="d">In progress</span><span class="r">Details</span></div>
+              <div class="row" data-at="1.7"><span class="dotico bad">✕</span><b>CI / test (pull_request)</b><span class="d">Failing after 41s</span><span class="r">Details</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="clip.js"></script>
+</body>
+</html>

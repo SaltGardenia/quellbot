@@ -1,0 +1,229 @@
+import { defineConfig, type DefaultTheme } from 'vitepress';
+import { withMermaid } from 'vitepress-plugin-mermaid';
+import { calloutContainers } from './callouts.ts';
+
+const SITE = 'https://quellbot.dev/docs';
+const REPO = 'https://github.com/abdulmunimjemal/quellbot';
+
+// One sidebar for the whole site, in the order a new reader needs it: try it,
+// deploy it, connect a model, use it, tune it, understand it, get help, and
+// finally work on it.
+const sidebar: DefaultTheme.SidebarItem[] = [
+  {
+    text: 'Get started',
+    items: [
+      { text: 'What is quellbot?', link: '/start/' },
+      { text: 'Quickstart in 15 minutes', link: '/start/quickstart' },
+    ],
+  },
+  {
+    text: 'Deploy',
+    collapsed: false,
+    items: [
+      { text: 'Create the GitHub App', link: '/deploy/github-app' },
+      { text: 'Fly.io (recommended)', link: '/deploy/fly' },
+      { text: 'Docker', link: '/deploy/docker' },
+      { text: 'Manage your team', link: '/deploy/team' },
+      { text: 'Check a deployment', link: '/deploy/doctor' },
+      { text: 'Database', link: '/deploy/database' },
+      { text: 'Domains and HTTPS', link: '/deploy/domains' },
+      { text: 'Upgrading', link: '/deploy/upgrading' },
+      { text: 'Backups', link: '/deploy/backups' },
+    ],
+  },
+  {
+    text: 'Connect a model',
+    collapsed: false,
+    items: [
+      { text: 'Claude subscription', link: '/connect/claude-subscription' },
+      { text: 'ChatGPT subscription', link: '/connect/chatgpt-subscription' },
+      { text: 'Anthropic API key', link: '/connect/anthropic-api-key' },
+      { text: 'OpenAI API key', link: '/connect/openai-api-key' },
+      { text: 'Models and effort', link: '/connect/models' },
+      { text: 'The connect CLI', link: '/connect/cli' },
+    ],
+  },
+  {
+    text: 'Use it',
+    collapsed: false,
+    items: [
+      { text: 'Plan and build', link: '/use/plan-and-build' },
+      { text: 'PR review', link: '/use/pr-review' },
+      { text: 'Replies', link: '/use/replies' },
+      { text: 'CI triage', link: '/use/ci-triage' },
+      { text: 'Release notes', link: '/use/release-notes' },
+      { text: 'Issue labels', link: '/use/issue-labels' },
+      { text: 'Commands', link: '/use/commands' },
+      { text: 'Budgets and alerts', link: '/use/budgets' },
+      { text: 'The console', link: '/use/console' },
+    ],
+  },
+  {
+    text: 'Configure',
+    collapsed: false,
+    items: [
+      { text: 'quellbot.yml reference', link: '/configure/quellbot-yml' },
+      { text: 'Environment reference', link: '/configure/environment' },
+      { text: 'Examples', link: '/configure/examples' },
+    ],
+  },
+  {
+    text: 'Understand it',
+    collapsed: false,
+    items: [
+      { text: 'Architecture', link: '/understand/architecture' },
+      { text: 'How a run works', link: '/understand/how-a-run-works' },
+      { text: 'Security model', link: '/understand/security' },
+      { text: 'Prompt design', link: '/understand/prompts' },
+      { text: 'Review benchmark', link: '/understand/benchmark' },
+      { text: 'Known limitations', link: '/understand/limitations' },
+    ],
+  },
+  {
+    text: 'Help',
+    collapsed: false,
+    items: [
+      { text: 'Troubleshooting', link: '/help/troubleshooting' },
+      { text: 'FAQ', link: '/help/faq' },
+      { text: 'Support', link: '/help/support' },
+    ],
+  },
+  {
+    text: 'Contribute',
+    collapsed: false,
+    items: [
+      { text: 'Development setup', link: '/contribute/' },
+      { text: 'Code tour', link: '/contribute/code-tour' },
+      { text: 'Testing', link: '/contribute/testing' },
+      { text: 'Writing prompts', link: '/contribute/prompts' },
+      { text: 'Releasing', link: '/contribute/releasing' },
+      {
+        text: 'Design decisions',
+        link: '/contribute/decisions/',
+        collapsed: true,
+        items: [
+          { text: '0001. node:http, no framework', link: '/contribute/decisions/0001-node-http' },
+          { text: '0002. Two runtime dependencies', link: '/contribute/decisions/0002-near-zero-dependencies' },
+          { text: '0003. CLI lanes, not an SDK', link: '/contribute/decisions/0003-cli-lanes' },
+          { text: '0004. Compute only in runners', link: '/contribute/decisions/0004-compute-only-in-runners' },
+          { text: '0005. One machine per run', link: '/contribute/decisions/0005-one-machine-per-run' },
+          { text: '0006. Fly.io and Docker runners', link: '/contribute/decisions/0006-fly-and-docker-runners' },
+          { text: '0007. Runners hand back files', link: '/contribute/decisions/0007-runners-hand-back-files' },
+          { text: '0008. The policy gate', link: '/contribute/decisions/0008-policy-gate' },
+          { text: '0009. Fenced prompts', link: '/contribute/decisions/0009-fenced-prompts' },
+          { text: '0010. Prompts as files', link: '/contribute/decisions/0010-prompts-as-files' },
+          { text: '0011. Write access starts work', link: '/contribute/decisions/0011-write-access-starts-work' },
+          { text: '0012. Budget by accounting', link: '/contribute/decisions/0012-budget-by-accounting' },
+          { text: '0013. Numbered migrations', link: '/contribute/decisions/0013-numbered-migrations' },
+          { text: '0014. Self-hosted, one team', link: '/contribute/decisions/0014-self-hosted-single-team' },
+          { text: '0015. AGPL-3.0', link: '/contribute/decisions/0015-agpl' },
+        ],
+      },
+    ],
+  },
+];
+
+// https://vitepress.dev/reference/site-config
+export default withMermaid(
+  defineConfig({
+    title: 'quellbot',
+    titleTemplate: ':title · quellbot docs',
+    description:
+      'Documentation for quellbot, the open-source AI teammate for GitHub: it turns issues into pull requests, reviews PRs, and triages CI, on your own servers with your own model credential.',
+    lang: 'en-US',
+    lastUpdated: true,
+    cleanUrls: true,
+    // Every internal link must resolve. A broken link fails the build, and CI
+    // builds the site on every pull request.
+    ignoreDeadLinks: false,
+    appearance: 'dark',
+
+    // The trailing slash keeps /docs in each address.
+    sitemap: { hostname: `${SITE}/` },
+
+    head: [
+      ['link', { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' }],
+      ['link', { rel: 'preconnect', href: 'https://fonts.googleapis.com' }],
+      ['link', { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' }],
+      [
+        'link',
+        {
+          rel: 'stylesheet',
+          href: 'https://fonts.googleapis.com/css2?family=Geist:wght@300..800&family=Geist+Mono:wght@400;500;600&display=swap',
+        },
+      ],
+      ['meta', { name: 'theme-color', content: '#060607' }],
+      ['meta', { property: 'og:site_name', content: 'quellbot docs' }],
+      ['meta', { property: 'og:image', content: 'https://quellbot.dev/og.png' }],
+      ['meta', { property: 'og:image:alt', content: 'quellbot: open-source code review for GitHub, hosted or on your own servers.' }],
+      ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
+      // X reads its own tags and ignores og:image, so the docs need both or a
+      // shared docs link keeps whatever preview X cached first.
+      ['meta', { name: 'twitter:image', content: 'https://quellbot.dev/og.png' }],
+      ['meta', { name: 'twitter:image:alt', content: 'quellbot: open-source code review for GitHub, hosted or on your own servers.' }],
+    ],
+
+    // Each page gets a canonical URL on the docs host, so a copy served from a
+    // preview deploy never competes with the real page in search.
+    transformPageData(pageData) {
+      const path = pageData.relativePath.replace(/(^|\/)index\.md$/, '$1').replace(/\.md$/, '');
+      pageData.frontmatter.head ??= [];
+      pageData.frontmatter.head.push(['link', { rel: 'canonical', href: `${SITE}/${path}` }]);
+    },
+
+    markdown: {
+      theme: { light: 'vitesse-light', dark: 'vitesse-dark' },
+      config: (md) => {
+        md.use(calloutContainers);
+      },
+    },
+
+    mermaid: {
+      theme: 'base',
+      fontFamily: 'Geist, ui-sans-serif, system-ui, sans-serif',
+      // Sequence diagrams read top to bottom; repeating the participants at
+      // the foot only makes them taller. Narrower boxes and margins keep a
+      // five-participant flow close to the content width, so the text is not
+      // scaled down to fit.
+      sequence: { mirrorActors: false, width: 118, actorMargin: 26, diagramMarginX: 12, messageMargin: 32 },
+    },
+
+    themeConfig: {
+      logo: { light: '/logo-light.svg', dark: '/logo.svg', alt: 'quellbot' },
+      siteTitle: 'quellbot',
+
+      nav: [
+        { text: 'Get started', link: '/start/quickstart', activeMatch: '^/start/' },
+        { text: 'Deploy', link: '/deploy/fly', activeMatch: '^/deploy/' },
+        {
+          text: 'Reference',
+          activeMatch: '^/configure/',
+          items: [
+            { text: 'quellbot.yml', link: '/configure/quellbot-yml' },
+            { text: 'Environment', link: '/configure/environment' },
+            { text: 'Examples', link: '/configure/examples' },
+          ],
+        },
+        { text: 'Contribute', link: '/contribute/', activeMatch: '^/contribute/' },
+      ],
+
+      sidebar,
+
+      socialLinks: [{ icon: 'github', link: REPO }],
+
+      editLink: {
+        pattern: `${REPO}/edit/main/docs/:path`,
+        text: 'Suggest a change to this page',
+      },
+
+      outline: { level: [2, 3], label: 'On this page' },
+
+      search: { provider: 'local' },
+
+      footer: {
+        message: 'Released under the AGPL-3.0. Your keys, your repos, your servers.',
+        copyright: 'quellbot',
+      },
+    },
+  }),
+);

@@ -1,0 +1,48 @@
+# Weekly dependency updates. quellbot has only two runtime dependencies, so
+# npm updates are grouped into one pull request (major versions come on their
+# own, since they can need code changes). Actions stay pinned to commit SHAs;
+# Dependabot bumps the SHA and the version comment together.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      npm:
+        update-types: [minor, patch]
+    ignore:
+      # @types/node follows the oldest Node the code supports, not the newest.
+      - dependency-name: '@types/node'
+        update-types: [version-update:semver-major]
+    commit-message:
+      prefix: chore
+      include: scope
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ['*']
+    commit-message:
+      prefix: chore
+      include: scope
+
+  # The control-plane image (Dockerfile) and the runner image (sandbox/Dockerfile).
+  # The Node major version is a deliberate LTS choice, so only minor and patch
+  # updates of the base image are proposed. The sandbox base is pinned by digest,
+  # and Dependabot also bumps that digest when node:22-slim is rebuilt. The agent
+  # CLI versions are build args in sandbox/Dockerfile, which Dependabot cannot
+  # see; that file says how to bump them.
+  - package-ecosystem: docker
+    directories: [/, /sandbox]
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: node
+        update-types: [version-update:semver-major]
+    commit-message:
+      prefix: chore
+      include: scope

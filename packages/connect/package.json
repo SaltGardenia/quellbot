@@ -1,0 +1,33 @@
+{
+  "name": "quellbot-connect",
+  "version": "0.6.1",
+  "description": "Connect your Claude, Codex, or Fly.io credentials to quellbot with one command. No secrets to copy.",
+  "bin": {
+    "quellbot-connect": "index.js"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "files": [
+    "index.js",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "quellbot",
+    "codex",
+    "claude",
+    "code-review",
+    "github-app",
+    "ai-code-review",
+    "openai",
+    "anthropic"
+  ],
+  "license": "AGPL-3.0-only",
+  "bugs": {
+    "url": "https://quellbot.dev",
+    "email": "support@quellbot.dev"
+  },
+  "homepage": "https://quellbot.dev"
+}

@@ -1,0 +1,43 @@
+name: Feature request
+description: Suggest something quellbot should do, or do differently.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea. Rough ideas are welcome in [Discussions](https://github.com/abdulmunimjemal/quellbot/discussions) too; an issue works best once the problem is clear.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to do, and what gets in the way today? Describe the situation, not only the solution.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like
+      description: How quellbot could help. A `quellbot.yml` snippet, a mock comment or a console sketch is welcome.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered
+      description: Workarounds you use now, or other ways this could work.
+
+  - type: textarea
+    id: safety
+    attributes:
+      label: Safety
+      description: quellbot never merges, never pushes to a default branch, never edits workflows, and treats model output as untrusted. Does this idea touch any of that? If so, how would it stay safe?
+
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contributing
+      options:
+        - label: I would like to work on this myself.
