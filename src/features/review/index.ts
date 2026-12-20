@@ -238,13 +238,13 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
       }
       // A whole-PR re-review is not incremental: the model sees the full diff.
       const extras = { ...(await buildReviewExtras(github, prData, reviewFiles, reviewCfg, reReview && !fullReason)), style };
-      // Whether any call came back at all tells a run that never worked (a
+      // Whether any call came back with words in it tells a run that never worked (a
       // sandbox that did not start, a refused credential) from a model that
       // answered with something that is not a review.
       let answered = false;
       const run: EngineRun = async (...call) => {
         const answer = await ctx.run(...call);
-        if (answer) answered = true;
+        if (answer?.text.trim()) answered = true;
         return answer;
       };
       const result = await reviewDiff(
