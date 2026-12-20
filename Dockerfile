@@ -36,7 +36,8 @@ COPY scripts/migrate.ts ./scripts/migrate.ts
 # Every model prompt, read at boot by src/prompts (a missing file fails the boot).
 COPY prompts ./prompts
 
-# Stamped by the deploy workflow with the release tag; 'dev' for local builds.
+# The release tag: passed by the deploy workflow, by `fly deploy --build-arg` and
+# by docker-compose.yml. 'dev' when nobody passes one.
 ARG APP_VERSION=dev
 ENV APP_VERSION=$APP_VERSION
 ENV NODE_ENV=production

@@ -1,7 +1,8 @@
 # quellbot on one machine: Postgres, the quellbot server, and the Docker runner.
 #
 #   cp deploy/compose.env.example .env    # then fill it in (see the comments there)
-#   docker compose up -d --build
+#   VERSION="v$(sed -n 's/^  "version": "\(.*\)",$/\1/p' package.json)"
+#   APP_VERSION="$VERSION" docker compose up -d --build
 #   open "$PUBLIC_URL"                    # first boot: create the GitHub App
 #
 # The Docker runner is not a service of its own. The server starts one
@@ -49,7 +50,13 @@ services:
       retries: 20
 
   quellbot:
-    build: .
+    build:
+      context: .
+      args:
+        # The version /healthz, the doctor and the log report. Pass it when you
+        # build: APP_VERSION=v1.2.3 docker compose up -d --build. Without it
+        # the server calls itself "dev".
+        APP_VERSION: ${APP_VERSION:-dev}
     image: quellbot:local
     restart: unless-stopped
     depends_on:
