@@ -57,14 +57,15 @@ fi
 
 # 3. Write .env: private from the first byte, and complete before it has its name.
 umask 077
-TMP="$(mktemp .env.setup.XXXXXX)"
+TMP="$(mktemp .env.setup.XXXXXX)" || fail "could not create a file in $(pwd). Check that you may write there."
 trap 'rm -f "$TMP"' EXIT
 SECRET_KEY="$(openssl rand -hex 32)"
 POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+FILLED=" "
 while IFS= read -r line || [ -n "$line" ]; do
   case "$line" in
-    SECRET_KEY=) line="SECRET_KEY=$SECRET_KEY" ;;
-    POSTGRES_PASSWORD=) line="POSTGRES_PASSWORD=$POSTGRES_PASSWORD" ;;
+    SECRET_KEY=) line="SECRET_KEY=$SECRET_KEY" FILLED="${FILLED}SECRET_KEY " ;;
+    POSTGRES_PASSWORD=) line="POSTGRES_PASSWORD=$POSTGRES_PASSWORD" FILLED="${FILLED}POSTGRES_PASSWORD " ;;
     PUBLIC_URL=*) [ -z "$PUBLIC_URL" ] || line="PUBLIC_URL=$PUBLIC_URL" ;;
   esac
   printf '%s\n' "$line"
@@ -75,8 +76,13 @@ fi
 if [ -n "$BUILD_IMAGE" ]; then
   printf '\n# Added by scripts/setup.sh: the published image does not support this processor.\nSANDBOX_IMAGE=quellbot-sandbox:local\n' >>"$TMP"
 fi
+# Noted above and not searched for with grep, which would show the secrets in the
+# process list.
 for key in SECRET_KEY POSTGRES_PASSWORD; do
-  grep -q "^$key=." "$TMP" || fail "$TEMPLATE has no empty $key line, so nothing was written."
+  case "$FILLED" in
+    *" $key "*) ;;
+    *) fail "$TEMPLATE has no empty $key line, so nothing was written." ;;
+  esac
 done
 # A link, unlike a move, fails if .env appeared in the meantime.
 ln "$TMP" .env 2>/dev/null || fail ".env could not be created, or it appeared while this ran. Nothing was changed."

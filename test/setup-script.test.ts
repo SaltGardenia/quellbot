@@ -45,7 +45,7 @@ esac
     { mode: 0o755 },
   );
   const run = (...args: string[]) => {
-    const r = spawnSync('bash', [join(dir, 'scripts/setup.sh'), ...args], {
+    const r = spawnSync(join(dir, 'scripts/setup.sh'), args, {
       encoding: 'utf8',
       env: { PATH: `${bin}:${process.env['PATH'] ?? ''}` },
     });
@@ -126,4 +126,25 @@ test('setup: without an address it says how to get one', (t) => {
   const c = checkout(t);
   assert.match(c.run().out, /Give this machine a public https address/);
   assert.equal(value(c.env(), 'PUBLIC_URL'), 'https://quellbot.example.com', 'the example stays, for you to replace');
+});
+
+test('setup: writes nothing when the template has no empty line for a secret', (t) => {
+  for (const change of [
+    (text: string) => text.replace(/^SECRET_KEY=$/m, 'SECRET_KEY=replace-me'),
+    (text: string) => text.replace(/^POSTGRES_PASSWORD=$/m, ''),
+    (text: string) => text.replace(/\n/g, '\r\n'),
+  ]) {
+    const c = checkout(t);
+    const template = join(c.dir, 'deploy/compose.env.example');
+    const before = readFileSync(template, 'utf8');
+    writeFileSync(template, change(before));
+    assert.notEqual(readFileSync(template, 'utf8'), before, 'the template was changed');
+    const r = c.run();
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /has no empty (SECRET_KEY|POSTGRES_PASSWORD) line, so nothing was written/);
+    assert.deepEqual(
+      readdirSync(c.dir).filter((f) => f.startsWith('.env')),
+      [],
+    );
+  }
 });
