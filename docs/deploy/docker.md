@@ -50,6 +50,8 @@ cp deploy/compose.env.example .env
 chmod 600 .env
 ```
 
+Or run `./scripts/setup.sh https://quellbot.example.com` instead of the `cp` and step 2: it checks Docker, writes `.env` with fresh secrets and your domain, and prints the next commands. It never changes a `.env` you already have.
+
 **2. Fill in the first block of `.env`.**
 
 ```ini [.env]
@@ -81,7 +83,7 @@ echo "SANDBOX_IMAGE=quellbot-sandbox:local" >> .env
 
 :::
 
-**4. Start it.** `APP_VERSION` is the version the server reports about itself.
+**4. Start it.** `APP_VERSION` is the version the server reports about itself. It is built into the image, so a later `docker compose up -d` keeps it: pass it only with `--build`, and leave it out of `.env`, where it would go stale at the next upgrade.
 
 ::: code-group
 
