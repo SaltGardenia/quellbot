@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { ANTHROPIC_KEY, OPENAI_KEY, redactString, redactDeep } from '../src/shared/redact.ts';
 import { fakeOpenAiKeys } from './helpers.ts';
 import { computeCostCents, priceFor, isPriced, resolveModel, flyRunCostUsd, overCap } from '../src/shared/cost.ts';
+import { knownModels } from '../src/lanes/model-catalog.ts';
 
 test('crypto: sha256Hex is stable and 64 chars', () => {
   assert.equal(sha256Hex('abc'), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
@@ -81,16 +82,39 @@ test('ordinary text that mentions Anthropic keys is left alone', () => {
 });
 
 test('cost: tiers resolve and price table is present', () => {
-  assert.equal(resolveModel('sonnet'), 'claude-sonnet-5');
-  assert.equal(resolveModel('opus'), 'claude-opus-5');
+  assert.equal(resolveModel('sonnet'), 'claude-sonnet-5-5');
+  assert.equal(resolveModel('opus'), 'claude-opus-5-5');
   assert.ok(isPriced('sonnet'));
   assert.ok(!isPriced('gpt-4'));
-  assert.ok(priceFor('claude-sonnet-5').outputPerMTokCents > 0);
+  for (const m of knownModels('claude')) assert.ok(isPriced(m.id), `${m.id} is offered, so it has a price`);
+});
+
+test('cost: list prices, in cents per million tokens', () => {
+  const rates = (id: string): number[] => {
+    const p = priceFor(id);
+    return [p.inputPerMTokCents, p.outputPerMTokCents, p.cacheReadPerMTokCents, p.cacheWritePerMTokCents];
+  };
+  assert.deepEqual(rates('claude-opus-5-5'), [400, 2000, 20, 500]);
+  assert.deepEqual(rates('claude-sonnet-5-5'), [200, 1000, 10, 250]);
+  assert.deepEqual(rates('claude-haiku-5-5'), [10, 50, 1, 12.5]);
+  assert.deepEqual(rates('claude-fable-5-2'), [800, 4000, 20, 1000]);
+  // Saved before this release, still running, still priced.
+  assert.deepEqual(rates('claude-opus-5'), [500, 2500, 50, 625]);
+  assert.deepEqual(rates('claude-sonnet-5'), [200, 1000, 20, 250]);
+  assert.deepEqual(rates('claude-opus-4-6'), [500, 2500, 50, 625]);
+  assert.deepEqual(rates('claude-haiku-4-5-20251001'), rates('claude-haiku-4-5'), 'a dated id is priced as its model');
+});
+
+test('cost: Haiku 5.5 is priced higher once the prompt, cache included, passes 100K tokens', () => {
+  const cents = (u: Parameters<typeof computeCostCents>[0]): number => computeCostCents(u, 'claude-haiku-5-5');
+  assert.equal(cents({ inputTokens: 100_000, outputTokens: 1_000_000 }), 51); // 1c in + 50c out
+  assert.equal(cents({ inputTokens: 200_000, outputTokens: 1_000_000 }), 260); // 10c in + 250c out
+  assert.equal(cents({ inputTokens: 0, cacheReadTokens: 200_000, outputTokens: 1_000_000 }), 251); // 1c read + 250c out
 });
 
 test('cost: computeCostCents rounds up and never returns 0 for usage', () => {
   const cents = computeCostCents({ inputTokens: 1_000_000, outputTokens: 0 }, 'claude-sonnet-5');
-  assert.equal(cents, 300); // 1M input * 300c/M
+  assert.equal(cents, 200); // 1M input * 200c/M
   const tiny = computeCostCents({ inputTokens: 1, outputTokens: 0 }, 'claude-sonnet-5');
   assert.equal(tiny, 1); // rounds up
 });

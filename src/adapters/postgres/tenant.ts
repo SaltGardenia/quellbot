@@ -63,6 +63,7 @@ function codexFrom(r: Row): CodexCredential {
     kind: r['kind'] as string,
     ciphertext: r['ciphertext'] as string,
     lastFour: (r['last_four'] as string | null) ?? '',
+    updatedAt: date(r['updated_at']),
     ...(r['refreshed_at'] ? { refreshedAt: date(r['refreshed_at']) } : {}),
     ...(r['rejected_at'] ? { rejectedAt: date(r['rejected_at']) } : {}),
   };

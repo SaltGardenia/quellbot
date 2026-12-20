@@ -26,9 +26,10 @@
  * shell and no filesystem. It is the codex-side equivalent of the claude lane's
  * --disallowedTools, which is why that lane never had this problem.
  *
- * Unknown keys are ignored by codex, so this list is safe across CLI bumps.
- * Re-check it on every bump with `codex features list`: a NEW on-by-default
- * interactive surface would reintroduce exactly this hang.
+ * Re-check it on every CLI bump with `codex features list`. A NEW on-by-default
+ * interactive surface would reintroduce exactly this hang, and codex refuses to
+ * start on a name it does not know ("Unknown feature flag"), so a feature a
+ * version dropped has to leave this list in the same change.
  */
 export const CODEX_DISABLED_FEATURES = [
   // asks a human something; nobody is listening in exec mode
@@ -51,6 +52,8 @@ export const CODEX_DISABLED_FEATURES = [
   'apps',
   'multi_agent',
   'multi_agent_v2',
+  // waits on a timer inside a run that is billed by the minute
+  'sleep_tool',
   // tool surfaces: a self-contained prompt needs none of them
   'shell_tool',
   'unified_exec',

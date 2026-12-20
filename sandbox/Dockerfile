@@ -20,12 +20,15 @@
 #                  version and change the default here:
 #                    npm view @anthropic-ai/claude-code version
 #                    npm view @openai/codex version
+#                  Then check that `codex features list` still has every name
+#                  in CODEX_DISABLED (entrypoint.sh): codex refuses to start
+#                  on a name it does not know.
 #                  A one-off build can also override them:
 #                    docker build --build-arg CLAUDE_CODE_VERSION=x.y.z sandbox
 FROM node:22-slim@sha256:43ac6c60b8f89723f746e8a92ce91abd5017e627ce1ddfe4238355d3a30b772c
 
-ARG CLAUDE_CODE_VERSION=2.1.284
-ARG CODEX_VERSION=0.149.0
+ARG CLAUDE_CODE_VERSION=2.1.353
+ARG CODEX_VERSION=0.179.0
 
 RUN apt-get update \
   && apt-get install -y --no-install-recommends git ca-certificates ripgrep curl jq \

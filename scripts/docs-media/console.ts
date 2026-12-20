@@ -262,16 +262,16 @@ async function seedTenant(): Promise<TenantStore> {
     'northwind-quellbot-sandbox',
     'ghcr.io/abdulmunimjemal/quellbot-sandbox:0.10.0',
   );
-  await tenant.setAccountModel(ORG, 'claude-sonnet-5');
-  await tenant.setCodexDefaults(ORG, 'gpt-5.6-terra', 'medium');
+  await tenant.setAccountModel(ORG, 'claude-sonnet-5-5');
+  await tenant.setCodexDefaults(ORG, 'gpt-6.1-terra', 'medium');
   await tenant.setBudget(ORG, { monthlyCapCents: 5000 });
-  await tenant.setRepoSettings('northwind/api', { accountLogin: ORG, model: 'claude-opus-5', trigger: { slugs: ['quell:', 'fix:'] } });
+  await tenant.setRepoSettings('northwind/api', { accountLogin: ORG, model: 'claude-opus-5-5', trigger: { slugs: ['quell:', 'fix:'] } });
   await tenant.setRepoSettings('northwind/billing-worker', {
     accountLogin: ORG,
     trigger: { slugs: ['quell:', 'billing:'] },
     env: { TZ: 'UTC', LEDGER_MODE: 'sandbox' },
     lane: 'codex',
-    codexModel: 'gpt-5.6-terra',
+    codexModel: 'gpt-6.1-terra',
     effort: 'high',
     autoBuild: false,
   });
@@ -298,7 +298,7 @@ function deps(tenant: TenantStore, publicUrl: string): DashboardDeps {
     flyDefaults: { app: 'northwind-quellbot-sandbox', image: 'ghcr.io/abdulmunimjemal/quellbot-sandbox:0.10.0' },
     runnerBackend: 'fly',
     verifyInstall: async () => ({ installed: true, repos: REPOS, privateRepos: PRIVATE, repoCount: REPOS.length, detail: '' }),
-    listModels: async () => knownModels('claude'),
+    listModels: async () => ({ models: knownModels('claude'), source: 'account' }),
     listCodexModels: async () => [],
     createConnectCode: () => ({ code: 'K7QD-2M9X', expiresInSec: 600 }),
     laneStatus: () => ({ claude: true, codex: true }),

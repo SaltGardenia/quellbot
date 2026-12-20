@@ -1,6 +1,7 @@
 import { defaultEffort } from '../../lanes/model-catalog.ts';
 import type { DashboardDeps } from '../types.ts';
-import type { ModelInfo } from '../../adapters/providers/models.ts';
+import { builtinList, type ModelInfo } from '../../adapters/providers/models.ts';
+import { rejectedCredentials } from '../credential-health.ts';
 import { laneStaticModels } from '../../lanes/index.ts';
 import { escapeAttr, escapeHtml } from '../format.ts';
 import { flash, hint, icon } from '../components.ts';
@@ -26,6 +27,8 @@ export async function viewConnections(deps: DashboardDeps, login: string, url: U
   // A latched OAuth rejection is shown here, so a dead ChatGPT connection is
   // visible in the console instead of discovered on a failed run.
   const codexRejectedAt = deps.tenant.codexRejectedAt(login);
+  // So is a credential of either lane that a run found the provider refusing.
+  const rejected = await rejectedCredentials(deps, login);
   // A freshly minted onboarding code, shown once after the POST redirect.
   const connectCode = (url.searchParams.get('code') ?? '').replace(/[^A-Z0-9-]/gi, '').slice(0, 16);
   const acct = deps.tenant.getAccount(login);
@@ -36,22 +39,34 @@ export async function viewConnections(deps: DashboardDeps, login: string, url: U
   // "Codex default" plus the account's live OpenAI catalog (empty for a ChatGPT
   // token). No hardcoded model ids; a saved id the catalog no longer names is
   // appended by the form itself.
-  const liveCodex = await deps.listCodexModels(login).catch((): ModelInfo[] => []);
+  const [liveCodex, claudeModels] = await Promise.all([
+    deps.listCodexModels(login).catch((): ModelInfo[] => []),
+    deps.listModels(login).catch(builtinList),
+  ]);
   const codexChoices = [...laneStaticModels('codex')];
   // Append the live catalog (API-key accounts only), skipping ids the curated
   // list already names so the dropdown has no duplicates.
   for (const m of liveCodex) if (!codexChoices.some((c) => c.id === m.id)) codexChoices.push(m);
-  const claudeChoices = await deps.listModels().catch((): ModelInfo[] => []);
   const lanes = deps.laneStatus(login);
   const mint = (label: string) =>
     `<div class="formactions mt14"><form method="POST" action="/app/api/connect-code"><button class="btn btnp sm" type="submit">${label}</button></form></div>`;
   const copycmd = (id: string, cmd: string) =>
     `<div class="copycmd mt10"><code id="${id}">${cmd}</code><button class="btn btns sm" type="button" onclick="qbCopy('${id}',this)">${icon('copy', 14)}Copy</button></div>`;
 
+  /** The status pill of a lane's credential. */
+  const credPill = (lane: 'claude' | 'codex', connected: boolean, bad: boolean): string => {
+    const [tone, text] = !connected ? ['', 'Not connected'] : bad ? ['bad', 'Rejected, reconnect'] : ['ok', 'Connected'];
+    return `<span class="pill ${tone} p-${lane}" id="${lane}-pill"><span class="dot"></span>${text}</span>`;
+  };
+  const rejectedBanner = (text: string): string =>
+    `<div class="banner bad mb18"><div class="ico">${icon('circle-alert', 16)}</div><div class="msg">${text}</div></div>`;
+  const day = (d: Date): string => d.toISOString().slice(0, 10);
+
   // Both lanes are one card with a segmented switch: the radios sit before the
   // panels so a sibling selector can show exactly one, with no script.
   const claudePane = `<div class="lanepane" id="pane-claude">
     ${cred ? `<div class="credchip mb18"><span class="mono sm ok">${escapeHtml(cred.kind)}</span><span class="mono sm dim">&bull;&bull;&bull;&bull;${escapeHtml(cred.lastFour.replace(/^…/, ''))}</span><span class="ml-a dim sm">${cred.kind === 'claude_oauth_token' ? 'Subscription · flat rate' : 'API key · metered'}</span></div>` : ''}
+    ${cred && rejected.claude ? rejectedBanner(`Anthropic rejected this credential on ${day(rejected.claude)}, so a run was stopped. It may have expired or been revoked. Reconnect below to resume.`) : ''}
     <p class="sm">Run one command on the machine where you use Claude Code. It runs <code>claude setup-token</code> for you, you approve in the browser, and the token is connected automatically.</p>
     ${
       connectCode
@@ -77,7 +92,17 @@ export async function viewConnections(deps: DashboardDeps, login: string, url: U
 
   const codexPane = `<div class="lanepane" id="pane-codex">
     ${codex ? `<div class="credchip mb18"><span class="mono sm ok">${escapeHtml(codex.kind)}</span><span class="mono sm dim">&bull;&bull;&bull;&bull;${escapeHtml(codex.lastFour.replace(/^…/, ''))}</span></div>` : ''}
-    ${codexRejectedAt ? `<div class="banner bad"><div class="ico">${icon('circle-alert', 16)}</div><div class="msg">OpenAI rejected this ChatGPT connection on ${escapeHtml(codexRejectedAt.toISOString().slice(0, 10))}, so Codex runs are paused. ChatGPT sessions rotate and expire, so reconnect below to resume.</div></div>` : ''}
+    ${
+      codexRejectedAt
+        ? rejectedBanner(
+            `OpenAI rejected this ChatGPT connection on ${day(codexRejectedAt)}, so Codex runs are paused. ChatGPT sessions rotate and expire, so reconnect below to resume.`,
+          )
+        : codex && rejected.codex
+          ? rejectedBanner(
+              `OpenAI rejected this credential on ${day(rejected.codex)}, so a run was stopped. It may have expired or been revoked. Reconnect below to resume.`,
+            )
+          : ''
+    }
     <p class="sm">Run one command on the machine where you use Codex. It approves in your browser and connects this account. Nothing to paste back, and your own <code>codex</code> login is untouched.</p>
     ${
       connectCode
@@ -105,8 +130,8 @@ export async function viewConnections(deps: DashboardDeps, login: string, url: U
       <div class="grow min0"><div class="cardtitle">Model credential</div>
         <p class="dim mt6" style="margin:0;font-size:13.5px;line-height:1.6">Verified live before it saves. Encrypted at rest; handed to a machine in your own cloud for one run.</p></div>
       <span class="lanetabs" role="group" aria-label="Model lane"><label for="cl-claude">Claude</label><label for="cl-codex">Codex</label><span class="ind"></span></span>
-      <span class="pill ${cred ? 'ok' : ''} p-claude" id="claude-pill"><span class="dot"></span>${cred ? 'Connected' : 'Not connected'}</span>
-      <span class="pill ${codex ? 'ok' : ''} p-codex" id="codex-pill"><span class="dot"></span>${codex ? 'Connected' : 'Not connected'}</span>
+      ${credPill('claude', Boolean(cred), Boolean(rejected.claude))}
+      ${credPill('codex', Boolean(codex), Boolean(codexRejectedAt ?? rejected.codex))}
     </div>
     <div class="cardpad bt">${claudePane}${codexPane}</div>
   </div>`;
@@ -160,7 +185,7 @@ export async function viewConnections(deps: DashboardDeps, login: string, url: U
       lane: defaultLane,
       lanes,
       claudeModel,
-      claudeChoices,
+      claude: claudeModels,
       codexModel,
       codexChoices,
       codexEffort,

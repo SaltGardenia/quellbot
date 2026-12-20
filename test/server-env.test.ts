@@ -189,6 +189,8 @@ test('server env: a deployment runner needs all three Fly settings', () => {
 test('server env: the model defaults and the proxy setting are read with everything else', () => {
   const c = dev({ DEFAULT_MODEL_TIER: 'opus', DEFAULT_MODEL_CODEX: 'gpt-x', DEFAULT_EFFORT_CODEX: 'high', TRUST_PROXY: 'true' });
   assert.deepEqual(c.models, { tier: 'opus', claude: '', codex: 'gpt-x', effort: 'high' });
+  assert.equal(dev().defaultModelTier, 'opus', 'the built-in tier');
+  assert.equal(dev({ DEFAULT_MODEL_TIER: 'sonnet' }).defaultModelTier, 'sonnet');
   assert.equal(c.trustProxy, true);
 });
 
