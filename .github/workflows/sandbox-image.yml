@@ -5,6 +5,12 @@ name: Sandbox image
 # Pull requests that touch the image build it without publishing, so a broken
 # pin or build step shows up before merge.
 #
+# The image is built for linux/amd64 (Fly Machines, most servers) and
+# linux/arm64 (Docker on an Apple Silicon Mac, ARM servers), under one tag:
+# Docker and Fly each pull the platform they need. On a pull request the image
+# is also built and started on a real machine of each kind, because a build
+# alone does not show that the agent CLIs run there.
+#
 # Two kinds of tag:
 #   - A push to main publishes `:latest` and `:<commit sha>`: the newest image,
 #     ahead of any release.
@@ -36,9 +42,32 @@ permissions:
   packages: write
 
 jobs:
+  smoke:
+    name: run on ${{ matrix.platform }}
+    if: github.event_name == 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: linux/amd64, runner: ubuntu-latest }
+          - { platform: linux/arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker build -t quellbot-sandbox:smoke sandbox
+      - name: Start every tool a run needs
+        run: |
+          set -euo pipefail
+          for tool in 'claude --version' 'codex --version' 'node --version' 'git --version' 'nft --version'; do
+            docker run --rm --entrypoint sh quellbot-sandbox:smoke -c "$tool"
+          done
+
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Choose the tags
         id: tags
@@ -60,6 +89,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.tags.outputs.ref }}
+      # Emulates arm64, so one job can build and push both platforms.
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         if: github.event_name != 'pull_request'
@@ -71,5 +104,6 @@ jobs:
         with:
           context: ./sandbox
           file: ./sandbox/Dockerfile
+          platforms: linux/amd64,linux/arm64
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.tags.outputs.tags }}
