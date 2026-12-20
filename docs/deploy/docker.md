@@ -66,17 +66,36 @@ The template, [`deploy/compose.env.example`](https://github.com/abdulmunimjemal/
 
 **3. Pull the sandbox image**, so the first run does not wait for a large download. The server starts runs from the image published for its own release, tagged `v` plus the `version` in `package.json`:
 
-```sh
+::: code-group
+
+```sh [Intel or AMD machine]
 VERSION="v$(sed -n 's/^  "version": "\(.*\)",$/\1/p' package.json)"   # the release you checked out
 docker pull "ghcr.io/abdulmunimjemal/quellbot-sandbox:$VERSION"
 ```
 
-**4. Start it.**
-
-```sh
-docker compose --profile https up -d --build    # with Caddy and your domain
-docker compose up -d --build                    # behind a proxy of your own
+```sh [Apple Silicon Mac or ARM server]
+# The images published so far, up to v0.11.0, are for Intel and AMD only.
+docker build -t quellbot-sandbox:local sandbox
+echo "SANDBOX_IMAGE=quellbot-sandbox:local" >> .env
 ```
+
+:::
+
+**4. Start it.** `APP_VERSION` is the version the server reports about itself.
+
+::: code-group
+
+```sh [With Caddy and your domain]
+VERSION="v$(sed -n 's/^  "version": "\(.*\)",$/\1/p' package.json)"
+APP_VERSION="$VERSION" docker compose --profile https up -d --build
+```
+
+```sh [Behind a proxy of your own]
+VERSION="v$(sed -n 's/^  "version": "\(.*\)",$/\1/p' package.json)"
+APP_VERSION="$VERSION" docker compose up -d --build
+```
+
+:::
 
 **5. Create the GitHub App.** With no App settings at all the server starts in setup mode; open `PUBLIC_URL` and it shows the setup page. Follow [Create the GitHub App](/deploy/github-app), paste the block it prints into `.env`, and run `docker compose up -d` again so the server reads it.
 
@@ -106,7 +125,7 @@ GitHub only delivers webhooks to an address it can reach, and the console's cook
 | See runs in progress | `docker ps --filter label=dev.quellbot.runner` |
 | A shell in the database | `docker compose exec postgres psql -U quellbot quellbot` |
 | Back up the database | `docker compose exec -T postgres pg_dump -U quellbot -Fc quellbot > quellbot-$(date +%F).dump` (see [Backups](/deploy/backups)) |
-| Upgrade | `git pull`, back up, `docker pull` the sandbox image, `docker compose up -d --build` (see [Upgrading](/deploy/upgrading)) |
+| Upgrade | `git pull`, back up, get the new sandbox image, rebuild (see [Upgrading](/deploy/upgrading) for the commands) |
 | Stop, keeping the data | `docker compose down` |
 
 `docker compose down -v` also deletes the database volume. Do not run it on an install you want to keep.
@@ -121,6 +140,8 @@ Set `DATABASE_URL` in `.env` to any Postgres 16 or newer, and the server uses it
 **`quellbot` keeps restarting.** `docker compose logs quellbot` says why. The usual causes: `quellbot cannot start: N settings need fixing`, followed by one line per missing or malformed setting (a webhook secret or App ID set on its own, before the App exists, is one of them); or `database migration failed` (see [Upgrading](/deploy/upgrading#if-a-migration-fails)).
 
 **`quellbot` stays `unhealthy`.** `/healthz` returns `503` while the database does not answer. Check `docker compose ps postgres` and its log.
+
+**The setup page shows `quellbot.example.com`.** `.env` still has the example `PUBLIC_URL`. Set your own address before you create the App, then run `docker compose up -d`.
 
 **The setup page shows `http://localhost:8788`.** `PUBLIC_URL` is not in `.env`, or `.env` is not next to `docker-compose.yml`, which is where Compose looks for it.
 
@@ -247,7 +268,7 @@ When the server starts, its log shows the runner and where containers call back 
 
 ```text
   runner: docker
-  docker runner: image ghcr.io/abdulmunimjemal/quellbot-sandbox:v0.9.0, network quellbot-runners, 1 CPU, 1024 MB, callbacks to http://quellbot:8080
+  docker runner: image ghcr.io/abdulmunimjemal/quellbot-sandbox:v0.11.0, network quellbot-runners, 1 CPU, 1024 MB, callbacks to http://quellbot:8080
 ```
 
 A line starting with `[runner]` right after it means something is wrong (the socket cannot be reached, or the callback URL will not work) and says what. During a run, `docker ps --filter label=dev.quellbot.runner` lists the runner containers; there is one per run in progress, and none once it ends.

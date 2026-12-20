@@ -15,7 +15,7 @@ Whatever the feature, the same steps happen before any model is called:
 5. **The control plane decides what to post.** The model only ever returns data. JSON is parsed and repaired once if it is malformed, findings are placed against the real diff, a fix is gated. Only then does the control plane write to GitHub with its own token.
 
 ```mermaid
-flowchart LR
+flowchart TB
   w["Webhook"] --> v["Verify,<br/>dedupe, owner"]
   v --> p["Preamble:<br/>account, switch,<br/>repo enabled"]
   p --> e["Engine:<br/>lane, credential,<br/>model, runner"]

@@ -7,7 +7,7 @@ This page covers putting quellbot on your own domain on Fly.io and with Docker, 
 ## What depends on PUBLIC_URL
 
 ```mermaid
-flowchart LR
+flowchart TB
   P[PUBLIC_URL] --> W["/webhooks/github<br/>(the App's webhook URL)"]
   P --> C["/auth/github/callback<br/>(the App's callback URL)"]
   P --> R["runner callbacks<br/>(Fly; Docker uses RUNNER_CALLBACK_URL)"]

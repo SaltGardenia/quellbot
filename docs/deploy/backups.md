@@ -42,6 +42,21 @@ pg_dump --format=custom --schema=public "$DATABASE_URL" > quellbot-$(date +%F).d
 
 Take one before every [upgrade](/deploy/upgrading) that adds a migration.
 
+### Fly Managed Postgres
+
+The cluster is on your Fly organisation's private network, so `pg_dump` on your computer cannot reach it directly. Open a tunnel with `fly mpg proxy`, then dump through it:
+
+```sh
+# Terminal 1: leave it running. The ID is in `fly mpg list`.
+fly mpg proxy <cluster-id>
+
+# Terminal 2: your DATABASE_URL, with the host and port replaced.
+pg_dump --format=custom --schema=public \
+  'postgres://<user>:<password>@localhost:16380/<database>' > quellbot-$(date +%F).dump
+```
+
+Fly also keeps backups of the cluster itself: `fly mpg backup list <cluster-id>` shows them. The nightly workflow below cannot reach a private cluster.
+
 ### Scheduled, with cron
 
 On the Compose host, a nightly dump that keeps two weeks:
@@ -58,7 +73,7 @@ Then copy `/var/backups/quellbot` off the machine (to object storage, another se
 The repository ships an optional workflow, [`.github/workflows/backup.yml`](https://github.com/abdulmunimjemal/quellbot/blob/main/.github/workflows/backup.yml), that takes the second layer in GitHub Actions. It runs at 03:17 UTC daily and on demand from the Actions tab:
 
 ```mermaid
-flowchart LR
+flowchart TB
   A[pg_dump<br/>schema public] --> B[restore into a<br/>throwaway Postgres 17]
   B --> C{required tables<br/>present?}
   C -- yes --> D[encrypt with gpg<br/>AES256]

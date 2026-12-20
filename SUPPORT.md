@@ -51,7 +51,12 @@ form.
 ## Contact
 
 Use GitHub for everything: Discussions for questions, issues for bugs and
-feature requests. There is no support email and no chat channel.
+feature requests. There is no chat channel, and no support by email for servers
+you run yourself.
+
+The one exception is an account on the hosted version at console.quellbot.dev.
+For a question about its data, or to have it deleted, write to
+support@quellbot.dev.
 
 For anything that must stay private, such as a security report or a
 [Code of Conduct](CODE_OF_CONDUCT.md) concern, contact the maintainer,

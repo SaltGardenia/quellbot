@@ -7,7 +7,7 @@ Every file on this page is checked by a test (`test/docs-examples.test.ts`) agai
 ## What goes where
 
 ```mermaid
-flowchart LR
+flowchart TB
   subgraph console["Console (per account, override per repository)"]
     c1["Slug triggers and slugs"]
     c2["Auto-build"]

@@ -201,7 +201,7 @@ When a console screen changes, rerun `pnpm docs:media:console` in the same pull 
 ## Your first pull request
 
 ```mermaid
-flowchart LR
+flowchart TB
   i["Pick or open an issue"] --> b["Branch from main"]
   b --> c["Change, with a test"]
   c --> k["pnpm test, check,<br/>lint, docs:build"]

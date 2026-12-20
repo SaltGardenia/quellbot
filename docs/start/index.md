@@ -9,7 +9,7 @@ This page explains the moving parts and the words the rest of the docs use, so t
 ## The three things you connect
 
 ```mermaid
-flowchart LR
+flowchart TB
   app["<b>A GitHub App</b><br/>that you create, installed<br/>on your repositories"] --> cp["<b>Your quellbot server</b><br/>webhooks, console,<br/>policy gate"]
   cred["<b>A model credential</b><br/>Claude or ChatGPT subscription,<br/>or an API key"] --> cp
   cp --> run["<b>A runner</b><br/>a throwaway Fly Machine<br/>or Docker container per run"]

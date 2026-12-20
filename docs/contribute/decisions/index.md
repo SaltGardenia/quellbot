@@ -25,7 +25,7 @@ The nine security invariants in [Security model](/understand/security) are the r
 | [0015](/contribute/decisions/0015-agpl) | AGPL-3.0, with a CLA and a trademark policy | Accepted |
 
 ```mermaid
-flowchart LR
+flowchart TB
   inv["Security invariants"] --> d4["0004 compute<br/>only in runners"]
   inv --> d7["0007 hand back<br/>files"]
   inv --> d8["0008 policy gate"]

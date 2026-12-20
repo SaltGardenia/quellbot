@@ -143,7 +143,7 @@ stays a fine choice for a small team on a machine dedicated to it; see
 ## How it works
 
 ```mermaid
-flowchart LR
+flowchart TB
   gh["GitHub<br/>issues, PRs, checks"]
   cp["Control plane<br/>webhooks, console, policy gate"]
   db[("Postgres")]

@@ -14,7 +14,7 @@ Yes. quellbot is open-source software under the [GNU AGPL v3.0](https://github.c
 
 ### Is there a hosted version?
 
-Yes, but it is not open to everyone yet. The maintainers run an instance at [console.quellbot.dev](https://console.quellbot.dev) from the same code. It is free, and only GitHub accounts we have added can use it. Open sign-up needs limits the server does not have today: an account with no model credential or runner of its own falls back to the server's. To ask for access, post in [GitHub Discussions](https://github.com/abdulmunimjemal/quellbot/discussions) with the name of your GitHub account or organisation. Never post a key or a token there. If you want to start now, [self-host it](/start/quickstart).
+Yes, but it is not open to everyone yet. The maintainers run an instance at [console.quellbot.dev](https://console.quellbot.dev) from the same code. Only GitHub accounts we have added can use it. Using it costs nothing from us, but you bring two accounts of your own, each billed to you by its provider: a Claude or OpenAI account for the model, and a [Fly.io](https://fly.io) account where the runs happen. Open sign-up needs limits the server does not have today: an account with no model credential or runner of its own could fall back to the server's. To ask for access, post in [GitHub Discussions](https://github.com/abdulmunimjemal/quellbot/discussions) with the name of your GitHub account or organisation. Never post a key or a token there. If you want to start now, [self-host it](/start/quickstart).
 
 ### Can my company use it?
 
@@ -32,7 +32,7 @@ No. quellbot is a GitHub App and speaks only to GitHub, including GitHub Enterpr
 
 ### What does it cost to run?
 
-Three things, all billed to you directly by the people who provide them:
+Four things, all billed to you directly by the people who provide them:
 
 | Item | What it is |
 | --- | --- |
@@ -41,7 +41,15 @@ Three things, all billed to you directly by the people who provide them:
 | Runner time | One short-lived machine or container per run, billed per second while it exists. On Fly, each sandbox has one shared CPU and 1 GB. |
 | The model | Your Claude or ChatGPT subscription, or per-token billing on an Anthropic or OpenAI API key. |
 
-quellbot adds nothing on top. The console's **Usage & budget** page shows what each run cost on metered credentials. See [Deploy on Fly.io](/deploy/fly) and [Budgets and alerts](/use/budgets).
+On Fly.io the first three start at about $8 a month with the smallest database, from Fly's prices on 20 December 2026. [The cost table](/deploy/fly#costs) has the details. quellbot adds nothing on top. The console's **Usage & budget** page shows what each run cost on metered credentials. See [Budgets and alerts](/use/budgets).
+
+### What machine do I need to run it with Docker?
+
+Each run is limited to 1 CPU and 1 GB of memory, and needs that on top of the server and Postgres. Allow about 3 GB of disk for the images, plus the database. We have not measured a minimum for the whole machine yet, so start with more than that and watch it. `DOCKER_RUNNER_CPUS` and `DOCKER_RUNNER_MEMORY_MB` change the limit per run.
+
+### Does it run on an Apple Silicon Mac?
+
+Yes, with one extra step up to v0.11.0: the published sandbox image is for Intel and AMD machines, so you build it yourself. The [quickstart](/start/quickstart#_3-fetch-the-sandbox-image-3-minutes-in-the-background) has the two commands.
 
 ### How do I stop it spending too much?
 
@@ -133,7 +141,7 @@ Disable it under **Repositories** in the console. That stops every feature there
 
 ### How do I remove an account and its data?
 
-There is no delete button in the console. Uninstall the GitHub App from the account's GitHub settings: GitHub revokes its access and stops sending events, so quellbot stops acting there. Disconnecting a credential under **Connections** deletes it. Removing an account's remaining rows from the database is a task for whoever runs the instance.
+On the hosted version, write to support@quellbot.dev. On your own server, there is no delete button in the console. Uninstall the GitHub App from the account's GitHub settings: GitHub revokes its access and stops sending events, so quellbot stops acting there. Disconnecting a credential under **Connections** deletes it. Removing an account's remaining rows from the database is a task for whoever runs the instance.
 
 ### Where do I report a problem?
 

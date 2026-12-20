@@ -37,7 +37,7 @@ The **Database** section reports the connection, the Postgres version and the mi
 ## How the schema is created and upgraded
 
 ```mermaid
-flowchart LR
+flowchart TB
   B[server boots] --> L[take advisory lock]
   L --> H{schema_migrations}
   H -- "none applied" --> A[apply 0001, 0002, ...]
