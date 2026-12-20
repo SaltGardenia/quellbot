@@ -876,6 +876,10 @@ body {
     margin: 40px 0 0;
   }
   .VPHero .image-container {
+    display: flex;
+    justify-content: center;
+  }
+  .VPHero .qb-thread {
     margin: 0 auto;
   }
   .VPHero .image-bg {
