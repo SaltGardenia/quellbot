@@ -6,7 +6,7 @@
  */
 import { DEFAULT_CONFIG, validateConfig } from '../../config/schema.ts';
 import { matchAny } from '../../domain/glob.ts';
-import type { InlineComment, RepoGitHub } from '../../ports/index.ts';
+import type { EngineRun, InlineComment, RepoGitHub } from '../../ports/index.ts';
 import { logger } from '../../shared/log.ts';
 import { resolveFreshCodexCredential } from '../../tenant/codex-refresh.ts';
 import type { WebhookPayload } from '../../webhooks/payload.ts';
@@ -23,6 +23,7 @@ import { describePlacement, diffHunks, placeFindings } from './positions.ts';
 import { type FullReviewReason, reReviewScope } from './scope.ts';
 import {
   inlineBody,
+  renderFailedReview,
   renderProgress,
   renderReReviewDelta,
   renderReviewStub,
@@ -237,6 +238,15 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
       }
       // A whole-PR re-review is not incremental: the model sees the full diff.
       const extras = { ...(await buildReviewExtras(github, prData, reviewFiles, reviewCfg, reReview && !fullReason)), style };
+      // Whether any call came back with words in it tells a run that never worked (a
+      // sandbox that did not start, a refused credential) from a model that
+      // answered with something that is not a review.
+      let answered = false;
+      const run: EngineRun = async (...call) => {
+        const answer = await ctx.run(...call);
+        if (answer?.text.trim()) answered = true;
+        return answer;
+      };
       const result = await reviewDiff(
         ctx.cred,
         ctx.model,
@@ -247,7 +257,7 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
           ...(ctx.conventions ? { conventions: ctx.conventions } : {}),
           ...(ciFailures ? { ciFailures } : {}),
         },
-        ctx.run,
+        run,
         extras,
       );
       if (!result) {
@@ -257,12 +267,14 @@ export function createReviewFeature(deps: FeatureDeps): ReviewFeature {
           progressId,
           renderComment({
             heading: 'quellbot review',
-            body: 'I could not reach the model to review this time, so nothing was posted. I will try again on the next commit.',
+            body: renderFailedReview(answered),
             footer: advisoryFooter(),
             marker: REVIEW_MARKER,
           }),
         );
-        log.warn('model unreachable, no review produced');
+        log.warn(
+          `${repoFullName}#${prNumber}: ${answered ? 'the model did not return a usable review' : 'the review run returned no answer'}`,
+        );
         return;
       }
 

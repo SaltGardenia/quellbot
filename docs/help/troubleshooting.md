@@ -42,6 +42,7 @@ Before anything else, run the [doctor](/deploy/doctor): `pnpm doctor` in a check
 | A plan is posted, then nothing | The build was refused | [Build refused](#build-refused) |
 | The run ends **Blocked by policy**, **Errored** or **No confident fix found** | The run reached a terminal state | [The run ended without a pull request](#the-run-ended-without-a-pull-request) |
 | No review on a pull request, or stuck on "Reading the diff" | Review is skipped or off for this repository | [No review appeared](#no-review-appeared) |
+| A comment says the review run "ended without an answer", or "I could not reach the model" | The sandbox did not start, or the credential was refused | [A review failed](#a-review-failed) |
 | A credential test fails, or a run says a token was rejected | The provider refused the credential | [Credential rejected](#credential-rejected) |
 | No runner machine or container appears | The runner backend cannot start a sandbox | [The runner did not start](#the-runner-did-not-start) |
 | Sign-in fails or says you are not a member | OAuth settings, or the account is not served | [Console and sign-in](#console-and-sign-in) |
@@ -156,7 +157,8 @@ Runner lines that explain a crash:
 | Nothing after `/review`, and `[review] acme/api#12: /review from @someone, who lacks write access; ignored` | `/review` takes write access. | Ask a maintainer, or set `review.allowAnyCommenter: true` on the default branch. |
 | No 👀, and `[review] acme/api#12 skipped: monthly budget cap reached for acme` | A metered account is over its monthly cap. Reviews are skipped quietly, without a comment. | Raise the cap under **Usage**. |
 | Stuck on "Reading the diff", and `[review] no credential; skipping` | No credential or no runner for this repository, so review is off. The line before it says which. | See the `features off` reasons below. |
-| "I could not reach the model to review this time, so nothing was posted. I will try again on the next commit." | The model call failed, or twice returned something that was not a review: `error [model-json] review: still no usable JSON after the retry ...` | Test the credential under **Connections**, then comment `/review`. |
+| "The review run ended without an answer, so I posted no findings." or "I could not reach the model to review this time, so nothing was posted." (0.11.0 and older) | The sandbox did not start, or the model provider refused the credential. | [A review failed](#a-review-failed) |
+| "The model answered, but not with a review I could read, so I posted no findings." | The reply was not a review, and the retry did not give one either. The log has `error [model-json] review: still no usable JSON after the retry ...` | Comment `/review`. If it keeps happening, try another model under **Connections**. |
 | "I couldn't review: ... needs reconnecting rather than a key rotation" | The ChatGPT connection on the Codex lane was rejected. | Run the connect command from **Connections, Codex**. |
 | "Nothing textual to review in this diff." | Every file was binary, had no patch, or matched `review.ignore`. | Nothing to fix. |
 | Findings only in the summary, and `warn [review] inline/verdict post failed, folding into summary` | GitHub refused the inline review, so every finding went into the summary instead of being lost. | Usually a finding on a line GitHub does not accept. Nothing is lost. |
@@ -172,6 +174,23 @@ The `features off` line says exactly why model work is off for an account:
 | `runner containers cannot call back to ... (set RUNNER_CALLBACK_URL to https, or to an address on this host)` | Set `RUNNER_CALLBACK_URL` to the server's address on the Docker network, such as `http://quellbot:8788`. |
 | `the Docker runner is not set up (DOCKER_HOST is not an address quellbot can use)` | Fix `DOCKER_HOST`. |
 | `RUNNER_BACKEND=... is not a runner quellbot knows` | Use `fly-machines` or `docker`. |
+
+## A review failed
+
+quellbot replaces its progress comment with this when a review run gave it nothing to post:
+
+> The review run ended without an answer, so I posted no findings. Usually the sandbox did not start, or the model provider refused the credential. The server log says which.
+
+Version 0.11.0 and older say "I could not reach the model to review this time, so nothing was posted" for the same problem, and for an unreadable reply too.
+
+Check these in order:
+
+1. **The log.** Find the lines for that pull request, starting at `[review] <owner>/<repo>#<number> reviewing`. A `[runner]` line after it names a problem with the sandbox, and an `[engine]` or `[codex]` line a problem with the account.
+2. **The image.** `docker could not pull <image>`, `no matching manifest for linux/arm64/v8` or `sandbox start failed` with a message about the image means the sandbox never started. On Docker, run `docker pull` for the image the boot log names. On Fly, check `SANDBOX_IMAGE_DIGEST`.
+3. **The runner.** `cannot reach Docker`, a `401` from Fly, or `refused a task to a sandbox that did not lock its egress down` means the runner is set up wrong. See [The runner did not start](#the-runner-did-not-start), and run the [doctor](/deploy/doctor), which checks the runner without spending anything.
+4. **The credential.** If the sandbox started and returned no result, press **Test** under **Connections**. See [Credential rejected](#credential-rejected).
+
+Then comment `/review` on the pull request. Pushing a commit also retries it.
 
 ## Credential rejected
 

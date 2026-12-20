@@ -5,8 +5,9 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createReviewFeature } from '../src/features/review/index.ts';
-import { REVIEW_MARKER } from '../src/features/review/render.ts';
+import { REVIEW_MARKER, renderFailedReview } from '../src/features/review/render.ts';
 import { configureModelDefaults, modelDefaultsFrom } from '../src/lanes/model-catalog.ts';
 import type { WebhookPayload } from '../src/webhooks/payload.ts';
 import { RestGitHubClient } from '../src/adapters/github/rest-client.ts';
@@ -65,6 +66,44 @@ test('review: posts inline findings, requests changes on a blocker, and records 
     'inline findings',
   );
   assert.equal(rows[0]!.prompt, promptStamp('review'));
+});
+
+test('review: a run that never answers says so, names the likely causes and how to retry', async () => {
+  // An empty reply is no answer either.
+  for (const reply of [null, { text: ' \n' }]) {
+    const github = new FakeRepoGitHub({ files: FILES });
+    const w = featureWorld({ github, runners: new ScriptedRunners(() => reply) });
+
+    await createReviewFeature(w.deps).review(prPayload());
+
+    assert.equal(github.reviews.length, 0, 'no review is submitted');
+    const onPr = github.commentsOn(3);
+    assert.equal(onPr.length, 1, 'the progress comment is replaced, not joined by a second one');
+    assert.match(onPr[0]!, /ended without an answer/);
+    assert.match(onPr[0]!, /sandbox did not start, or the model provider refused the credential/);
+    assert.match(onPr[0]!, /comment `\/review` or push a commit/);
+    assert.ok(onPr[0]!.includes(REVIEW_MARKER), 'a later review updates this comment');
+    assert.ok(!onPr[0]!.includes('Reading the diff'), 'the progress steps are gone');
+  }
+});
+
+test('review: the help link in a failed review goes to a section the docs have', () => {
+  const [, page, section] = /quellbot\.dev\/docs\/([\w/-]+)#([\w-]+)/.exec(renderFailedReview(false)) ?? [];
+  const text = readFileSync(new URL(`../docs/${page}.md`, import.meta.url), 'utf8');
+  const sections = [...text.matchAll(/^#+ (.+)$/gm)].map((m) => m[1]!.toLowerCase().replace(/[^\w]+/g, '-'));
+  assert.ok(sections.includes(section!), `${page}.md has #${section}`);
+});
+
+test('review: a model that answers with something else is told apart from one that never answered', async () => {
+  const github = new FakeRepoGitHub({ files: FILES });
+  const w = featureWorld({ github, runners: new ScriptedRunners(() => ({ text: 'Looks good to me!' })) });
+
+  await createReviewFeature(w.deps).review(prPayload());
+
+  const [comment] = github.commentsOn(3);
+  assert.match(comment!, /answered, but not with a review/);
+  assert.doesNotMatch(comment!, /credential/, 'it does not send people to check a credential that works');
+  assert.match(comment!, /comment `\/review`/);
 });
 
 test('review: a re-review resolves the addressed thread and approves', async () => {
