@@ -7,7 +7,7 @@ This guide takes you from an empty Fly account to a reviewed pull request, with 
 ## What you will build
 
 ```mermaid
-flowchart LR
+flowchart TB
   GH[GitHub] -- webhooks --> S
   You((Team)) -- console --> S
   subgraph fly["Your Fly.io organisation"]
@@ -93,23 +93,35 @@ postgres://user:password@host:5432/quellbot?sslmode=require
 
 :::
 
+Fly Managed Postgres is reachable only from inside your Fly organisation's private network. That is what you want for the server, and it means a backup from your own computer goes through `fly mpg proxy`: see [Backups](/deploy/backups#fly-managed-postgres).
+
 quellbot creates its schema on first boot. See [Database](/deploy/database) for sizing, TLS and connection pooling.
 
 ## 3. Set the first secrets
 
 The server refuses to start without the settings every deployment needs, and lists all that are missing at once. Before the App exists, set these three, and **none** of the App settings: with no `GITHUB_APP_ID`, private key or `GITHUB_WEBHOOK_SECRET` at all, the server starts in setup mode and serves the page that creates the App (step 5). A placeholder webhook secret would count as a half-configured App, which the server refuses.
 
+Fly never shows a secret again after you set it, so put the two you must keep into shell variables first, and save both in your password manager:
+
+```sh
+SECRET_KEY="$(openssl rand -hex 32)"
+DATABASE_URL='postgres://...'          # the connection string from step 2
+echo "$SECRET_KEY"                     # save this, and DATABASE_URL, before you go on
+```
+
+Then set them:
+
 ```sh
 fly secrets set -a "$APP" --stage \
   PUBLIC_URL="https://$APP.fly.dev" \
-  DATABASE_URL='postgres://...' \
-  SECRET_KEY="$(openssl rand -hex 32)"
+  DATABASE_URL="$DATABASE_URL" \
+  SECRET_KEY="$SECRET_KEY"
 ```
 
 If the instance should serve more than the account that will own the App, add `ALLOWED_OWNERS` too, for example `ALLOWED_OWNERS=acme,acme-labs`. See [Who your instance serves](/deploy/github-app#who-your-instance-serves).
 
-::: danger Back up SECRET_KEY now
-`SECRET_KEY` encrypts every credential quellbot stores and signs every session. Fly secrets cannot be read back, so save the value in your password manager before you continue (run `openssl rand -hex 32` yourself, save it, then pass it in). If it is lost or changed, every stored credential becomes unreadable and everyone has to reconnect.
+::: danger Keep SECRET_KEY
+`SECRET_KEY` encrypts every credential quellbot stores and signs every session. If it is lost or changed, every stored credential becomes unreadable and everyone has to reconnect.
 :::
 
 `PUBLIC_URL` is the `fly.dev` address for now. To use your own domain, see [step 8](#_8-use-your-own-domain).
@@ -117,8 +129,13 @@ If the instance should serve more than the account that will own the App, add `A
 ## 4. Deploy
 
 ```sh
-fly deploy -a "$APP" -c fly.toml
+VERSION="v$(sed -n 's/^  "version": "\(.*\)",$/\1/p' package.json)"
+fly deploy -a "$APP" -c fly.toml --ha=false --build-arg APP_VERSION="$VERSION"
 ```
+
+::: warning Keep --ha=false: quellbot runs on one machine
+Without it, Fly creates two machines on the first deploy of an app like this one. quellbot keeps some state in memory (the rate limiter, runs in progress, connect codes), so two machines would each see half of it. `fly machines list -a "$APP"` should show one. If it shows two, run `fly scale count 1 -a "$APP"`.
+:::
 
 Fly builds the image from the `Dockerfile`, starts the machine, and applies the database migrations on first boot. Watch it:
 
@@ -128,10 +145,10 @@ fly logs -a "$APP"
 
 ```text
 warn [boot] no GitHub App is configured yet: open https://acme-quellbot.fly.dev/setup/github-app to create one, then set the values it shows
-[boot] migrations: applied 4
+[boot] migrations: applied 6
 [boot] persistence: postgres
 [boot] runner: fly-machines
-[boot] quellbot dev listening on :8080 (app=unset, runner=fly-machines)
+[boot] quellbot v0.11.0 listening on :8080 (app=unset, runner=fly-machines)
 ```
 
 ::: check
@@ -174,9 +191,10 @@ Pick the image:
 # (each release publishes it as :v<version>). Pin it by digest, so every run
 # starts from exactly the same image until you choose to upgrade.
 VERSION="v$(sed -n 's/^  "version": "\(.*\)",$/\1/p' package.json)"   # the release you deploy
-docker pull "ghcr.io/abdulmunimjemal/quellbot-sandbox:$VERSION"
-docker inspect --format '{{index .RepoDigests 0}}' "ghcr.io/abdulmunimjemal/quellbot-sandbox:$VERSION"
-# -> ghcr.io/abdulmunimjemal/quellbot-sandbox@sha256:...
+IMG="ghcr.io/abdulmunimjemal/quellbot-sandbox:$VERSION"
+docker buildx imagetools inspect "$IMG" --format '{{.Manifest.Digest}}'
+# -> sha256:...   Add it to the name: ghcr.io/abdulmunimjemal/quellbot-sandbox@sha256:...
+# This only reads the digest, so it works on any computer, Apple Silicon included.
 ```
 
 ```sh [Build your own]
@@ -231,11 +249,15 @@ Then open an issue whose title starts with `quell:` in an installed repository. 
 
 ## Costs
 
-You pay Fly directly for:
+You pay Fly directly. These are [Fly's list prices](https://fly.io/docs/about/pricing/) for the `iad` region, read on 20 December 2026. Other regions cost more or less, and traffic is extra.
 
-- **The server machine**, always on: `shared-cpu-1x` with 512 MB.
-- **Run machines**, per second while each run lasts (typically a minute or a few), and nothing while quellbot is idle.
-- **The database**, at your provider's rates.
+| What | Price |
+| --- | --- |
+| **The server machine**, always on: `shared-cpu-1x` with 512 MB | $3.69 a month |
+| **Run machines**: one shared CPU and 1 GB, billed per second while a run lasts | $6.70 for a full month of running, so a 5-minute run is about $0.0008 |
+| **The database**: Fly Managed Postgres | from $4 a month (Developer) or $38 a month plus storage (Basic) |
+
+With the smallest database that is about $8 a month before model costs. A Postgres you already have makes it less.
 
 Model usage is billed by your model provider (or covered by your subscription). quellbot itself is free. The console's **Usage & budget** page estimates the Fly cost of each run; set `FLY_MACHINE_USD_PER_SEC` to match your machine price, or `0` to leave it out.
 
@@ -249,7 +271,7 @@ Model usage is billed by your model provider (or covered by your subscription). 
 
 ## Keep it running
 
-- **Upgrades**: `git pull`, read the changelog, back up the database, `fly deploy -a "$APP" -c fly.toml`. See [Upgrading](/deploy/upgrading).
+- **Upgrades**: read the changelog, back up the database, then deploy the new tag. [Upgrading](/deploy/upgrading) has the commands.
 - **Backups**: see [Backups](/deploy/backups). Keep `SECRET_KEY` with them.
 - **Rolling out from GitHub Actions**: the optional `.github/workflows/deploy.yml` deploys a published release after an approval comment. It does nothing unless the repository variable `DEPLOY_ENABLED` is `true`; its header lists the variables and the `FLY_API_TOKEN` secret it needs.
 

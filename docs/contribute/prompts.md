@@ -32,7 +32,7 @@ The focused checklists a review gets for its kinds of files live in `prompts/rul
 The code renders a prompt with `renderPrompt('<name>', { ...variables })` from `src/prompts/index.ts`. Files are read once, at load, and every partial reference is checked then, so a broken prompt stops the server at boot instead of reaching a model. Never write a prompt inline in code.
 
 ```mermaid
-flowchart LR
+flowchart TB
   file["prompts/review.md<br/>+ _partials/*.md"] --> render["renderPrompt('review')<br/>src/prompts/index.ts"]
   render --> sys["System prompt<br/>quellbot's words only"]
   code["Feature code<br/>src/features/review/analyze.ts"] --> fence["fence(kind, text)<br/>src/prompts/fence.ts"]
@@ -141,7 +141,7 @@ A rule has no version of its own: it is part of the review prompt. The review sn
 ## Make a prompt change
 
 ```mermaid
-flowchart LR
+flowchart TB
   e["Edit the prompt<br/>or partial"] --> v["Bump version in every<br/>prompt whose text changes"]
   v --> t["node --test<br/>test/prompts.test.ts"]
   t --> u["UPDATE_PROMPT_SNAPSHOTS=1<br/>node --test test/prompts.test.ts"]

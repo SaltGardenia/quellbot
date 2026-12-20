@@ -34,7 +34,7 @@ It exits with status `1` when any check failed and `0` otherwise, so a script or
 ## What it checks
 
 ```mermaid
-flowchart LR
+flowchart TB
   E[Environment] --> D[Database]
   D --> G[GitHub App]
   G --> W[Webhooks]
@@ -143,7 +143,7 @@ Webhooks
 Runner
   PASS  RUNNER_BACKEND           docker
   PASS  Docker                   the Docker Engine answers at /var/run/docker.sock
-  PASS  Sandbox image            ghcr.io/abdulmunimjemal/quellbot-sandbox:v0.9.0
+  PASS  Sandbox image            ghcr.io/abdulmunimjemal/quellbot-sandbox:v0.11.0
   PASS  Callback URL             runner containers call back to http://quellbot:8080
 
 Model credentials

@@ -5,7 +5,7 @@ New versions of quellbot are published as tagged releases on GitHub, each with a
 ## The short version
 
 ```mermaid
-flowchart LR
+flowchart TB
   A[Read the release] --> B[Back up the database]
   B --> C[Deploy the new server]
   C --> D{migrations apply<br/>at boot}
@@ -56,14 +56,14 @@ Keep the file until the new release has run for a while. [Backups](/deploy/backu
 ```sh [Docker Compose]
 git fetch --tags
 git checkout v1.2.0            # the release you read
-docker compose up -d --build   # rebuilds the server image and restarts it
+APP_VERSION=v1.2.0 docker compose up -d --build   # rebuilds the server and restarts it
 docker compose logs -f quellbot
 ```
 
 ```sh [Fly.io]
 git fetch --tags
 git checkout v1.2.0
-fly deploy -a <your-app> -c fly.toml --build-arg APP_VERSION=v1.2.0
+fly deploy -a <your-app> -c fly.toml --ha=false --build-arg APP_VERSION=v1.2.0
 fly logs -a <your-app>
 ```
 
@@ -107,15 +107,17 @@ Runs start from the sandbox image, which carries the pinned Claude Code and Code
 # sandbox and pulls it on the first run. To fetch it ahead of time:
 VERSION="v$(sed -n 's/^  "version": "\(.*\)",$/\1/p' package.json)"
 docker pull "ghcr.io/abdulmunimjemal/quellbot-sandbox:$VERSION"
-# Or, with your own build:
+# Or, with your own build (the only way on an Apple Silicon Mac or an ARM
+# server up to v0.11.0):
 docker build -t quellbot-sandbox:local sandbox
 ```
 
 ```sh [Fly.io]
 # The new release's image, pinned to its digest:
 VERSION="v$(sed -n 's/^  "version": "\(.*\)",$/\1/p' package.json)"
-docker pull "ghcr.io/abdulmunimjemal/quellbot-sandbox:$VERSION"
-fly secrets set -a <your-app> SANDBOX_IMAGE_DIGEST="$(docker inspect --format '{{index .RepoDigests 0}}' "ghcr.io/abdulmunimjemal/quellbot-sandbox:$VERSION")"
+IMG=ghcr.io/abdulmunimjemal/quellbot-sandbox
+DIGEST="$(docker buildx imagetools inspect "$IMG:$VERSION" --format '{{.Manifest.Digest}}')"
+fly secrets set -a <your-app> SANDBOX_IMAGE_DIGEST="$IMG@$DIGEST"
 # Or your own build, which prints the digest:
 ./scripts/fly-deploy.sh <your-sandbox-app>
 ```

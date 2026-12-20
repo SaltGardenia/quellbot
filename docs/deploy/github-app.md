@@ -141,7 +141,7 @@ One quellbot instance serves one team. Every GitHub user or organisation the App
 - Leave it unset and the instance serves only the account that owns the GitHub App, which the server reads from the App's own metadata at boot. That is right for an App registered under your organisation (or your personal account) and installed only there.
 
 ```mermaid
-flowchart LR
+flowchart TB
   W[webhook from an<br/>installation] --> Q{owner served?}
   Q -- "in ALLOWED_OWNERS,<br/>or the App owner" --> R[work runs]
   Q -- no --> I[answered, logged,<br/>nothing runs]

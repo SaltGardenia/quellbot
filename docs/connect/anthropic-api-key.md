@@ -31,7 +31,7 @@ The exact menu names in the Anthropic Console change from time to time; Anthropi
 You can use the connect CLI or paste the key in the console. Both run the same check and store it the same way.
 
 ```mermaid
-flowchart LR
+flowchart TB
   K["sk-ant-api03-..."] --> V{"GET /v1/models<br/>at Anthropic"}
   V -- "200, or any<br/>other answer" --> E["encrypt with<br/>SECRET_KEY"]
   V -- "401" --> X["refused,<br/>nothing stored"]

@@ -32,7 +32,7 @@ A bug we can reproduce is a bug we can fix. The bug report form asks for each of
 
   ```sh
   curl -s https://<your-server>/healthz
-  # {"ok":true,"service":"quellbot","version":"v0.9.0","db":true,"appConfigured":true,"credential":false}
+  # {"ok":true,"service":"quellbot","version":"v0.11.0","db":true,"appConfigured":true,"credential":false}
   ```
 
 - **Your runner:** Fly or Docker, and whether the sandbox image is from the same release.
@@ -55,7 +55,7 @@ Report them privately through [Report a vulnerability](https://github.com/abdulm
 ## What to expect
 
 - There is **no paid support**, no support contract and no service-level agreement. Answers come from the maintainers and the community when they have time.
-- There is no support email and no chat channel. Everything goes through GitHub.
+- There is no chat channel, and no support by email for servers you run yourself. Everything goes through GitHub. The one exception is an account on the hosted version at console.quellbot.dev: for a question about its data, or to have it deleted, write to support@quellbot.dev.
 - Only the **latest release** gets fixes, security fixes included. Upgrade to it before reporting, if you can: the problem may already be gone. See [Upgrading](/deploy/upgrading).
 - If you need guaranteed response times for your deployment, plan to debug it yourself. The [code tour](/contribute/code-tour) and [Architecture](/understand/architecture) are the places to start reading.
 

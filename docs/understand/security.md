@@ -29,7 +29,7 @@ To report a vulnerability, use GitHub's private [Report a vulnerability](https:/
 ## Trust boundaries
 
 ```mermaid
-flowchart LR
+flowchart TB
   subgraph untrusted["Untrusted: text anyone may write"]
     issue["Issues, PRs, diffs,<br/>comments, CI logs"]
     repo["Repository files on a PR branch:<br/>quellbot.yml, AGENTS.md"]

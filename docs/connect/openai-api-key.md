@@ -32,7 +32,7 @@ The exact menu names on the OpenAI platform change from time to time; OpenAI's o
 You can use the connect CLI or paste the key in the console. Both run the same check and store it the same way.
 
 ```mermaid
-flowchart LR
+flowchart TB
   K["sk-..."] --> V{"GET /v1/models<br/>at OpenAI"}
   V -- "200, 429, or any<br/>other answer" --> E["encrypt with<br/>SECRET_KEY"]
   V -- "401" --> X["refused,<br/>nothing stored"]

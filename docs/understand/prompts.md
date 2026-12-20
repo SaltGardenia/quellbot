@@ -48,7 +48,7 @@ Three things make the fence hold:
 Headings in the user message, such as `REVIEW INSTRUCTIONS` or `Log tail:`, are quellbot's own and always sit outside the fences. The same words appearing inside a fence are data, which is exactly what a forged heading in a diff looks like.
 
 ```mermaid
-flowchart LR
+flowchart TB
   gh["<b>GitHub</b><br/>issues, diffs, comments, CI logs"]
   repo["<b>Repository config</b><br/>quellbot.yml, CLAUDE.md"]
   prior["<b>Earlier model output</b><br/>plans, part summaries"]
