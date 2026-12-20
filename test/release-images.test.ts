@@ -112,3 +112,15 @@ test('workflows: every third-party action is pinned to a commit', () => {
     }
   }
 });
+
+test('compose: the server image is built with the version passed in, or dev', () => {
+  const compose = parse(readFileSync(new URL('../docker-compose.yml', import.meta.url), 'utf8')) as {
+    services: Record<string, { build?: { context?: string; args?: Record<string, string> } }>;
+  };
+  assert.equal(compose.services['quellbot']!.build?.args?.['APP_VERSION'], `$${'{APP_VERSION:-dev}'}`);
+  assert.match(
+    readFileSync(new URL('../Dockerfile', import.meta.url), 'utf8'),
+    /^ARG APP_VERSION=dev$/m,
+    'the Dockerfile takes that argument',
+  );
+});
