@@ -42,6 +42,10 @@ The server starts runner containers through the Docker socket, and access to tha
 
 ## 1. Get the code and the settings file (2 minutes)
 
+::: tip A script can do steps 1 and 3 for you
+After `git clone` and `cd quellbot`, run `./scripts/setup.sh`. It checks Docker, writes `.env` with fresh secrets, picks the right sandbox image for your machine, and prints the commands to run next. It never changes a `.env` you already have, never prints a secret and starts nothing. The steps by hand are below.
+:::
+
 ```sh
 git clone https://github.com/abdulmunimjemal/quellbot.git
 cd quellbot

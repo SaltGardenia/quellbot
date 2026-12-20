@@ -50,6 +50,8 @@ cp deploy/compose.env.example .env
 chmod 600 .env
 ```
 
+Or run `./scripts/setup.sh https://quellbot.example.com` instead of the `cp` and step 2: it checks Docker, writes `.env` with fresh secrets, and prints the next commands. It never changes a `.env` you already have.
+
 **2. Fill in the first block of `.env`.**
 
 ```ini [.env]
